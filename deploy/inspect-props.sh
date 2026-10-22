@@ -14,7 +14,7 @@ async def main():
     await registry.discover()
     for device in registry.devices.values():
         info = device.device_info
-        if info.ip != "192.168.0.124":
+        if info.ip != "192.168.0.112":
             continue
         print("DEVICE", info.ip, getattr(info, "name", None), getattr(info, "model", None))
         for key, value in sorted(device.raw_properties.items()):

@@ -9,7 +9,7 @@ from greeclimate.cipher import CipherV1
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.settimeout(5)
-sock.sendto(b'{"t":"scan"}', ("192.168.0.124", 7000))
+sock.sendto(b'{"t":"scan"}', ("192.168.0.112", 7000))
 data, address = sock.recvfrom(65535)
 packet = json.loads(data.decode("utf-8"))
 print("FROM", address)

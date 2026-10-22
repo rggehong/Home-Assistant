@@ -27,6 +27,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["id"] for r in result], ["a", "b", "c"])
         self.assertNotIn("error", result[0])
         self.assertEqual(result[1]["error"], "offline")
+        self.assertFalse(result[1]["online"])
         self.assertNotIn("error", result[2])
 
     async def test_missing_single_device_remains_an_error(self):

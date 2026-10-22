@@ -143,7 +143,7 @@ def _lower_outlet_command_value(enabled: bool) -> int:
 
 
 ROOMS = {
-    "192.168.0.124": {
+    "192.168.0.112": {
         "room": "客厅",
         "model_name": "KFR-72LW",
         "model_id": "110007e000019",
@@ -155,7 +155,7 @@ ROOMS = {
         "health": True,
         "auxiliary_heat": False,
     },
-    "192.168.0.131": {
+    "192.168.0.114": {
         "room": "主卧",
         "model_name": "KFR-35GW",
         "model_id": "10014",
@@ -167,7 +167,7 @@ ROOMS = {
         "health": True,
         "auxiliary_heat": True,
     },
-    "192.168.0.134": {
+    "192.168.0.104": {
         "room": "次卧",
         "model_name": "KFR-35GW",
         "model_id": "10014",
@@ -386,7 +386,13 @@ class Registry:
                 try:
                     await asyncio.wait_for(_update_device_state(device), timeout=8)
                 except Exception as exc:
-                    return {**_serialize(device), "error": str(exc) or "状态读取超时"}
+                    state = _serialize(device)
+                    # greeclimate keeps the last valid state after a transport
+                    # failure. Do not expose that cached state as currently
+                    # online, otherwise a DHCP address change looks healthy in
+                    # the UI even though commands are reaching another host.
+                    state["online"] = False
+                    return {**state, "error": str(exc) or "状态读取超时"}
                 return _serialize(device)
 
             result = await asyncio.gather(*(refresh_one(device) for device in selected))
