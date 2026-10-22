@@ -6,7 +6,7 @@ from typing import Any
 
 TMALL_DEVICES = (
     {"id": "tmall-genie-113", "name": "天猫精灵 1", "ip": "192.168.0.113"},
-    {"id": "tmall-genie-135", "name": "天猫精灵 2", "ip": "192.168.0.135"},
+    {"id": "tmall-genie-135", "name": "天猫精灵 2", "ip": "192.168.0.120"},
 )
 
 

@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
-OPPLE_IP = os.getenv("OPPLE_LIGHT_IP", "192.168.0.139")
+OPPLE_IP = os.getenv("OPPLE_LIGHT_IP", "192.168.0.122")
 OPPLE_DISCOVERY_PORT = 0xD6D9
 BODY_OFFSET = 0x7C
 
