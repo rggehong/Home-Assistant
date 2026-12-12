@@ -15,10 +15,11 @@ const state = {
   hotata: null,
   tvForeground: null,
   drafts: new Map(),
-  commandTimers: new Map(),
 };
+const climateCommands = createClimateCommands(writeClimateCommand);
 const SONY_TV_DEVICE_ID = "sony-living-tv";
 const MIJIA_PLUG_DEVICE_ID = "mijia-plug-3";
+const AUPU_DEVICE_ID = "aupu-q360a-pro";
 
 const grid = document.querySelector("#deviceGrid");
 const connection = document.querySelector("#connection");
@@ -28,6 +29,13 @@ const authError = document.querySelector("#authError");
 const logoutButton = document.querySelector("#logoutButton");
 const toast = document.querySelector("#toast");
 const tvScreenDialog = document.querySelector("#desktopTvScreenDialog");
+const tvRefresh = createTVRefresh(state, {
+  visible: () => !document.hidden,
+  read: (signal) => api("/api/tv/foreground", { headers: headers(), signal }),
+  label: document.querySelector("#desktopTvForegroundApp"),
+  render: renderTV,
+  renderApps: renderTVApps,
+});
 const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
 const purifierSetupDialog = document.querySelector("#desktopPurifierSetupDialog");
 const waterHeaterAuthDialog = document.querySelector("#desktopWaterHeaterAuthDialog");
@@ -157,7 +165,7 @@ function openCameraViewer(camera) {
   const viewer = ensureCameraViewer();
   const image = viewer.querySelector("[data-camera-live]");
   viewer.querySelector("[data-camera-title]").textContent = camera.name;
-  viewer.querySelector("[data-camera-status]").textContent = "146 本地直连实时画面 · 约 5 帧/秒";
+  viewer.querySelector("[data-camera-status]").textContent = "家庭服务器直连 · 约 5 帧/秒";
   image.alt = `${camera.name} 实时直播`;
   image.src = `${camera.live_url}?t=${Date.now()}`;
   viewer.hidden = false;
@@ -213,12 +221,18 @@ async function loadAll(refresh = true, { silent = false, secondary = true } = {}
   if (!silent) setConnection("正在同步", "");
   desktopClimateLoad = (async () => {
     try {
+    const revision = climateCommands.revision;
     const devices = await api(`/api/devices?refresh=${refresh}`, { headers: headers() });
     state.authenticated = true;
     updateAuthControls();
-    state.devices = devices;
-    devices.forEach((device) => state.drafts.set(device.id, makeDraft(device)));
-    render();
+    if (climateCommands.canApplyRefresh(revision)) {
+      state.devices = devices;
+      devices.forEach((device) => {
+        if (device.online === false) climateCommands.cancelTemperature(device.id);
+        if (!climateCommands.adjusting(device.id)) state.drafts.set(device.id, makeDraft(device));
+      });
+      render();
+    }
     if (!silent) setConnection("本地在线", "online");
     document.querySelector("#lastUpdated").textContent =
       `更新于 ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
@@ -251,6 +265,8 @@ function loadSecondary(key, path, apply) {
 }
 
 function loadSecondaryData(keys = null) {
+  if (document.hidden) return;
+  const tvVersion = tvRefresh.version;
   const selected = keys ? new Set(keys) : null;
   const include = (key, loader) => selected && !selected.has(key) ? Promise.resolve() : loader();
   return Promise.allSettled([
@@ -259,18 +275,18 @@ function loadSecondaryData(keys = null) {
       renderSchedules();
       renderAupu();
     })),
-    include("tv", () => loadSecondary("tv", "/api/tv", (value) => {
-      state.tv = value;
-      renderTV();
-      loadTVForeground();
+    include("tv", () => !tvRefresh.writing && loadSecondary("tv", "/api/tv", (value) => {
+      if (!document.hidden) tvRefresh.status(tvVersion, value);
     })),
     include("aupu", () => loadSecondary("aupu", "/api/aupu", (value) => {
       state.aupu = value;
       renderAupu();
+      renderScheduleRoomOptions();
     })),
     include("plug", () => loadSecondary("plug", "/api/plug", (value) => {
       state.plug = value;
       renderPlug();
+      renderScheduleRoomOptions();
     })),
     include("opple", () => loadSecondary("opple", "/api/opple", (value) => {
       state.opple = value;
@@ -311,6 +327,7 @@ function desktopRealtimeRefreshPaused() {
 
 function scheduleDesktopRefresh(group, delay) {
   clearTimeout(desktopRefreshTimers.get(group));
+  if (document.hidden) return;
   const config = desktopRefreshGroups[group];
   desktopRefreshTimers.set(group, setTimeout(() => runDesktopRefresh(group), delay ?? config.interval));
 }
@@ -395,7 +412,7 @@ function setConnection(text, className) {
 }
 
 function render() {
-  const online = state.devices.filter((item) => item.online);
+  const online = state.devices.filter((item) => item.online !== false);
   const running = online.filter((item) => item.power);
   const temps = online.map((item) => item.current_temperature).filter(Number.isFinite);
   document.querySelector("#onlineCount").textContent = String(online.length);
@@ -510,7 +527,7 @@ function renderSmartDevices() {
     }));
     const bridge = tmall.voice_bridge || {};
     document.querySelector("#desktopTmallBridgeStatus").textContent = bridge.configured
-      ? "146 技能网关已就绪"
+      ? "家庭服务器技能网关已就绪"
       : "等待生成 AliGenie 技能凭据";
     if (bridge.developer_url) {
       document.querySelector("#desktopTmallDeveloperLink").href = bridge.developer_url;
@@ -776,6 +793,11 @@ async function sendAupuCommand(payload) {
       headers: headers(true),
       body: JSON.stringify(payload),
     });
+    if (payload.mode != null) {
+      state.schedules = state.schedules.filter((item) =>
+        item.device_id !== AUPU_DEVICE_ID || item.status !== "pending");
+      renderSchedules();
+    }
     renderAupu();
     showToast("浴霸设置已生效");
   } catch (error) {
@@ -818,38 +840,15 @@ function renderTV() {
 
 async function sendTVCommand(payload) {
   try {
-    state.tv = await api("/api/tv/command", {
+    const tv = await tvRefresh.command(() => api("/api/tv/command", {
       method: "POST",
       headers: headers(true),
       body: JSON.stringify(payload),
-    });
-    renderTV();
-    showToast("电视设置已生效");
+    }));
+    if (tv) showToast("电视设置已生效");
   } catch (error) {
     showToast(error.message);
   }
-}
-
-async function loadTVForeground() {
-  const target = document.querySelector("#desktopTvForegroundApp");
-  target.textContent = "前台应用：正在识别";
-  target.removeAttribute("title");
-  try {
-    const foreground = await api("/api/tv/foreground", {
-      headers: headers(),
-    });
-    state.tvForeground = foreground;
-    target.textContent = foreground.available
-      ? `前台应用：${foreground.name}`
-      : "前台应用：暂时无法识别";
-    if (foreground.package) {
-      target.title = `${foreground.package}/${foreground.activity || ""}`;
-    }
-  } catch {
-    state.tvForeground = null;
-    target.textContent = "前台应用：暂时无法读取";
-  }
-  renderTVApps();
 }
 
 function renderTVApps() {
@@ -881,12 +880,11 @@ async function cleanupTVApps() {
   });
   showToast("正在清理电视应用");
   try {
-    const result = await api("/api/tv/cleanup", {
+    const result = await tvRefresh.command(() => api("/api/tv/cleanup", {
       method: "POST",
       headers: headers(),
-    });
-    state.tvForeground = result.foreground || null;
-    renderTVApps();
+    }), true);
+    if (!result) return;
     showToast(
       result.stopped_name
         ? `已关闭 ${result.stopped_name} 并完成清理`
@@ -907,16 +905,11 @@ async function launchTVApp(button) {
   });
   showToast(wasStandby ? `正在启动电视并打开 ${label}` : `正在打开 ${label}`);
   try {
-    const result = await api(`/api/tv/apps/${appId}`, {
+    const result = await tvRefresh.command(() => api(`/api/tv/apps/${appId}`, {
       method: "POST",
       headers: headers(),
-    });
-    if (result.powered_on && state.tv) {
-      state.tv.power = true;
-      state.tv.online = true;
-    }
-    state.tvForeground = result.foreground || null;
-    renderTVApps();
+    }), true);
+    if (!result) return;
     showToast(result.powered_on ? `电视已启动并打开 ${label}` : `已打开 ${label}`);
   } catch (error) {
     renderTVApps();
@@ -933,7 +926,8 @@ async function captureTVScreen() {
   placeholder.hidden = false;
   placeholder.textContent = "正在连接电视并抓取当前画面…";
   image.hidden = true;
-  await loadTVForeground();
+  // ADB app detection must not delay an explicit screenshot request.
+  tvRefresh.foreground(true);
   try {
     const blob = await apiBlob(`/api/tv/screenshot?t=${Date.now()}`);
     image.src = await new Promise((resolve, reject) => {
@@ -956,7 +950,10 @@ async function captureTVScreen() {
 function createCard(device) {
   const draft = state.drafts.get(device.id);
   const card = document.createElement("article");
-  card.className = `device-card ${device.power ? "is-on" : ""}`;
+  const offline = device.online === false;
+  const status = offline ? "离线 · 状态待确认"
+    : `室内 ${device.current_temperature ?? "—"}° · ${device.power ? (modeLabels[device.mode] || device.mode) : "已关闭"}`;
+  card.className = `device-card ${!offline && device.power ? "is-on" : ""}`;
   card.dataset.id = device.id;
 
   const horizontal = device.capabilities.horizontal_swing || [];
@@ -970,12 +967,12 @@ function createCard(device) {
   card.innerHTML = `
     <div class="card-head">
       <div><span class="device-ip">${device.ip}</span><h4 class="room-name">${device.room}</h4></div>
-      <button class="power-button" data-action="power" aria-label="${device.power ? "关闭" : "开启"}空调">◉</button>
+      <button class="power-button" data-action="power" aria-label="${offline ? "离线" : device.power ? "关闭" : "开启"}空调">◉</button>
     </div>
     <div class="temperature">
-      <strong class="temp-value">${formatTemperature(draft.temperature)}</strong><span class="temp-unit">°C</span>
+      <strong class="temp-value">${offline ? "—" : formatTemperature(draft.temperature)}</strong><span class="temp-unit">°C</span>
     </div>
-    <span class="room-temp">室内 ${device.current_temperature ?? "—"}° · ${device.power ? (modeLabels[device.mode] || device.mode) : "已关闭"}</span>
+    <span class="room-temp">${status}</span>
     <div class="temp-controls">
       <button data-action="temp-down" aria-label="降低温度">−</button>
       <button data-action="temp-up" aria-label="升高温度">＋</button>
@@ -998,6 +995,9 @@ function createCard(device) {
       ${device.capabilities.health ? `<label class="mini-toggle"><span>健康</span><input type="checkbox" data-field="health" ${draft.health ? "checked" : ""}><i></i></label>` : ""}
       ${device.capabilities.auxiliary_heat ? `<label class="mini-toggle"><span>辅热</span><input type="checkbox" data-field="auxiliaryHeat" ${draft.auxiliaryHeat ? "checked" : ""}><i></i></label>` : ""}
     </div>`;
+  if (offline) {
+    card.querySelectorAll("button, input, select").forEach((control) => { control.disabled = true; });
+  }
   return card;
 }
 
@@ -1021,33 +1021,29 @@ function renderEmpty(title, text) {
   grid.innerHTML = `<div class="empty-state"><h3>${title}</h3><p>${text}</p></div>`;
 }
 
-async function sendCommand(card, payload) {
-  card.classList.add("is-busy");
+async function writeClimateCommand(id, payload) {
+  if (!state.devices.some((item) => item.id === id && item.online !== false)) return;
   try {
-    const updated = await api(`/api/devices/${card.dataset.id}/command`, {
+    const updated = await api(`/api/devices/${id}/command`, {
       method: "POST",
       headers: headers(true),
       body: JSON.stringify(payload),
     });
-    const index = state.devices.findIndex((item) => item.id === updated.id);
+    const index = state.devices.findIndex((item) => item.id === id);
+    if (index < 0 || updated.id !== id) return;
     state.devices[index] = updated;
-    state.drafts.set(updated.id, makeDraft(updated));
+    if (updated.online === false) climateCommands.cancelTemperature(id);
+    if (!climateCommands.adjusting(id)) state.drafts.set(id, makeDraft(updated));
     render();
-    showToast("设置已发送到空调");
+    showToast(updated.online === false ? "空调离线，状态待确认" : `设置已发送到${updated.room}空调`);
   } catch (error) {
-    card.classList.remove("is-busy");
+    const previous = state.devices.find((item) => item.id === id);
+    if (previous && !climateCommands.hasNext(id)) {
+      state.drafts.set(id, makeDraft(previous));
+      render();
+    }
     showToast(error.message);
   }
-}
-
-function queueCommand(card, payload, delay = 0) {
-  const key = card.dataset.id;
-  clearTimeout(state.commandTimers.get(key));
-  const timer = setTimeout(() => {
-    state.commandTimers.delete(key);
-    sendCommand(card, payload);
-  }, delay);
-  state.commandTimers.set(key, timer);
 }
 
 grid.addEventListener("click", (event) => {
@@ -1055,14 +1051,15 @@ grid.addEventListener("click", (event) => {
   const card = event.target.closest(".device-card");
   if (!button || !card) return;
   const device = state.devices.find((item) => item.id === card.dataset.id);
+  if (!device || device.online === false) return;
   const draft = state.drafts.get(card.dataset.id);
   const action = button.dataset.action;
   if (action === "power") {
-    sendCommand(card, { power: !device.power });
+    climateCommands.send(device.id, { power: !device.power });
   } else if (action === "temp-down" || action === "temp-up") {
     draft.temperature = Math.min(30, Math.max(16, draft.temperature + (action === "temp-up" ? 0.5 : -0.5)));
     card.querySelector(".temp-value").textContent = formatTemperature(draft.temperature);
-    queueCommand(card, { power: true, target_temperature: draft.temperature }, 350);
+    climateCommands.schedule(device.id, { power: true, target_temperature: draft.temperature }, 350);
   }
 });
 
@@ -1070,6 +1067,7 @@ grid.addEventListener("change", (event) => {
   const field = event.target.dataset.field;
   const card = event.target.closest(".device-card");
   if (!field || !card) return;
+  if (!state.devices.some((item) => item.id === card.dataset.id && item.online !== false)) return;
   const draft = state.drafts.get(card.dataset.id);
   const value = event.target.type === "checkbox" ? event.target.checked : event.target.value;
   draft[field] = value;
@@ -1087,7 +1085,7 @@ grid.addEventListener("change", (event) => {
     health: { health: value },
     auxiliaryHeat: { auxiliary_heat: value },
   };
-  if (payloadMap[field]) sendCommand(card, payloadMap[field]);
+  if (payloadMap[field]) climateCommands.send(card.dataset.id, payloadMap[field]);
 });
 
 function renderScheduleRoomOptions() {
@@ -1111,11 +1109,35 @@ function renderScheduleRoomOptions() {
     option.textContent = "米家智能插座 3";
     options.push(option);
   }
+  if (state.aupu?.configured) {
+    const option = document.createElement("option");
+    option.value = AUPU_DEVICE_ID;
+    option.textContent = "奥普浴霸";
+    options.push(option);
+  }
+  if (previous && !options.some((option) => option.value === previous)) {
+    const option = document.createElement("option");
+    option.value = previous;
+    option.textContent = scheduleTargetName(previous) + " · 暂不可用";
+    option.disabled = true;
+    options.push(option);
+  }
   select.replaceChildren(...options);
-  if (options.some((option) => option.value === previous)) select.value = previous;
+  if (previous) select.value = previous;
+  syncDesktopScheduleAction();
 }
 
+function syncDesktopScheduleAction() {
+  const standbyOnly = document.querySelector("#scheduleRoom").value === AUPU_DEVICE_ID;
+  const action = document.querySelector("#scheduleAction");
+  action.querySelector('[value="on"]').disabled = standbyOnly;
+  if (standbyOnly) action.value = "off";
+}
+
+document.querySelector("#scheduleRoom").addEventListener("change", syncDesktopScheduleAction);
+
 function scheduleTargetName(deviceId) {
+  if (deviceId === AUPU_DEVICE_ID) return "奥普浴霸";
   if (deviceId === SONY_TV_DEVICE_ID) return "索尼电视";
   if (deviceId === MIJIA_PLUG_DEVICE_ID) return "米家智能插座 3";
   const device = state.devices.find((entry) => entry.id === deviceId);
@@ -1146,6 +1168,15 @@ function renderSchedules() {
 document.querySelector("#scheduleForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const time = document.querySelector("#scheduleTime").value;
+  const target = document.querySelector("#scheduleRoom");
+  if (!target.value || target.selectedOptions[0]?.disabled) {
+    showToast("请重新选择可用的定时设备");
+    return;
+  }
+  if (target.value === AUPU_DEVICE_ID && document.querySelector("#scheduleAction").value !== "off") {
+    showToast("浴霸仅支持定时关机");
+    return;
+  }
   if (!time) return;
   try {
     const created = await api("/api/schedules", {
@@ -1290,8 +1321,13 @@ document.querySelector("#desktopPlugPowerButton").addEventListener("click", () =
   if (state.plug) sendPlugCommand({ on: !state.plug.on });
 });
 document.querySelector("#desktopPlugSchedule").addEventListener("click", () => {
+  if (!state.plug?.configured || !state.plug.online || typeof state.plug.on !== "boolean") {
+    showToast("插座状态未确认，请刷新后再设置定时");
+    return;
+  }
   renderScheduleRoomOptions();
   document.querySelector("#scheduleRoom").value = MIJIA_PLUG_DEVICE_ID;
+  syncDesktopScheduleAction();
   document.querySelector("#scheduleAction").value = state.plug?.on ? "off" : "on";
   document.querySelector(".desktop-schedules").scrollIntoView({ behavior: "smooth", block: "center" });
 });
@@ -1493,6 +1529,7 @@ document.querySelectorAll("[data-desktop-dreame-setting]").forEach((control) => 
 });
 
 document.querySelector("#refreshButton").addEventListener("click", async () => {
+  tvRefresh.retryNow();
   await loadAll(true);
   startDesktopRealtimeRefresh();
 });
@@ -1613,6 +1650,7 @@ initializeScheduleTime();
 bootstrap();
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    tvRefresh.suspend();
     desktopRefreshTimers.forEach((timer) => clearTimeout(timer));
     desktopRefreshTimers.clear();
   } else {

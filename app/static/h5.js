@@ -22,8 +22,8 @@ const model = {
   aupuTimers: new Map(),
   selectedId: null,
   drafts: new Map(),
-  commandTimers: new Map(),
 };
+const climateCommands = createClimateCommands(writeClimateCommand);
 
 const el = (selector) => document.querySelector(selector);
 const SONY_TV_DEVICE_ID = "sony-living-tv";
@@ -34,6 +34,13 @@ const authDialog = el("#authDialog");
 const logoutButton = el("#logoutButton");
 const toast = el("#toast");
 const tvScreenDialog = el("#tvScreenDialog");
+const tvRefresh = createTVRefresh(model, {
+  visible: () => !document.hidden && document.body.dataset.view === "tv",
+  read: (signal) => api("/api/tv/foreground", { headers: requestHeaders(), signal }),
+  label: el("#tvForegroundApp"),
+  render: renderTV,
+  renderApps: renderTVApps,
+});
 const aupuSetupDialog = el("#aupuSetupDialog");
 const purifierSetupDialog = el("#purifierSetupDialog");
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
@@ -179,7 +186,7 @@ function openCameraViewer(camera) {
   const viewer = ensureCameraViewer();
   const image = viewer.querySelector("[data-camera-live]");
   viewer.querySelector("[data-camera-title]").textContent = camera.name;
-  viewer.querySelector("[data-camera-status]").textContent = "146 本地直连实时画面 · 约 5 帧/秒";
+  viewer.querySelector("[data-camera-status]").textContent = "家庭服务器直连 · 约 5 帧/秒";
   image.alt = `${camera.name} 实时直播`;
   image.src = `${camera.live_url}?t=${Date.now()}`;
   viewer.hidden = false;
@@ -216,6 +223,17 @@ function selectedDevice() {
   return model.devices.find((device) => device.id === model.selectedId);
 }
 
+function controllableDevice() {
+  const device = selectedDevice();
+  return device?.online === false ? null : device;
+}
+
+function cancelOfflineAdjustment(device) {
+  if (device.online !== false) return;
+  climateCommands.cancelTemperature(device.id);
+  if (temperatureGesture?.deviceId === device.id) finishTemperatureGesture(temperatureGesture, true);
+}
+
 function draftFromDevice(device) {
   return {
     temperature: device.target_temperature || 26,
@@ -240,7 +258,7 @@ function ensureDraft(device, sync = false) {
       || el("#temperatureRing")?.classList.contains("is-dragging")
       || el("#climateCard")?.contains(document.activeElement)
         && document.activeElement.matches("input, select, textarea"));
-  if (!model.drafts.has(device.id) || sync && !model.commandTimers.has(device.id) && !selectedEditing) {
+  if (!model.drafts.has(device.id) || sync && !climateCommands.adjusting(device.id) && !selectedEditing) {
     model.drafts.set(device.id, draftFromDevice(device));
   }
   return model.drafts.get(device.id);
@@ -251,16 +269,23 @@ async function loadAll(refresh = true, { silent = false } = {}) {
   if (!silent) setStatus("正在同步空调状态", "");
   climateStatusLoad = (async () => {
     try {
-    const devices = await api(`/api/devices?refresh=${refresh}`, { headers: requestHeaders() });
-    model.authenticated = true;
-    updateAuthControls();
-    model.devices = devices;
-    devices.forEach((device) => ensureDraft(device, true));
-    if (!devices.some((device) => device.id === model.selectedId)) {
-      model.selectedId = devices[0]?.id || null;
-    }
-    render();
-    if (!silent) setStatus(`${devices.length} 台空调本地在线`, "online");
+      const revision = climateCommands.revision;
+      const devices = await api(`/api/devices?refresh=${refresh}`, { headers: requestHeaders() });
+      model.authenticated = true;
+      updateAuthControls();
+      if (climateCommands.canApplyRefresh(revision)) {
+        model.devices = devices;
+        devices.forEach((device) => {
+          cancelOfflineAdjustment(device);
+          ensureDraft(device, true);
+        });
+        if (!devices.some((device) => device.id === model.selectedId)) {
+          model.selectedId = devices[0]?.id || null;
+        }
+        render();
+      }
+      const count = model.devices.filter((device) => device.online !== false).length;
+      setStatus(`${count} 台空调本地在线`, count ? "online" : "error");
     } catch (error) {
       if (!error.isAuthError && !silent) {
       setStatus("连接失败", "error");
@@ -274,6 +299,9 @@ async function loadAll(refresh = true, { silent = false } = {}) {
 }
 
 const viewLoads = new Map();
+let timerRevision = 0;
+let waitingForPlug = false;
+let savingSchedule = false;
 
 async function loadViewData(view, force = false, { silent = false, realtime = false } = {}) {
   if (!view || view === "control") return;
@@ -282,14 +310,21 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
   const request = (async () => {
     try {
       if (view === "tv") {
-        model.tv = await api("/api/tv", { headers: requestHeaders() });
-        renderTV();
-        loadTVForeground();
+        if (document.hidden || tvRefresh.writing) return;
+        const version = tvRefresh.version;
+        const tv = await api("/api/tv", { headers: requestHeaders() });
+        if (document.body.dataset.view === "tv" && !document.hidden) {
+          tvRefresh.status(version, tv, force && !realtime);
+        }
       } else if (view === "aupu") {
-        [model.aupu, model.schedules] = await Promise.all([
+        const revision = timerRevision;
+        const [device, schedules] = await Promise.all([
           api("/api/aupu", { headers: requestHeaders() }),
           api("/api/schedules", { headers: requestHeaders() }),
         ]);
+        if (revision !== timerRevision) return;
+        model.aupu = device;
+        model.schedules = schedules;
         renderAupu();
       } else if (view === "opple") {
         model.opple = await api("/api/opple", { headers: requestHeaders() });
@@ -325,13 +360,28 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
         model.hotata = await api("/api/hotata", { headers: requestHeaders() });
         renderHotata();
       } else if (view === "schedule") {
-        [model.schedules, model.tv, model.plug, model.aupu] = await Promise.all([
+        const revision = timerRevision;
+        const tvVersion = tvRefresh.version;
+        const [schedules, tv, plug, aupu] = await Promise.all([
           api("/api/schedules", { headers: requestHeaders() }),
           api("/api/tv", { headers: requestHeaders() }).catch(() => model.tv),
-          api("/api/plug", { headers: requestHeaders() }).catch(() => model.plug),
+          api("/api/plug", { headers: requestHeaders() }).catch(() => null),
           api("/api/aupu", { headers: requestHeaders() }).catch(() => model.aupu),
         ]);
+        if (revision !== timerRevision || viewLoads.get(view) !== request
+          || document.body.dataset.view !== view) return;
+        if (tvVersion === tvRefresh.version && !tvRefresh.writing) model.tv = tv;
+        Object.assign(model, { schedules, plug, aupu });
         renderScheduleTargets();
+        if (waitingForPlug) {
+          if (plug?.configured && plug.online && typeof plug.on === "boolean") {
+            el("#scheduleAction").value = plug.on ? "off" : "on";
+            waitingForPlug = false;
+            updateScheduleControls();
+          } else if (!silent) {
+            showToast("未确认智能插座状态，请刷新重试");
+          }
+        }
         renderSchedules();
       }
     } catch (error) {
@@ -355,6 +405,7 @@ function realtimeRefreshPaused() {
 
 function scheduleRealtimeRefresh(delay) {
   clearTimeout(realtimeRefreshTimer);
+  if (document.hidden) return;
   const view = document.body.dataset.view || "control";
   realtimeRefreshTimer = setTimeout(runRealtimeRefresh, delay ?? realtimeRefreshIntervals[view] ?? 10_000);
 }
@@ -462,7 +513,7 @@ function renderSmartDevices() {
     }));
     const bridge = tmall.voice_bridge || {};
     el("#tmallBridgeStatus").textContent = bridge.configured
-      ? "146 技能网关已就绪"
+      ? "家庭服务器技能网关已就绪"
       : "等待生成 AliGenie 技能凭据";
     if (bridge.developer_url) el("#tmallDeveloperLink").href = bridge.developer_url;
   }
@@ -1061,64 +1112,39 @@ function renderAupu() {
   el("#aupuSetupButton").hidden = device.configured;
 }
 
-async function sendAupuCommand(payload) {
-  el("#aupuView").classList.add("is-busy");
+async function sendAupuCommand(payload, timed = false) {
+  const view = el("#aupuView");
+  if (view.classList.contains("is-busy")) return;
+  view.classList.add("is-busy");
   try {
-    model.aupu = await api("/api/aupu/command", {
+    const result = await api(timed ? "/api/aupu/timed-mode" : "/api/aupu/command", {
       method: "POST",
       headers: requestHeaders(true),
       body: JSON.stringify(payload),
     });
+    if (timed && (!result.device || !result.schedule?.id
+      || result.schedule.device_id !== AUPU_DEVICE_ID || result.schedule.status !== "pending"
+      || result.schedule.action !== "off" || result.schedule.command?.mode !== 0)) {
+      throw new Error("未收到有效的关机任务");
+    }
+    timerRevision++;
+    model.aupu = timed ? result.device : result;
     if (payload.mode !== undefined && payload.mode !== null) {
-      model.schedules = model.schedules.filter((item) => !(
-        item.status === "pending"
-        && item.device_id === AUPU_DEVICE_ID
-        && (item.command || {}).mode === 0
-      ));
+      model.schedules = model.schedules.filter((item) =>
+        item.status !== "pending" || item.device_id !== AUPU_DEVICE_ID);
+      if (timed) model.schedules.unshift(result.schedule);
       renderSchedules();
     }
     renderAupu();
-    showToast("浴霸设置已生效");
+    showToast(timed ? "浴霸将在30分钟后自动关闭" : "浴霸设置已生效");
     return model.aupu;
   } catch (error) {
     renderAupu();
-    showToast(error.message);
+    showToast(timed && !error.message?.includes("浴霸")
+      ? "定时未确认，请检查浴霸状态和自动关闭任务" : error.message);
     return null;
   } finally {
-    el("#aupuView").classList.remove("is-busy");
-  }
-}
-
-async function scheduleAupuAutoOff(command, offCommand, timerKey, label) {
-  try {
-    const updated = await sendAupuCommand(command);
-    if (!updated) return;
-    const previousId = model.aupuTimers.get(timerKey);
-    if (previousId) {
-      await api(`/api/schedules/${previousId}`, {
-        method: "DELETE",
-        headers: requestHeaders(),
-      });
-      model.schedules = model.schedules.filter((item) => item.id !== previousId);
-    }
-    const created = await api("/api/schedules", {
-      method: "POST",
-      headers: requestHeaders(true),
-      body: JSON.stringify({
-        device_id: AUPU_DEVICE_ID,
-        action: "off",
-        run_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-        label: `${label} 30分钟后自动关闭${timerKey.startsWith("mode:") ? ` · 模式${timerKey.split(":")[1]}` : ""}`,
-        command: offCommand,
-      }),
-    });
-    model.aupuTimers.set(timerKey, created.id);
-    model.schedules = [created, ...model.schedules.filter((item) => item.id !== created.id)];
-    renderAupu();
-    renderSchedules();
-    showToast(`${label}将在30分钟后自动关闭`);
-  } catch (error) {
-    renderAupu();
+    view.classList.remove("is-busy");
   }
 }
 
@@ -1152,38 +1178,15 @@ function renderTV() {
 
 async function sendTVCommand(payload) {
   try {
-    model.tv = await api("/api/tv/command", {
+    const tv = await tvRefresh.command(() => api("/api/tv/command", {
       method: "POST",
       headers: requestHeaders(true),
       body: JSON.stringify(payload),
-    });
-    renderTV();
-    showToast("电视设置已生效");
+    }));
+    if (tv) showToast("电视设置已生效");
   } catch (error) {
     showToast(error.message);
   }
-}
-
-async function loadTVForeground() {
-  const target = el("#tvForegroundApp");
-  target.textContent = "前台应用：正在识别";
-  target.removeAttribute("title");
-  try {
-    const foreground = await api("/api/tv/foreground", {
-      headers: requestHeaders(),
-    });
-    model.tvForeground = foreground;
-    target.textContent = foreground.available
-      ? `前台应用：${foreground.name}`
-      : "前台应用：暂时无法识别";
-    if (foreground.package) {
-      target.title = `${foreground.package}/${foreground.activity || ""}`;
-    }
-  } catch {
-    model.tvForeground = null;
-    target.textContent = "前台应用：暂时无法读取";
-  }
-  renderTVApps();
 }
 
 function renderTVApps() {
@@ -1215,12 +1218,11 @@ async function cleanupTVApps() {
   });
   showToast("正在清理电视应用");
   try {
-    const result = await api("/api/tv/cleanup", {
+    const result = await tvRefresh.command(() => api("/api/tv/cleanup", {
       method: "POST",
       headers: requestHeaders(),
-    });
-    model.tvForeground = result.foreground || null;
-    renderTVApps();
+    }), true);
+    if (!result) return;
     showToast(
       result.stopped_name
         ? `已关闭 ${result.stopped_name} 并完成清理`
@@ -1241,16 +1243,11 @@ async function launchTVApp(button) {
   });
   showToast(wasStandby ? `正在启动电视并打开 ${label}` : `正在打开 ${label}`);
   try {
-    const result = await api(`/api/tv/apps/${appId}`, {
+    const result = await tvRefresh.command(() => api(`/api/tv/apps/${appId}`, {
       method: "POST",
       headers: requestHeaders(),
-    });
-    if (result.powered_on && model.tv) {
-      model.tv.power = true;
-      model.tv.online = true;
-    }
-    model.tvForeground = result.foreground || null;
-    renderTVApps();
+    }), true);
+    if (!result) return;
     showToast(result.powered_on ? `电视已启动并打开 ${label}` : `已打开 ${label}`);
   } catch (error) {
     renderTVApps();
@@ -1267,7 +1264,8 @@ async function captureTVScreen() {
   placeholder.hidden = false;
   placeholder.textContent = "正在连接电视并抓取当前画面…";
   image.hidden = true;
-  await loadTVForeground();
+  // ADB app detection must not delay an explicit screenshot request.
+  tvRefresh.foreground(true);
   try {
     const blob = await apiBlob(`/api/tv/screenshot?t=${Date.now()}`);
     image.src = await new Promise((resolve, reject) => {
@@ -1305,18 +1303,33 @@ function renderTabs() {
 function renderDevice() {
   const device = selectedDevice();
   if (!device) return;
+  const offline = device.online === false;
   const draft = ensureDraft(device);
   const card = el("#climateCard");
-  card.className = `climate-card ${device.power ? "" : "is-off"}`;
+  card.className = `climate-card ${!offline && device.power ? "" : "is-off"}`;
   el("#roomName").textContent = device.room;
   el("#deviceIp").textContent = device.ip;
-  updateTemperatureDisplay(draft.temperature);
-  el("#roomTemperature").textContent =
-    `室温 ${device.current_temperature ?? "—"}° · ${device.power ? "运行中" : "已关闭"}`;
-  el("#powerButton").setAttribute("aria-label", device.power ? "关闭空调" : "开启空调");
+  document.querySelectorAll("#controlView button, #controlView input, #controlView select").forEach((control) => {
+    control.disabled = offline;
+  });
+  temperatureRing.tabIndex = offline ? -1 : 0;
+  temperatureRing.setAttribute("aria-disabled", String(offline));
+  el("#dialHandle").hidden = offline;
+  if (offline) {
+    el("#targetTemperature").textContent = "—";
+    el("#roomTemperature").textContent = "离线 · 状态待确认";
+    temperatureRing.style.setProperty("--dial-fill", "0deg");
+    temperatureRing.removeAttribute("aria-valuenow");
+    temperatureRing.setAttribute("aria-valuetext", "离线，状态待确认");
+  } else {
+    updateTemperatureDisplay(draft.temperature);
+    el("#roomTemperature").textContent =
+      `室温 ${device.current_temperature ?? "—"}° · ${device.power ? "运行中" : "已关闭"}`;
+  }
+  el("#powerButton").setAttribute("aria-label", offline ? "空调离线" : device.power ? "关闭空调" : "开启空调");
 
   document.querySelectorAll("#modeStrip button").forEach((button) => {
-    button.classList.toggle("active", button.dataset.mode === draft.mode);
+    button.classList.toggle("active", !offline && button.dataset.mode === draft.mode);
   });
   el("#fanSelect").value = draft.fan;
   fillSelect(el("#verticalSelect"), device.capabilities.vertical_swing, (value) => {
@@ -1382,7 +1395,7 @@ function updateTemperatureDisplay(value) {
 
 function renderScheduleTargets() {
   const select = el("#scheduleTarget");
-  const previous = select.value;
+  const previous = waitingForPlug ? MIJIA_PLUG_DEVICE_ID : select.value;
   const options = model.devices.map((device) => {
     const option = document.createElement("option");
     option.value = device.id;
@@ -1407,9 +1420,33 @@ function renderScheduleTargets() {
     option.textContent = "奥普浴霸";
     options.push(option);
   }
+  // Losing a device during a background refresh must not silently retarget a timer.
+  if (previous && !options.some((option) => option.value === previous)) {
+    const unavailable = document.createElement("option");
+    unavailable.value = previous;
+    unavailable.textContent = `${scheduleTargetName(previous)} · 暂不可用`;
+    unavailable.disabled = true;
+    options.push(unavailable);
+  }
   select.replaceChildren(...options);
-  const fallback = selectedDevice()?.id || SONY_TV_DEVICE_ID;
-  select.value = options.some((option) => option.value === previous) ? previous : fallback;
+  select.value = previous || selectedDevice()?.id || options[0]?.value || "";
+  updateScheduleControls();
+}
+
+function updateScheduleControls() {
+  const target = el("#scheduleTarget");
+  const action = el("#scheduleAction");
+  const bath = target.value === AUPU_DEVICE_ID;
+  const locked = waitingForPlug || savingSchedule || !target.value || target.selectedOptions[0]?.disabled;
+  target.disabled = savingSchedule;
+  if (bath) action.value = "off";
+  action.disabled = Boolean(locked || bath);
+  action.querySelector('option[value="on"]').disabled = bath;
+  el("#scheduleForm").querySelectorAll("button").forEach((button) => {
+    button.disabled = Boolean(locked);
+  });
+  el('#scheduleForm [type="submit"]').textContent = savingSchedule ? "正在添加…"
+    : waitingForPlug ? "等待确认插座状态…" : "添加定时任务";
 }
 
 function scheduleTargetName(deviceId) {
@@ -1443,48 +1480,53 @@ function renderSchedules() {
   }));
 }
 
-async function sendCommand(payload) {
-  const device = selectedDevice();
-  if (!device) return;
-  el("#climateCard").classList.add("is-busy");
+async function writeClimateCommand(id, payload) {
+  if (!model.devices.some((item) => item.id === id && item.online !== false)) return;
   try {
-    const updated = await api(`/api/devices/${device.id}/command`, {
+    const updated = await api(`/api/devices/${id}/command`, {
       method: "POST",
       headers: requestHeaders(true),
       body: JSON.stringify(payload),
     });
-    const index = model.devices.findIndex((item) => item.id === updated.id);
+    const index = model.devices.findIndex((item) => item.id === id);
+    if (index < 0 || updated.id !== id) return;
     model.devices[index] = updated;
-    model.drafts.delete(updated.id);
-    ensureDraft(updated);
-    render();
-    showToast("设置已发送到空调");
+    cancelOfflineAdjustment(updated);
+    if (!climateCommands.adjusting(id) && temperatureGesture?.deviceId !== id) {
+      model.drafts.set(id, draftFromDevice(updated));
+    }
+    if (id === model.selectedId) renderDevice();
+    showToast(updated.online === false ? "空调离线，状态待确认" : `设置已发送到${updated.room}空调`);
   } catch (error) {
+    const previous = model.devices.find((item) => item.id === id);
+    if (previous && !climateCommands.hasNext(id) && temperatureGesture?.deviceId !== id) {
+      model.drafts.set(id, draftFromDevice(previous));
+      if (id === model.selectedId) renderDevice();
+    }
     showToast(error.message);
-  } finally {
-    el("#climateCard").classList.remove("is-busy");
   }
 }
 
+function sendCommand(payload) {
+  const device = controllableDevice();
+  if (device) climateCommands.send(device.id, payload);
+}
+
 function queueCommand(payload, delay = 0) {
-  const device = selectedDevice();
-  if (!device) return;
-  clearTimeout(model.commandTimers.get(device.id));
-  const timer = setTimeout(() => {
-    model.commandTimers.delete(device.id);
-    sendCommand(payload);
-  }, delay);
-  model.commandTimers.set(device.id, timer);
+  const device = controllableDevice();
+  if (device) climateCommands.schedule(device.id, payload, delay);
 }
 
 el("#powerButton").addEventListener("click", () => {
-  const device = selectedDevice();
-  if (device) sendCommand({ power: !device.power });
+  const device = controllableDevice();
+  if (!device) return;
+  if (temperatureGesture?.deviceId === device.id) finishTemperatureGesture(temperatureGesture, true);
+  sendCommand({ power: !device.power });
 });
 el("#tempDown").addEventListener("click", () => adjustTemperature(-1));
 el("#tempUp").addEventListener("click", () => adjustTemperature(1));
 function adjustTemperature(amount) {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (!device) return;
   const draft = ensureDraft(device);
   draft.temperature = normalizeTemperature(draft.temperature + amount * TEMPERATURE_STEP);
@@ -1520,7 +1562,7 @@ function temperatureFromPointer(event, currentTemperature) {
 
 function previewTemperatureFromPointer(event) {
   if (!temperatureGesture) return;
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (!device || device.id !== temperatureGesture.deviceId) return;
   const draft = ensureDraft(device);
   const temperature = temperatureFromPointer(event, draft.temperature);
@@ -1531,14 +1573,10 @@ function previewTemperatureFromPointer(event) {
 }
 
 temperatureRing.addEventListener("pointerdown", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (!device) return;
   const draft = ensureDraft(device);
-  const pendingTimer = model.commandTimers.get(device.id);
-  if (pendingTimer) {
-    clearTimeout(pendingTimer);
-    model.commandTimers.delete(device.id);
-  }
+  climateCommands.cancelTemperature(device.id);
   temperatureGesture = {
     pointerId: event.pointerId,
     deviceId: device.id,
@@ -1560,7 +1598,7 @@ temperatureRing.addEventListener("pointermove", (event) => {
 function finishTemperatureGesture(event, cancelled = false) {
   if (!temperatureGesture || event.pointerId !== temperatureGesture.pointerId) return;
   const gesture = temperatureGesture;
-  const device = selectedDevice();
+  const device = controllableDevice();
   temperatureGesture = null;
   temperatureRing.classList.remove("is-dragging");
 
@@ -1588,7 +1626,7 @@ temperatureRing.addEventListener("keydown", (event) => {
     PageDown: -2,
   };
   if (event.key === "Home" || event.key === "End") {
-    const device = selectedDevice();
+    const device = controllableDevice();
     if (!device) return;
     const draft = ensureDraft(device);
     draft.temperature = event.key === "Home" ? MIN_TEMPERATURE : MAX_TEMPERATURE;
@@ -1604,7 +1642,7 @@ temperatureRing.addEventListener("keydown", (event) => {
 
 el("#modeStrip").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-mode]");
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (!button || !device) return;
   ensureDraft(device).mode = button.dataset.mode;
   renderDevice();
@@ -1612,57 +1650,57 @@ el("#modeStrip").addEventListener("click", (event) => {
 });
 
 el("#fanSelect").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).fan = event.target.value;
   sendCommand({ fan_speed: event.target.value });
 });
 el("#verticalSelect").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).vertical = event.target.value;
   sendCommand({ vertical_swing: event.target.value });
 });
 el("#horizontalSelect").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).horizontal = event.target.value;
   sendCommand({ horizontal_swing: event.target.value });
 });
 el("#sleepSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).sleep = event.target.checked;
   sendCommand({ sleep: event.target.checked });
 });
 el("#lightSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).light = event.target.checked;
   sendCommand({ light: event.target.checked });
 });
 el("#quietSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).quiet = event.target.checked;
   sendCommand({ quiet: event.target.checked });
 });
 el("#lowerOutletSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).lowerOutlet = event.target.checked;
   sendCommand({ lower_outlet: event.target.checked });
 });
 el("#antiDirectSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).antiDirect = event.target.checked;
   sendCommand({ anti_direct: event.target.checked });
 });
 el("#turboSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).turbo = event.target.checked;
   sendCommand({ turbo: event.target.checked });
 });
 el("#healthSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).health = event.target.checked;
   sendCommand({ health: event.target.checked });
 });
 el("#auxiliaryHeatSwitch").addEventListener("change", (event) => {
-  const device = selectedDevice();
+  const device = controllableDevice();
   if (device) ensureDraft(device).auxiliaryHeat = event.target.checked;
   sendCommand({ auxiliary_heat: event.target.checked });
 });
@@ -1697,7 +1735,7 @@ el("#aupuModes").addEventListener("click", (event) => {
   const timer = event.target.closest("button[data-aupu-timer^='mode:']");
   if (timer) {
     const mode = Number(timer.dataset.aupuTimer.split(":")[1]);
-    scheduleAupuAutoOff({ mode }, { mode: 0 }, timer.dataset.aupuTimer, `浴霸${timer.previousElementSibling?.textContent || "功能"}`);
+    if (Number.isInteger(mode) && mode >= 1 && mode <= 6) sendAupuCommand({ mode }, true);
   }
 });
 el("#aupuLight").addEventListener("change", (event) => {
@@ -1970,20 +2008,19 @@ el("#hotataBestPosition").addEventListener("input", (event) => {
 el("#hotataSaveSettings").addEventListener("click", saveHotataSettings);
 
 async function switchView(view, targetId = null) {
+  if (view !== "tv") tvRefresh.suspend();
+  if (view === "schedule" && targetId === MIJIA_PLUG_DEVICE_ID) {
+    // A pending refresh from an earlier visit may predate a plug power change.
+    viewLoads.delete("schedule");
+    waitingForPlug = true;
+  }
+  if (view === "schedule") renderScheduleTargets();
   document.body.dataset.view = view;
   document.querySelectorAll(".view-nav button").forEach((item) => {
     item.classList.toggle("active", item.dataset.view === view);
   });
   await loadViewData(view);
-  if (view === "schedule" && targetId) {
-    renderScheduleTargets();
-    const target = el("#scheduleTarget");
-    if ([...target.options].some((option) => option.value === targetId)) {
-      target.value = targetId;
-      el("#scheduleAction").value = model.plug?.on ? "off" : "on";
-      renderSchedules();
-    }
-  }
+  if (document.body.dataset.view !== view) return;
   scheduleRealtimeRefresh(realtimeRefreshIntervals[view] ?? 10_000);
 }
 
@@ -1997,20 +2034,30 @@ el("#plugScheduleButton").addEventListener("click", () => {
 
 el("#scheduleForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (document.body.dataset.view !== "schedule" || waitingForPlug || savingSchedule) return;
   const timeValue = el("#scheduleTime").value;
   const targetId = el("#scheduleTarget").value;
-  if (!targetId || !timeValue) return;
+  if (!targetId || !timeValue || el("#scheduleTarget").selectedOptions[0]?.disabled) return;
+  const action = el("#scheduleAction").value;
+  if (targetId === AUPU_DEVICE_ID && action !== "off") {
+    showToast("浴霸仅支持定时关机，请在浴霸面板选择运行模式");
+    return;
+  }
+  savingSchedule = true;
+  updateScheduleControls();
   try {
     const created = await api("/api/schedules", {
       method: "POST",
       headers: requestHeaders(true),
       body: JSON.stringify({
         device_id: targetId,
-        action: el("#scheduleAction").value,
+        action,
+        ...(targetId === AUPU_DEVICE_ID ? { command: { mode: 0 } } : {}),
         run_at: new Date(timeValue).toISOString(),
         label: `${scheduleTargetName(targetId)}定时任务`,
       }),
     });
+    timerRevision++;
     model.schedules = [
       created,
       ...model.schedules.filter((item) => item.id !== created.id),
@@ -2020,9 +2067,16 @@ el("#scheduleForm").addEventListener("submit", async (event) => {
     showToast("定时任务已添加");
   } catch (error) {
     showToast(error.message);
+  } finally {
+    savingSchedule = false;
+    updateScheduleControls();
   }
 });
-el("#scheduleTarget").addEventListener("change", renderSchedules);
+el("#scheduleTarget").addEventListener("change", (event) => {
+  waitingForPlug = false;
+  updateScheduleControls();
+  if (event.target.value === AUPU_DEVICE_ID) showToast("浴霸仅支持定时关机，请在浴霸面板选择运行模式");
+});
 
 async function removeSchedule(id) {
   try {
@@ -2030,6 +2084,7 @@ async function removeSchedule(id) {
       method: "DELETE",
       headers: requestHeaders(),
     });
+    timerRevision++;
     model.schedules = model.schedules.filter((item) => item.id !== id);
     renderAupu();
     renderSchedules();
@@ -2229,6 +2284,7 @@ function initializeScheduleTime() {
 
 document.querySelectorAll("[data-schedule-delay]").forEach((button) => {
   button.addEventListener("click", () => {
+    if (button.disabled) return;
     setScheduleTimeAfterMinutes(Number(button.dataset.scheduleDelay));
     el("#scheduleForm").requestSubmit();
   });
@@ -2244,6 +2300,7 @@ initializeScheduleTime();
 bootstrap();
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    tvRefresh.suspend();
     clearTimeout(realtimeRefreshTimer);
   } else {
     scheduleRealtimeRefresh(0);

@@ -17,6 +17,8 @@ from Crypto.Cipher import AES
 from pydantic import BaseModel, Field
 import requests
 
+from app.miio_identity import AupuError, MIIO_PORT, handshake, reachable_ip, read_properties, select_device
+
 
 AUPU_IP = os.getenv("AUPU_IP", "192.168.0.144")
 AUPU_MAC = os.getenv("AUPU_MAC", "64:9e:31:3d:df:8b").lower()
@@ -38,13 +40,6 @@ PROPERTIES = {
     "mode": {"did": "ptc-bath-heater:mode", "siid": 4, "piid": 2},
     "external_light": {"did": "externlight:on", "siid": 6, "piid": 1},
 }
-MIIO_HELLO = bytes.fromhex(
-    "21310020ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-)
-
-
-class AupuError(RuntimeError):
-    pass
 
 
 class AupuCommand(BaseModel):
@@ -106,62 +101,14 @@ class AupuController:
         except OSError:
             pass
 
-    @staticmethod
-    def _hello() -> bool:
-        packet = bytes.fromhex("21310020ffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(1.2)
-        try:
-            sock.sendto(packet, (AUPU_IP, 54321))
-            reply, _ = sock.recvfrom(64)
-            return len(reply) >= 32 and reply[:2] == b"\x21\x31"
-        except OSError:
-            return False
-        finally:
-            sock.close()
-
-    @staticmethod
-    def _device_value(device: Any, key: str) -> Any:
-        if isinstance(device, dict):
-            return device.get(key)
-        return getattr(device, key, None)
-
     def _select_cloud_device(
         self,
         devices: Any,
         locale: str,
     ) -> dict[str, Any]:
-        matches = []
-        values = devices.values() if isinstance(devices, dict) else devices
-        for device in values:
-            item = {
-                key: self._device_value(device, key)
-                for key in ("did", "token", "mac", "name", "model", "localip", "ip")
-            }
-            item["locale"] = locale
-            item["mac"] = str(item.get("mac") or "").lower()
-            item["ip"] = item.get("localip") or item.get("ip")
-            if (
-                item.get("model") == AUPU_MODEL
-                or item["mac"] == AUPU_MAC
-                or item.get("ip") == AUPU_IP
-            ):
-                matches.append(item)
-
-        if not matches:
+        selected = select_device(devices, locale, AUPU_MAC, AUPU_MODEL, self._load_config())
+        if selected is None:
             raise AupuError("该米家账号中未找到 Q360A-Pro，请确认设备地区与账号")
-        selected = next(
-            (item for item in matches if item.get("model") == AUPU_MODEL),
-            matches[0],
-        )
-        raw_token = selected.get("token")
-        if isinstance(raw_token, bytes):
-            token = raw_token.hex()
-        else:
-            token = str(raw_token or "").strip()
-        if len(token) != 32:
-            raise AupuError("已找到设备，但米家未返回有效的本地控制令牌")
-        selected["token"] = token
         self._save_config(selected)
         return selected
 
@@ -331,29 +278,30 @@ class AupuController:
     def _miio_send(
         cls,
         ip: str,
-        token_hex: str,
+        config: dict[str, Any],
         method: str,
         params: list[dict[str, Any]],
+        *,
+        mac: str = AUPU_MAC,
+        model: str = AUPU_MODEL,
     ) -> Any:
         try:
-            token = bytes.fromhex(token_hex)
+            token = bytes.fromhex(str(config["token"]))
         except ValueError as exc:
-            raise AupuError("浴霸本地控制令牌格式无效") from exc
+            raise AupuError("米家本地控制令牌格式无效") from exc
         if len(token) != 16:
-            raise AupuError("浴霸本地控制令牌格式无效")
+            raise AupuError("米家本地控制令牌格式无效")
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            ip, hello = handshake(sock, mac, ip, model, config)
             sock.settimeout(3)
             try:
-                sock.sendto(MIIO_HELLO, (ip, 54321))
-                hello, _ = sock.recvfrom(64)
-                if len(hello) < 32 or hello[:2] != b"\x21\x31":
-                    raise AupuError("浴霸返回了无效的握手数据")
                 device_id = hello[8:12]
                 stamp = struct.unpack(">I", hello[12:16])[0]
+                message_id = int(time.time() * 1000) % 999999
                 clear = json.dumps(
                     {
-                        "id": int(time.time() * 1000) % 999999,
+                        "id": message_id,
                         "method": method,
                         "params": params,
                     },
@@ -374,26 +322,34 @@ class AupuController:
                     + struct.pack(">I", stamp + 1)
                 )
                 checksum = hashlib.md5(header + token + encrypted).digest()
-                sock.sendto(header + checksum + encrypted, (ip, 54321))
-                response, _ = sock.recvfrom(8192)
+                sock.sendto(header + checksum + encrypted, (ip, MIIO_PORT))
+                response, source = sock.recvfrom(8192)
             except socket.timeout as exc:
-                raise AupuError("浴霸暂时无法响应，请稍后重试") from exc
+                raise AupuError("米家设备暂时无法响应，请稍后重试") from exc
             except OSError as exc:
-                raise AupuError("浴霸网络连接失败") from exc
+                raise AupuError("米家设备网络连接失败") from exc
 
-        if len(response) < 32:
-            raise AupuError("浴霸返回了不完整的数据")
+        if (source != (ip, MIIO_PORT) or len(response) < 48 or len(response) % 16
+                or response[:2] != hello[:2] or int.from_bytes(response[2:4], "big") != len(response)
+                or response[8:12] != device_id):
+            raise AupuError("米家设备响应地址或报文不匹配")
         expected = hashlib.md5(response[:16] + token + response[32:]).digest()
         if expected != response[16:32]:
-            raise AupuError("浴霸响应校验失败")
+            raise AupuError("米家设备响应校验失败")
         decrypted = cls._crypt(token, response[32:], False)
         padding = decrypted[-1]
+        if not 1 <= padding <= 16 or decrypted[-padding:] != bytes([padding]) * padding:
+            raise AupuError("米家响应数据格式不正确")
         try:
             payload = json.loads(decrypted[:-padding])
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise AupuError("浴霸返回了无法识别的数据") from exc
+            raise AupuError("米家设备返回了无法识别的数据") from exc
+        if not isinstance(payload, dict) or payload.get("id") != message_id:
+            raise AupuError("米家响应与本次请求不匹配")
         if payload.get("error"):
-            raise AupuError("浴霸拒绝了本次请求")
+            raise AupuError("米家设备拒绝了本次请求")
+        # Only the request-local copy is updated; never rewrite the user's config.
+        config["_verified_ip"] = ip
         return payload.get("result")
 
     def _read(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -401,7 +357,7 @@ class AupuController:
         try:
             result = self._miio_send(
                 AUPU_IP,
-                str(config["token"]),
+                config,
                 "get_properties",
                 parameters,
             )
@@ -409,17 +365,14 @@ class AupuController:
             raise AupuError("浴霸暂时无法响应，请稍后重试") from exc
         if not isinstance(result, list):
             raise AupuError("浴霸返回了无法识别的状态")
-        values: dict[str, Any] = {}
-        for name, response in zip(PROPERTIES, result):
-            if isinstance(response, dict):
-                if response.get("code", 0) != 0:
-                    continue
-                values[name] = response.get("value")
-        mode = int(values.get("mode", 0))
+        values = read_properties(PROPERTIES, result)
+        if str(values.get("mode")) not in {str(mode) for mode in MODE_LABELS}:
+            raise AupuError("浴霸未返回运行模式，无法确认是否待机")
+        mode = int(values["mode"])
         return {
             "configured": True,
             "online": True,
-            "ip": AUPU_IP,
+            "ip": config["_verified_ip"],
             "name": AUPU_NAME,
             "model": "Q360A-Pro",
             "miot_model": AUPU_MODEL,
@@ -433,10 +386,11 @@ class AupuController:
     async def status(self) -> dict[str, Any]:
         config = self._load_config()
         if not config.get("token"):
+            ip = await asyncio.to_thread(reachable_ip, AUPU_MAC, AUPU_IP, AUPU_MODEL)
             return {
                 "configured": False,
-                "online": await asyncio.to_thread(self._hello),
-                "ip": AUPU_IP,
+                "online": bool(ip),
+                "ip": ip or AUPU_IP,
                 "name": AUPU_NAME,
                 "model": "Q360A-Pro",
                 "miot_model": AUPU_MODEL,
@@ -478,18 +432,18 @@ class AupuController:
                 continue
             updates.append({**PROPERTIES[name], "value": value})
         if not updates:
-            return
+            raise AupuError("没有可执行的浴霸操作")
         try:
             result = self._miio_send(
                 AUPU_IP,
-                str(config["token"]),
+                config,
                 "set_properties",
                 updates,
             )
         except Exception as exc:
             raise AupuError("浴霸控制失败，请确认设备在线") from exc
-        if not isinstance(result, list) or any(
-            not isinstance(item, dict) or item.get("code", 0) != 0
+        if not isinstance(result, list) or len(result) != len(updates) or any(
+            not isinstance(item, dict) or item.get("code") != 0
             for item in result
         ):
             raise AupuError("浴霸拒绝了本次设置")
@@ -501,7 +455,14 @@ class AupuController:
                 raise AupuError("请先连接米家账号以获取浴霸本地控制令牌")
             await asyncio.to_thread(self._set, config, payload)
             await asyncio.sleep(0.25)
-            return await asyncio.to_thread(self._read, config)
+            state = await asyncio.to_thread(self._read, config)
+            if payload.mode is not None and state.get("mode") != payload.mode:
+                # Allow a slow transition once. Never repeat the write blindly.
+                await asyncio.sleep(0.6)
+                state = await asyncio.to_thread(self._read, config)
+                if state.get("mode") != payload.mode:
+                    raise AupuError("浴霸未确认切换到目标模式，请检查实际状态")
+            return state
 
 
 aupu = AupuController()

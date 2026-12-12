@@ -1,6 +1,6 @@
 # 家庭智能设备控制服务
 
-在 `192.168.0.146` 上运行的智能家居 Web/H5 与 HTTP API。格力空调、
+在 `192.168.0.143` 上运行的智能家居 Web/H5 与 HTTP API。格力空调、
 索尼电视、奥普浴霸和米家插座优先使用局域网控制；A.O.史密斯净水机通过
 AI‑LiNK 官方云服务授权接入；燃气热水器当前通过华为智慧生活管理。
 
@@ -9,14 +9,14 @@ AI‑LiNK 官方云服务授权接入；燃气热水器当前通过华为智慧�
 - 自动发现并绑定格力空调
 - 查询开关、模式、温度、风速和扫风状态
 - 控制开关、模式、0.5℃ 目标温度、风速、扫风、灯光、静音、睡眠和定时任务
-- KFR-35GW（型号 ID `10014`）：防直吹、强劲风、健康、辅热
+- KFR-35GW（型号 ID `10014`）：防直吹、强劲风、健康
 - KFR-72LW（型号 ID `110007e000019`）：强劲风、健康、独立下出风
 - 索尼 BRAVIA 电视：实体遥控器式 Web/H5 界面，支持开关机、方向/确认、
-  返回、主页、电视、输入、设置、选项、菜单、音量、静音和 HDMI 直达切换
-- 格力空调和索尼电视均支持由 146 服务器持久化执行定时开关机
+  返回、主页、输入、设置、菜单、音量、静音和 HDMI 直达切换
+- 家庭服务器持久化执行空调、电视、插座的定时开关及浴霸的定时待机
 - 奥普 Q360A-Pro 浴霸和米家智能插座 3：扫码绑定米家后本地控制
 - 欧普照明：局域网开关、亮度和色温调节
-- 天猫精灵：独立页面显示 `192.168.0.113`、`192.168.0.135` 的在线状态
+- 天猫精灵：独立页面显示 `192.168.0.113`、`192.168.0.120` 的在线状态
 - AliGenie 云云技能网关：通过标准 OAuth2 将格力空调、米家插座和欧普照明
   发布给天猫精灵，实现语音开关、温度、模式和亮度控制
 - 追觅 X30：独立 Web/H5 控制页面，支持清扫、暂停、停止、回充、寻找设备、
@@ -31,7 +31,7 @@ AI‑LiNK 官方云服务授权接入；燃气热水器当前通过华为智慧�
   未取得华为云授权前不显示无效的开关和温度控件
 - Web/H5 家庭访问密码登录，使用安全 Cookie 保持登录 30 天
 - Bearer Token / `X-API-Token` 鉴权继续供自动化 API 调用
-- Swagger API 文档：`http://192.168.0.146:8765/docs`
+- Swagger API 文档（服务器本机）：`http://127.0.0.1:8765/docs`
 - Web 控制台：`https://home.gezhixin.cn:4430`
 
 ## 安装
@@ -70,18 +70,28 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now gree-ac-control
 ```
 
+## 设备识别与故障恢复
+
+使用 Python 3.11 或以上。服务器内网 SSH 地址为 `192.168.0.143:22`。公网 Web/H5 仍通过 HTTPS 原域名访问。
+
+- 在 `GREE_DATA_DIR`（默认项目的 `data/`）下创建 `lan_identities.json`，权限 `0600`。格式示例：`{"192.168.0.112":"02:00:00:00:00:01"}`。示例仅表示格式，必须使用实际核实的身份。不要提交此文件。
+- 地址键使用原始配置地址，格力应覆盖所有目标房间，另配电视、两台摄像头及音箱；不能把当前租约地址当成房间。启用清单时，缺少绑定的摄像头将拒绝连接。浴霸、插座使用各自的米家绑定信息，欧普使用灯具的固定标识。
+- 换址后优先参考同一局域网的邻居记录；格力和欧普还使用自身的发现协议。设备断电、网络隔离或缺少邻居记录时可能暂时无法恢复。可在路由器为设备保留地址。身份冲突时先核实设备，不要直接替换凭据。
+- 电视前台应用和截图需要已配对的无线调试，待机时暂停前台查询。授权失效仍需在电视确认，普通遥控使用独立的 PSK 通道。
+- 定时开机逾期超过两分钟时跳过，不重放中断且结果不明的开机。关机可补执行；同一设备按最新有效到期任务执行，同一时刻优先关机。可查看 `/api/schedules` 的 `status`、`error` 确认结果。
+
 ## 调用示例
 
 ```bash
 TOKEN='请从服务器上的 /opt/gree-ac-control/.env 读取'
 
 curl -H "Authorization: Bearer $TOKEN" \
-  http://192.168.0.146:8765/api/devices
+  https://home.gezhixin.cn:4430/api/devices
 
 curl -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"power":true,"mode":"cool","target_temperature":26,"fan_speed":"auto"}' \
-  http://192.168.0.146:8765/api/devices/设备ID/command
+  https://home.gezhixin.cn:4430/api/devices/设备ID/command
 ```
 
 控制字段：
@@ -90,13 +100,25 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 - `fan_speed`: `auto`、`low`、`medium_low`、`medium`、`medium_high`、`high`
 - `vertical_swing`: `default`、`full`、`upper`、`upper_middle`、`middle`、`lower_middle`、`lower`
 - `horizontal_swing`: `default`、`full`、`left`、`left_center`、`center`、`right_center`、`right`
-- `anti_direct`：卧室机型的向上避人预设；开启时将上下导风板固定向上
+- `anti_direct`：卧室机型上报的防直吹；直接选择上下风向会解除防直吹
 - `turbo`：强劲风
 - `health`：健康模式
-- `auxiliary_heat`：辅热（仅卧室机型）
+- `auxiliary_heat`：暂不可用，驱动中的 `StHt` 是 8℃ 保温，不作为独立电辅热
 - `lower_outlet`：独立下出风（仅客厅机型，不影响上下扫风）
 
 首次联调建议只调用设备列表接口。确认状态读取正确后，再发送控制命令。
+
+## 回归测试
+
+在非生产副本中运行，使用临时数据目录。测试用模拟设备验证控制行为，实际设备验证只查询状态。
+
+```bash
+export GREE_DATA_DIR="$(mktemp -d)"
+.venv/bin/python -B -m unittest discover -s tests
+node --test tests/*.cjs
+```
+
+完整变更记录见 [ITERATIONS.md](ITERATIONS.md)。
 
 ## 迭代记录
 

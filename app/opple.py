@@ -6,13 +6,18 @@ import os
 import random
 import socket
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv4Network
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.lan_addresses import candidate_ips
+
 
 OPPLE_IP = os.getenv("OPPLE_LIGHT_IP", "192.168.0.122")
+OPPLE_MAC = os.getenv("OPPLE_LIGHT_MAC", "68:79:c4:4a:e3:82").lower().replace("-", ":")
 OPPLE_DISCOVERY_PORT = 0xD6D9
 BODY_OFFSET = 0x7C
 
@@ -79,53 +84,96 @@ def _build_message(
     return bytes(packet), request_serial
 
 
-def _receive_matching(
+def _matching_replies(
     sock: socket.socket,
     request_serial: int,
-    device: OppleDevice | None = None,
-) -> bytes:
+    timeout: float,
+) -> Iterator[tuple[bytes, str]]:
+    # The entire exchange has one deadline, even with unrelated datagrams.
+    deadline = time.monotonic() + timeout
     while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise OppleError("欧普灯具暂时没有响应")
+        sock.settimeout(remaining)
         try:
             packet, address = sock.recvfrom(2048)
         except socket.timeout as exc:
             raise OppleError("欧普灯具暂时没有响应") from exc
-        if address[0] != OPPLE_IP or len(packet) < BODY_OFFSET:
+        if len(packet) < BODY_OFFSET:
             continue
         response_serial = int.from_bytes(packet[0x68:0x6C], "big")
-        if response_serial != request_serial:
-            continue
-        if device is None:
-            return packet
-        decrypted = bytearray(packet)
-        for index in range(len(packet) - BODY_OFFSET):
-            decrypted[BODY_OFFSET + index] ^= device.mac[index % len(device.mac)]
-        return bytes(decrypted)
+        if response_serial == request_serial:
+            yield packet[BODY_OFFSET:], address[0]
 
 
 class OppleController:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
+        self._last_ip: str | None = None
+        self._retry_broadcast_at = 0.0
 
     @staticmethod
-    def _discover(sock: socket.socket) -> OppleDevice:
+    def _search(sock: socket.socket, target: str, network: IPv4Network) -> OppleDevice:
         packet, serial = _build_message(MESSAGE_SEARCH)
-        sock.sendto(packet, (OPPLE_IP, OPPLE_DISCOVERY_PORT))
-        reply = _receive_matching(sock, serial)
-        body = reply[BODY_OFFSET:]
-        if len(body) < 0x34:
-            raise OppleError("欧普灯具返回了无法识别的发现数据")
-        embedded_ip = ".".join(str(value) for value in body[0x1F:0x23])
-        if embedded_ip != OPPLE_IP:
-            raise OppleError("欧普灯具返回的地址与配置不一致")
-        return OppleDevice(
-            ip=embedded_ip,
-            port=int.from_bytes(body[0x23:0x25], "big"),
-            device_id=int.from_bytes(body[0x13:0x17], "big"),
-            mac=bytes(body[0x09:0x0F]),
-            name=body[0x25:0x33].rstrip(b"@\x00").decode("gbk", "replace"),
-            version=int.from_bytes(body[0x1B:0x1F], "big"),
-            class_sku=int.from_bytes(body[0x03:0x07], "big"),
-        )
+        broadcast = target == str(network.broadcast_address)
+        sock.sendto(packet, (target, OPPLE_DISCOVERY_PORT))
+        for body, source in _matching_replies(sock, serial, 1.5 if broadcast else 0.8):
+            if len(body) < 0x34 or (not broadcast and source != target):
+                continue
+            mac = body[0x09:0x0F]
+            ip = IPv4Address(body[0x1F:0x23])
+            port = int.from_bytes(body[0x23:0x25], "big")
+            if (mac.hex(":") != OPPLE_MAC or str(ip) != source or ip not in network
+                    or ip in (network.network_address, network.broadcast_address) or not port):
+                continue
+            return OppleDevice(
+                ip=source,
+                port=port,
+                device_id=int.from_bytes(body[0x13:0x17], "big"),
+                mac=mac,
+                name=body[0x25:0x33].rstrip(b"@\x00").decode("gbk", "replace"),
+                version=int.from_bytes(body[0x1B:0x1F], "big"),
+                class_sku=int.from_bytes(body[0x03:0x07], "big"),
+            )
+        raise OppleError("暂未发现已绑定的欧普灯具")
+
+    def _discover(self, sock: socket.socket) -> OppleDevice:
+        # A cached IP is a hint only: DHCP may already have given it to another
+        # light. Repeat the inexpensive identity check before every operation.
+        try:
+            network = IPv4Network(f"{OPPLE_IP}/24", strict=False)
+        except ValueError as exc:
+            raise OppleError("欧普灯具局域网地址无效") from exc
+        if not network.is_private or network.is_loopback or network.is_link_local:
+            raise OppleError("欧普灯具地址不在家庭局域网")
+        candidates = candidate_ips(OPPLE_MAC, self._last_ip or OPPLE_IP)
+        if self._last_ip and self._last_ip != OPPLE_IP:
+            candidates = [*candidates, *candidate_ips(OPPLE_MAC, OPPLE_IP)]
+        for target in dict.fromkeys(candidates):
+            ip = IPv4Address(target)
+            if ip not in network or ip in (network.network_address, network.broadcast_address):
+                continue
+            try:
+                device = self._search(sock, target, network)
+            except (OppleError, OSError):
+                continue
+            self._last_ip = device.ip
+            self._retry_broadcast_at = 0.0
+            return device
+        if time.monotonic() < self._retry_broadcast_at:
+            raise OppleError("暂未发现已绑定的欧普灯具")
+        # One uncredentialed discovery broadcast per recovery attempt. No
+        # queries or writes ever go to the broadcast address.
+        self._retry_broadcast_at = time.monotonic() + 30
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            device = self._search(sock, str(network.broadcast_address), network)
+        finally:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 0)
+        self._last_ip = device.ip
+        self._retry_broadcast_at = 0.0
+        return device
 
     @staticmethod
     def _query(sock: socket.socket, device: OppleDevice) -> dict[str, Any]:
@@ -135,8 +183,12 @@ class OppleController:
             local_port=sock.getsockname()[1],
         )
         sock.sendto(packet, (device.ip, device.port))
-        reply = _receive_matching(sock, serial, device)
-        body = reply[BODY_OFFSET:]
+        for data, source in _matching_replies(sock, serial, 1.5):
+            if source == device.ip:
+                break
+        else:
+            raise OppleError("欧普灯具未返回状态")
+        body = bytes(b ^ device.mac[i % len(device.mac)] for i, b in enumerate(data))
         if len(body) < 9:
             raise OppleError("欧普灯具返回了无法识别的状态数据")
         brightness_raw = body[2]
@@ -179,11 +231,20 @@ class OppleController:
             return self._query(sock, device)
 
     def _command(self, payload: OppleCommand) -> dict[str, Any]:
+        target = {
+            key: getattr(payload, key)
+            for key in ("power", "brightness", "color_temperature")
+            if getattr(payload, key) is not None
+        }
+        if not target:
+            raise OppleError("没有可执行的欧普灯具操作")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.bind(("0.0.0.0", 0))
             sock.settimeout(2.5)
             device = self._discover(sock)
             current = self._query(sock, device)
+            if all(current[key] == value for key, value in target.items()):
+                return current
             if payload.power is not None and payload.power != current["power"]:
                 self._send_value(
                     sock,
@@ -215,39 +276,41 @@ class OppleController:
                     MESSAGE_COLOR_TEMPERATURE,
                     payload.color_temperature.to_bytes(2, "big"),
                 )
-            if any(
-                value is not None
-                for value in (
-                    payload.power,
-                    payload.brightness,
-                    payload.color_temperature,
-                )
-            ):
-                # The device applies UDP writes immediately but needs a short moment
-                # before a subsequent query reflects the new state.
-                time.sleep(0.18)
-            return self._query(sock, device)
+            # Allow delayed state propagation or one lost query, never resend
+            # the control datagrams. Check every requested property together.
+            for delay in (0.18, 0.35):
+                time.sleep(delay)
+                try:
+                    observed = self._query(sock, device)
+                except OppleError:
+                    continue
+                if all(observed[key] == value for key, value in target.items()):
+                    return observed
+            raise OppleError("未确认欧普灯具已达到目标状态，请检查实际状态")
 
     async def status(self) -> dict[str, Any]:
         async with self.lock:
             try:
                 return await asyncio.to_thread(self._status)
-            except OppleError as exc:
+            except (OppleError, OSError) as exc:
                 return {
                     "configured": True,
                     "online": False,
-                    "ip": OPPLE_IP,
+                    "ip": self._last_ip or OPPLE_IP,
                     "name": "欧普智能灯",
                     "capabilities": ["power", "brightness", "color_temperature"],
                     "power": None,
                     "brightness": None,
                     "color_temperature": None,
-                    "error": str(exc),
+                    "error": str(exc) if isinstance(exc, OppleError) else "欧普灯具通信异常",
                 }
 
     async def command(self, payload: OppleCommand) -> dict[str, Any]:
         async with self.lock:
-            return await asyncio.to_thread(self._command, payload)
+            try:
+                return await asyncio.to_thread(self._command, payload)
+            except OSError as exc:
+                raise OppleError("欧普灯具通信异常，请检查实际状态") from exc
 
 
 opple_light = OppleController()

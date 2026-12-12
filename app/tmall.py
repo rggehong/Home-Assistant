@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from app.lan_addresses import bound_ip, identities, neighbor_matches
 
 
 TMALL_DEVICES = (
@@ -27,17 +28,20 @@ async def _reachable(ip: str) -> bool:
         return False
 
 
+async def _speaker(item: dict[str, str]) -> dict[str, Any]:
+    ip = item["ip"]
+    try:
+        wanted = identities().get(ip)
+        ip = bound_ip(ip)
+        online = await _reachable(ip) and (not wanted or neighbor_matches(wanted, ip))
+    except (OSError, ValueError):
+        online = False
+    return {**item, "ip": ip, "online": online,
+            "control_supported": False, "integration": "cloud_required"}
+
+
 async def tmall_status() -> dict[str, Any]:
-    online = await asyncio.gather(*(_reachable(item["ip"]) for item in TMALL_DEVICES))
-    devices = [
-        {
-            **item,
-            "online": is_online,
-            "control_supported": False,
-            "integration": "cloud_required",
-        }
-        for item, is_online in zip(TMALL_DEVICES, online)
-    ]
+    devices = await asyncio.gather(*(_speaker(item) for item in TMALL_DEVICES))
     return {
         "devices": devices,
         "online_count": sum(1 for item in devices if item["online"]),

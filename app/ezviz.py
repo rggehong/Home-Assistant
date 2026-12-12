@@ -7,11 +7,16 @@ import hashlib
 import os
 import secrets
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from urllib.parse import quote, urlsplit, urlunsplit
+from ipaddress import IPv4Address
+from urllib.parse import SplitResult, quote, urlsplit, urlunsplit
+from xml.sax.saxutils import escape
+
+from app.lan_addresses import bound_ip, identities, neighbor_matches
 
 
 @dataclass(frozen=True)
@@ -23,6 +28,33 @@ class CameraConfig:
     control_port: int = 554
     protocol: str = "rtsp"
     stream_path: str = "/ch1/sub"
+    verified_mac: str | None = None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise RuntimeError("摄像头不允许 HTTP 重定向")
+
+
+def _endpoint(camera: CameraConfig, url: str, schemes: set[str]) -> SplitResult:
+    """Accept only numeric URLs on the selected camera, never another ONVIF host."""
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme not in schemes or parsed.hostname != camera.ip
+                or parsed.username is not None or parsed.fragment or parsed.port == 0
+                or "\\" in url or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
+            raise ValueError
+        if parsed.netloc not in {camera.ip, f"{camera.ip}:{parsed.port}"}:
+            raise ValueError
+    except ValueError:
+        raise RuntimeError("摄像头返回的服务地址无效") from None
+    if camera.verified_mac and not neighbor_matches(camera.verified_mac, camera.ip):
+        raise RuntimeError("摄像头地址已变化，请重新连接")
+    return parsed
+
+
+def _direct_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
 
 
 def _camera_config() -> tuple[CameraConfig, ...]:
@@ -58,7 +90,7 @@ class EzvizService:
     def __init__(self) -> None:
         self.timeout = float(os.getenv("EZVIZ_LOCAL_TIMEOUT", "2.5"))
         self.snapshot_ttl = float(os.getenv("EZVIZ_SNAPSHOT_TTL", "10"))
-        self._snapshot_cache: dict[str, tuple[float, bytes]] = {}
+        self._snapshot_cache: dict[str, tuple[float, str, bytes]] = {}
         self._snapshot_locks: dict[str, asyncio.Lock] = {}
         self._stream_cache: dict[str, tuple[float, str]] = {}
 
@@ -78,17 +110,16 @@ class EzvizService:
         return True
 
     async def _camera_status(self, camera: CameraConfig) -> dict[str, object]:
-        ports = sorted({camera.control_port, 554, 8000})
-        checks = await asyncio.gather(*(self._port_open(camera.ip, port) for port in ports))
-        open_ports = {port for port, opened in zip(ports, checks) if opened}
+        try:
+            camera = await self._verified(camera)
+            online = True
+        except RuntimeError:
+            online = False
         services: list[dict[str, object]] = []
-        if 554 in open_ports:
+        if online and camera.control_port == 554:
             services.append({"name": "RTSP", "port": 554})
-        if 8000 in open_ports:
-            services.append({"name": "Hikvision SDK", "port": 8000})
-        if camera.protocol == "onvif" and camera.control_port in open_ports:
+        if online and camera.protocol == "onvif":
             services.append({"name": "ONVIF", "port": camera.control_port})
-        online = camera.control_port in open_ports
         return {
             "id": camera.camera_id,
             "name": camera.name,
@@ -115,10 +146,27 @@ class EzvizService:
     async def stop(self) -> None:
         return
 
+    async def _verified(self, camera: CameraConfig) -> CameraConfig:
+        try:
+            bindings = identities()
+            mac = bindings.get(camera.ip)
+            if bindings and not mac:
+                raise RuntimeError("摄像头没有绑定的设备身份")
+            ip = bound_ip(camera.ip)
+            address = IPv4Address(ip)
+            if (not address.is_private or address.is_loopback or address.is_link_local
+                    or address.is_unspecified or not 0 < camera.control_port <= 65535):
+                raise RuntimeError("摄像头地址无效")
+            if not await self._port_open(ip, camera.control_port):
+                raise RuntimeError("摄像头暂时离线")
+            if mac and not neighbor_matches(mac, ip):
+                raise RuntimeError("未能确认目标摄像头身份")
+            return replace(camera, ip=ip, verified_mac=mac)
+        except (ValueError, OSError) as exc:
+            raise RuntimeError("摄像头地址或身份未确认") from exc
+
     async def mjpeg_stream(self, camera_id: str):
-        camera = self._get_camera(camera_id)
-        if not await self._port_open(camera.ip, camera.control_port):
-            raise RuntimeError("camera is offline")
+        camera = await self._verified(self._get_camera(camera_id))
         uri = await self._stream_uri(camera)
         process = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
@@ -126,6 +174,7 @@ class EzvizService:
             "-an", "-vf", "fps=5,scale='min(960,iw)':-2",
             "-q:v", "5", "-f", "mpjpeg", "-boundary_tag", "camera",
             "pipe:1",
+            env=_direct_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -182,9 +231,12 @@ class EzvizService:
     def _soap_post(
         self, camera: CameraConfig, url: str, action: str, body: str
     ) -> bytes:
+        _endpoint(camera, url, {"http", "https"})
         password_manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         password_manager.add_password(None, url, "admin", camera.password)
         opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _NoRedirect(),
             urllib.request.HTTPDigestAuthHandler(password_manager),
             urllib.request.HTTPBasicAuthHandler(password_manager),
         )
@@ -196,12 +248,15 @@ class EzvizService:
             },
             method="POST",
         )
-        with opener.open(request, timeout=self.timeout + 2) as response:
-            return response.read()
+        try:
+            with opener.open(request, timeout=self.timeout + 2) as response:
+                return response.read()
+        except (urllib.error.URLError, OSError):
+            raise RuntimeError("摄像头 ONVIF 请求失败") from None
 
     async def _onvif_stream_uri(self, camera: CameraConfig) -> str:
         cached = self._stream_cache.get(camera.camera_id)
-        if cached and time.monotonic() - cached[0] < 3600:
+        if cached and time.monotonic() - cached[0] < 3600 and urlsplit(cached[1]).hostname == camera.ip:
             return cached[1]
         device_url = f"http://{camera.ip}:{camera.control_port}/onvif/device_service"
         capabilities_xml = await asyncio.to_thread(
@@ -216,8 +271,7 @@ class EzvizService:
             (node.text.strip() for node in root.findall(".//{*}Media/{*}XAddr") if node.text),
             "",
         )
-        if not media_url:
-            raise RuntimeError("ONVIF media service was not advertised")
+        _endpoint(camera, media_url, {"http", "https"})
         profiles_xml = await asyncio.to_thread(
             self._soap_post,
             camera,
@@ -245,7 +299,7 @@ class EzvizService:
         stream_body = (
             "<trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream>"
             "<tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport>"
-            f"</trt:StreamSetup><trt:ProfileToken>{token}</trt:ProfileToken></trt:GetStreamUri>"
+            f"</trt:StreamSetup><trt:ProfileToken>{escape(token)}</trt:ProfileToken></trt:GetStreamUri>"
         )
         stream_xml = await asyncio.to_thread(
             self._soap_post,
@@ -264,10 +318,24 @@ class EzvizService:
         )
         if not uri:
             raise RuntimeError("ONVIF stream URI was not returned")
-        parsed = urlsplit(uri)
-        if not parsed.hostname:
-            raise RuntimeError("ONVIF returned an invalid stream URI")
-        authenticated = urlunsplit(
+        # Some cameras include obsolete credentials in their RTSP response.
+        # Discard those and always use the locally configured account instead.
+        try:
+            parsed = urlsplit(uri)
+            uri = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
+        except ValueError:
+            raise RuntimeError("摄像头返回的服务地址无效") from None
+        _endpoint(camera, uri, {"rtsp"})
+        self._stream_cache[camera.camera_id] = (time.monotonic(), uri)
+        return uri
+
+    async def _stream_uri(self, camera: CameraConfig) -> str:
+        if camera.protocol == "onvif":
+            uri = await self._onvif_stream_uri(camera)
+        else:
+            uri = f"rtsp://{camera.ip}:554{camera.stream_path}"
+        parsed = _endpoint(camera, uri, {"rtsp"})
+        return urlunsplit(
             (
                 parsed.scheme or "rtsp",
                 f"admin:{quote(camera.password, safe='')}@{parsed.hostname}:{parsed.port or 554}",
@@ -276,29 +344,14 @@ class EzvizService:
                 parsed.fragment,
             )
         )
-        self._stream_cache[camera.camera_id] = (time.monotonic(), authenticated)
-        return authenticated
-
-    async def _stream_uri(self, camera: CameraConfig) -> str:
-        if camera.protocol == "onvif":
-            return await self._onvif_stream_uri(camera)
-        return (
-            f"rtsp://admin:{quote(camera.password, safe='')}@"
-            f"{camera.ip}:554{camera.stream_path}"
-        )
 
     async def snapshot(self, camera_id: str) -> bytes:
-        camera = self._get_camera(camera_id)
-        cached = self._snapshot_cache.get(camera_id)
-        if cached and time.monotonic() - cached[0] < self.snapshot_ttl:
-            return cached[1]
+        camera = await self._verified(self._get_camera(camera_id))
         lock = self._snapshot_locks.setdefault(camera_id, asyncio.Lock())
         async with lock:
             cached = self._snapshot_cache.get(camera_id)
-            if cached and time.monotonic() - cached[0] < self.snapshot_ttl:
-                return cached[1]
-            if not await self._port_open(camera.ip, camera.control_port):
-                raise RuntimeError("camera is offline")
+            if cached and cached[1] == camera.ip and time.monotonic() - cached[0] < self.snapshot_ttl:
+                return cached[2]
             url = await self._stream_uri(camera)
             process = await asyncio.create_subprocess_exec(
                 "ffmpeg",
@@ -316,6 +369,7 @@ class EzvizService:
                 "-vcodec",
                 "mjpeg",
                 "pipe:1",
+                env=_direct_env(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -326,9 +380,8 @@ class EzvizService:
                 await process.communicate()
                 raise RuntimeError("camera snapshot timed out") from None
             if process.returncode != 0 or not stdout:
-                detail = stderr.decode("utf-8", errors="replace")[-160:]
-                raise RuntimeError(f"camera snapshot failed: {detail}")
-            self._snapshot_cache[camera_id] = (time.monotonic(), stdout)
+                raise RuntimeError("摄像头未返回有效画面")
+            self._snapshot_cache[camera_id] = (time.monotonic(), camera.ip, stdout)
             return stdout
 
 

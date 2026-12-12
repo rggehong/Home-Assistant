@@ -6,11 +6,14 @@ import os
 import re
 import shutil
 import subprocess
-import urllib.error
-import urllib.request
+import time
+from collections.abc import Awaitable, Callable
+from http.client import HTTPConnection, HTTPException
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from app.lan_addresses import bound_ip, identities, neighbor_matches
 
 REMOTE_CODES = {
     "tv": "AAAAAQAAAAEAAAAkAw==",
@@ -99,6 +102,54 @@ class SonyTV:
         self.ip = os.getenv("SONY_TV_IP", "192.168.0.142")
         self.name = os.getenv("SONY_TV_NAME", "客厅电视")
         self.model = "K-75XR51Z"
+        self._reads: dict[str, asyncio.Task] = {}
+        self._last_power: bool | None = None
+        self._last_status_at = 0.0
+        self._adb_retry_at = 0.0
+        self._adb_failures = 0
+        self._adb_error = ""
+
+    async def _shared(self, key: str, read: Callable[[], Awaitable[Any]]) -> Any:
+        """One in-flight read per resource. A cancelled client doesn't stop a worker."""
+        task = self._reads.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(read())
+            self._reads[key] = task
+
+            def finish(done: asyncio.Task) -> None:
+                if self._reads.get(key) is done:
+                    self._reads.pop(key)
+                if not done.cancelled():
+                    done.exception()  # All waiters may have disconnected.
+
+            task.add_done_callback(finish)
+        return await asyncio.shield(task)
+
+    def _target_ip(self) -> str:
+        try:
+            return bound_ip(self.ip)
+        except (OSError, ValueError) as exc:
+            raise SonyError("无法确认索尼电视地址，请检查设备绑定") from exc
+
+    def _post(self, path: str, payload: bytes, headers: dict[str, str]) -> bytes:
+        # Direct connection only. Do not let a proxy or redirect forward the
+        # PSK. Connecting first populates ARP before sending the credential.
+        ip = self._target_ip()
+        conn = HTTPConnection(ip, timeout=5)
+        try:
+            conn.connect()
+            expected = identities().get(self.ip)
+            if self._target_ip() != ip or (expected and not neighbor_matches(expected, ip)):
+                raise SonyError("电视地址已变更，未发送控制请求")
+            conn.request("POST", path, body=payload, headers=headers)
+            response = conn.getresponse()
+            if not 200 <= response.status < 300:
+                raise SonyError(f"电视接口拒绝请求 ({response.status})")
+            return response.read()
+        except (OSError, HTTPException, ValueError) as exc:
+            raise SonyError("无法连接索尼电视") from exc
+        finally:
+            conn.close()
 
     @property
     def configured(self) -> bool:
@@ -118,19 +169,12 @@ class SonyTV:
         psk = os.getenv("SONY_TV_PSK")
         if psk:
             headers["X-Auth-PSK"] = psk
-        request = urllib.request.Request(
-            f"http://{self.ip}/sony/{service}",
-            data=payload,
-            headers=headers,
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise SonyError(f"电视接口拒绝请求 ({exc.code})") from exc
-        except (OSError, ValueError) as exc:
-            raise SonyError("无法连接索尼电视") from exc
+            body = json.loads(self._post(f"/sony/{service}", payload, headers))
+        except ValueError as exc:
+            raise SonyError("索尼电视未返回有效数据") from exc
+        if not isinstance(body, dict):
+            raise SonyError("索尼电视返回格式错误")
         if "error" in body:
             message = body["error"][1] if len(body["error"]) > 1 else "电视接口错误"
             raise SonyError(str(message))
@@ -159,23 +203,13 @@ class SonyTV:
             f"<IRCCCode>{code}</IRCCCode>"
             "</u:X_SendIRCC></s:Body></s:Envelope>"
         ).encode()
-        request = urllib.request.Request(
-            f"http://{self.ip}/sony/IRCC",
-            data=body,
-            headers={
+        self._post(
+            "/sony/IRCC", body, {
                 "Content-Type": 'text/xml; charset="utf-8"',
                 "SOAPAction": '"urn:schemas-sony-com:service:IRCC:1#X_SendIRCC"',
                 "X-Auth-PSK": os.getenv("SONY_TV_PSK", ""),
             },
-            method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=5):
-                pass
-        except urllib.error.HTTPError as exc:
-            raise SonyError(f"电视遥控接口拒绝请求 ({exc.code})") from exc
-        except (OSError, ValueError) as exc:
-            raise SonyError("无法连接索尼电视") from exc
 
     async def send_remote(self, command: str) -> None:
         await asyncio.to_thread(self._ircc_sync, command)
@@ -185,6 +219,8 @@ class SonyTV:
         *args: str,
         timeout: float = 8,
     ) -> subprocess.CompletedProcess[bytes]:
+        if args[0] in {"connect", "-s"} and not self._valid_endpoint(args[1], self._target_ip()):
+            raise SonyError("电视地址已变更，未执行无线调试命令")
         adb = shutil.which("adb")
         if not adb:
             raise SonyError("服务器尚未安装 ADB，无法读取电视状态")
@@ -197,57 +233,70 @@ class SonyTV:
             )
         except subprocess.TimeoutExpired as exc:
             raise SonyError("电视 ADB 请求超时") from exc
+        except OSError as exc:
+            raise SonyError("无法运行电视 ADB 服务") from exc
+
+    @staticmethod
+    def _valid_endpoint(endpoint: str, ip: str) -> bool:
+        host, _, port = endpoint.partition(":")
+        return host == ip and bool(re.fullmatch("[0-9]{1,5}", port)) and 0 < int(port) <= 65535
+
+    def _connected(self, ip: str) -> str | None:
+        # "adb devices" already starts the local daemon if necessary.
+        listed = self._adb_run("devices", timeout=2)
+        if listed.returncode != 0:
+            raise SonyError("无法读取家庭服务器的 ADB 连接")
+        for line in listed.stdout.decode(errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[1] == "device" and self._valid_endpoint(fields[0], ip):
+                return fields[0]
+        return None
 
     def _adb_endpoint_sync(self) -> str:
-        self._adb_run("start-server", timeout=5)
-        devices = self._adb_run(
-            "devices", "-l", timeout=5
-        ).stdout.decode(errors="replace")
-        endpoints = [
-            line.split()[0]
-            for line in devices.splitlines()[1:]
-            if line.strip() and "\tdevice" in line
-        ]
-
-        configured_endpoint = os.getenv("SONY_TV_ADB_ENDPOINT", "").strip()
-        candidates: list[str] = []
-        if configured_endpoint:
-            candidates.append(configured_endpoint)
-
-        mdns = self._adb_run("mdns", "services", timeout=5)
-        mdns_text = mdns.stdout.decode(errors="replace")
-        discovered = [
-            match.group(0)
-            for match in re.finditer(rf"{re.escape(self.ip)}:\d{{2,5}}", mdns_text)
-        ]
-        candidates.extend(discovered)
-        candidates.append(f"{self.ip}:5555")
-
-        endpoint = next(
-            (item for item in endpoints if item == self.ip or item.startswith(f"{self.ip}:")),
-            None,
-        )
-        for candidate in dict.fromkeys(candidates):
+        ip = self._target_ip()
+        endpoint = self._connected(ip)
+        if endpoint:
+            return endpoint
+        mdns = self._adb_run("mdns", "services", timeout=2)
+        advertised = []
+        pairing = set()
+        for line in mdns.stdout.decode(errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) < 2 or not self._valid_endpoint(fields[-1], ip):
+                continue
+            service = fields[-2].rstrip(".")
+            if service == "_adb-tls-pairing._tcp":
+                pairing.add(fields[-1])
+            elif service in {"_adb-tls-connect._tcp", "_adb._tcp"}:
+                advertised.append(fields[-1])
+        configured = os.getenv("SONY_TV_ADB_ENDPOINT", "").strip()
+        for candidate in dict.fromkeys([*advertised[:1], configured]):
+            if candidate in pairing or not self._valid_endpoint(candidate, ip):
+                continue
+            self._adb_run("connect", candidate, timeout=3)
+            # "connected" output alone does not mean the session is authorized.
+            endpoint = self._connected(ip)
             if endpoint:
-                break
-            connected = self._adb_run("connect", candidate, timeout=6)
-            message = (connected.stdout + connected.stderr).decode(errors="replace").lower()
-            if "connected to" in message or "already connected" in message:
-                endpoint = candidate
+                return endpoint
+        raise SonyError("电视无线调试暂不可用，请确认电视已开启无线调试并已与家庭服务器配对")
 
-        if not endpoint:
-            if discovered:
-                raise SonyError(
-                    "电视已开启无线调试，但 146 服务器尚未配对。请在电视中选择"
-                    "“使用配对码配对设备”完成首次配对"
-                )
-            raise SonyError(
-                "电视未开启无线调试。请在电视“开发者选项 → 无线调试”中开启后重试"
-            )
-        return endpoint
+    async def _adb_endpoint(self, *, starting: bool = False) -> str:
+        async def resolve() -> str:
+            if time.monotonic() < self._adb_retry_at:
+                raise SonyError(self._adb_error)
+            try:
+                endpoint = await asyncio.to_thread(self._adb_endpoint_sync)
+            except SonyError as exc:
+                self._adb_failures = min(self._adb_failures + 1, 5)
+                self._adb_retry_at = time.monotonic() + min(3 if starting else 30, 2 ** self._adb_failures)
+                self._adb_error = str(exc)
+                raise
+            self._adb_failures = 0
+            self._adb_retry_at = 0
+            return endpoint
+        return await self._shared("adb", resolve)
 
-    def _screenshot_sync(self) -> bytes:
-        endpoint = self._adb_endpoint_sync()
+    def _screenshot_sync(self, endpoint: str) -> bytes:
         capture = self._adb_run(
             "-s", endpoint, "exec-out", "screencap", "-p", timeout=15
         )
@@ -259,10 +308,11 @@ class SonyTV:
         return capture.stdout
 
     async def screenshot(self) -> bytes:
-        return await asyncio.to_thread(self._screenshot_sync)
+        async def capture() -> bytes:
+            return await asyncio.to_thread(self._screenshot_sync, await self._adb_endpoint())
+        return await self._shared("screenshot", capture)
 
-    def _foreground_app_sync(self) -> dict[str, Any]:
-        endpoint = self._adb_endpoint_sync()
+    def _foreground_app_sync(self, endpoint: str) -> dict[str, Any]:
         activities = self._adb_run(
             "-s",
             endpoint,
@@ -270,8 +320,10 @@ class SonyTV:
             "dumpsys",
             "activity",
             "activities",
-            timeout=10,
+            timeout=5,
         )
+        if activities.returncode != 0:
+            raise SonyError("无法读取电视前台应用")
         text = activities.stdout.decode(errors="replace")
         match = re.search(
             r"topResumedActivity=.*?\bu\d+\s+([A-Za-z0-9_.$-]+)/([^\s}]+)",
@@ -279,7 +331,7 @@ class SonyTV:
         )
         if not match:
             windows = self._adb_run(
-                "-s", endpoint, "shell", "dumpsys", "window", timeout=10
+                "-s", endpoint, "shell", "dumpsys", "window", timeout=4
             )
             text = windows.stdout.decode(errors="replace")
             match = re.search(
@@ -303,14 +355,19 @@ class SonyTV:
         }
 
     async def foreground_app(self) -> dict[str, Any]:
-        return await asyncio.to_thread(self._foreground_app_sync)
+        if self._last_power is False and time.monotonic() - self._last_status_at < 10:
+            return {"available": False, "name": "待机", "package": None, "activity": None}
+
+        async def read() -> dict[str, Any]:
+            return await asyncio.to_thread(self._foreground_app_sync, await self._adb_endpoint())
+        return await self._shared("foreground", read)
 
     async def _wait_for_adb_ready(self, timeout: float) -> str:
         deadline = asyncio.get_running_loop().time() + timeout
         last_error: Exception | None = None
         while asyncio.get_running_loop().time() < deadline:
             try:
-                endpoint = await asyncio.to_thread(self._adb_endpoint_sync)
+                endpoint = await self._adb_endpoint(starting=True)
                 probe = await asyncio.to_thread(
                     self._adb_run,
                     "-s",
@@ -320,7 +377,7 @@ class SonyTV:
                     "sys.boot_completed",
                     timeout=6,
                 )
-                if probe.returncode == 0:
+                if probe.returncode == 0 and probe.stdout.strip() == b"1":
                     return endpoint
             except SonyError as exc:
                 last_error = exc
@@ -360,11 +417,15 @@ class SonyTV:
         }
 
     async def launch_app(self, app_id: str) -> dict[str, Any]:
+        if app_id not in TV_APP_PACKAGES:
+            raise SonyError("不支持的电视应用快捷键")
         state = await self.status()
         powered_on = not bool(state.get("power"))
         if powered_on:
             await self.set_power_verified(True, attempts=5)
 
+        self._adb_retry_at = 0
+        self._adb_failures = 0
         endpoint = await self._wait_for_adb_ready(60 if powered_on else 15)
         app = await asyncio.to_thread(self._launch_app_sync, app_id, endpoint)
 
@@ -376,9 +437,8 @@ class SonyTV:
                 break
         return {**app, "foreground": foreground, "powered_on": powered_on}
 
-    def _cleanup_apps_sync(self) -> dict[str, Any]:
-        endpoint = self._adb_endpoint_sync()
-        foreground = self._foreground_app_sync()
+    def _cleanup_apps_sync(self, endpoint: str) -> dict[str, Any]:
+        foreground = self._foreground_app_sync(endpoint)
         package = foreground.get("package")
         stopped_package = None
         stopped_name = None
@@ -413,7 +473,7 @@ class SonyTV:
         }
 
     async def cleanup_apps(self) -> dict[str, Any]:
-        result = await asyncio.to_thread(self._cleanup_apps_sync)
+        result = await asyncio.to_thread(self._cleanup_apps_sync, await self._adb_endpoint())
         await asyncio.sleep(1)
         return {**result, "foreground": await self.foreground_app()}
 
@@ -423,7 +483,7 @@ class SonyTV:
         attempts: int = 3,
     ) -> dict[str, Any]:
         state = await self.status()
-        if bool(state.get("power")) == power:
+        if state.get("online") and state.get("power") is power:
             return state
 
         last_error: Exception | None = None
@@ -433,8 +493,9 @@ class SonyTV:
             except Exception as exc:
                 last_error = exc
             await asyncio.sleep(1.5 + attempt)
+            self._reads.pop("status", None)
             state = await self.status()
-            if bool(state.get("power")) == power:
+            if state.get("online") and state.get("power") is power:
                 return state
 
         if last_error is not None:
@@ -443,6 +504,9 @@ class SonyTV:
         raise SonyError(f"电视未确认完成{target}")
 
     async def status(self) -> dict[str, Any]:
+        return await self._shared("status", self._read_status)
+
+    async def _read_status(self) -> dict[str, Any]:
         result = {
             "id": "sony-living-tv",
             "type": "television",
@@ -461,17 +525,26 @@ class SonyTV:
             "inputs": [],
         }
         try:
-            power, inputs, volume, playing = await asyncio.gather(
-                self.call("system", "getPowerStatus"),
+            result["ip"] = self._target_ip()
+            power = await self.call("system", "getPowerStatus")
+            if not power or power[0].get("status") not in {"active", "standby"}:
+                raise SonyError("电视未确认电源状态")
+            result["online"] = True
+            result["power"] = power[0]["status"] == "active"
+            if self._reads.get("status") is asyncio.current_task():
+                if result["power"] and self._last_power is not True:
+                    self._adb_retry_at = 0
+                    self._adb_failures = 0
+                self._last_power = result["power"]
+                self._last_status_at = time.monotonic()
+            if not result["power"]:
+                return result
+            inputs, volume, playing = await asyncio.gather(
                 self.call("avContent", "getCurrentExternalInputsStatus"),
                 self.call("audio", "getVolumeInformation"),
                 self.call("avContent", "getPlayingContentInfo"),
                 return_exceptions=True,
             )
-            if isinstance(power, Exception):
-                raise power
-            result["online"] = True
-            result["power"] = bool(power and power[0].get("status") == "active")
             if not isinstance(inputs, Exception) and inputs:
                 result["inputs"] = [
                     {
@@ -524,6 +597,7 @@ class SonyTV:
             )
         if command.remote is not None:
             await self.send_remote(command.remote)
+        self._reads.pop("status", None)
         return await self.status()
 
 

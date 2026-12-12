@@ -12,9 +12,9 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum, IntEnum
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
@@ -41,7 +41,9 @@ from greeclimate.device import (
     VerticalSwing,
 )
 from greeclimate.discovery import Discovery
-from app.aupu import AupuCommand, AupuError, AupuQrStartRequest, aupu
+from app.gree_feedback import ConfirmedDevice
+from app.lan_addresses import candidate_ips, compact_mac, identities
+from app.aupu import MODE_LABELS, AupuCommand, AupuError, AupuQrStartRequest, aupu
 from app.plug import PlugCommand, plug
 from app.opple import OppleCommand, OppleError, opple_light
 from app.purifier import (
@@ -153,7 +155,6 @@ ROOMS = {
         "anti_direct": False,
         "turbo": True,
         "health": True,
-        "auxiliary_heat": False,
     },
     "192.168.0.114": {
         "room": "主卧",
@@ -165,7 +166,6 @@ ROOMS = {
         "anti_direct": True,
         "turbo": True,
         "health": True,
-        "auxiliary_heat": True,
     },
     "192.168.0.104": {
         "room": "次卧",
@@ -177,7 +177,6 @@ ROOMS = {
         "anti_direct": True,
         "turbo": True,
         "health": True,
-        "auxiliary_heat": True,
     },
 }
 ROOM_ORDER = {"客厅": 0, "主卧": 1, "次卧": 2}
@@ -217,6 +216,18 @@ class ScheduleCreate(BaseModel):
     command: dict[str, Any] | None = None
 
 
+class AupuTimedMode(BaseModel):
+    mode: int = Field(strict=True, ge=1, le=6)
+
+
+def _standby_command(action: str, command: dict[str, Any] | None) -> AupuCommand:
+    # Legacy H5 supplied only "off". Never turn an empty or contradictory
+    # schedule into a heating command, including after a restart.
+    if action != "off" or (command and command != {"mode": 0}):
+        raise ValueError("浴霸仅支持定时关机，请在浴霸面板选择具体模式开启")
+    return AupuCommand(mode=0)
+
+
 class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
@@ -236,9 +247,13 @@ def _device_id(device: Device) -> str:
     return str(raw).lower().replace(":", "").replace("-", "")
 
 
+def _room(device: Device) -> dict[str, Any]:
+    return ROOMS.get(getattr(device, "room_ip", device.device_info.ip), {})
+
+
 def _serialize(device: Device) -> dict[str, Any]:
     info = device.device_info
-    room = ROOMS.get(info.ip, {})
+    room = _room(device)
     target_temperature = device.target_temperature
     if (
         device.temperature_units == TemperatureUnits.C
@@ -266,19 +281,17 @@ def _serialize(device: Device) -> dict[str, Any]:
                 room.get("lower_outlet", False)
                 and device.raw_properties.get(ExtraProps.LOWER_OUTLET.value) is not None
             ),
-            "anti_direct": room.get("anti_direct", False),
+            "anti_direct": bool(room.get("anti_direct") and
+                                device.raw_properties.get(ExtraProps.ANTI_DIRECT.value) is not None),
             "turbo": room.get("turbo", False) and device.turbo is not None,
             "health": room.get("health", False) and device.anion is not None,
-            "auxiliary_heat": (
-                room.get("auxiliary_heat", False)
-                and device.steady_heat is not None
-            ),
+            "auxiliary_heat": False,
             "sleep": device.sleep is not None,
             "light": device.light is not None,
             "quiet": device.quiet is not None,
             "schedules": True,
         },
-        "online": device.has_valid_state,
+        "online": device.recently_online,
         "power": device.power,
         "mode": _enum_name(Mode, device.mode),
         "target_temperature": target_temperature,
@@ -290,10 +303,10 @@ def _serialize(device: Device) -> dict[str, Any]:
         "quiet": bool(device.quiet) if device.quiet is not None else None,
         "turbo": device.turbo,
         "health": device.anion,
-        "auxiliary_heat": device.steady_heat,
+        "auxiliary_heat": None,
         "anti_direct": (
             bool(device.raw_properties.get(ExtraProps.ANTI_DIRECT.value, 0))
-            if room.get("anti_direct", False)
+            if room.get("anti_direct") and device.raw_properties.get(ExtraProps.ANTI_DIRECT.value) is not None
             else None
         ),
         "xfan": device.xfan,
@@ -319,18 +332,55 @@ def _sort_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
-async def _update_device_state(device: Device) -> None:
-    await device.update_state()
-    if ROOMS.get(device.device_info.ip, {}).get("lower_outlet", False):
-        await device.send(
-            device.create_status_message(
-                device.device_info,
-                ExtraProps.LOWER_OUTLET.value,
-            )
-        )
-        # `send` schedules the decoded UDP reply; allow its state callback to
-        # merge this model-specific property before serializing the response.
-        await asyncio.sleep(0.15)
+def _extra_status(room: dict[str, Any]) -> str:
+    return ExtraProps.LOWER_OUTLET.value if room.get("lower_outlet") else ExtraProps.ANTI_DIRECT.value
+
+
+async def _update_device_state(device: ConfirmedDevice) -> None:
+    await device.read_status(_extra_status(_room(device)))
+
+
+def _desired_properties(room: dict[str, Any], command: Command) -> dict[str, int]:
+    """Validate the entire request before changing anything in the driver."""
+    result: dict[str, int] = {}
+    for key, prop, options in (
+        ("mode", Props.MODE, MODE_NAMES), ("fan_speed", Props.FAN_SPEED, FAN_NAMES),
+        ("vertical_swing", Props.SWING_VERT, VERTICAL_SWING_NAMES),
+        ("horizontal_swing", Props.SWING_HORIZ, HORIZONTAL_SWING_NAMES),
+    ):
+        value = getattr(command, key)
+        if value is not None:
+            if key in room and value not in room[key]:
+                raise HTTPException(422, f"当前空调不支持该设置：{key}")
+            result[prop.value] = int(_lookup(options, value, key))
+    if command.target_temperature is not None:
+        temp = command.target_temperature
+        result.update(SetTem=int(temp), TemRec=int(temp % 1 == 0.5), TemUn=int(TemperatureUnits.C))
+    for field, prop in (
+        ("power", Props.POWER), ("light", Props.LIGHT), ("quiet", Props.QUIET),
+        ("turbo", Props.TURBO), ("xfan", Props.XFAN), ("sleep", Props.SLEEP),
+        ("health", Props.ANION), ("anti_direct", ExtraProps.ANTI_DIRECT),
+        ("lower_outlet", ExtraProps.LOWER_OUTLET),
+    ):
+        value = getattr(command, field)
+        if value is None:
+            continue
+        if field in {"turbo", "health", "anti_direct", "lower_outlet"} and not room.get(field):
+            raise HTTPException(422, f"当前空调不支持该设置：{field}")
+        if field == "lower_outlet":
+            result[prop.value] = _lower_outlet_command_value(value)
+        else:
+            result[prop.value] = 2 if field == "quiet" and value else int(value)
+        if field == "sleep":
+            result[Props.SLEEP_MODE.value] = int(value)
+    if command.auxiliary_heat is not None:
+        # StHt is 8-degree frost protection, not the electric auxiliary heater.
+        raise HTTPException(422, "此机型的独立电辅热指令尚未确认")
+    if command.vertical_swing is not None and room.get("anti_direct") and command.anti_direct is None:
+        result[ExtraProps.ANTI_DIRECT.value] = 0
+    if not result:
+        raise HTTPException(422, "未提供空调操作")
+    return result
 
 
 class Registry:
@@ -338,163 +388,154 @@ class Registry:
         target_ips = os.getenv("GREE_TARGET_IPS", "")
         self.target_ips = {item.strip() for item in target_ips.split(",") if item.strip()}
         self.discovery_seconds = int(os.getenv("GREE_DISCOVERY_SECONDS", "5"))
-        self.devices: dict[str, Device] = {}
+        self.devices: dict[str, ConfirmedDevice] = {}
+        self.bound = {mac: ip for ip, mac in identities().items() if ip in (self.target_ips or ROOMS)}
         self.lock = asyncio.Lock()
+        self._device_locks: dict[str, asyncio.Lock] = {}
+        self._offline: dict[str, str] = {}
+        self._next_discovery = 0.0
+        self._refresh_task = None
+
+    def _lock(self, key: str) -> asyncio.Lock:
+        return self._device_locks.setdefault(key, asyncio.Lock())
 
     def missing_target_ips(self) -> set[str]:
-        discovered_ips = {device.device_info.ip for device in self.devices.values()}
-        return self.target_ips - discovered_ips
+        present = {self.bound.get(key, device.device_info.ip)
+                   for key, device in self.devices.items() if key not in self._offline}
+        return (self.target_ips or set(self.bound.values())) - present
 
-    async def discover(self) -> list[dict[str, Any]]:
+    def cached(self) -> list[dict[str, Any]]:
+        return _sort_devices([self._snapshot(key, device) for key, device in self.devices.items()])
+
+    def _snapshot(self, key: str, device: Device) -> dict[str, Any]:
+        state = _serialize(device)
+        if key in self._offline:
+            state.update(online=False, error=self._offline[key])
+        return state
+
+    def _accept(self, info) -> bool:
+        mac = compact_mac(info.mac)
+        if not mac or info.port != 7000:
+            return False
+        if mac in self.bound:
+            return IPv4Address(info.ip) in IPv4Network(f"{self.bound[mac]}/24", strict=False)
+        # Never assign a pinned room to an unknown MAC. Installations without
+        # identity configuration retain the previous explicitly directed mode.
+        if self.bound:
+            return False
+        return not self.target_ips or info.ip in self.target_ips
+
+    async def _attach(self, info) -> None:
+        key = compact_mac(info.mac)
+        async with self._lock(key):
+            previous = self.devices.get(key)
+            if previous and key not in self._offline and previous.device_info.ip == info.ip:
+                return
+            device = ConfirmedDevice(info, timeout=2, bind_timeout=2)
+            device.room_ip = self.bound.get(key, info.ip)
+            try:
+                await device.bind()
+                await _update_device_state(device)
+            except Exception:
+                self._offline[key] = "未能确认空调身份或读取状态"
+                return
+            finally:
+                if not device.recently_online and device._transport:
+                    device.close()
+            if previous and previous._transport:
+                previous.close()
+            self.devices[key] = device
+            self._offline.pop(key, None)
+
+    async def discover(self, *, recovery: bool = False) -> list[dict[str, Any]]:
         async with self.lock:
+            if recovery and time.monotonic() < self._next_discovery:
+                return self.cached()
+            self._next_discovery = time.monotonic() + 20
             discovery = Discovery()
-            if self.target_ips:
-                # Directed discovery also works on Wi-Fi networks that suppress
-                # client-to-client broadcast traffic.
-                targets = [IPv4Address(ip) for ip in sorted(self.target_ips)]
+            targets = {IPv4Address(ip) for ip in self.target_ips - set(self.bound.values())}
+            for mac, ip in self.bound.items():
+                targets.update(IPv4Address(x) for x in candidate_ips(mac, ip))
+                network = IPv4Network(f"{ip}/24", strict=False)
+                if network.is_private and not network.is_loopback:
+                    targets.add(network.broadcast_address)
+            try:
+                # Initialize one UDP transport before the driver fans out.
+                addresses = sorted(targets)
+                if len(addresses) > 1:
+                    await discovery.search_on_interface(addresses.pop(0))
                 infos = await discovery.scan(
-                    wait_for=self.discovery_seconds,
-                    bcast_ifaces=targets,
+                    wait_for=min(2, max(1, self.discovery_seconds)),
+                    bcast_ifaces=addresses or None,
                 )
+            finally:
+                if discovery._transport:
+                    discovery.close()
+            await asyncio.gather(*(self._attach(info) for info in infos if self._accept(info)))
+            return self.cached()
+
+    async def _refresh_one(self, key: str) -> dict[str, Any]:
+        async with self._lock(key):
+            device = self.devices[key]
+            try:
+                await asyncio.wait_for(_update_device_state(device), timeout=3)
+            except Exception as exc:
+                self._offline[key] = str(exc) or "状态读取超时"
             else:
-                infos = await discovery.scan(wait_for=self.discovery_seconds)
-            for info in infos:
-                if self.target_ips and info.ip not in self.target_ips:
-                    continue
-                device = Device(info, timeout=10, bind_timeout=5)
-                try:
-                    await device.bind()
-                    await _update_device_state(device)
-                except Exception:
-                    # Keep the discovered endpoint visible even when a model needs
-                    # a stored key or uses an unsupported cipher generation.
-                    pass
-                self.devices[_device_id(device)] = device
-            return _sort_devices(
-                [_serialize(device) for device in self.devices.values()]
-            )
+                self._offline.pop(key, None)
+            return self._snapshot(key, device)
 
     async def refresh(self, device_id: str | None = None) -> list[dict[str, Any]]:
-        async with self.lock:
-            selected = self.devices.values()
-            if device_id:
-                device = self.devices.get(device_id)
-                if not device:
-                    raise KeyError(device_id)
-                selected = [device]
-            async def refresh_one(device: Device) -> dict[str, Any]:
-                try:
-                    await asyncio.wait_for(_update_device_state(device), timeout=8)
-                except Exception as exc:
-                    state = _serialize(device)
-                    # greeclimate keeps the last valid state after a transport
-                    # failure. Do not expose that cached state as currently
-                    # online, otherwise a DHCP address change looks healthy in
-                    # the UI even though commands are reaching another host.
-                    state["online"] = False
-                    return {**state, "error": str(exc) or "状态读取超时"}
-                return _serialize(device)
-
-            result = await asyncio.gather(*(refresh_one(device) for device in selected))
-            return _sort_devices(result)
+        if device_id is not None:
+            if device_id not in self.devices:
+                raise KeyError(device_id)
+            return [await self._refresh_one(device_id)]
+        if self._refresh_task is None or self._refresh_task.done():
+            self._refresh_task = asyncio.gather(*(self._refresh_one(key) for key in self.devices))
+        return _sort_devices(await asyncio.shield(self._refresh_task))
 
     async def command(self, device_id: str, command: Command) -> dict[str, Any]:
-        async with self.lock:
-            device = self.devices.get(device_id)
-            if not device:
-                raise KeyError(device_id)
-            await _update_device_state(device)
-            room = ROOMS.get(device.device_info.ip, {})
-            if command.power is not None:
-                device.power = command.power
-            if command.mode is not None:
-                device.mode = _lookup(MODE_NAMES, command.mode, "mode")
-            if command.target_temperature is not None:
-                base_temperature = int(command.target_temperature)
-                half_degree = int(command.target_temperature % 1 == 0.5)
-                device.set_property(Props.TEMP_SET, base_temperature)
-                device.set_property(Props.TEMP_BIT, half_degree)
-                device.set_property(Props.TEMP_UNIT, TemperatureUnits.C)
-            if command.fan_speed is not None:
-                device.fan_speed = _lookup(FAN_NAMES, command.fan_speed, "fan_speed")
-            if command.vertical_swing is not None:
-                allowed = ROOMS.get(device.device_info.ip, {}).get(
-                    "vertical_swing", list(VERTICAL_SWING_NAMES)
-                )
-                if command.vertical_swing not in allowed:
-                    raise HTTPException(
-                        status_code=422,
-                        detail="vertical_swing is not supported by this room",
-                    )
-                device.vertical_swing = _lookup(
-                    VERTICAL_SWING_NAMES, command.vertical_swing, "vertical_swing"
-                )
-                # Anti-direct blow is an independent model-specific switch. It
-                # must be cleared when the user explicitly selects a vertical
-                # swing mode, otherwise supported bedroom units can keep their
-                # anti-direct deflector behavior while reporting SwUpDn=1.
-                if room.get("anti_direct", False) and command.anti_direct is None:
-                    device.set_property(ExtraProps.ANTI_DIRECT, 0)
-            if command.horizontal_swing is not None:
-                allowed = ROOMS.get(device.device_info.ip, {}).get(
-                    "horizontal_swing", list(HORIZONTAL_SWING_NAMES)
-                )
-                if command.horizontal_swing not in allowed:
-                    raise HTTPException(
-                        status_code=422,
-                        detail="horizontal_swing is not supported by this room",
-                    )
-                device.horizontal_swing = _lookup(
-                    HORIZONTAL_SWING_NAMES, command.horizontal_swing, "horizontal_swing"
-                )
-            for attr in ("light", "quiet", "turbo", "xfan", "sleep"):
-                value = getattr(command, attr)
-                if value is not None:
-                    if attr == "turbo" and not ROOMS.get(
-                        device.device_info.ip, {}
-                    ).get("turbo", False):
-                        raise HTTPException(
-                            status_code=422,
-                            detail="turbo is not supported by this room",
-                        )
-                    setattr(device, attr, value)
-            if command.health is not None:
-                if not room.get("health", False):
-                    raise HTTPException(
-                        status_code=422,
-                        detail="health is not supported by this room",
-                    )
-                device.anion = command.health
-            if command.auxiliary_heat is not None:
-                if not room.get("auxiliary_heat", False):
-                    raise HTTPException(
-                        status_code=422,
-                        detail="auxiliary_heat is not supported by this room",
-                    )
-                device.steady_heat = command.auxiliary_heat
-            if command.anti_direct is not None:
-                if not room.get("anti_direct", False):
-                    raise HTTPException(
-                        status_code=422,
-                        detail="anti_direct is not supported by this room",
-                    )
-                device.set_property(
-                    ExtraProps.ANTI_DIRECT,
-                    int(command.anti_direct),
-                )
-            if command.lower_outlet is not None:
-                if not ROOMS.get(device.device_info.ip, {}).get("lower_outlet", False):
-                    raise HTTPException(
-                        status_code=422,
-                        detail="lower_outlet is not supported by this room",
-                    )
-                device.set_property(
-                    ExtraProps.LOWER_OUTLET,
-                    _lower_outlet_command_value(command.lower_outlet),
-                )
-            await device.push_state_update()
-            await _update_device_state(device)
-            return _serialize(device)
+        pinned = device_id in self.bound
+        if not pinned and device_id not in self.devices:
+            raise KeyError(device_id)
+        # Discovery also takes per-device locks. Only retry the preflight,
+        # outside the lock, before any control datagram could have been sent.
+        for attempt in range(2):
+            if attempt:
+                await self.discover()
+            async with self._lock(device_id):
+                device = self.devices.get(device_id)
+                if device is None:
+                    continue
+                room = _room(device)
+                desired = _desired_properties(room, command)
+                try:
+                    await _update_device_state(device)
+                except (OSError, TimeoutError) as exc:
+                    self._offline[device_id] = "空调暂时离线，未发送操作"
+                    if pinned and not attempt:
+                        continue
+                    raise HTTPException(504, self._offline[device_id]) from exc
+                self._offline.pop(device_id, None)
+                anti = ExtraProps.ANTI_DIRECT.value
+                if anti in desired and device.raw_properties.get(anti) is None:
+                    if command.anti_direct is not None:
+                        raise HTTPException(422, "当前设备未上报防直吹状态")
+                    desired.pop(anti)
+                try:
+                    await device.set_verified(desired, _extra_status(room))
+                except ValueError as exc:
+                    raise HTTPException(502, "设备回读不一致，请确认空调实际状态") from exc
+                except Exception as exc:
+                    self._offline[device_id] = "空调未确认响应，请刷新后检查实际状态"
+                    raise HTTPException(504, self._offline[device_id]) from exc
+                return self._snapshot(device_id, device)
+        raise HTTPException(504, "未发现已绑定的空调，未发送操作")
+
+    def close(self) -> None:
+        for device in self.devices.values():
+            if device._transport:
+                device.close()
 
 
 def _lookup(values: dict[str, IntEnum], value: str, field: str) -> IntEnum:
@@ -508,9 +549,16 @@ def _lookup(values: dict[str, IntEnum], value: str, field: str) -> IntEnum:
 
 
 registry = Registry()
+# Serialize mode changes, the associated timer changes, and due standby jobs.
+# AupuController.lock alone covers just the individual device request.
+aupu_mode_lock = asyncio.Lock()
 
 
 class ScheduleStore:
+    START_GRACE = timedelta(minutes=2)
+    _save_pending = False
+    _directory_pending = False
+
     def __init__(self) -> None:
         data_dir = Path(
             os.getenv(
@@ -525,18 +573,44 @@ class ScheduleStore:
     def _load(self) -> None:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            self.items = {item["id"]: item for item in raw if "id" in item}
+            self.items = {
+                item["id"]: item for item in raw
+                if isinstance(item, dict) and isinstance(item.get("id"), str)
+            }
+            for item in self.items.values():
+                if item.get("status") == "executing":
+                    # The process stopped after claiming this job. We cannot
+                    # tell if the device acted, so never replay a start.
+                    if item.get("action") == "off":
+                        item["status"] = "pending"
+                    else:
+                        item.update(status="failed", error="服务重启，无法确认开机结果")
+                    self._save_pending = True
         except (FileNotFoundError, json.JSONDecodeError, TypeError):
             self.items = {}
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(list(self.items.values()), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump(list(self.items.values()), output, ensure_ascii=False, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
         temporary.replace(self.path)
+        if hasattr(os, "O_DIRECTORY"):
+            try:
+                directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            except OSError:
+                # replace() already committed the new contents. Rolling back
+                # just the in-memory view would hide a real pending command.
+                self._directory_pending = True
+                scheduler_logger.exception("定时文件已替换，目录同步将在下轮重试")
+            else:
+                self._directory_pending = False
 
     def add(self, payload: ScheduleCreate) -> dict[str, Any]:
         run_at = payload.run_at
@@ -563,72 +637,146 @@ class ScheduleStore:
             "status": "pending",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        if payload.command:
+        if payload.device_id == AUPU_DEVICE_ID:
+            _standby_command(payload.action, payload.command)
+            item["command"] = {"mode": 0}
+        elif payload.command:
             item["command"] = payload.command
         self.items[item["id"]] = item
-        self.save()
+        try:
+            self.save()
+        except OSError:
+            self.items.pop(item["id"])
+            raise
         return item
 
-    def cancel_aupu_timers(self) -> list[str]:
-        cancelled_ids = [
+    def remove(self, ids: list[str]) -> None:
+        if not ids:
+            return
+        previous = self.items.copy()
+        for item_id in ids:
+            self.items.pop(item_id)
+        try:
+            self.save()
+        except OSError:
+            self.items = previous
+            raise
+
+    def cancel_aupu_timers(self, *, keep: str | None = None) -> None:
+        self.remove([
             item_id
             for item_id, item in self.items.items()
             if item.get("status") == "pending"
             and item.get("device_id") == AUPU_DEVICE_ID
-        ]
-        for item_id in cancelled_ids:
-            self.items.pop(item_id, None)
-        if cancelled_ids:
+            and item_id != keep
+        ])
+
+    def _checkpoint(self) -> bool:
+        try:
             self.save()
-        return cancelled_ids
+        except OSError:
+            self._save_pending = True
+            scheduler_logger.exception("定时状态未能落盘，将在下一轮重试")
+            return False
+        self._save_pending = False
+        return True
+
+    def _next_due(self, now: datetime) -> dict[str, Any] | None:
+        # Recompute after every awaited command: tasks may have been cancelled
+        # or a newer action may have become due while a device was busy.
+        groups: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
+        for item in self.items.values():
+            if item.get("status") != "pending":
+                continue
+            try:
+                when = datetime.fromisoformat(item["run_at"])
+                if when > now:
+                    continue
+                target = item["device_id"]
+                if not isinstance(target, str) or not target or item["action"] not in ("on", "off"):
+                    raise ValueError("无效的设备或定时开关动作")
+                if target == AUPU_DEVICE_ID:
+                    _standby_command(item["action"], item.get("command"))
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                item.update(status="failed", error=str(exc))
+                self._save_pending = True
+                continue
+
+            # Expired starts cannot displace protective shutdowns. For the
+            # same instant, off wins regardless of the order of creation.
+            if item["action"] == "on" and now - when > self.START_GRACE:
+                item.update(status="skipped", error="开机时间已超过两分钟，未补开")
+                self._save_pending = True
+                continue
+            groups.setdefault(target, []).append((when, item))
+
+        if not groups:
+            return None
+        latest = (
+            max(group, key=lambda pair: (pair[0], pair[1]["action"] == "off"))
+            for group in groups.values()
+        )
+        # Dispatch shutdowns first. Do not supersede tasks for other devices
+        # yet: a later start may be cancelled or expire while we await this one.
+        _, chosen = min(latest, key=lambda pair: (pair[1]["action"] == "on", pair[0]))
+        for _, other in groups[chosen["device_id"]]:
+            if other is not chosen:
+                other.update(status="skipped", error="已由同一设备的到期任务取代")
+                self._save_pending = True
+        return chosen
+
+    async def _dispatch(self, item: dict[str, Any]) -> None:
+        target = item["device_id"]
+        start = item["action"] == "on"
+        item.update(status="executing", claimed_at=datetime.now(timezone.utc).isoformat())
+        try:
+            # An uncertain start is never replayed on restart. If storage is
+            # unavailable we still attempt idempotent power-off/standby.
+            if not self._checkpoint() and start:
+                raise OSError("无法保存执行记录，未发送开机指令")
+            if target == AUPU_DEVICE_ID:
+                await aupu.command(_standby_command(item["action"], item.get("command")))
+                self.cancel_aupu_timers()
+            elif target == SONY_TV_DEVICE_ID:
+                await sony_tv.set_power_verified(start)
+            elif target == MIJIA_PLUG_DEVICE_ID:
+                await plug.command(PlugCommand(on=start))
+            else:
+                await registry.command(target, Command(power=start))
+        except Exception as exc:
+            item.update(status="failed", error=str(exc) or type(exc).__name__)
+            scheduler_logger.error(
+                "schedule failed id=%s device=%s action=%s error=%s",
+                item["id"], target, item["action"], item["error"],
+            )
+        else:
+            item["status"] = "executed"
+            scheduler_logger.info(
+                "schedule executed id=%s device=%s action=%s",
+                item["id"], target, item["action"],
+            )
+        item["executed_at"] = datetime.now(timezone.utc).isoformat()
+        self._checkpoint()
 
     async def run(self) -> None:
         while True:
-            now = datetime.now(timezone.utc)
-            changed = False
-            for item in list(self.items.values()):
-                # A previous device command yields; a user may cancel another
-                # due item during that await. Never execute the stale snapshot.
-                if self.items.get(item.get("id")) is not item:
-                    continue
-                if item.get("status") != "pending":
-                    continue
-                try:
-                    if datetime.fromisoformat(item["run_at"]) > now:
-                        continue
-                    if item["device_id"] == SONY_TV_DEVICE_ID:
-                        await sony_tv.set_power_verified(item["action"] == "on")
-                    elif item["device_id"] == MIJIA_PLUG_DEVICE_ID:
-                        await plug.command(PlugCommand(on=item["action"] == "on"))
-                    elif item["device_id"] == AUPU_DEVICE_ID:
-                        await aupu.command(AupuCommand(**(item.get("command") or {})))
+            try:
+                if self._save_pending or self._directory_pending:
+                    self._checkpoint()
+                while (item := self._next_due(datetime.now(timezone.utc))) is not None:
+                    if item["device_id"] == AUPU_DEVICE_ID:
+                        async with aupu_mode_lock:
+                            # Changing modes while this task waits cancels it.
+                            if self.items.get(item["id"]) is item and item["status"] == "pending":
+                                await self._dispatch(item)
                     else:
-                        await registry.command(
-                            item["device_id"],
-                            Command(power=item["action"] == "on"),
-                        )
-                except Exception as exc:
-                    item["status"] = "failed"
-                    item["error"] = str(exc)
-                    scheduler_logger.error(
-                        "schedule failed id=%s device=%s action=%s error=%s",
-                        item.get("id"),
-                        item.get("device_id"),
-                        item.get("action"),
-                        exc,
-                    )
-                else:
-                    item["status"] = "executed"
-                    scheduler_logger.info(
-                        "schedule executed id=%s device=%s action=%s",
-                        item.get("id"),
-                        item.get("device_id"),
-                        item.get("action"),
-                    )
-                item["executed_at"] = datetime.now(timezone.utc).isoformat()
-                changed = True
-            if changed:
-                self.save()
+                        await self._dispatch(item)
+                if self._save_pending:
+                    self._checkpoint()
+            except Exception:
+                # Avoid silently killing the only scheduler on malformed data
+                # or an unexpected adapter failure. Cancellation still propagates.
+                scheduler_logger.exception("定时任务轮询异常，将在下一轮恢复")
             await asyncio.sleep(10)
 
 
@@ -734,15 +882,21 @@ async def lifespan(_: FastAPI):
         discovery_task.cancel()
         xiaomi_scale_task.cancel()
         await asyncio.gather(schedule_task, discovery_task, xiaomi_scale_task, return_exceptions=True)
+        registry.close()
 
 
 async def maintain_discovery() -> None:
     while True:
-        await asyncio.sleep(max(30, registry.discovery_seconds * 6))
-        if not registry.missing_target_ips():
-            continue
+        await asyncio.sleep(10)
         try:
-            await registry.discover()
+            # A timer may be the first user after a DHCP change. Check only
+            # stale devices; normal foreground refreshes satisfy this check.
+            stale = [key for key, device in registry.devices.items()
+                     if not device.recently_online and key not in registry._offline]
+            if stale:
+                await asyncio.gather(*(registry.refresh(key) for key in stale))
+            if registry.missing_target_ips():
+                await registry.discover(recovery=True)
         except Exception:
             # A later cycle or an authenticated page refresh will retry.
             pass
@@ -793,7 +947,9 @@ async def desktop_dashboard() -> FileResponse:
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "device_count": len(registry.devices)}
+    return {"ok": True, "device_count": len(registry.devices),
+            "online_count": sum(device.recently_online and key not in registry._offline
+                                for key, device in registry.devices.items())}
 
 
 @app.post("/api/auth/login")
@@ -859,18 +1015,10 @@ async def logout(request: Request, response: Response) -> dict[str, bool]:
 @app.get("/api/devices", dependencies=[Depends(require_token)])
 async def devices(refresh: bool = True) -> list[dict[str, Any]]:
     if not registry.devices:
-        return await registry.discover()
+        return await registry.discover(recovery=True)
     if refresh:
-        refreshed = await registry.refresh()
-        if registry.missing_target_ips():
-            try:
-                return await registry.discover()
-            except Exception:
-                return refreshed
-        return refreshed
-    return _sort_devices(
-        [_serialize(device) for device in registry.devices.values()]
-    )
+        return await registry.refresh()
+    return registry.cached()
 
 
 @app.get("/api/tv", dependencies=[Depends(require_token)])
@@ -928,13 +1076,51 @@ async def aupu_qr_status(session_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+async def _change_aupu(payload: AupuCommand, *, timed: bool = False) -> dict[str, Any]:
+    if payload.mode is None:
+        return await aupu.command(payload)
+    async with aupu_mode_lock:
+        timer = None
+        if timed:
+            status = await aupu.status()
+            if not status.get("configured") or not status.get("online"):
+                raise AupuError("浴霸未连接，未启动定时模式")
+            # Persist the shutoff BEFORE sending the start command. A lost
+            # acknowledgement must not remove this or the previous safeguard.
+            try:
+                timer = schedules.add(ScheduleCreate(
+                    device_id=AUPU_DEVICE_ID,
+                    action="off",
+                    run_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+                    label=f"浴霸{MODE_LABELS[payload.mode]} 30分钟后自动关闭 · 模式{payload.mode}",
+                ))
+            except OSError as exc:
+                raise AupuError("自动关闭任务保存失败，未启动浴霸") from exc
+        try:
+            result = await aupu.command(payload)
+        except AupuError as exc:
+            if timer:
+                raise AupuError("未确认浴霸是否启动，已保留自动关闭任务，请检查实际状态") from exc
+            raise
+        try:
+            schedules.cancel_aupu_timers(keep=timer["id"] if timer else None)
+        except OSError as exc:
+            raise AupuError("浴霸模式已切换，但旧定时未能取消，请检查定时任务") from exc
+        return {"device": result, "schedule": timer} if timer else result
+
+
 @app.post("/api/aupu/command", dependencies=[Depends(require_token)])
 async def aupu_command(payload: AupuCommand) -> dict[str, Any]:
     try:
-        result = await aupu.command(payload)
-        if payload.mode is not None:
-            schedules.cancel_aupu_timers()
-        return result
+        return await _change_aupu(payload)
+    except AupuError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/aupu/timed-mode", dependencies=[Depends(require_token)])
+async def aupu_timed_mode(payload: AupuTimedMode) -> dict[str, Any]:
+    try:
+        return await _change_aupu(AupuCommand(mode=payload.mode), timed=True)
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -1534,27 +1720,22 @@ async def _personal_air_conditioner(
     )
     if not device:
         raise ValueError(f"没有找到{command.room}空调")
+    if device.get("online") is False or device.get("error"):
+        return device, f"{command.room}空调暂时离线，无法确认状态"
     if command.action == "status":
         power = "开着" if device.get("power") else "关闭"
         temperature = device.get("target_temperature") or 26
         return device, f"{command.room}空调目前{power}，设定温度{temperature}度"
-    payload = Command()
-    if command.action == "power":
-        payload.power = bool(command.value)
-    elif command.action == "temperature":
-        payload.target_temperature = float(command.value)
-    elif command.action == "mode":
-        payload.mode = str(command.value)
-    elif command.action == "turbo":
-        payload.turbo = bool(command.value)
-    elif command.action == "sleep":
-        payload.sleep = bool(command.value)
-    else:
+    fields = {"power": "power", "temperature": "target_temperature",
+              "mode": "mode", "turbo": "turbo", "sleep": "sleep"}
+    if command.action not in fields:
         raise ValueError("不支持的空调操作")
+    payload = Command(**{fields[command.action]: command.value})
     state = await registry.command(str(device["id"]), payload)
+    if command.action == "temperature":
+        return state, f"已把{command.room}空调调到{command.value:g}度"
     replies = {
         "power": f"已{'打开' if command.value else '关闭'}{command.room}空调",
-        "temperature": f"已把{command.room}空调调到{command.value:g}度",
         "mode": f"已切换{command.room}空调运行模式",
         "turbo": f"已{'打开' if command.value else '关闭'}{command.room}空调强劲模式",
         "sleep": f"已{'打开' if command.value else '关闭'}{command.room}空调睡眠模式",
@@ -1564,6 +1745,8 @@ async def _personal_air_conditioner(
 
 async def _run_personal_command(command: PersonalCommand) -> str:
     if command.device == "unknown":
+        if command.action == "clarify" and command.value:
+            return str(command.value)
         return (
             "我可以控制客厅、主卧和次卧空调，也可以控制照明、插座、"
             "索尼电视、浴霸和追觅扫地机器人"
@@ -1574,18 +1757,26 @@ async def _run_personal_command(command: PersonalCommand) -> str:
     if command.device == "plug":
         if command.action == "status":
             state = await plug.status()
+            if state.get("on") is None or not state.get("online"):
+                return "暂时无法确认智能插座状态"
             return f"智能插座目前{'打开' if state.get('on') else '关闭'}"
         await plug.command(PlugCommand(on=bool(command.value)))
         return f"已{'打开' if command.value else '关闭'}智能插座"
     if command.device == "light":
+        if command.room not in (None, "餐厅"):
+            return "家庭管家目前只接入了餐厅欧普灯，没有操作其他房间的灯"
         if command.action == "status":
             state = await opple_light.status()
-            return f"照明目前{'打开' if state.get('power') else '关闭'}"
+            if state.get("power") is None:
+                return "暂时无法读取餐厅灯状态"
+            return f"餐厅灯目前{'打开' if state.get('power') else '关闭'}"
         if command.action == "brightness":
             await opple_light.command(OppleCommand(brightness=int(command.value)))
             return f"已把灯光亮度调到百分之{int(command.value)}"
-        await opple_light.command(OppleCommand(power=bool(command.value)))
-        return f"已{'打开' if command.value else '关闭'}照明"
+        state = await opple_light.command(OppleCommand(power=bool(command.value)))
+        if state.get("power") != command.value:
+            return "未确认餐厅灯已切换，请检查实际状态"
+        return f"已{'打开' if command.value else '关闭'}餐厅灯"
     if command.device == "tv":
         if command.action == "status":
             state = await sony_tv.status()
@@ -1598,18 +1789,9 @@ async def _run_personal_command(command: PersonalCommand) -> str:
     if command.device == "aupu":
         if command.action == "status":
             state = await aupu.status()
-            return f"浴霸当前模式是{state.get('mode_label') or state.get('mode') or '待机'}"
-        await aupu.command(AupuCommand(mode=int(command.value)))
-        labels = {
-            0: "关闭",
-            1: "弱暖风",
-            2: "强暖风",
-            3: "吹风",
-            4: "换气",
-            5: "干燥",
-            6: "杀菌除臭",
-        }
-        return f"已将浴霸切换到{labels[int(command.value)]}"
+            return f"浴霸当前模式是{state.get('mode_name') or '未知'}"
+        await _change_aupu(AupuCommand(mode=int(command.value)))
+        return f"已将浴霸切换到{MODE_LABELS[int(command.value)]}"
     if command.device == "dreame":
         if command.action == "status":
             state = await dreame.status()
@@ -1822,11 +2004,15 @@ async def create_schedule(payload: ScheduleCreate) -> dict[str, Any]:
         if not (await plug.status()).get("configured"):
             raise HTTPException(status_code=503, detail="Mijia plug is not configured")
     elif payload.device_id == AUPU_DEVICE_ID:
-        aupu_state = await aupu.status()
-        if not aupu_state.get("configured"):
-            raise HTTPException(status_code=503, detail="Aupu bath heater is not configured")
-        if not aupu_state.get("online"):
-            raise HTTPException(status_code=503, detail="Aupu bath heater is offline")
+        try:
+            _standby_command(payload.action, payload.command)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        async with aupu_mode_lock:
+            aupu_state = await aupu.status()
+            if not aupu_state.get("configured") or not aupu_state.get("online"):
+                raise HTTPException(status_code=503, detail="浴霸未连接，无法创建定时任务")
+            return schedules.add(payload)
     elif payload.device_id not in registry.devices:
         raise HTTPException(status_code=404, detail="device not found")
     return schedules.add(payload)
@@ -1838,7 +2024,8 @@ async def delete_schedule(schedule_id: str) -> dict[str, bool]:
     if not item:
         raise HTTPException(status_code=404, detail="schedule not found")
     if item.get("status") != "pending":
-        raise HTTPException(status_code=409, detail="only pending schedules can be deleted")
-    del schedules.items[schedule_id]
-    schedules.save()
+        raise HTTPException(status_code=409, detail="任务已开始执行或已结束，无法取消")
+    if item.get("device_id") == AUPU_DEVICE_ID and aupu_mode_lock.locked():
+        raise HTTPException(status_code=409, detail="浴霸正在切换模式，请稍后重新确认定时任务")
+    schedules.remove([schedule_id])
     return {"deleted": True}

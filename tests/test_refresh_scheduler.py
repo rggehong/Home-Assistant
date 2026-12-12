@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 
 from app import main
@@ -44,7 +45,8 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
     def item(self, name):
         return {"id": name, "device_id": name, "status": "pending",
-                "run_at": "2020-01-01T00:00:00+00:00", "action": "off"}
+                "run_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
+                "action": "off"}
 
     async def test_cancel_during_previous_command_skips_stale_item(self):
         store = self.make_store()

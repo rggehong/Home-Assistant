@@ -3,14 +3,14 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import socket
 import time
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.aupu import AupuController, AupuError, MIIO_HELLO
+from app.aupu import AupuController
+from app.miio_identity import AupuError, reachable_ip, read_properties, select_device
 
 
 PLUG_IP = os.getenv("MIJIA_PLUG_IP", "192.168.0.145")
@@ -90,12 +90,6 @@ class PlugController:
         self.path = data_dir / "plug.json"
         self.lock = asyncio.Lock()
 
-    @staticmethod
-    def _device_value(device: Any, key: str) -> Any:
-        if isinstance(device, dict):
-            return device.get(key)
-        return getattr(device, key, None)
-
     def _load_config(self) -> dict[str, Any]:
         token = os.getenv("MIJIA_PLUG_TOKEN", "").strip()
         if token:
@@ -137,48 +131,18 @@ class PlugController:
             pass
 
     def bind_from_cloud(self, devices: Any, locale: str) -> bool:
-        values = devices.values() if isinstance(devices, dict) else devices
-        matches = []
-        for device in values:
-            item = {
-                key: self._device_value(device, key)
-                for key in ("did", "token", "mac", "name", "model", "localip", "ip")
-            }
-            item["locale"] = locale
-            item["mac"] = str(item.get("mac") or "").lower()
-            item["ip"] = item.get("localip") or item.get("ip")
-            if (
-                item.get("model") == PLUG_MODEL
-                or item["mac"] == PLUG_MAC
-                or item.get("ip") == PLUG_IP
-            ):
-                matches.append(item)
-        if not matches:
+        selected = select_device(devices, locale, PLUG_MAC, PLUG_MODEL, self._load_config())
+        if selected is None:
             return False
-        selected = next(
-            (item for item in matches if item.get("model") == PLUG_MODEL),
-            matches[0],
-        )
         self._save_config(selected)
         return True
 
     @staticmethod
-    def _hello() -> bool:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(1.2)
-            try:
-                sock.sendto(MIIO_HELLO, (PLUG_IP, 54321))
-                reply, _ = sock.recvfrom(64)
-                return len(reply) >= 32 and reply[:2] == b"\x21\x31"
-            except OSError:
-                return False
-
-    @staticmethod
-    def _base(configured: bool, online: bool) -> dict[str, Any]:
+    def _base(configured: bool, online: bool, ip: str = PLUG_IP) -> dict[str, Any]:
         return {
             "configured": configured,
             "online": online,
-            "ip": PLUG_IP,
+            "ip": ip,
             "name": PLUG_NAME,
             "model": "智能插座 3",
             "miot_model": PLUG_MODEL,
@@ -188,27 +152,26 @@ class PlugController:
         try:
             result = AupuController._miio_send(
                 PLUG_IP,
-                str(config["token"]),
+                config,
                 "get_properties",
                 [dict(value) for value in PROPERTIES.values()],
+                mac=PLUG_MAC,
+                model=PLUG_MODEL,
             )
         except AupuError as exc:
             raise AupuError("智能插座暂时无法响应，请稍后重试") from exc
         if not isinstance(result, list):
             raise AupuError("智能插座返回了无法识别的状态")
-        values: dict[str, Any] = {}
-        capabilities: list[str] = []
-        for name, response in zip(PROPERTIES, result):
-            if isinstance(response, dict) and response.get("code", 0) == 0:
-                values[name] = response.get("value")
-                capabilities.append(name)
+        values = read_properties(PROPERTIES, result)
+        if values.get("on") not in (False, True):
+            raise AupuError("插座未返回有效的开关状态")
         fault = int(values.get("fault", 0))
         default_state = int(values.get("default_power_state", 0))
         energy_raw = values.get("energy_raw")
         return {
-            **self._base(True, True),
-            "capabilities": capabilities,
-            "on": bool(values.get("on", False)),
+            **self._base(True, True, config["_verified_ip"]),
+            "capabilities": list(values),
+            "on": bool(values["on"]),
             "default_power_state": default_state,
             "default_power_state_name": DEFAULT_POWER_LABELS.get(
                 default_state,
@@ -234,15 +197,21 @@ class PlugController:
     async def status(self) -> dict[str, Any]:
         config = self._load_config()
         if not config.get("token"):
+            ip = await asyncio.to_thread(reachable_ip, PLUG_MAC, PLUG_IP, PLUG_MODEL)
             return {
-                **self._base(False, await asyncio.to_thread(self._hello)),
+                **self._base(False, bool(ip), ip or PLUG_IP),
                 "capabilities": [],
                 "on": None,
                 "fault": None,
                 "fault_name": "等待连接米家",
             }
         try:
-            return await asyncio.to_thread(self._read, config)
+            async with self.lock:
+                try:
+                    return await asyncio.to_thread(self._read, config)
+                except AupuError:
+                    await asyncio.sleep(0.15)
+                    return await asyncio.to_thread(self._read, config)
         except AupuError as exc:
             return {
                 **self._base(True, False),
@@ -268,15 +237,17 @@ class PlugController:
             if value is not None:
                 updates.append({**PROPERTIES[name], "value": value})
         if not updates:
-            return
+            raise AupuError("没有可执行的插座操作")
         result = AupuController._miio_send(
             PLUG_IP,
-            str(config["token"]),
+            config,
             "set_properties",
             updates,
+            mac=PLUG_MAC,
+            model=PLUG_MODEL,
         )
-        if not isinstance(result, list) or any(
-            not isinstance(item, dict) or item.get("code", 0) != 0
+        if not isinstance(result, list) or len(result) != len(updates) or any(
+            not isinstance(item, dict) or item.get("code") != 0
             for item in result
         ):
             raise AupuError("智能插座拒绝了本次设置")
@@ -287,8 +258,19 @@ class PlugController:
             if not config.get("token"):
                 raise AupuError("请先扫码连接米家以获取智能插座本地令牌")
             await asyncio.to_thread(self._set, config, payload)
-            await asyncio.sleep(0.2)
-            return await asyncio.to_thread(self._read, config)
+            requested = payload.model_dump(exclude_none=True)
+            # A successful set ACK is not proof the relay switched. Re-read
+            # once after a slow transition but never duplicate the write.
+            for delay in (0.2, 0.6):
+                await asyncio.sleep(delay)
+                try:
+                    state = await asyncio.to_thread(self._read, config)
+                except AupuError:
+                    continue
+                if all(key in state["capabilities"] and state.get(key) == value
+                       for key, value in requested.items()):
+                    return state
+            raise AupuError("未确认插座已切换到目标状态，请检查实际状态")
 
 
 plug = PlugController()
