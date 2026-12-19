@@ -37,13 +37,12 @@ const tvRefresh = createTVRefresh(state, {
   renderApps: renderTVApps,
 });
 const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
-const purifierSetupDialog = document.querySelector("#desktopPurifierSetupDialog");
+let purifierPanel;
 const waterHeaterAuthDialog = document.querySelector("#desktopWaterHeaterAuthDialog");
 const desktopDreameSetupDialog = document.querySelector("#desktopDreameSetupDialog");
 const desktopHotataSetupDialog = document.querySelector("#desktopHotataSetupDialog");
 let desktopAupuQrPollTimer = null;
 let desktopAupuQrGeneration = 0;
-let tencentCaptchaLoader = null;
 let oppleCommandTimer = null;
 let opplePendingCommand = {};
 const secondaryLoads = new Map();
@@ -172,32 +171,6 @@ function openCameraViewer(camera) {
 }
 
 
-function requestTencentCaptcha() {
-  if (!tencentCaptchaLoader) {
-    tencentCaptchaLoader = new Promise((resolve, reject) => {
-      if (window.TencentCaptcha) {
-        resolve();
-        return;
-      }
-      const script = document.createElement("script");
-      script.src = "https://turing.captcha.qcloud.com/TCaptcha.js";
-      script.onload = resolve;
-      script.onerror = () => reject(new Error("安全验证加载失败，请检查网络后重试"));
-      document.head.append(script);
-    });
-  }
-  return tencentCaptchaLoader.then(() => new Promise((resolve, reject) => {
-    const captcha = new window.TencentCaptcha("199886438", (result) => {
-      if (result?.ret === 0 && result.ticket && result.randstr) {
-        resolve({ ticket: result.ticket, randstr: result.randstr });
-      } else {
-        reject(new Error("已取消安全验证"));
-      }
-    }, { userLanguage: "zh-cn" });
-    captcha.show();
-  }));
-}
-
 function makeDraft(device) {
   return {
     temperature: device.target_temperature || 26,
@@ -292,10 +265,7 @@ function loadSecondaryData(keys = null) {
       state.opple = value;
       renderOpple();
     })),
-    include("purifier", () => loadSecondary("purifier", "/api/purifier", (value) => {
-      state.purifier = value;
-      renderPurifier();
-    })),
+    include("purifier", () => purifierPanel?.refresh()),
     include("water-heater", () => loadSecondary("water-heater", "/api/water-heater", (value) => {
       state.waterHeater = value;
       renderWaterHeater();
@@ -431,7 +401,6 @@ function render() {
   renderAupu();
   renderPlug();
   renderOpple();
-  renderPurifier();
   renderWaterHeater();
   renderHotata();
   renderSmartDevices();
@@ -625,30 +594,6 @@ async function sendDesktopDreameSetting(setting, value, control) {
   }
 }
 
-function renderPurifier() {
-  const device = state.purifier;
-  if (!device) return;
-  let status = `${device.ip} · 等待连接 AI‑LiNK`;
-  if (device.configured) {
-    status = device.error
-      ? `${device.ip} · ${device.error}`
-      : `${device.ip} · ${device.online === false ? "云端离线" : "云端已连接"}`;
-  }
-  document.querySelector("#desktopPurifierStatus").textContent = status;
-
-  const roomField = document.querySelector("#desktopPurifierRoomField");
-  roomField.hidden = !device.room;
-  document.querySelector("#desktopPurifierRoom").textContent = device.room || "—";
-  const nameField = document.querySelector("#desktopPurifierNameField");
-  nameField.hidden = !device.device_name;
-  document.querySelector("#desktopPurifierName").textContent = device.device_name || "—";
-
-  const detail = document.querySelector("#desktopPurifierDetail");
-  detail.hidden = !device.detail_url;
-  if (device.detail_url) detail.href = device.detail_url;
-  document.querySelector("#desktopPurifierSetup").textContent =
-    device.configured ? "重新连接" : "连接 AI‑LiNK";
-}
 
 function desktopPlugSupports(name) {
   return Boolean(state.plug?.capabilities?.includes(name));
@@ -1360,79 +1305,12 @@ document.querySelector("#desktopOppleColor").addEventListener("input", (event) =
   document.querySelector("#desktopOppleColorValue").textContent = event.target.value;
   queueOppleCommand({ color_temperature: Number(event.target.value) });
 });
-document.querySelector("#desktopPurifierSetup").addEventListener("click", () => {
-  document.querySelector("#desktopPurifierSetupError").textContent = "";
-  document.querySelector("#desktopPurifierCaptcha").value = "";
-  if (!purifierSetupDialog.open) purifierSetupDialog.showModal();
-});
-
 document.querySelector("#desktopWaterHeaterBadge").addEventListener("click", () => {
   if (!waterHeaterAuthDialog.open) waterHeaterAuthDialog.showModal();
 });
 document.querySelector("#closeDesktopWaterHeaterAuthDialog").addEventListener("click", () => {
   waterHeaterAuthDialog.close();
 });
-document.querySelector("#closeDesktopPurifierSetupDialog").addEventListener("click", () => {
-  purifierSetupDialog.close();
-});
-document.querySelector("#desktopPurifierSendCaptcha").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  const mobile = document.querySelector("#desktopPurifierMobile").value.trim();
-  const error = document.querySelector("#desktopPurifierSetupError");
-  error.textContent = "";
-  if (!/^1\d{10}$/.test(mobile)) {
-    error.textContent = "请输入正确的 11 位手机号码";
-    return;
-  }
-  button.disabled = true;
-  try {
-    const verification = await requestTencentCaptcha();
-    const result = await api("/api/purifier/captcha", {
-      method: "POST",
-      headers: headers(true),
-      body: JSON.stringify({ mobile, ...verification }),
-    });
-    showToast(result.message || "验证码已发送");
-    let remaining = 60;
-    button.textContent = `${remaining} 秒`;
-    const timer = setInterval(() => {
-      remaining -= 1;
-      button.textContent = remaining > 0 ? `${remaining} 秒` : "发送验证码";
-      if (remaining <= 0) {
-        clearInterval(timer);
-        button.disabled = false;
-      }
-    }, 1000);
-  } catch (requestError) {
-    error.textContent = requestError.message;
-    button.disabled = false;
-  }
-});
-document.querySelector("#desktopPurifierSetupForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const submit = event.submitter;
-  const error = document.querySelector("#desktopPurifierSetupError");
-  error.textContent = "";
-  submit.disabled = true;
-  try {
-    state.purifier = await api("/api/purifier/login", {
-      method: "POST",
-      headers: headers(true),
-      body: JSON.stringify({
-        mobile: document.querySelector("#desktopPurifierMobile").value.trim(),
-        captcha: document.querySelector("#desktopPurifierCaptcha").value.trim(),
-      }),
-    });
-    purifierSetupDialog.close();
-    renderPurifier();
-    showToast("史密斯净水机已连接");
-  } catch (requestError) {
-    error.textContent = requestError.message;
-  } finally {
-    submit.disabled = false;
-  }
-});
-
 document.querySelector("#desktopHotataSetup").addEventListener("click", () => {
   document.querySelector("#desktopHotataError").textContent = "";
   document.querySelector("#desktopHotataPassword").value = "";
@@ -1564,6 +1442,12 @@ logoutButton.addEventListener("click", async () => {
 });
 
 async function bootstrap() {
+  if (typeof createPurifierPanel === "function") {
+    purifierPanel = createPurifierPanel(state, { mobile: false, api, headers, showToast });
+  } else {
+    document.querySelector("#desktopPurifierStatus").textContent = "加载失败，请刷新页面";
+    document.querySelector("#desktopPurifierSetup").disabled = true;
+  }
   if (state.legacyToken) {
     const legacyToken = state.legacyToken;
     state.legacyToken = "";

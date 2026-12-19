@@ -8,6 +8,7 @@
     <link rel="icon" href="/favicon.ico?v=1" sizes="any">
     <meta name="description" content="格力空调局域网控制台">
     <link rel="stylesheet" href="/static/styles.css?v=49">
+    <link rel="stylesheet" href="/static/purifier.css?v=3">
   </head>
   <body>
     <div class="ambient ambient-one"></div>
@@ -156,16 +157,46 @@
           <span class="aupu-mark purifier-mark">净</span>
           <div>
             <strong>A.O.史密斯净水机 · DR1600HF2</strong>
-            <small id="desktopPurifierStatus">正在读取 192.168.0.138</small>
+            <small id="desktopPurifierStatus" class="purifier-status" role="status">正在读取 AI‑LiNK 状态…</small>
           </div>
         </div>
-        <div class="purifier-summary">
-          <span><small>连接方式</small><b>AI‑LiNK 云端</b></span>
-          <span id="desktopPurifierRoomField" hidden><small>所在房间</small><b id="desktopPurifierRoom">—</b></span>
-          <span id="desktopPurifierNameField" hidden><small>云端名称</small><b id="desktopPurifierName">—</b></span>
-        </div>
-        <a class="desktop-purifier-detail" id="desktopPurifierDetail" href="#" target="_blank" rel="noopener" hidden>设备详情</a>
         <button class="desktop-aupu-setup" id="desktopPurifierSetup" type="button">连接 AI‑LiNK</button>
+        <div class="purifier-readings">
+          <dl class="purifier-metrics" id="desktopPurifierMetrics" hidden></dl>
+          <p class="purifier-hint" id="desktopPurifierHint" hidden></p>
+        </div>
+        <div class="purifier-meta">
+          <span id="desktopPurifierIdentity" hidden></span>
+          <span id="desktopPurifierTime" hidden></span>
+        </div>
+        <div class="purifier-control" id="desktopPurifierControl" hidden>
+          <div><strong>加热开关</strong><small id="desktopPurifierHeatingState" role="status"></small></div>
+          <button class="purifier-heating" id="desktopPurifierHeating" type="button" disabled>开启加热</button>
+          <p class="purifier-hint" id="desktopPurifierHeatingHint" role="status" hidden></p>
+        </div>
+        <div class="purifier-control purifier-setting" id="desktopPurifierWarmControl" hidden>
+          <div><strong>保温温度</strong><small id="desktopPurifierWarmState" role="status"></small></div>
+          <div class="purifier-setting-actions">
+            <select id="desktopPurifierWarmValue" aria-label="选择保温温度" disabled>
+              <option value="80">80℃</option>
+              <option value="90">90℃</option>
+              <option value="98">98℃</option>
+            </select>
+            <button class="purifier-heating" id="desktopPurifierWarmApply" type="button" aria-label="应用保温温度" disabled>应用</button>
+          </div>
+          <p class="purifier-hint" id="desktopPurifierWarmHint" role="status" hidden></p>
+        </div>
+        <div class="purifier-control purifier-setting" id="desktopPurifierRefillControl" hidden>
+          <div><strong>补水模式</strong><small id="desktopPurifierRefillState" role="status"></small></div>
+          <div class="purifier-setting-actions">
+            <select id="desktopPurifierRefillValue" aria-label="选择补水模式" disabled>
+              <option value="empty_tank">空胆补水</option>
+              <option value="smart">智能补水</option>
+            </select>
+            <button class="purifier-heating" id="desktopPurifierRefillApply" type="button" aria-label="应用补水模式" disabled>应用</button>
+          </div>
+          <p class="purifier-hint" id="desktopPurifierRefillHint" role="status" hidden></p>
+        </div>
       </section>
 
       <section class="desktop-water-heater" id="desktopWaterHeater">
@@ -486,9 +517,9 @@
         <label for="desktopPurifierCaptcha">短信验证码</label>
         <input id="desktopPurifierCaptcha" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="短信验证码" required>
         <div class="dialog-actions">
-          <button class="primary" type="submit">完成连接</button>
+          <button class="primary" type="submit">授权并查找净水机</button>
         </div>
-        <p class="dialog-error" id="desktopPurifierSetupError"></p>
+        <p class="dialog-error" id="desktopPurifierSetupError" role="alert"></p>
       </form>
     </dialog>
 
@@ -528,6 +559,7 @@
 
     <div class="toast" id="toast" role="status"></div>
     <script src="/static/request.js?v=3" defer></script>
-    <script src="/static/app.js?v=51" defer></script>
+    <script src="/static/purifier.js?v=3" defer></script>
+    <script src="/static/app.js?v=52" defer></script>
   </body>
 </html>

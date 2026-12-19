@@ -1,0 +1,127 @@
+/* Keep the two themes; only the purifier uses this compact readings grid. */
+.purifier-status[data-online="true"] { color: var(--purifier-accent); }
+.purifier-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.purifier-meta:has(> [hidden] + [hidden]) { display: none; }
+.purifier-metrics[hidden], .purifier-hint[hidden], .purifier-meta [hidden] { display: none; }
+.purifier-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.purifier-metrics div {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  padding: clamp(10px, 2vh, 22px) 12px;
+  border-radius: 15px;
+  background: #f6f7f7;
+}
+.purifier-metrics dt, .purifier-metrics small { color: var(--muted); font-size: 12px; }
+.purifier-metrics dd {
+  margin: 0;
+  font-size: clamp(20px, 6vw, 27px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.purifier-metrics small { margin-left: 4px; font-weight: 500; }
+.purifier-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.purifier-metrics:not([hidden]) + .purifier-hint { margin-top: 8px; }
+.purifier-control[hidden] { display: none; }
+.purifier-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.purifier-control strong, .purifier-control small { display: block; }
+.purifier-control strong { font-size: 13px; }
+.purifier-control small { color: var(--muted); font-size: 12px; }
+.purifier-control .purifier-hint { grid-column: 1 / -1; }
+.purifier-heating {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--purifier-accent);
+  border-radius: 10px;
+  color: var(--purifier-accent);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.purifier-heating:disabled { opacity: .5; cursor: not-allowed; }
+.purifier-setting-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.purifier-setting-actions select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.purifier-setting-actions select:disabled { opacity: .6; }
+#desktopPurifier .purifier-setting-actions select { color-scheme: dark; }
+@media (max-width: 340px) {
+  .purifier-setting { grid-template-columns: minmax(0, 1fr); }
+}
+
+#purifierView .purifier-card {
+  --purifier-accent: #078248;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(14px, 4.5vw, 22px);
+  gap: 12px;
+  overflow-y: auto;
+}
+#purifierView .purifier-status { margin-top: 6px; font-size: 13px; }
+#purifierView .purifier-metrics div:first-child {
+  background: var(--green-soft);
+  color: var(--purifier-accent);
+}
+#purifierView .purifier-metrics div:first-child :is(dt,small) { color: inherit; }
+#purifierView .purifier-metrics div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+#purifierView .purifier-meta { flex-direction: column; }
+@media (max-height: 640px) {
+  #purifierView .purifier-card { gap: 8px; padding: 12px; }
+  #purifierView .purifier-metrics { gap: 6px; }
+  #purifierView .purifier-metrics div { gap: 2px; padding: 7px 10px; }
+}
+
+#desktopPurifier {
+  --purifier-accent: var(--green-bright);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: 7px;
+}
+#desktopPurifier .desktop-aupu-title strong { white-space: normal; }
+#desktopPurifier :is(.purifier-meta, .purifier-readings, .purifier-control) { grid-column: 1 / -1; }
+#desktopPurifier .purifier-metrics { grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 5px; }
+#desktopPurifier .purifier-metrics div {
+  gap: 3px;
+  padding: 7px 3px;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255,255,255,.03);
+}
+#desktopPurifier .purifier-metrics dd { font-size: 14px; color: var(--purifier-accent); }
+#desktopPurifier .purifier-metrics :is(dt, small) { font-size: 9px; }
+#desktopPurifier :is(.purifier-meta, .purifier-hint, .purifier-status) { font-size: 10px; }
+@media (max-width: 920px) {
+  .desktop-cloud-row:has(#desktopPurifier) { grid-template-columns: minmax(0, 1fr); }
+}

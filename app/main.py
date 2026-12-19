@@ -47,6 +47,8 @@ from app.aupu import MODE_LABELS, AupuCommand, AupuError, AupuQrStartRequest, au
 from app.plug import PlugCommand, plug
 from app.opple import OppleCommand, OppleError, opple_light
 from app.purifier import (
+    PurifierCommand,
+    PurifierControlError,
     PurifierError,
     PurifierLoginRequest,
     PurifierSmsRequest,
@@ -1918,6 +1920,26 @@ async def purifier_login(payload: PurifierLoginRequest) -> dict[str, Any]:
         return await purifier.login(payload)
     except PurifierError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/purifier/command", dependencies=[Depends(require_token)])
+async def purifier_command(payload: PurifierCommand, request: Request, response: Response) -> dict[str, Any]:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
+    origin = request.headers.get("origin")
+    site = request.headers.get("sec-fetch-site")
+    same_origin = f"{'https' if _secure_cookie(request) else 'http'}://{request.url.netloc}"
+    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
+    trusted_origins = {same_origin}
+    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
+        trusted_origins.add(f"https://{public_url.netloc}")
+    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await purifier.set_control(payload)
+    except PurifierControlError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/tv/screenshot", dependencies=[Depends(require_token)])
