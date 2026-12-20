@@ -3,10 +3,14 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock
 
-from app.sony import SonyTV
+from app.sony import FOREGROUND_APP_NAMES, TV_APP_PACKAGES, SonyTV
 
 
 class SonyLaunchAppTests(unittest.IsolatedAsyncioTestCase):
+    def test_iptv_shortcut_targets_installed_tv_app(self) -> None:
+        self.assertEqual(TV_APP_PACKAGES["iptv"]["package"], "com.tvbox.live7")
+        self.assertEqual(FOREGROUND_APP_NAMES["com.tvbox.live7"], "IPTV 直播")
+
     def setUp(self) -> None:
         self.tv = SonyTV()
         self.tv._launch_app_sync = lambda app_id, endpoint=None: {

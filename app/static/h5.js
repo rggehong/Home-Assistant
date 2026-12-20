@@ -26,6 +26,33 @@ const model = {
 const climateCommands = createClimateCommands(writeClimateCommand);
 
 const el = (selector) => document.querySelector(selector);
+// Some iOS in-app browsers ignore touch-action on blank layout areas.
+// Cancel only a second stationary tap on non-controls; keep scrolling,
+// buttons and two-finger pinch zoom available.
+let lastBlankTap = null;
+let touchStartPoint = null;
+document.addEventListener("touchstart", (event) => {
+  touchStartPoint = event.touches.length === 1
+    ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+    : null;
+}, { passive: true });
+document.addEventListener("touchend", (event) => {
+  const touch = event.changedTouches[0];
+  const blank = !event.target.closest("button, a, input, select, textarea, label, [role='button']");
+  if (!blank || !touchStartPoint || event.touches.length || !touch ||
+      Math.hypot(touch.clientX - touchStartPoint.x, touch.clientY - touchStartPoint.y) > 12) {
+    lastBlankTap = null;
+    return;
+  }
+  const now = Date.now();
+  if (lastBlankTap && now - lastBlankTap.time < 350 &&
+      Math.hypot(touch.clientX - lastBlankTap.x, touch.clientY - lastBlankTap.y) < 35) {
+    event.preventDefault();
+    lastBlankTap = null;
+  } else {
+    lastBlankTap = { time: now, x: touch.clientX, y: touch.clientY };
+  }
+}, { passive: false });
 const SONY_TV_DEVICE_ID = "sony-living-tv";
 const MIJIA_PLUG_DEVICE_ID = "mijia-plug-3";
 const AUPU_DEVICE_ID = "aupu-q360a-pro";

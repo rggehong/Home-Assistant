@@ -12,9 +12,10 @@
   font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; touch-action: manipulation; }
 [hidden] { display: none !important; }
 html { background: var(--page); }
+/* Keep pinch-to-zoom accessible, but avoid accidental double-tap zoom on controls. */
 body {
   margin: 0;
   color: var(--ink);
@@ -868,6 +869,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
   display: none;
   flex: 1 1 auto;
   min-height: 0;
+  touch-action: manipulation;
 }
 
 .hotata-view { display: none; min-height: 0; overflow: auto; }
@@ -1753,7 +1755,7 @@ body[data-view="tv"] #tvView { display: block; }
 .tv-app-button:disabled { cursor: not-allowed; opacity: .38; }
 .app-bilibili i { color: white; background: #fb7299; }
 .app-iqiyi i { color: white; background: #00be06; }
-.app-netflix i { color: white; background: #e50914; font-family: Arial, sans-serif; }
+.app-iptv i { color: white; background: #2364aa; font-family: Arial, sans-serif; }
 .app-netease i { color: white; background: #d52b2b; }
 .remote-row-three { grid-template-columns: 1fr 1fr 1fr; justify-items: center; }
 .remote-row-sides { grid-template-columns: 1fr 1fr 1fr; justify-items: center; }
@@ -1962,6 +1964,15 @@ body[data-view="tv"] #tvView { display: block; }
   .remote-lower-controls { gap: 11px; margin-top: 6px; }
   .remote-dpad { margin-top: 6px; }
   .remote-volume-rocker { grid-template-rows: 34px 10px 34px; width: 46px; }
+}
+
+/* iOS WebKit zooms the whole page when a focused form control is below 16px. */
+@media (max-width: 620px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 /* Mijia-inspired H5 visual system */

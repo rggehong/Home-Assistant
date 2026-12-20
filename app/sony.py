@@ -40,6 +40,7 @@ FOREGROUND_APP_NAMES = {
     "com.dangbei.TVHomeLauncher": "电视主页",
     "com.dangbeimarket": "当贝市场",
     "com.netflix.ninja": "Netflix",
+    "com.tvbox.live7": "IPTV 直播",
     "com.google.android.youtube.tv": "YouTube",
     "com.google.android.tvlauncher": "Android TV 主页",
     "com.google.android.apps.tv.launcherx": "Google TV 主页",
@@ -65,9 +66,9 @@ TV_APP_PACKAGES = {
         "name": "爱奇艺",
         "package": "com.gitvdemo.video",
     },
-    "netflix": {
-        "name": "Netflix",
-        "package": "com.netflix.ninja",
+    "iptv": {
+        "name": "IPTV 直播",
+        "package": "com.tvbox.live7",
     },
     "netease": {
         "name": "网易云",

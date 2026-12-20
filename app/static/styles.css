@@ -894,7 +894,7 @@ button { color: inherit; }
 .tv-app-button:disabled { cursor: not-allowed; opacity: .38; }
 .app-bilibili i { color: white; background: #fb7299; }
 .app-iqiyi i { color: white; background: #00be06; }
-.app-netflix i { color: white; background: #e50914; font-family: Arial, sans-serif; }
+.app-iptv i { color: white; background: #2364aa; font-family: Arial, sans-serif; }
 .app-netease i { color: white; background: #d52b2b; }
 .remote-row-three, .remote-row-sides { grid-template-columns: repeat(3, 1fr); justify-items: center; }
 .remote-lower-controls {
