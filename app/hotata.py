@@ -278,26 +278,43 @@ class HotataController:
             if not user_id or not access_token:
                 raise HotataError("登录成功但未返回完整授权信息")
             token_type = str(result.get("tokenType") or "bearer").strip()
+            existing = self._load()
+            same_account = str(existing.get("username") or "").strip() == request.username.strip()
             config = {
                 "username": request.username.strip(),
                 "user_id": user_id,
                 "access_token": f"{token_type} {access_token}",
                 "refresh_token": result.get("refreshToken") or "",
                 "expires_at": time.time() + int(result.get("expiresIn") or 2591999),
-                "best_position": 50,
-                "full_travel_seconds": 0,
-                "simulated_position": 100,
+                "best_position": _int_setting(existing, "best_position", 50),
+                "full_travel_seconds": _int_setting(existing, "full_travel_seconds", 0),
+                "simulated_position": _int_setting(existing, "simulated_position", 100),
             }
-            devices = await asyncio.to_thread(self._devices_sync, config)
-            if not devices:
+            device = None
+            list_error: str | None = None
+            try:
+                devices = await asyncio.to_thread(self._devices_sync, config)
+            except HotataError as exc:
+                devices = []
+                list_error = str(exc)
+            if devices:
+                device = next(
+                    (item for item in devices if self._normalise_mac(item.get("devicename")) == HOTATA_MAC.replace(":", "")),
+                    devices[0],
+                )
+            elif same_account and isinstance(existing.get("device"), dict) and self._iot_id(existing):
+                device = existing["device"]
+            else:
+                if list_error:
+                    raise HotataError(f"账号已登录，但获取设备列表失败：{list_error}")
                 raise HotataError("账号已登录，但没有发现好太太晾衣机")
-            device = next(
-                (item for item in devices if self._normalise_mac(item.get("devicename")) == HOTATA_MAC.replace(":", "")),
-                devices[0],
-            )
             config["device"] = device
             self._save(config)
-        return await self.status()
+            self._cached_cloud = None
+            self._cached_at = 0.0
+            self._backoff_until = 0.0
+            self._rate_limit_strikes = 0
+        return await self.status(force=True)
 
     @staticmethod
     def _normalise_mac(value: Any) -> str:
@@ -307,7 +324,9 @@ class HotataController:
         payload = self._base_payload(str(config["user_id"]))
         payload["sign"] = _sign(payload)
         data = self._request_configured_sync(API_DEVICE_LIST, payload, config)
-        devices = data.get("data") if str(data.get("code")) == "000" else []
+        if str(data.get("code")) != "000":
+            raise HotataError(self._message(data))
+        devices = data.get("data")
         return devices if isinstance(devices, list) else []
 
     @staticmethod
