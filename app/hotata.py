@@ -253,13 +253,7 @@ class HotataController:
     ) -> dict[str, Any]:
         if float(config.get("expires_at") or 0) < time.time() + 120:
             self._refresh_sync(config)
-        data = self._post(url, payload, str(config.get("access_token") or ""))
-        if str(data.get("code")) in {"401", "1073"} and self._refresh_sync(config):
-            payload["timestamp"] = int(time.time() * 1000)
-            payload["traceId"] = f"retry_{payload['timestamp']}"
-            payload["sign"] = _sign(payload)
-            data = self._post(url, payload, str(config.get("access_token") or ""))
-        return data
+        return self._post(url, payload, str(config.get("access_token") or ""))
 
     async def login(self, request: HotataLoginRequest) -> dict[str, Any]:
         if _is_paused():
@@ -352,15 +346,7 @@ class HotataController:
         for item in properties.get("data") or []:
             if isinstance(item, dict) and item.get("attribute"):
                 state[str(item["attribute"])] = item.get("value")
-
-        online_payload = self._base_payload(str(config["user_id"]), iot_id)
-        online_payload["sign"] = _sign(online_payload)
-        online_result = self._request_configured_sync(API_ONLINE_STATUS, online_payload, config)
-        online_code = str(online_result.get("code") or "")
-        if online_code != "000":
-            raise HotataError(self._message(online_result))
-        online = bool((online_result.get("data") or {}).get("onlineStatus"))
-        return {"online": online, "properties": state}
+        return {"online": True, "properties": state}
 
     def _format_status(self, base: dict[str, Any], state: dict[str, Any], *, error: str | None = None) -> dict[str, Any]:
         props = state["properties"]
@@ -402,7 +388,7 @@ class HotataController:
         if not base["configured"]:
             return base
         now = time.monotonic()
-        if not force and self._cached_cloud is not None and (now - self._cached_at) < 60.0:
+        if not force and self._cached_cloud is not None and (now - self._cached_at) < 300.0:
             return self._format_status(base, self._cached_cloud)
         if not force and now < self._backoff_until:
             if self._cached_cloud is not None and (now - self._cached_at) < 300.0:
@@ -414,8 +400,7 @@ class HotataController:
             msg = str(exc)
             if "频繁" in msg or "403" in msg:
                 self._rate_limit_strikes = min(self._rate_limit_strikes + 1, 3)
-                backoff_secs = (120.0, 300.0, 600.0)[self._rate_limit_strikes - 1]
-                self._backoff_until = now + backoff_secs
+                self._backoff_until = now + 600.0
             if self._cached_cloud is not None and (now - self._cached_at) < 300.0:
                 return self._format_status(base, self._cached_cloud, error=msg)
             return {**base, "error": msg}
@@ -500,7 +485,23 @@ class HotataController:
             config["best_position"] = request.best_position
             config["full_travel_seconds"] = request.full_travel_seconds
             self._save(config)
-        return await self.status()
+        base = {
+            "configured": bool(config.get("access_token") and self._iot_id(config)),
+            "ip": HOTATA_IP,
+            "mac": HOTATA_MAC,
+            "name": "好太太晾衣机",
+            "online": False,
+            "light": None,
+            "disinfection": None,
+            "motor_mode": None,
+            "motor_text": "等待授权",
+            "best_position": _int_setting(config, "best_position", 50),
+            "full_travel_seconds": _int_setting(config, "full_travel_seconds", 0),
+            "simulated_position": _int_setting(config, "simulated_position", 100),
+        }
+        if self._cached_cloud is not None:
+            return self._format_status(base, self._cached_cloud)
+        return base
 
 
 hotata = HotataController()

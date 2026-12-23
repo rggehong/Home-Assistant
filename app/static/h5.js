@@ -94,7 +94,7 @@ const realtimeRefreshIntervals = {
   dreame: 10_000,
   purifier: 10_000,
   "water-heater": 10_000,
-  hotata: 60_000,
+  hotata: 0,
 };
 
 const modeToApi = { Auto: "auto", Cool: "cool", Dry: "dry", Fan: "fan", Heat: "heat" };
@@ -410,6 +410,7 @@ function scheduleRealtimeRefresh(delay) {
   clearTimeout(realtimeRefreshTimer);
   if (document.hidden) return;
   const view = document.body.dataset.view || "control";
+  if (realtimeRefreshIntervals[view] === 0) return;
   realtimeRefreshTimer = setTimeout(runRealtimeRefresh, delay ?? realtimeRefreshIntervals[view] ?? 10_000);
 }
 
