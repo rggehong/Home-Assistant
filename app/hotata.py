@@ -150,6 +150,7 @@ class HotataController:
         self._cached_cloud: dict[str, Any] | None = None
         self._cached_at: float = 0.0
         self._backoff_until: float = 0.0
+        self._rate_limit_strikes: int = 0
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -374,7 +375,7 @@ class HotataController:
         if not base["configured"]:
             return base
         now = time.monotonic()
-        if not force and self._cached_cloud is not None and (now - self._cached_at) < 15.0:
+        if not force and self._cached_cloud is not None and (now - self._cached_at) < 60.0:
             return self._format_status(base, self._cached_cloud)
         if not force and now < self._backoff_until:
             if self._cached_cloud is not None and (now - self._cached_at) < 300.0:
@@ -385,13 +386,16 @@ class HotataController:
         except HotataError as exc:
             msg = str(exc)
             if "频繁" in msg or "403" in msg:
-                self._backoff_until = now + 35.0
+                self._rate_limit_strikes = min(self._rate_limit_strikes + 1, 3)
+                backoff_secs = (120.0, 300.0, 600.0)[self._rate_limit_strikes - 1]
+                self._backoff_until = now + backoff_secs
             if self._cached_cloud is not None and (now - self._cached_at) < 300.0:
                 return self._format_status(base, self._cached_cloud, error=msg)
             return {**base, "error": msg}
         self._cached_cloud = state
         self._cached_at = now
         self._backoff_until = 0.0
+        self._rate_limit_strikes = 0
         return self._format_status(base, state)
 
     async def _set_properties(self, config: dict[str, Any], values: dict[str, Any]) -> None:
