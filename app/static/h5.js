@@ -303,6 +303,7 @@ const viewLoads = new Map();
 let timerRevision = 0;
 let waitingForPlug = false;
 let savingSchedule = false;
+let hotataDraftDirty = false;
 
 async function loadViewData(view, force = false, { silent = false, realtime = false } = {}) {
   if (!view || view === "control") return;
@@ -625,9 +626,14 @@ function renderHotata() {
   el("#hotataMotorText").textContent = device.motor_text || "状态未知";
   el("#hotataPosition").textContent = `${device.simulated_position ?? 100}%`;
   el("#hotataBestLabel").textContent = `${device.best_position ?? 50}%`;
-  el("#hotataBestValue").textContent = `${device.best_position ?? 50}%`;
-  el("#hotataBestPosition").value = String(device.best_position ?? 50);
-  el("#hotataTravelSeconds").value = String(device.full_travel_seconds ?? 0);
+  const active = document.activeElement;
+  const editingBest = hotataDraftDirty || active === el("#hotataBestPosition") || active === el("#hotataTravelSeconds");
+  if (!editingBest) {
+    el("#hotataBestValue").textContent = `${device.best_position ?? 50}%`;
+    el("#hotataBestPosition").value = String(device.best_position ?? 50);
+    el("#hotataTravelSeconds").value = String(device.full_travel_seconds ?? 0);
+  }
+  el("#hotataSaveSettings").textContent = hotataDraftDirty ? "保存收衣点*" : "保存收衣点";
   el("#hotataLight").checked = Boolean(device.light);
   el("#hotataDisinfection").checked = Boolean(device.disinfection);
   const ready = Boolean(device.configured && device.online);
@@ -670,6 +676,7 @@ async function saveHotataSettings() {
         full_travel_seconds: Number(el("#hotataTravelSeconds").value),
       }),
     });
+    hotataDraftDirty = false;
     renderHotata();
     showToast("最佳收衣点已保存");
   } catch (error) {
@@ -1917,7 +1924,13 @@ el("#hotataDisinfection").addEventListener("change", (event) => {
   sendHotataCommand("disinfection", event.target.checked);
 });
 el("#hotataBestPosition").addEventListener("input", (event) => {
+  hotataDraftDirty = true;
   el("#hotataBestValue").textContent = `${event.target.value}%`;
+  el("#hotataSaveSettings").textContent = "保存收衣点*";
+});
+el("#hotataTravelSeconds").addEventListener("input", () => {
+  hotataDraftDirty = true;
+  el("#hotataSaveSettings").textContent = "保存收衣点*";
 });
 el("#hotataSaveSettings").addEventListener("click", saveHotataSettings);
 

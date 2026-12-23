@@ -38,6 +38,7 @@ const tvRefresh = createTVRefresh(state, {
 });
 const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
 let purifierPanel;
+let hotataDraftDirty = false;
 let scenesAlertsPanel;
 const waterHeaterAuthDialog = document.querySelector("#desktopWaterHeaterAuthDialog");
 const desktopDreameSetupDialog = document.querySelector("#desktopDreameSetupDialog");
@@ -429,9 +430,14 @@ function renderHotata() {
   document.querySelector("#desktopHotataMotor").textContent = device.motor_text || "状态未知";
   document.querySelector("#desktopHotataPosition").textContent = `估算高度 ${device.simulated_position ?? 100}%`;
   document.querySelector("#desktopHotataBestLabel").textContent = `${device.best_position ?? 50}%`;
-  document.querySelector("#desktopHotataBestValue").textContent = `${device.best_position ?? 50}%`;
-  document.querySelector("#desktopHotataBestPosition").value = String(device.best_position ?? 50);
-  document.querySelector("#desktopHotataTravel").value = String(device.full_travel_seconds ?? 0);
+  const activeEl = document.activeElement;
+  const editingHotata = hotataDraftDirty || activeEl === document.querySelector("#desktopHotataBestPosition") || activeEl === document.querySelector("#desktopHotataTravel");
+  if (!editingHotata) {
+    document.querySelector("#desktopHotataBestValue").textContent = `${device.best_position ?? 50}%`;
+    document.querySelector("#desktopHotataBestPosition").value = String(device.best_position ?? 50);
+    document.querySelector("#desktopHotataTravel").value = String(device.full_travel_seconds ?? 0);
+  }
+  document.querySelector("#desktopHotataSave").textContent = hotataDraftDirty ? "保存收衣点*" : "保存收衣点";
   document.querySelector("#desktopHotataLight").checked = Boolean(device.light);
   document.querySelector("#desktopHotataDisinfection").checked = Boolean(device.disinfection);
   const ready = Boolean(device.configured && device.online);
@@ -474,6 +480,7 @@ async function saveDesktopHotata() {
         full_travel_seconds: Number(document.querySelector("#desktopHotataTravel").value),
       }),
     });
+    hotataDraftDirty = false;
     renderHotata();
     showToast("最佳收衣点已保存");
   } catch (error) {
@@ -1355,7 +1362,13 @@ document.querySelector("#desktopHotataDisinfection").addEventListener("change", 
   sendDesktopHotata("disinfection", event.target.checked);
 });
 document.querySelector("#desktopHotataBestPosition").addEventListener("input", (event) => {
+  hotataDraftDirty = true;
   document.querySelector("#desktopHotataBestValue").textContent = `${event.target.value}%`;
+  document.querySelector("#desktopHotataSave").textContent = "保存收衣点*";
+});
+document.querySelector("#desktopHotataTravel").addEventListener("input", () => {
+  hotataDraftDirty = true;
+  document.querySelector("#desktopHotataSave").textContent = "保存收衣点*";
 });
 document.querySelector("#desktopHotataSave").addEventListener("click", saveDesktopHotata);
 

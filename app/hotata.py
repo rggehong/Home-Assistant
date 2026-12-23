@@ -136,6 +136,11 @@ def _sign(payload: dict[str, Any]) -> str:
     return hashlib.md5(("&".join(values) + APP_SECRET).encode()).hexdigest()
 
 
+def _int_setting(config: dict[str, Any], key: str, default: int) -> int:
+    value = config.get(key)
+    return default if value is None else int(value)
+
+
 class HotataController:
     def __init__(self) -> None:
         data_dir = Path(os.getenv("GREE_DATA_DIR", Path(__file__).parent.parent / "data"))
@@ -337,9 +342,9 @@ class HotataController:
             "disinfection": None,
             "motor_mode": None,
             "motor_text": "等待授权",
-            "best_position": int(config.get("best_position") or 50),
-            "full_travel_seconds": int(config.get("full_travel_seconds") or 0),
-            "simulated_position": int(config.get("simulated_position") or 100),
+            "best_position": _int_setting(config, "best_position", 50),
+            "full_travel_seconds": _int_setting(config, "full_travel_seconds", 0),
+            "simulated_position": _int_setting(config, "simulated_position", 100),
         }
         if not base["configured"]:
             return base
@@ -415,9 +420,9 @@ class HotataController:
                     raise HotataError("除菌指令缺少开关状态")
                 await self._set_properties(config, {"DisinfectionSwitch": int(request.enabled)})
             elif action == "best_position":
-                travel = int(config.get("full_travel_seconds") or 0)
-                target = int(config.get("best_position") or 50)
-                current = int(config.get("simulated_position") or 100)
+                travel = _int_setting(config, "full_travel_seconds", 0)
+                target = _int_setting(config, "best_position", 50)
+                current = _int_setting(config, "simulated_position", 100)
                 if travel <= 0:
                     raise HotataError("请先校准完整升降耗时，再使用最佳收衣点")
                 if target >= current:

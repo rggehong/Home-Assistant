@@ -100,3 +100,18 @@ class HotataControllerTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    async def test_zero_best_position_and_simulated_position_preserved(self):
+        from app.hotata import HotataController, HotataSettings
+        import tempfile, os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"GREE_DATA_DIR": folder}):
+                ctrl = HotataController()
+                ctrl._save({"best_position": 0, "full_travel_seconds": 12, "simulated_position": 0})
+                state = await ctrl.status()
+                self.assertEqual(state["best_position"], 0)
+                self.assertEqual(state["simulated_position"], 0)
+                updated = await ctrl.update_settings(HotataSettings(best_position=0, full_travel_seconds=15))
+                self.assertEqual(updated["best_position"], 0)
+                self.assertEqual(updated["full_travel_seconds"], 15)
