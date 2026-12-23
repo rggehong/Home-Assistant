@@ -2,6 +2,13 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-23 — 服务降权：迁移至专用非 root 用户 `gree-home`
+
+- 新建不可登录系统账号 `gree-home`（加入 `bluetooth` 组以保留蓝牙体脂秤与 AIS 灯访问能力），将 `data/`、`secrets/`、`.env` 属主收敛至 `gree-home:gree-home`。
+- 更新 `systemd/gree-ac-control.service` 与生产单元：切换为 `User=gree-home` / `Group=gree-home`，显式配置 `HOME=/var/lib/gree-home`、`ANDROID_USER_HOME=/var/lib/gree-home/.android`，并启用 `NoNewPrivileges=true` 与 `PrivateTmp=true`。
+- 迁移并重新配对索尼电视无线调试 ADB 至 `gree-home` 账号下运行。
+- 实机验收：`/health`（3/3 空调在线）、空调/浴霸/插座/欧普/净水机/晾衣机/萤石摄像头/定时任务全部返回 HTTP 200；索尼电视 `/api/tv/foreground` 与 `/api/tv/screenshot`（PNG）均返回 HTTP 200。
+
 ## 2026-12-23 — Phase 2 架构减债：按设备领域拆分 FastAPI 路由
 
 - 将原 `app/main.py`（2,053 行、64 个业务路由）按设备与功能域拆分为 6 个独立 `APIRouter` 模块：`app/routers/web_auth.py`（页面/健康检查/登录鉴权）、`app/routers/ac_schedules.py`（格力空调与定时任务）、`app/routers/tv.py`（索尼电视）、`app/routers/appliances.py`（浴霸/晾衣机/插座/欧普/AIS灯/净水机/热水器/天猫精灵/追觅）、`app/routers/media_health.py`（萤石摄像头/小米体脂秤）、`app/routers/aligenie.py`（AliGenie OAuth2/云端网关/个人技能回调）。

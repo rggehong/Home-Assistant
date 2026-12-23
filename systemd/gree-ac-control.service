@@ -7,11 +7,15 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/gree-ac-control
 EnvironmentFile=/opt/gree-ac-control/.env
+Environment=HOME=/var/lib/gree-home
+Environment=ANDROID_USER_HOME=/var/lib/gree-home/.android
 ExecStart=/opt/gree-ac-control/.venv/bin/python /opt/gree-ac-control/run.py
 Restart=on-failure
 RestartSec=5
-User=root
+User=gree-home
+Group=gree-home
+NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
-
