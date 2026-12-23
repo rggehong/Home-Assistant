@@ -94,7 +94,7 @@ const realtimeRefreshIntervals = {
   dreame: 10_000,
   purifier: 10_000,
   "water-heater": 10_000,
-  hotata: 5_000,
+  hotata: 15_000,
 };
 
 const modeToApi = { Auto: "auto", Cool: "cool", Dry: "dry", Fan: "fan", Heat: "heat" };

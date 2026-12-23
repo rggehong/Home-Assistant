@@ -147,6 +147,9 @@ class HotataController:
         self.path = data_dir / "hotata.json"
         self.lock = asyncio.Lock()
         self._position_task: asyncio.Task[None] | None = None
+        self._cached_cloud: dict[str, Any] | None = None
+        self._cached_at: float = 0.0
+        self._backoff_until: float = 0.0
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -316,21 +319,43 @@ class HotataController:
         payload = self._base_payload(str(config["user_id"]), iot_id)
         payload["sign"] = _sign(payload)
         properties = self._request_configured_sync(API_PROPERTY_GET, payload, config)
+        prop_code = str(properties.get("code") or "")
+        if prop_code != "000":
+            raise HotataError(self._message(properties))
         state: dict[str, Any] = {}
-        if str(properties.get("code")) == "000":
-            for item in properties.get("data") or []:
-                if isinstance(item, dict) and item.get("attribute"):
-                    state[str(item["attribute"])] = item.get("value")
+        for item in properties.get("data") or []:
+            if isinstance(item, dict) and item.get("attribute"):
+                state[str(item["attribute"])] = item.get("value")
 
         online_payload = self._base_payload(str(config["user_id"]), iot_id)
         online_payload["sign"] = _sign(online_payload)
         online_result = self._request_configured_sync(API_ONLINE_STATUS, online_payload, config)
-        online = False
-        if str(online_result.get("code")) == "000":
-            online = bool((online_result.get("data") or {}).get("onlineStatus"))
+        online_code = str(online_result.get("code") or "")
+        if online_code != "000":
+            raise HotataError(self._message(online_result))
+        online = bool((online_result.get("data") or {}).get("onlineStatus"))
         return {"online": online, "properties": state}
 
-    async def status(self) -> dict[str, Any]:
+    def _format_status(self, base: dict[str, Any], state: dict[str, Any], *, error: str | None = None) -> dict[str, Any]:
+        props = state["properties"]
+        try:
+            motor_mode = int(float(props.get("MotorControlMode", 0)))
+        except (TypeError, ValueError):
+            motor_mode = None
+        result = {
+            **base,
+            "online": state["online"],
+            "light": props.get("LightSwitch") in (True, 1, "1", "true"),
+            "disinfection": props.get("DisinfectionSwitch") in (True, 1, "1", "true"),
+            "motor_mode": motor_mode,
+            "motor_text": {0: "已停止", 1: "上升中", 2: "下降中"}.get(motor_mode, "状态未知"),
+            "raw_position": props.get("Position"),
+        }
+        if error:
+            result["error"] = error
+        return result
+
+    async def status(self, *, force: bool = False) -> dict[str, Any]:
         config = self._load()
         base = {
             "configured": bool(config.get("access_token") and self._iot_id(config)),
@@ -348,24 +373,26 @@ class HotataController:
         }
         if not base["configured"]:
             return base
+        now = time.monotonic()
+        if not force and self._cached_cloud is not None and (now - self._cached_at) < 15.0:
+            return self._format_status(base, self._cached_cloud)
+        if not force and now < self._backoff_until:
+            if self._cached_cloud is not None and (now - self._cached_at) < 300.0:
+                return self._format_status(base, self._cached_cloud)
+            return {**base, "error": "云端请求过于频繁，稍后自动恢复"}
         try:
             state = await asyncio.to_thread(self._state_sync, config)
         except HotataError as exc:
-            return {**base, "error": str(exc)}
-        props = state["properties"]
-        try:
-            motor_mode = int(float(props.get("MotorControlMode", 0)))
-        except (TypeError, ValueError):
-            motor_mode = None
-        return {
-            **base,
-            "online": state["online"],
-            "light": props.get("LightSwitch") in (True, 1, "1", "true"),
-            "disinfection": props.get("DisinfectionSwitch") in (True, 1, "1", "true"),
-            "motor_mode": motor_mode,
-            "motor_text": {0: "已停止", 1: "上升中", 2: "下降中"}.get(motor_mode, "状态未知"),
-            "raw_position": props.get("Position"),
-        }
+            msg = str(exc)
+            if "频繁" in msg or "403" in msg:
+                self._backoff_until = now + 35.0
+            if self._cached_cloud is not None and (now - self._cached_at) < 300.0:
+                return self._format_status(base, self._cached_cloud, error=msg)
+            return {**base, "error": msg}
+        self._cached_cloud = state
+        self._cached_at = now
+        self._backoff_until = 0.0
+        return self._format_status(base, state)
 
     async def _set_properties(self, config: dict[str, Any], values: dict[str, Any]) -> None:
         payload = self._base_payload(str(config["user_id"]), self._iot_id(config))
@@ -432,7 +459,7 @@ class HotataController:
                 seconds = max(0.5, (current - target) / 100 * travel)
                 self._position_task = asyncio.create_task(self._auto_stop(seconds, target))
         await asyncio.sleep(0.25)
-        return await self.status()
+        return await self.status(force=True)
 
     async def update_settings(self, request: HotataSettings) -> dict[str, Any]:
         async with self.lock:

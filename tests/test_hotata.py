@@ -115,3 +115,32 @@ if __name__ == "__main__":
                 updated = await ctrl.update_settings(HotataSettings(best_position=0, full_travel_seconds=15))
                 self.assertEqual(updated["best_position"], 0)
                 self.assertEqual(updated["full_travel_seconds"], 15)
+
+    async def test_rate_limit_preserves_cached_online_and_backs_off(self):
+        from app.hotata import HotataController, HotataError, HotataSettings
+        import tempfile, os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"GREE_DATA_DIR": folder}):
+                ctrl = HotataController()
+                ctrl._save({
+                    "access_token": "bearer demo",
+                    "user_id": "u1",
+                    "device": {"iotid": "iot1"},
+                    "best_position": 40,
+                    "full_travel_seconds": 8,
+                })
+                with patch.object(ctrl, "_state_sync", return_value={"online": True, "properties": {"MotorControlMode": 0}}) as fetch:
+                    first = await ctrl.status()
+                    self.assertTrue(first["online"])
+                    # Saving settings within 15s uses cache (no extra cloud call)
+                    updated = await ctrl.update_settings(HotataSettings(best_position=35, full_travel_seconds=10))
+                    self.assertEqual(updated["best_position"], 35)
+                    self.assertTrue(updated["online"])
+                    self.assertEqual(fetch.call_count, 1)
+                # Simulate cache expiry + 403 rate limit -> keeps cached online state instead of locking UI
+                ctrl._cached_at = 0.0
+                with patch.object(ctrl, "_state_sync", side_effect=HotataError("操作过于频繁")):
+                    throttled = await ctrl.status()
+                    self.assertTrue(throttled["online"])
+                    self.assertIn("频繁", throttled.get("error", ""))
