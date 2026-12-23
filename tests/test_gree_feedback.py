@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 from greeclimate.device import DeviceInfo
 from greeclimate.network import Response
 
+import tests._env  # noqa: F401
 from app import main
 from app.gree_feedback import ConfirmedDevice
 

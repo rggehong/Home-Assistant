@@ -1,5 +1,6 @@
 import unittest
 
+import tests._env  # noqa: F401
 from app.main import (
     LOWER_OUTLET_FORCED,
     LOWER_OUTLET_OFF,

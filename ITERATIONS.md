@@ -2,6 +2,17 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-23 — Phase 1 工程加固与发布门禁升级
+
+- 隔离单元测试数据目录：新增 `tests/_env.py` 与 `tests/__init__.py`，在导入 `app.main` 前默认将 `GREE_DATA_DIR` 指向临时目录并在退出时自动清理，修复非 root 环境下 5 个测试模块误读生产 `data/lan_identities.json` 导致的权限报错，全量 116 项 Python 测试与 6 个 Node 测试套件均可在无生产依赖下 100% 通过。
+- 升级发布验证脚本 `deploy/verify-and-restart.sh`：将全量 Python/JS 语法检查（覆盖全部 `app/static/*.js`）、隔离环境 Python 单元测试、全部 Node `.cjs` 安全与 UI 测试纳入重启前强制门禁，新增 `--check-only` 预检模式与重启后轮询 `/health` 健康检查。
+- 收敛目录与文件权限（`/opt/gree-ac-control` 由 `777` 收敛为 `755`、`requirements.txt` 由 `666` 收敛为 `644`、`secrets/` 收敛为 `700`），并将 `/opt` 下残留的 10 个历史迭代临时与备份目录归档至 `/opt/gree-ac-control-backups/legacy-20261223/`。
+- 验证：非 root 用户执行 `deploy/verify-and-restart.sh --check-only` 全量通过；生产服务 `/health` 正常。
+
+## 2026-12-20 — H5 防误缩放与索尼电视 IPTV 快捷入口
+
+- 补录提交 `1981b61`：修复 H5 移动端误触缩放问题，并为索尼电视新增 IPTV 快捷启动入口及对应单元测试。
+
 ## 2026-12-20 — 史密斯 DR1600HF2 远程控制
 
 - Web/H5 的净水机卡片增加远程加热开关、保温温度（80/90/98℃）及补水模式（空胆补水、智能补水）。沿用 AI‑LiNK 授权与家庭登录；安卓客户端加载新版 H5。

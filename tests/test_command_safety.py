@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+import tests._env  # noqa: F401
 from app import main
 from app.aupu import AupuController
 
