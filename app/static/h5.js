@@ -70,6 +70,7 @@ const tvRefresh = createTVRefresh(model, {
 });
 const aupuSetupDialog = el("#aupuSetupDialog");
 let purifierPanel;
+let scenesAlertsPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
 const dreameSetupDialog = el("#dreameSetupDialog");
 const hotataSetupDialog = el("#hotataSetupDialog");
@@ -309,7 +310,9 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
 
   const request = (async () => {
     try {
-      if (view === "tv") {
+      if (view === "scenes") {
+        if (scenesAlertsPanel) await scenesAlertsPanel.load(force && !realtime);
+      } else if (view === "tv") {
         if (document.hidden || tvRefresh.writing) return;
         const version = tvRefresh.version;
         const tv = await api("/api/tv", { headers: requestHeaders() });
@@ -2120,6 +2123,9 @@ logoutButton.addEventListener("click", async () => {
 });
 
 async function bootstrap() {
+  if (typeof createScenesAlertsPanel === "function") {
+    scenesAlertsPanel = createScenesAlertsPanel({ container: el("#scenesView"), mobile: true, api, headers: requestHeaders, showToast });
+  }
   if (typeof createPurifierPanel === "function") {
     purifierPanel = createPurifierPanel(model, { mobile: true, api, headers: requestHeaders, showToast });
   } else {

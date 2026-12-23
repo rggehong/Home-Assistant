@@ -2,6 +2,13 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-23 — Phase 3 产品升级：一键场景联动、全屋状态总览与飞书异常告警
+
+- 新增场景联动引擎 `app/scenes.py` 与接口 `GET /api/scenes`、`POST /api/scenes/{scene_id}/run`（同源校验 + 执行防重入）：内置「离家全关」「睡眠模式」「回家制冷」「回家制热」四大场景，单台设备离线或失败不阻塞其余设备，逐台回读确认并持久化执行记录（`data/scenes_state.json`，`0600`）；「离家全关」默认不动智能插座、「睡眠模式」保留卧室空调原状。
+- 新增全屋总览与飞书告警模块 `app/alerts.py` 与接口 `GET /api/overview`、`GET /api/alerts`、`GET/PUT /api/alerts/config`、`POST /api/alerts/test`：后台每 5 分钟静默巡检空调连续久开/离线、浴霸久开、史密斯净水机滤芯低寿命，支持飞书机器人 HTTPS Webhook 与可选 HMAC-SHA256 签名校验、告警冷却去重与恢复通知，凭据原子写入 `data/alerts_config.json`（`0600`）且不回传明文。
+- 新增 Web/H5 共享前端模块 `app/static/scenes_alerts.js` 与 `scenes_alerts.css`：H5 底部导航新增「场景告警」页，Web 端顶部新增总览与场景面板，支持二次确认执行、逐台回读结果展示及飞书配置/一键测试推送。
+- 验证：全量 125 项 Python 测试（含 `tests/test_scenes_alerts.py` 与 75 路由回归测试）及 6 套 Node 测试通过；生产服务重启健康，实机只读验收 `/api/scenes`、`/api/overview`、`/api/alerts/config` 与公网 H5/Desktop 页面正常。
+
 ## 2026-12-23 — 服务降权：迁移至专用非 root 用户 `gree-home`
 
 - 新建不可登录系统账号 `gree-home`（加入 `bluetooth` 组以保留蓝牙体脂秤与 AIS 灯访问能力），将 `data/`、`secrets/`、`.env` 属主收敛至 `gree-home:gree-home`。

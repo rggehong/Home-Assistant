@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import sys
 import re
 import time
 from contextlib import asynccontextmanager
@@ -43,6 +44,8 @@ from greeclimate.device import (
 from greeclimate.discovery import Discovery
 from app.gree_feedback import ConfirmedDevice
 from app.lan_addresses import candidate_ips, compact_mac, identities
+from app.alerts import AlertMonitor
+from app.scenes import SceneManager
 from app.aupu import MODE_LABELS, AupuCommand, AupuError, AupuQrStartRequest, aupu
 from app.plug import PlugCommand, plug
 from app.opple import OppleCommand, OppleError, opple_light
@@ -865,6 +868,10 @@ def require_token(
     raise HTTPException(status_code=401, detail="authentication required")
 
 
+scene_manager = SceneManager()
+alert_monitor = AlertMonitor()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     try:
@@ -875,6 +882,7 @@ async def lifespan(_: FastAPI):
     schedule_task = asyncio.create_task(schedules.run())
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
+    alert_task = asyncio.create_task(alert_monitor.run_monitor(sys.modules[__name__]))
     await ezviz.start()
     try:
         yield
@@ -883,7 +891,8 @@ async def lifespan(_: FastAPI):
         schedule_task.cancel()
         discovery_task.cancel()
         xiaomi_scale_task.cancel()
-        await asyncio.gather(schedule_task, discovery_task, xiaomi_scale_task, return_exceptions=True)
+        alert_task.cancel()
+        await asyncio.gather(schedule_task, discovery_task, xiaomi_scale_task, alert_task, return_exceptions=True)
         registry.close()
 
 
@@ -918,6 +927,7 @@ from app.routers import aligenie as _aligenie_router
 from app.routers import appliances as _appliances_router
 from app.routers import media_health as _media_health_router
 from app.routers import tv as _tv_router
+from app.routers import scenes_alerts as _scenes_alerts_router
 from app.routers import web_auth as _web_auth_router
 
 for _router_module in (
@@ -927,6 +937,7 @@ for _router_module in (
     _appliances_router,
     _media_health_router,
     _aligenie_router,
+    _scenes_alerts_router,
 ):
     app.include_router(_router_module.router)
 

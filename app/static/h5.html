@@ -9,6 +9,7 @@
     <title>智能家居</title>
     <link rel="icon" href="/favicon.ico?v=1" sizes="any">
     <link rel="stylesheet" href="/static/h5.css?v=66">
+    <link rel="stylesheet" href="/static/scenes_alerts.css?v=1">
     <link rel="stylesheet" href="/static/purifier.css?v=3">
   </head>
   <body>
@@ -670,8 +671,11 @@
         <div class="schedule-list" id="scheduleList"></div>
       </section>
 
+      <section id="scenesView" aria-label="场景联动与告警总览"></section>
+
       <nav class="view-nav" aria-label="页面功能">
         <button class="active" data-view="control"><span class="brand-mark brand-gree" aria-hidden="true">GREE</span><span>格力空调</span></button>
+        <button data-view="scenes"><span class="brand-mark" aria-hidden="true">SCENE</span><span>场景告警</span></button>
         <button data-view="tv"><span class="brand-mark brand-sony" aria-hidden="true">SONY</span><span>索尼电视</span></button>
         <button data-view="aupu"><span class="brand-mark" aria-hidden="true">AUPU</span><span>奥普浴霸</span></button>
         <button data-view="opple"><span class="brand-mark" aria-hidden="true">OPPLE</span><span>欧普照明</span></button>
@@ -812,6 +816,7 @@
     <div class="toast" id="toast" role="status"></div>
     <script src="/static/request.js?v=3" defer></script>
     <script src="/static/purifier.js?v=3" defer></script>
-    <script src="/static/h5.js?v=58" defer></script>
+    <script src="/static/scenes_alerts.js?v=1" defer></script>
+    <script src="/static/h5.js?v=59" defer></script>
   </body>
 </html>

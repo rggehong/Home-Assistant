@@ -38,6 +38,7 @@ const tvRefresh = createTVRefresh(state, {
 });
 const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
 let purifierPanel;
+let scenesAlertsPanel;
 const waterHeaterAuthDialog = document.querySelector("#desktopWaterHeaterAuthDialog");
 const desktopDreameSetupDialog = document.querySelector("#desktopDreameSetupDialog");
 const desktopHotataSetupDialog = document.querySelector("#desktopHotataSetupDialog");
@@ -1442,6 +1443,9 @@ logoutButton.addEventListener("click", async () => {
 });
 
 async function bootstrap() {
+  if (typeof createScenesAlertsPanel === "function") {
+    scenesAlertsPanel = createScenesAlertsPanel({ container: document.querySelector("#desktopScenesAlerts"), mobile: false, api, headers, showToast });
+  }
   if (typeof createPurifierPanel === "function") {
     purifierPanel = createPurifierPanel(state, { mobile: false, api, headers, showToast });
   } else {
