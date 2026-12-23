@@ -136,6 +136,10 @@ def _sign(payload: dict[str, Any]) -> str:
     return hashlib.md5(("&".join(values) + APP_SECRET).encode()).hexdigest()
 
 
+def _is_paused() -> bool:
+    return os.getenv("HOTATA_PAUSED", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _int_setting(config: dict[str, Any], key: str, default: int) -> int:
     value = config.get(key)
     return default if value is None else int(value)
@@ -258,6 +262,8 @@ class HotataController:
         return data
 
     async def login(self, request: HotataLoginRequest) -> dict[str, Any]:
+        if _is_paused():
+            raise HotataError("好太太晾衣机云端对接已暂停")
         async with self.lock:
             body = _login_body({
                 "username": request.username.strip(),
@@ -391,6 +397,8 @@ class HotataController:
             "full_travel_seconds": _int_setting(config, "full_travel_seconds", 0),
             "simulated_position": _int_setting(config, "simulated_position", 100),
         }
+        if _is_paused():
+            return {**base, "paused": True, "motor_text": "已暂停", "error": "已暂停云端对接，待官方 App 恢复后再开启"}
         if not base["configured"]:
             return base
         now = time.monotonic()
@@ -447,6 +455,8 @@ class HotataController:
             return
 
     async def command(self, request: HotataCommand) -> dict[str, Any]:
+        if _is_paused():
+            raise HotataError("好太太晾衣机云端对接已暂停")
         async with self.lock:
             config = self._load()
             if not config.get("access_token") or not self._iot_id(config):
