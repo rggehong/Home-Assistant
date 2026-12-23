@@ -2,6 +2,13 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-23 — Phase 2 架构减债：按设备领域拆分 FastAPI 路由
+
+- 将原 `app/main.py`（2,053 行、64 个业务路由）按设备与功能域拆分为 6 个独立 `APIRouter` 模块：`app/routers/web_auth.py`（页面/健康检查/登录鉴权）、`app/routers/ac_schedules.py`（格力空调与定时任务）、`app/routers/tv.py`（索尼电视）、`app/routers/appliances.py`（浴霸/晾衣机/插座/欧普/AIS灯/净水机/热水器/天猫精灵/追觅）、`app/routers/media_health.py`（萤石摄像头/小米体脂秤）、`app/routers/aligenie.py`（AliGenie OAuth2/云端网关/个人技能回调）。
+- `app/main.py` 缩减至 940 行（减少约 54%），保留全部兼容导出符号与单测 `patch.object(main, ...)` 行为，零接口路径或协议变更。
+- 新增路由一致性回归测试 `tests/test_router_registration.py`（校验全部 68 条注册路由），防止后续重构漏挂路由。
+- 验证：全量 117 项 Python 测试与 6 套 Node 测试通过；`deploy/verify-and-restart.sh` 重启验收 `/health`（3/3 空调在线）及公网 HTTPS H5/Desktop 页面正常。
+
 ## 2026-12-23 — Phase 1 工程加固与发布门禁升级
 
 - 隔离单元测试数据目录：新增 `tests/_env.py` 与 `tests/__init__.py`，在导入 `app.main` 前默认将 `GREE_DATA_DIR` 指向临时目录并在退出时自动清理，修复非 root 环境下 5 个测试模块误读生产 `data/lan_identities.json` 导致的权限报错，全量 116 项 Python 测试与 6 个 Node 测试套件均可在无生产依赖下 100% 通过。

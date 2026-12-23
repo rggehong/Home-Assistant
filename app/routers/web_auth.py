@@ -1,0 +1,114 @@
+"""Web/H5 page serving, health check, and session auth routes."""
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Cookie, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+
+from app import main
+
+router = APIRouter()
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> FileResponse:
+    return FileResponse(
+        main.STATIC_DIR / "favicon.ico",
+        media_type="image/x-icon",
+        headers={"Cache-Control": "public, max-age=604800"},
+    )
+
+
+@router.get("/", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    return FileResponse(
+        main.STATIC_DIR / "h5.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@router.get("/h5", include_in_schema=False)
+async def h5_dashboard() -> FileResponse:
+    return FileResponse(
+        main.STATIC_DIR / "h5.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@router.get("/desktop", include_in_schema=False)
+async def desktop_dashboard() -> FileResponse:
+    return FileResponse(
+        main.STATIC_DIR / "index.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@router.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "device_count": len(main.registry.devices),
+            "online_count": sum(device.recently_online and key not in main.registry._offline
+                                for key, device in main.registry.devices.items())}
+
+
+@router.post("/api/auth/login")
+async def login(payload: main.LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    address = main._client_address(request)
+    now = time.monotonic()
+    attempts = [
+        attempted_at
+        for attempted_at in main.login_failures.get(address, [])
+        if now - attempted_at < main.LOGIN_WINDOW
+    ]
+    if len(attempts) >= main.LOGIN_MAX_FAILURES:
+        raise HTTPException(
+            status_code=429,
+            detail="尝试次数过多，请稍后再试",
+            headers={"Retry-After": str(main.LOGIN_WINDOW)},
+        )
+
+    if not main._same_secret(payload.password, main._login_password()):
+        attempts.append(now)
+        main.login_failures[address] = attempts
+        await asyncio.sleep(0.35)
+        raise HTTPException(status_code=401, detail="家庭访问密码错误")
+
+    main.login_failures.pop(address, None)
+    expires_at = int(time.time()) + main.SESSION_MAX_AGE
+    response.set_cookie(
+        key=main.SESSION_COOKIE,
+        value=main._session_value(expires_at),
+        max_age=main.SESSION_MAX_AGE,
+        path="/",
+        secure=main._secure_cookie(request),
+        httponly=True,
+        samesite="strict",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "authenticated": True,
+        "expires_at": datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
+    }
+
+
+@router.get("/api/auth/status")
+async def auth_status(
+    gree_home_session: str | None = Cookie(default=None),
+) -> dict[str, bool]:
+    return {"authenticated": main._valid_session(gree_home_session)}
+
+
+@router.post("/api/auth/logout")
+async def logout(request: Request, response: Response) -> dict[str, bool]:
+    response.delete_cookie(
+        key=main.SESSION_COOKIE,
+        path="/",
+        secure=main._secure_cookie(request),
+        httponly=True,
+        samesite="strict",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"authenticated": False}
