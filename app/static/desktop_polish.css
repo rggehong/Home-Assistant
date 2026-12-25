@@ -1,12 +1,11 @@
 /* ==========================================================================
-   Architectural Home Console — Web Desktop Redesign (/desktop)
-   Inspired by Dieter Rams, Bang & Olufsen, and Japanese architectural
-   minimalism: warm travertine linen in daylight, matte basalt in dark mode.
-   - Zero AI clichés (no glowing ambient blobs, no neon gradients, no fake
-     heavy glassmorphism, no rainbow widget icons).
-   - Unlocks broken 100dvh overflow clipping so every panel breathes cleanly.
-   - Unified Swiss-grid card grammar, tonal monogram badges, restrained
-     graphite / sage / brass semantics, and crisp tabular typography.
+   Commercial Desktop Smart Home Design System (/desktop — v6)
+   Unified with H5's Apple Home x Mi Home x Aqara Home visual system:
+   - Light-first warm alabaster (#F5F5F7) + crisp white cards + auto Dark Mode
+   - Persistent 228px left sidebar with 1.75px linear SVG icons (responsive
+     top nav on narrow viewports) — replaces endless vertical scrolling!
+   - Focused workspaces: Overview / Climate / Kitchen & Bath / Home / Scenes
+   - Restrained Botanical Sage (#3D7A64) & Warm Amber (#C9853B) semantics.
    ========================================================================== */
 
 :root {
@@ -15,52 +14,59 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
     "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei",
     system-ui, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-rounded: ui-rounded, "SF Pro Rounded", "PingFang SC",
+    "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont,
+    "SF Pro Display", "PingFang SC", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Daylight Architectural Travertine & Matte Graphite */
-  --ui-bg: #f4f2ed;
-  --ui-surface: #fcfbf9;
-  --ui-surface-hover: #ffffff;
-  --ui-inset: #f0ede6;
-  --ui-inset-hover: #e8e4db;
-  --ui-border: #e5e1d8;
-  --ui-border-strong: #d4cfc3;
+  /* Light Mode — Warm Alabaster & Botanical Sage (identical product family to H5) */
+  --ui-bg: #f5f5f7;
+  --ui-sidebar: #fbfbfc;
+  --ui-surface: #ffffff;
+  --ui-surface-off: #fafafc;
+  --ui-inset: #f2f2f5;
+  --ui-inset-hover: #e9e9ef;
+  --ui-border: rgba(28, 28, 30, 0.08);
+  --ui-border-strong: rgba(28, 28, 30, 0.14);
 
-  --ui-ink: #1f1e1c;
-  --ui-ink-2: #68645d;
-  --ui-ink-3: #969188;
+  --ui-ink: #1d1d1f;
+  --ui-ink-2: #6e6e73;
+  --ui-ink-3: #98989f;
 
-  /* Primary structural action: Matte Espresso-Graphite */
+  --ui-accent: #3d7a64;
+  --ui-accent-solid: #468a71;
+  --ui-accent-soft: #eaf3ef;
+  --ui-accent-border: rgba(61, 122, 100, 0.2);
+
   --ui-primary-bg: #262522;
   --ui-primary-hover: #383632;
   --ui-primary-text: #faf9f6;
 
-  /* Quiet organic semantics (botanical sage, brushed brass, muted clay) */
-  --ui-sage: #4a7a5a;
-  --ui-sage-soft: #ebf2ed;
-  --ui-sage-border: rgba(74, 122, 90, 0.22);
+  --ui-sage: #46a86e;
+  --ui-sage-text: #2a7048;
+  --ui-sage-soft: #e9f6ee;
+  --ui-sage-border: rgba(70, 168, 110, 0.22);
 
-  --ui-brass: #b07840;
-  --ui-brass-soft: #f6efe6;
-  --ui-brass-border: rgba(176, 120, 64, 0.24);
+  --ui-brass: #c9853b;
+  --ui-brass-soft: #fbf2e6;
+  --ui-brass-border: rgba(201, 133, 59, 0.24);
 
-  --ui-clay: #b54b41;
-  --ui-clay-soft: #f8ecea;
-  --ui-clay-border: rgba(181, 75, 65, 0.22);
+  --ui-clay: #c94a44;
+  --ui-clay-soft: #fceeed;
+  --ui-clay-border: rgba(201, 74, 68, 0.22);
 
-  --ui-shadow: 0 1px 2px rgba(28, 25, 20, 0.04), 0 4px 14px rgba(28, 25, 20, 0.025);
-  --ui-shadow-dialog: 0 24px 64px rgba(20, 18, 15, 0.18);
+  --ui-shadow: 0 2px 10px rgba(0, 0, 0, 0.03), 0 0.5px 1px rgba(0, 0, 0, 0.025);
+  --ui-shadow-active: 0 4px 16px rgba(61, 122, 100, 0.075), 0 0.5px 1px rgba(0, 0, 0, 0.03);
+  --ui-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18);
 
-  /* Remap legacy styles.css tokens */
   --ink: var(--ui-ink);
   --muted: var(--ui-ink-2);
   --line: var(--ui-border);
   --panel: var(--ui-surface);
   --panel-strong: var(--ui-surface);
-  --green: var(--ui-sage);
-  --green-bright: var(--ui-sage);
+  --green: var(--ui-accent);
+  --green-bright: var(--ui-accent);
   --cream: var(--ui-ink);
   --dark: var(--ui-bg);
   --danger: var(--ui-clay);
@@ -69,38 +75,45 @@
   font-size: 14px;
 }
 
-/* Automatic Dark Mode: Matte Architectural Basalt & Warm Parchment */
 @media (prefers-color-scheme: dark) {
   :root {
-    --ui-bg: #141413;
-    --ui-surface: #1b1b19;
-    --ui-surface-hover: #20201d;
-    --ui-inset: #242321;
-    --ui-inset-hover: #2d2c29;
-    --ui-border: rgba(244, 240, 232, 0.085);
-    --ui-border-strong: rgba(244, 240, 232, 0.16);
+    --ui-bg: #0b0b0c;
+    --ui-sidebar: #121214;
+    --ui-surface: #18181b;
+    --ui-surface-off: #151518;
+    --ui-inset: #232327;
+    --ui-inset-hover: #2d2d33;
+    --ui-border: rgba(255, 255, 255, 0.08);
+    --ui-border-strong: rgba(255, 255, 255, 0.15);
 
-    --ui-ink: #eae7e0;
-    --ui-ink-2: #98938a;
-    --ui-ink-3: #68645d;
+    --ui-ink: #ececf0;
+    --ui-ink-2: #9898a0;
+    --ui-ink-3: #64646c;
 
-    --ui-primary-bg: #eae7e0;
+    --ui-accent: #73c4a7;
+    --ui-accent-solid: #4d9a7f;
+    --ui-accent-soft: rgba(115, 196, 167, 0.14);
+    --ui-accent-border: rgba(115, 196, 167, 0.26);
+
+    --ui-primary-bg: #ececf0;
     --ui-primary-hover: #ffffff;
-    --ui-primary-text: #181715;
+    --ui-primary-text: #141416;
 
-    --ui-sage: #70a581;
-    --ui-sage-soft: rgba(112, 165, 129, 0.14);
-    --ui-sage-border: rgba(112, 165, 129, 0.28);
+    --ui-sage: #4ec47e;
+    --ui-sage-text: #72da9b;
+    --ui-sage-soft: rgba(78, 196, 126, 0.15);
+    --ui-sage-border: rgba(78, 196, 126, 0.28);
 
-    --ui-brass: #d19860;
-    --ui-brass-soft: rgba(209, 152, 96, 0.14);
-    --ui-brass-border: rgba(209, 152, 96, 0.28);
+    --ui-brass: #e0a054;
+    --ui-brass-soft: rgba(224, 160, 84, 0.14);
+    --ui-brass-border: rgba(224, 160, 84, 0.28);
 
-    --ui-clay: #d86e64;
-    --ui-clay-soft: rgba(216, 110, 100, 0.15);
-    --ui-clay-border: rgba(216, 110, 100, 0.28);
+    --ui-clay: #e4726b;
+    --ui-clay-soft: rgba(228, 114, 107, 0.16);
+    --ui-clay-border: rgba(228, 114, 107, 0.28);
 
-    --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
+    --ui-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.05), 0 4px 16px rgba(0, 0, 0, 0.34);
+    --ui-shadow-active: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 6px 20px rgba(0, 0, 0, 0.42);
     --ui-shadow-dialog: 0 28px 80px rgba(0, 0, 0, 0.56);
 
     --ink: var(--ui-ink);
@@ -108,20 +121,18 @@
     --line: var(--ui-border);
     --panel: var(--ui-surface);
     --panel-strong: var(--ui-surface);
-    --green: var(--ui-sage);
-    --green-bright: var(--ui-sage);
+    --green: var(--ui-accent);
+    --green-bright: var(--ui-accent);
     --cream: var(--ui-ink);
     --dark: var(--ui-bg);
     --danger: var(--ui-clay);
   }
 }
 
-/* ---------- Strip AI Ambient Blobs & Fix Broken Desktop 100dvh Clipping ---------- */
+/* Strip ambient blobs & unlock natural scrolling */
 .ambient,
 .ambient-one,
-.ambient-two {
-  display: none !important;
-}
+.ambient-two { display: none !important; }
 
 html,
 body {
@@ -132,228 +143,503 @@ body {
   background: var(--ui-bg) !important;
   color: var(--ui-ink);
   font-family: var(--font-sans);
-  font-weight: 400;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-.shell {
-  display: block !important;
-  height: auto !important;
-  min-height: 100vh;
-  width: min(1320px, calc(100% - 64px)) !important;
-  margin: 0 auto;
-  padding-bottom: 48px;
+.ln-icon { display: block; flex-shrink: 0; }
+
+button, a, select, input, .do-tile {
+  transition: background-color 0.16s ease, border-color 0.16s ease,
+    box-shadow 0.16s ease, transform 0.14s cubic-bezier(0.32, 0.72, 0, 1),
+    color 0.16s ease, opacity 0.16s ease;
 }
 
-@media (max-width: 900px) {
-  .shell {
-    width: calc(100% - 28px) !important;
-  }
-}
+button:active:not(:disabled),
+.do-tile:active { transform: scale(0.98); }
 
-/* Calm, deliberate micro-interactions (no tacky scaling or glowing) */
-button,
-a,
-select,
-input {
-  transition: background-color 0.15s ease, border-color 0.15s ease,
-    color 0.15s ease, opacity 0.15s ease;
-}
-
-button:focus-visible,
-select:focus-visible,
-input:focus-visible,
-a:focus-visible {
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, .do-tile:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--ui-bg), 0 0 0 4px var(--ui-border-strong);
+  box-shadow: 0 0 0 3px var(--ui-accent-soft);
 }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--ui-border-strong); border-radius: 99px; }
 
-/* Tabular figures everywhere */
-.summary strong,
-.temp-value,
-.sa-metric strong,
-.desktop-dreame-metrics b,
-.desktop-plug-metrics b,
-.desktop-hotata-state strong,
-.purifier-summary b,
-.water-heater-summary b,
-.wh-metric strong,
-.wh-temp-val,
-.wh-sched-time,
-.purifier-metrics dd {
-  font-variant-numeric: tabular-nums;
+@keyframes deskFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-/* ---------- Poised Top Navigation Bar ---------- */
+/* ==========================================================================
+   1. Commercial Desktop App Frame (228px Left Sidebar + Main Workspace)
+   ========================================================================== */
+.desk-frame {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.desk-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 14px 18px;
+  background: var(--ui-sidebar);
+  border-right: 1px solid var(--ui-border);
+  z-index: 20;
+}
+
+.desk-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 4px 10px 20px;
+}
+
+.desk-brand-ico {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.desk-brand strong {
+  display: block;
+  font-family: var(--font-rounded);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ui-ink);
+  line-height: 1.2;
+}
+
+.desk-brand span {
+  font-size: 11px;
+  color: var(--ui-ink-3);
+}
+
+.desk-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+}
+
+.desk-nav-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ui-ink-2);
+  font-size: 13.5px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.desk-nav-btn:hover {
+  background: var(--ui-inset);
+  color: var(--ui-ink);
+}
+
+.desk-nav-btn.active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 500;
+}
+
+.desk-nav-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-clay);
+}
+
+.desk-sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.desk-mobile-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--ui-inset);
+  color: var(--ui-ink-2);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.desk-mobile-link:hover {
+  background: var(--ui-inset-hover);
+  color: var(--ui-ink);
+}
+
+/* Main content shell inside frame */
+.shell {
+  display: block !important;
+  height: auto !important;
+  min-height: 100vh;
+  width: 100% !important;
+  max-width: 1240px !important;
+  margin: 0 auto !important;
+  padding: 20px 32px 48px !important;
+}
+
+/* Compact Desktop Header Bar */
 .topbar {
-  padding: 20px 0 18px !important;
+  padding: 0 0 18px !important;
+  margin-bottom: 20px;
   border-bottom: 1px solid var(--ui-border);
 }
 
-.brand { gap: 12px; }
+.topbar .brand { display: flex; align-items: center; gap: 12px; }
+.topbar .brand-mark { display: none; }
+.topbar .brand .eyebrow { display: none; }
 
-.brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: 1px solid var(--ui-border);
-  background: var(--ui-surface);
+.desk-page-head h1 {
+  margin: 0;
+  font-family: var(--font-rounded);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--ui-ink);
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 500;
 }
 
-.eyebrow {
-  color: var(--ui-ink-3);
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
+.desk-page-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ui-ink-2);
 }
+
+.top-actions { gap: 8px; }
+.top-actions .mobile-link { display: none; }
 
 .connection {
   padding: 6px 12px;
   border-radius: 999px;
-  border: 1px solid var(--ui-border);
+  border: 0.5px solid var(--ui-border);
   background: var(--ui-surface);
   color: var(--ui-ink-2);
   font-size: 12px;
   margin-right: 4px;
 }
 
-.connection i {
-  width: 7px;
-  height: 7px;
-  box-shadow: none;
-  background: var(--ui-brass);
-}
-
+.connection i { width: 7px; height: 7px; box-shadow: none; background: var(--ui-brass); }
 .connection.online i { background: var(--ui-sage); }
 .connection.error i { background: var(--ui-clay); }
 
 .icon-button,
 .profile-button {
+  display: inline-grid;
+  place-items: center;
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  border: 1px solid var(--ui-border);
+  border: 0.5px solid var(--ui-border);
   background: var(--ui-surface);
-  color: var(--ui-ink);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 500;
+  color: var(--ui-ink-2);
+  font-size: 14px;
+  cursor: pointer;
 }
-
-.icon-button { font-size: 17px; }
 
 .icon-button:hover,
 .profile-button:hover {
   background: var(--ui-inset);
-  border-color: var(--ui-border-strong);
+  color: var(--ui-ink);
   transform: none;
 }
 
-/* ---------- Editorial Status Header (Compact, Above-the-Fold Poise) ---------- */
-.hero {
-  display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  align-items: end;
-  gap: 32px;
-  padding: 26px 0 22px !important;
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--ui-border);
+/* Hide legacy marketing hero (data stays live in Overview KPIs & Topbar) */
+.hero { display: none !important; }
+
+/* ==========================================================================
+   2. Tab-Based Focused Workspace Visibility (Zero 4000px Scroll Wall!)
+   ========================================================================== */
+#desktopOverview,
+.desktop-scenes-alerts,
+.shell > .section-heading,
+.desktop-aupu,
+.desktop-hotata,
+.desktop-plug,
+.desktop-opple,
+.desktop-cloud-row,
+.desktop-kitchen-row,
+.desktop-smart-row,
+.desktop-cameras,
+.workspace {
+  display: none;
 }
 
-.hero h2 {
-  margin: 8px 0 0 !important;
-  font-family: var(--font-display);
-  font-size: clamp(24px, 2.5vw, 30px) !important;
+body[data-desk-tab="overview"] #desktopOverview {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  animation: deskFadeIn 0.2s ease;
+}
+
+body[data-desk-tab="climate"] .shell > .section-heading { display: flex; }
+body[data-desk-tab="climate"] .workspace { display: grid !important; animation: deskFadeIn 0.2s ease; }
+
+body[data-desk-tab="kitchen"] .desktop-cloud-row,
+body[data-desk-tab="kitchen"] .desktop-kitchen-row { display: grid !important; animation: deskFadeIn 0.2s ease; }
+body[data-desk-tab="kitchen"] .desktop-aupu { display: grid !important; animation: deskFadeIn 0.2s ease; }
+
+body[data-desk-tab="living"] .desktop-opple,
+body[data-desk-tab="living"] .desktop-plug,
+body[data-desk-tab="living"] .desktop-hotata,
+body[data-desk-tab="living"] .desktop-cameras { display: grid !important; animation: deskFadeIn 0.2s ease; }
+body[data-desk-tab="living"] .desktop-smart-row { display: grid !important; animation: deskFadeIn 0.2s ease; }
+
+body[data-desk-tab="scenes"] .desktop-scenes-alerts { display: block !important; animation: deskFadeIn 0.2s ease; }
+
+/* ==========================================================================
+   3. Flagship Desktop Overview (#desktopOverview)
+   ========================================================================== */
+.do-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.do-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 15px 18px;
+  border-radius: 16px;
+  border: 0.5px solid var(--ui-border);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow);
+  text-align: left;
+}
+
+.do-kpi-btn { cursor: pointer; }
+.do-kpi-btn:hover { border-color: var(--ui-border-strong); }
+.do-kpi span { font-size: 12px; color: var(--ui-ink-3); }
+.do-kpi strong {
+  font-family: var(--font-rounded);
+  font-size: 22px;
   font-weight: 500;
-  line-height: 1.25 !important;
-  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+  font-variant-numeric: tabular-nums;
+}
+.do-kpi strong em { font-style: normal; font-size: 12px; color: var(--ui-ink-2); font-weight: 400; }
+.do-kpi-btn.has-alert strong { color: var(--ui-clay); }
+
+.do-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.do-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.do-head h3 {
+  margin: 0;
+  font-family: var(--font-rounded);
+  font-size: 15px;
+  font-weight: 600;
   color: var(--ui-ink);
 }
 
-.hero h2 br { display: none; }
+.do-link {
+  border: 0;
+  background: transparent;
+  color: var(--ui-accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
 
-.hero h2 em {
+.do-scene-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.do-scene-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  border-radius: 15px;
+  border: 0.5px solid var(--ui-border);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow);
+  text-align: left;
+  cursor: pointer;
+}
+
+.do-scene-card:hover:not(:disabled) { border-color: var(--ui-accent-border); }
+.do-scene-card.is-busy { opacity: 0.6; }
+
+.do-scene-ico {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  flex-shrink: 0;
+}
+
+.do-scene-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.do-scene-txt strong { font-size: 13.5px; font-weight: 500; color: var(--ui-ink); }
+.do-scene-txt small {
+  font-size: 11px;
+  color: var(--ui-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.do-room-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.do-room-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid var(--ui-border);
+  background: var(--ui-surface);
   color: var(--ui-ink-2);
-  font-style: normal;
-  font-weight: 400;
-}
-
-.summary {
-  justify-content: flex-end;
-  gap: 32px;
-  padding: 0 !important;
-  border-top: 0;
-}
-
-.summary div {
-  display: grid;
-  gap: 3px;
-  padding-left: 24px;
-  border-left: 1px solid var(--ui-border);
-}
-
-.summary div:first-child {
-  padding-left: 0;
-  border-left: 0;
-}
-
-.summary strong {
-  font-family: var(--font-display);
-  font-size: 22px !important;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  color: var(--ui-ink);
-}
-
-.summary span {
-  color: var(--ui-ink-3);
-  font-size: 11.5px;
-}
-
-.section-heading {
-  margin: 24px 0 14px !important;
-  align-items: baseline;
-}
-
-.section-heading h3 {
-  margin: 4px 0 0 !important;
-  font-family: var(--font-display);
-  font-size: 17px !important;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--ui-ink);
-}
-
-.section-heading > p {
-  color: var(--ui-ink-3);
   font-size: 12px;
+  cursor: pointer;
 }
 
-/* ---------- Unified Architectural Card System ---------- */
+.do-room-pill span { font-size: 10.5px; color: var(--ui-ink-3); font-variant-numeric: tabular-nums; }
+.do-room-pill.active {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-border);
+  color: var(--ui-accent);
+  font-weight: 500;
+}
+.do-room-pill.active span { color: var(--ui-accent); }
+
+.do-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.do-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 118px;
+  padding: 15px;
+  border-radius: 18px;
+  border: 0.5px solid var(--ui-border);
+  background: var(--ui-surface-off);
+  box-shadow: var(--ui-shadow);
+  cursor: pointer;
+}
+
+.do-tile:hover { border-color: var(--ui-border-strong); }
+.do-tile.is-on { background: var(--ui-surface); box-shadow: var(--ui-shadow-active); }
+.do-tile.is-on.tone-sage { border-color: var(--ui-accent-border); }
+.do-tile.is-on.tone-warm { border-color: var(--ui-brass-border); }
+.do-tile.is-offline { opacity: 0.65; }
+.do-tile.is-busy { opacity: 0.6; }
+
+.do-tile-top { display: flex; align-items: center; justify-content: space-between; }
+
+.do-tile-ico {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--ui-inset);
+  color: var(--ui-ink-2);
+}
+.do-tile.tone-sage .do-tile-ico { background: var(--ui-accent-soft); color: var(--ui-accent); }
+.do-tile.tone-warm .do-tile-ico { background: var(--ui-brass-soft); color: var(--ui-brass); }
+
+.do-tile-power {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0.5px solid var(--ui-border);
+  background: var(--ui-inset);
+  color: var(--ui-ink-3);
+  cursor: pointer;
+}
+.do-tile-power.is-on { border-color: transparent; background: var(--ui-accent-solid); color: #ffffff; }
+.do-tile.tone-warm .do-tile-power.is-on { background: var(--ui-brass); color: #ffffff; }
+.do-tile-arrow { color: var(--ui-ink-3); }
+
+.do-tile-body { display: flex; flex-direction: column; gap: 3px; margin-top: 14px; min-width: 0; }
+.do-tile-body strong { font-size: 14px; font-weight: 500; color: var(--ui-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.do-tile-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-ink-2); min-width: 0; }
+.do-tile-status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.do-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.do-dot.is-on { background: var(--ui-sage); }
+.do-tile.tone-warm .do-dot.is-on { background: var(--ui-brass); }
+.do-dot.is-idle { background: var(--ui-ink-3); opacity: 0.5; }
+.do-dot.is-off { background: var(--ui-clay); opacity: 0.7; }
+.do-empty { grid-column: 1 / -1; padding: 22px; text-align: center; color: var(--ui-ink-3); font-size: 13px; }
+
+/* ==========================================================================
+   4. Unified Commercial Styling Across All Dedicated Workspace Views
+   ========================================================================== */
 .desktop-scenes-alerts,
 .desktop-aupu,
 .desktop-hotata,
 .desktop-plug,
 .desktop-opple,
 .desktop-cloud-row,
+.desktop-kitchen-row,
 .desktop-smart-row,
 .desktop-cameras {
   margin-bottom: 16px !important;
+  gap: 16px;
 }
 
-.desktop-cloud-row,
-.desktop-smart-row {
-  gap: 16px;
+.desktop-kitchen-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .desktop-scenes-alerts .sa-card,
@@ -367,10 +653,12 @@ a:focus-visible {
 .desktop-cameras,
 .device-card,
 .skeleton-card,
-.desktop-schedules {
+.desktop-schedules,
+.desktop-tv,
+.desktop-kitchen-slot .ka-card {
   background: var(--ui-surface) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 16px !important;
+  border: 0.5px solid var(--ui-border) !important;
+  border-radius: 18px !important;
   box-shadow: var(--ui-shadow) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -385,802 +673,259 @@ a:focus-visible {
 .desktop-water-heater,
 .desktop-smart-card,
 .desktop-cameras,
-.desktop-scenes-alerts .sa-card {
+.desktop-scenes-alerts .sa-card,
+.desktop-kitchen-slot .ka-card {
   padding: 18px 20px !important;
 }
 
-/* Unified Monochrome Tonal Monogram Badges (No Rainbow Widget Circus) */
-.aupu-mark,
-.opple-mark,
-.water-heater-mark,
-.ezviz-mark,
-.tmall-mark,
-.dreame-mark,
-.purifier-mark,
-.plug-mark {
+/* Monochrome Tonal Badges */
+.aupu-mark, .opple-mark, .water-heater-mark, .ezviz-mark, .tmall-mark, .dreame-mark, .purifier-mark, .plug-mark {
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  border: 1px solid var(--ui-border);
-  background: var(--ui-inset) !important;
-  color: var(--ui-ink) !important;
-  font-family: var(--font-display);
+  border-radius: 11px;
+  border: 0;
+  background: var(--ui-accent-soft) !important;
+  color: var(--ui-accent) !important;
+  font-family: var(--font-rounded);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
 .desktop-aupu-title { gap: 12px; }
-.desktop-aupu-title strong {
-  font-size: 14.5px !important;
-  font-weight: 500;
-  color: var(--ui-ink);
-}
-.desktop-aupu-title small {
-  font-size: 12px !important;
-  color: var(--ui-ink-2);
-}
+.desktop-aupu-title strong { font-size: 14.5px !important; font-weight: 500; color: var(--ui-ink); }
+.desktop-aupu-title small { font-size: 12px !important; color: var(--ui-ink-2); }
 
-/* ---------- Unified Control Grammar (Inputs, Selects, Buttons) ---------- */
-select,
-input[type="text"],
-input[type="password"],
-input[type="number"],
-input[type="time"],
-input[type="tel"],
-input[type="datetime-local"] {
+/* Controls & Buttons */
+select, input[type="text"], input[type="password"], input[type="number"], input[type="time"], input[type="tel"], input[type="datetime-local"] {
   background: var(--ui-inset);
-  border: 1px solid var(--ui-border);
+  border: 0.5px solid var(--ui-border);
   border-radius: 10px;
   color: var(--ui-ink);
   font-size: 13px;
-  font-weight: 400;
 }
 
-select:hover,
-input[type="text"]:hover,
-input[type="number"]:hover,
-input[type="time"]:hover {
-  border-color: var(--ui-border-strong);
-}
-
-/* Primary Buttons: Matte Graphite (Light) / Warm Parchment (Dark) */
-.primary,
-.apply-button,
-.schedule-submit,
-.desktop-aupu-setup,
-.desktop-plug-schedule,
-.desktop-scenes-alerts .sa-scene-btn,
-.desktop-scenes-alerts .sa-btn-primary,
-.desktop-water-heater .wh-btn.primary,
-#desktopPurifier .wh-btn.primary,
+.primary, .apply-button, .schedule-submit, .desktop-aupu-setup, .desktop-plug-schedule,
+.desktop-scenes-alerts .sa-scene-btn, .desktop-scenes-alerts .sa-btn-primary,
+.desktop-water-heater .wh-btn.primary, #desktopPurifier .wh-btn.primary,
 .desktop-cameras .ezviz-actions button:first-child,
-.desktop-hotata-motor .is-stop,
-.desktop-hotata-best {
-  background: var(--ui-primary-bg) !important;
-  color: var(--ui-primary-text) !important;
-  border: 1px solid transparent !important;
-  border-radius: 10px !important;
+.desktop-hotata-motor .is-stop, .desktop-hotata-best,
+.desktop-kitchen-slot .ka-start-btn {
+  background: var(--ui-accent-soft) !important;
+  color: var(--ui-accent) !important;
+  border: 1px solid var(--ui-accent-border) !important;
+  border-radius: 11px !important;
   font-size: 12.5px !important;
   font-weight: 500 !important;
   box-shadow: none !important;
   cursor: pointer;
 }
 
-.primary:hover:not(:disabled),
-.apply-button:hover:not(:disabled),
-.schedule-submit:hover:not(:disabled),
-.desktop-aupu-setup:hover:not(:disabled),
-.desktop-plug-schedule:hover:not(:disabled),
-.desktop-scenes-alerts .sa-scene-btn:hover:not(:disabled),
-.desktop-scenes-alerts .sa-btn-primary:hover:not(:disabled),
-.desktop-water-heater .wh-btn.primary:hover:not(:disabled),
-#desktopPurifier .wh-btn.primary:hover:not(:disabled),
-.desktop-cameras .ezviz-actions button:first-child:hover:not(:disabled) {
-  background: var(--ui-primary-hover) !important;
-  filter: none;
-}
-
-/* Secondary / Neutral Buttons */
-.secondary,
-.desktop-scenes-alerts .sa-btn-ghost,
-.desktop-purifier-detail,
-.desktop-water-heater-badge,
-.desktop-water-heater .wh-btn:not(.primary):not(.danger),
-#desktopPurifier .wh-btn:not(.primary):not(.danger),
-.desktop-hotata-motor button:not(.is-stop),
-.desktop-hotata-save,
-.desktop-dreame-actions button,
-.desktop-aupu-modes button,
-.desktop-cameras .ezviz-actions button:not(:first-child),
-.schedule-quick-times button {
+.secondary, .desktop-scenes-alerts .sa-btn-ghost, .desktop-purifier-detail,
+.desktop-water-heater-badge, .desktop-water-heater .wh-btn:not(.primary):not(.danger),
+#desktopPurifier .wh-btn:not(.primary):not(.danger), .desktop-hotata-motor button:not(.is-stop),
+.desktop-hotata-save, .desktop-dreame-actions button, .desktop-aupu-modes button,
+.desktop-cameras .ezviz-actions button:not(:first-child), .schedule-quick-times button {
   background: var(--ui-inset) !important;
   color: var(--ui-ink) !important;
-  border: 1px solid var(--ui-border) !important;
+  border: 0.5px solid var(--ui-border) !important;
   border-radius: 10px !important;
   font-size: 12px !important;
   font-weight: 400 !important;
-  box-shadow: none !important;
   cursor: pointer;
 }
 
-.desktop-scenes-alerts .sa-btn-ghost:hover:not(:disabled),
-.desktop-purifier-detail:hover,
-.desktop-water-heater-badge:hover,
-.desktop-water-heater .wh-btn:not(.primary):not(.danger):hover:not(:disabled),
-#desktopPurifier .wh-btn:not(.primary):not(.danger):hover:not(:disabled),
-.desktop-hotata-motor button:not(.is-stop):hover:not(:disabled),
-.desktop-hotata-save:hover:not(:disabled),
-.desktop-dreame-actions button:hover:not(:disabled),
-.desktop-aupu-modes button:hover:not(:disabled),
-.schedule-quick-times button:hover {
-  background: var(--ui-inset-hover) !important;
-  border-color: var(--ui-border-strong) !important;
-}
-
-.desktop-aupu-modes button.active,
-.schedule-quick-times button.active {
-  background: var(--ui-primary-bg) !important;
-  color: var(--ui-primary-text) !important;
-  border-color: transparent !important;
+.desktop-aupu-modes button.active, .schedule-quick-times button.active {
+  background: var(--ui-accent-soft) !important;
+  border-color: var(--ui-accent-border) !important;
+  color: var(--ui-accent) !important;
   font-weight: 500 !important;
 }
 
-.desktop-water-heater-badge.online {
-  background: var(--ui-sage-soft) !important;
-  border-color: var(--ui-sage-border) !important;
-  color: var(--ui-sage) !important;
-}
-
-.desktop-water-heater .wh-btn.danger,
-#desktopPurifier .wh-btn.danger {
+.desktop-water-heater .wh-btn.danger, #desktopPurifier .wh-btn.danger {
   background: var(--ui-clay-soft) !important;
-  border: 1px solid var(--ui-clay-border) !important;
+  border: 0 !important;
   color: var(--ui-clay) !important;
 }
 
-/* ---------- Scenes & Alerts (.desktop-scenes-alerts) ---------- */
+/* Scenes & Alerts */
 .desktop-scenes-alerts .sa-stack { gap: 16px; }
+.desktop-scenes-alerts .sa-card-head h3 { font-family: var(--font-rounded); font-size: 15px; font-weight: 600; color: var(--ui-ink); }
+.desktop-scenes-alerts .sa-card-head small, .desktop-scenes-alerts .sa-metric span, .desktop-scenes-alerts .sa-scene-desc, .desktop-scenes-alerts .sa-scene-meta, .desktop-scenes-alerts .sa-field, .desktop-scenes-alerts .sa-toggle-row { color: var(--ui-ink-2); font-size: 12px; }
+.desktop-scenes-alerts .sa-metric, .desktop-scenes-alerts .sa-scene-card, .desktop-scenes-alerts .sa-result-row { background: var(--ui-inset); border: 0; border-radius: 13px; color: var(--ui-ink); }
+.desktop-scenes-alerts .sa-metric strong { font-family: var(--font-rounded); color: var(--ui-ink); font-size: 19px; font-weight: 500; }
+.desktop-scenes-alerts .sa-scene-title { color: var(--ui-ink); font-size: 14px; font-weight: 500; }
+.desktop-scenes-alerts .sa-scene-badge { background: var(--ui-surface); color: var(--ui-ink-2); }
+.desktop-scenes-alerts .sa-chip { background: var(--ui-sage-soft); color: var(--ui-sage-text); font-size: 12px; }
+.desktop-scenes-alerts .sa-chip.offline { background: var(--ui-inset); color: var(--ui-ink-3); }
+.desktop-scenes-alerts .sa-alert-ok { background: var(--ui-sage-soft); border: 0; color: var(--ui-sage-text); }
+.desktop-scenes-alerts .sa-alert-item { background: var(--ui-brass-soft); border: 0; color: var(--ui-brass); }
+.desktop-scenes-alerts .sa-alert-item.error { background: var(--ui-clay-soft); border: 0; color: var(--ui-clay); }
+.desktop-scenes-alerts .sa-field input[type="text"], .desktop-scenes-alerts .sa-field input[type="password"], .desktop-scenes-alerts .sa-field input[type="number"] { background: var(--ui-inset); border: 0.5px solid var(--ui-border-strong); color: var(--ui-ink); padding: 8px 11px; }
 
-.desktop-scenes-alerts .sa-card-head h3 {
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--ui-ink);
+/* Appliance Tiles & Controls */
+.desktop-plug-metrics span, .purifier-summary span, .water-heater-summary span, .desktop-dreame-metrics span, .desktop-dreame-toggles label, .desktop-dreame-footer span, .desktop-tmall-list span {
+  background: var(--ui-inset) !important; border: 0 !important; color: var(--ui-ink-2) !important; border-radius: 11px;
 }
-
-.desktop-scenes-alerts .sa-card-head small,
-.desktop-scenes-alerts .sa-metric span,
-.desktop-scenes-alerts .sa-scene-desc,
-.desktop-scenes-alerts .sa-scene-meta,
-.desktop-scenes-alerts .sa-field,
-.desktop-scenes-alerts .sa-toggle-row {
-  color: var(--ui-ink-2);
-  font-size: 12px;
-}
-
-.desktop-scenes-alerts .sa-metric {
-  background: var(--ui-inset);
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-  padding: 12px;
-}
-
-.desktop-scenes-alerts .sa-metric strong {
-  color: var(--ui-ink);
-  font-size: 20px;
-  font-weight: 500;
-}
-
-.desktop-scenes-alerts .sa-metric.has-alert strong { color: var(--ui-clay); }
-
-.desktop-scenes-alerts .sa-chip {
-  background: var(--ui-sage-soft);
-  border: 1px solid var(--ui-sage-border);
-  color: var(--ui-sage);
-  font-size: 12px;
-}
-
-.desktop-scenes-alerts .sa-chip.offline {
-  background: var(--ui-inset);
-  border-color: var(--ui-border);
-  color: var(--ui-ink-3);
-}
-
-.desktop-scenes-alerts .sa-alert-ok {
-  background: var(--ui-sage-soft);
-  border: 1px solid var(--ui-sage-border);
-  color: var(--ui-sage);
-  border-radius: 10px;
-  font-size: 12.5px;
-}
-
-.desktop-scenes-alerts .sa-alert-item {
-  background: var(--ui-brass-soft);
-  border: 1px solid var(--ui-brass-border);
-  color: var(--ui-brass);
-  border-radius: 10px;
-  font-size: 12.5px;
-}
-
-.desktop-scenes-alerts .sa-alert-item.error {
-  background: var(--ui-clay-soft);
-  border-color: var(--ui-clay-border);
-  color: var(--ui-clay);
-}
-
-.desktop-scenes-alerts .sa-scene-card {
-  background: var(--ui-inset);
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-  padding: 14px;
-}
-
-.desktop-scenes-alerts .sa-scene-title {
-  color: var(--ui-ink);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.desktop-scenes-alerts .sa-scene-badge {
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
-  color: var(--ui-ink-2);
-  font-weight: 500;
-}
-
-.desktop-scenes-alerts .sa-result-row {
-  background: var(--ui-inset);
-  border: 1px solid var(--ui-border);
-  color: var(--ui-ink);
-}
-
-.desktop-scenes-alerts .sa-status-ok { color: var(--ui-sage); }
-.desktop-scenes-alerts .sa-status-skipped { color: var(--ui-ink-3); }
-.desktop-scenes-alerts .sa-status-failed { color: var(--ui-clay); }
-
-.desktop-scenes-alerts .sa-field input[type="text"],
-.desktop-scenes-alerts .sa-field input[type="password"],
-.desktop-scenes-alerts .sa-field input[type="number"] {
-  background: var(--ui-inset);
-  border: 1px solid var(--ui-border);
-  color: var(--ui-ink);
-  padding: 8px 11px;
-}
-
-/* ---------- Plug, Opple, Hotata, Purifier, Water Heater, Tmall, Dreame, Cameras ---------- */
-.desktop-plug-metrics span,
-.purifier-summary span,
-.water-heater-summary span,
-.desktop-dreame-metrics span,
-.desktop-dreame-toggles label,
-.desktop-dreame-footer span,
-.desktop-tmall-list span {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink-2) !important;
-  border-radius: 10px;
-}
-
-.desktop-plug-metrics span { font-size: 11px; padding: 8px 8px; }
+.desktop-plug-metrics span { font-size: 11px; padding: 8px; }
 .desktop-plug-metrics b { color: var(--ui-ink); font-size: 13px; font-weight: 500; }
 .desktop-plug-select { font-size: 11px; color: var(--ui-ink-2); }
-.desktop-plug-select select {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink) !important;
-  font-size: 12px;
-  padding: 6px 8px;
-}
-
-.desktop-plug-power,
-.desktop-opple-power {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink-3) !important;
-  border-radius: 10px;
-  cursor: pointer;
-}
-
-.desktop-plug-power.is-on {
-  background: var(--ui-sage) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
-}
-
-.desktop-opple-power.is-on {
-  background: var(--ui-brass) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
-  box-shadow: none !important;
-}
-
-.desktop-opple-slider,
-.desktop-hotata-setting,
-.desktop-dreame-controls label,
-.desktop-smart-note {
-  color: var(--ui-ink-2);
-  font-size: 12px !important;
-}
-
-.desktop-opple-slider b { color: var(--ui-brass); font-size: 12px; font-weight: 500; }
+.desktop-plug-select select { background: var(--ui-inset) !important; border: 0.5px solid var(--ui-border) !important; color: var(--ui-ink) !important; font-size: 12px; }
+.desktop-plug-power, .desktop-opple-power { background: var(--ui-inset) !important; border: 0 !important; color: var(--ui-ink-3) !important; border-radius: 11px; cursor: pointer; }
+.desktop-plug-power.is-on { background: var(--ui-sage) !important; color: #ffffff !important; }
+.desktop-opple-power.is-on { background: var(--ui-brass) !important; color: #ffffff !important; box-shadow: none !important; }
+.desktop-opple-slider, .desktop-hotata-setting, .desktop-dreame-controls label, .desktop-smart-note { color: var(--ui-ink-2); font-size: 12px !important; }
+.desktop-opple-slider b { color: var(--ui-brass); font-size: 12px; }
 .desktop-opple-slider input { accent-color: var(--ui-brass); }
-.desktop-hotata-setting input[type="range"],
-.desktop-dreame-volume input,
-.desktop-dreame-toggles input { accent-color: var(--ui-sage); }
-
-.desktop-hotata-state { font-size: 11.5px; color: var(--ui-ink-2); }
+.desktop-hotata-setting input[type="range"], .desktop-dreame-volume input, .desktop-dreame-toggles input { accent-color: var(--ui-accent); }
 .desktop-hotata-state strong { color: var(--ui-ink); font-size: 15px; font-weight: 500; }
-.desktop-hotata-state b { font-size: 11.5px; color: var(--ui-ink-2); font-weight: 400; }
-.desktop-hotata-time input {
-  background: var(--ui-inset);
-  border: 1px solid var(--ui-border);
-  color: var(--ui-ink);
-  font-size: 13px;
-}
-
-.purifier-summary small,
-.water-heater-summary small { font-size: 10.5px; color: var(--ui-ink-3); }
-.purifier-summary b,
-.water-heater-summary b { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
-
-.desktop-tmall-list span { font-size: 12px; padding: 6px 11px; }
-.desktop-tmall-list span.online {
-  background: var(--ui-sage-soft) !important;
-  border-color: var(--ui-sage-border) !important;
-  color: var(--ui-sage) !important;
-}
-
-.desktop-tmall-bridge {
-  background: var(--ui-brass-soft) !important;
-  border: 1px solid var(--ui-brass-border) !important;
-  border-radius: 11px;
-  padding: 10px 12px;
-}
-.desktop-tmall-bridge strong { color: var(--ui-brass) !important; font-size: 12px; font-weight: 500; }
+.desktop-hotata-time input { background: var(--ui-inset); border: 0.5px solid var(--ui-border); color: var(--ui-ink); }
+.purifier-summary b, .water-heater-summary b { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
+.desktop-tmall-list span.online { background: var(--ui-sage-soft) !important; color: var(--ui-sage-text) !important; }
+.desktop-tmall-bridge { background: var(--ui-brass-soft) !important; border: 0 !important; border-radius: 12px; padding: 10px 12px; }
+.desktop-tmall-bridge strong, .desktop-tmall-bridge a { color: var(--ui-brass) !important; font-size: 12px; }
 .desktop-tmall-bridge span { color: var(--ui-ink-2) !important; font-size: 11.5px; }
-.desktop-tmall-bridge a { color: var(--ui-brass) !important; font-size: 11.5px; font-weight: 500; }
+.desktop-dreame-metrics b, .desktop-dreame-footer b { color: var(--ui-ink); font-weight: 500; }
+.desktop-dreame-controls select { background: var(--ui-inset) !important; border: 0.5px solid var(--ui-border) !important; color: var(--ui-ink) !important; }
+.desktop-dreame-toggles label { color: var(--ui-ink) !important; font-size: 12px; padding: 0 10px; }
 
-.desktop-dreame-metrics small { color: var(--ui-ink-3); font-size: 11px; }
-.desktop-dreame-metrics b { color: var(--ui-ink); font-size: 15px; font-weight: 500; }
-.desktop-dreame-controls select {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink) !important;
-  font-size: 12px;
+/* Water Heater, Purifier & Kitchen Cards */
+.desktop-water-heater .wh-status-row, .desktop-water-heater .wh-metric, .desktop-water-heater .wh-ctrl-card, .desktop-water-heater .wh-sched-card, #desktopPurifier .wh-sched-card, #desktopPurifier .purifier-control {
+  background: var(--ui-inset) !important; border: 0 !important; border-radius: 13px; color: var(--ui-ink);
 }
-.desktop-dreame-toggles label { font-size: 12px; color: var(--ui-ink) !important; padding: 0 10px; }
-.desktop-dreame-footer span { font-size: 11.5px; padding: 5px 10px; border-radius: 999px; }
-.desktop-dreame-footer b { color: var(--ui-ink); font-weight: 500; }
-
-/* Water Heater & Purifier Inner Cards & Schedules */
-.desktop-water-heater .wh-status-row,
-.desktop-water-heater .wh-metric,
-.desktop-water-heater .wh-ctrl-card,
-.desktop-water-heater .wh-sched-card,
-#desktopPurifier .wh-sched-card,
-#desktopPurifier .purifier-control {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 12px;
-  color: var(--ui-ink);
-}
-
-.desktop-water-heater .wh-ctrl-title,
-.desktop-water-heater .wh-metric strong,
-.desktop-water-heater .wh-temp-val,
-.desktop-water-heater .wh-sched-head strong,
-.desktop-water-heater .wh-sched-time,
-#desktopPurifier .wh-sched-head strong,
-#desktopPurifier .wh-sched-time {
-  color: var(--ui-ink) !important;
-  font-weight: 500;
-}
-
-.desktop-water-heater .wh-status-meta,
-.desktop-water-heater .wh-metric span,
-.desktop-water-heater .wh-ctrl-sub,
-.desktop-water-heater .wh-sched-head small,
-.desktop-water-heater .wh-sched-sep,
-.desktop-water-heater .wh-sched-sub,
-.desktop-water-heater .wh-sched-empty,
-.desktop-water-heater .wh-notice,
-#desktopPurifier .wh-sched-head small,
-#desktopPurifier .wh-sched-sep,
-#desktopPurifier .wh-sched-sub,
-#desktopPurifier .wh-sched-empty {
-  color: var(--ui-ink-2) !important;
-}
-
-.desktop-water-heater .wh-badge.ok { background: var(--ui-sage-soft) !important; color: var(--ui-sage) !important; }
+.desktop-water-heater .wh-ctrl-title, .desktop-water-heater .wh-metric strong, .desktop-water-heater .wh-temp-val, .desktop-water-heater .wh-sched-head strong, .desktop-water-heater .wh-sched-time, #desktopPurifier .wh-sched-head strong, #desktopPurifier .wh-sched-time { color: var(--ui-ink) !important; font-weight: 500; }
+.desktop-water-heater .wh-status-meta, .desktop-water-heater .wh-metric span, .desktop-water-heater .wh-ctrl-sub, .desktop-water-heater .wh-sched-head small, .desktop-water-heater .wh-sched-sep, .desktop-water-heater .wh-sched-sub, .desktop-water-heater .wh-sched-empty, .desktop-water-heater .wh-notice, #desktopPurifier .wh-sched-head small, #desktopPurifier .wh-sched-sep, #desktopPurifier .wh-sched-sub, #desktopPurifier .wh-sched-empty { color: var(--ui-ink-2) !important; }
+.desktop-water-heater .wh-badge.ok { background: var(--ui-sage-soft) !important; color: var(--ui-sage-text) !important; }
 .desktop-water-heater .wh-badge.warn { background: var(--ui-brass-soft) !important; color: var(--ui-brass) !important; }
+.desktop-water-heater .wh-sched-item, #desktopPurifier .wh-sched-item { background: var(--ui-surface) !important; border: 0.5px solid var(--ui-border) !important; border-radius: 11px; }
+.desktop-water-heater .wh-sched-tag, #desktopPurifier .wh-sched-tag { background: var(--ui-inset) !important; color: var(--ui-ink-2) !important; }
+.desktop-water-heater .wh-select, .desktop-water-heater .wh-time-input, #desktopPurifier .wh-select, #desktopPurifier .wh-time-input { background: var(--ui-surface) !important; border: 0.5px solid var(--ui-border-strong) !important; color: var(--ui-ink) !important; }
 
-.desktop-water-heater .wh-sched-item,
-#desktopPurifier .wh-sched-item {
-  background: var(--ui-surface) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 10px;
-}
-
-.desktop-water-heater .wh-sched-tag,
-#desktopPurifier .wh-sched-tag {
-  background: var(--ui-inset) !important;
-  color: var(--ui-ink-2) !important;
-  border: 1px solid var(--ui-border);
-}
-
-.desktop-water-heater .wh-select,
-.desktop-water-heater .wh-time-input,
-#desktopPurifier .wh-select,
-#desktopPurifier .wh-time-input {
-  background: var(--ui-surface) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink) !important;
-}
-
-/* Cameras */
-.desktop-cameras .ezviz-card {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 12px;
-}
-.desktop-cameras .ezviz-card-header strong { color: var(--ui-ink); font-size: 14px; font-weight: 500; }
-.desktop-cameras .ezviz-card-header span { color: var(--ui-ink-2); font-size: 12px; }
-
-.camera-viewer-panel {
-  background: var(--ui-surface) !important;
-  border: 1px solid var(--ui-border-strong) !important;
-  color: var(--ui-ink);
-  border-radius: 18px;
-}
-.camera-viewer-panel header strong { color: var(--ui-ink); font-weight: 500; }
-.camera-viewer-panel header button { background: var(--ui-inset); color: var(--ui-ink); cursor: pointer; }
-
-/* ---------- Workspace: Spacious 3-Column AC Grid + Clean Right Rail ---------- */
-.workspace {
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr) 330px !important;
-  gap: 16px !important;
-  align-items: start !important;
-  margin-top: 16px;
-}
-
-@media (max-width: 1120px) {
-  .workspace {
-    grid-template-columns: 1fr !important;
-  }
-}
-
-.device-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-@media (max-width: 960px) {
-  .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-@media (max-width: 640px) {
-  .device-grid { grid-template-columns: 1fr; }
-}
-
-.device-card,
-.skeleton-card {
-  height: auto !important;
-  min-height: 460px !important;
-  overflow: visible !important;
-  padding: 22px !important;
-}
-
-.device-card:hover {
-  transform: none !important;
-  border-color: var(--ui-border-strong) !important;
-}
-
-.device-card.is-on {
-  border-color: var(--ui-sage-border) !important;
-}
-
-.room-name {
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 500;
-  color: var(--ui-ink);
-}
-
-.device-ip {
-  color: var(--ui-ink-3);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-
-.power-button {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  border: 1px solid var(--ui-border);
-  background: var(--ui-inset);
-  color: var(--ui-ink-3);
-  font-size: 16px;
-}
-
-.is-on .power-button {
-  background: var(--ui-sage) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
-}
-
-.temperature { margin: 22px 0 16px !important; }
-
-.temp-value {
-  font-family: var(--font-display);
-  font-size: 54px !important;
-  font-weight: 300;
-  letter-spacing: -0.04em;
-  color: var(--ui-ink);
-}
-
-.temp-unit {
-  color: var(--ui-ink-2);
-  font-size: 16px;
-  transform: translateY(-30px) !important;
-}
-
-.room-temp {
-  font-size: 12px;
-  color: var(--ui-ink-2);
-}
-
-.temp-controls button {
-  padding: 8px !important;
-  border-radius: 10px;
-  border: 1px solid var(--ui-border);
-  background: var(--ui-inset);
-  color: var(--ui-ink);
-  font-size: 18px;
-}
-
-.temp-controls button:hover:not(:disabled) {
-  background: var(--ui-inset-hover);
-  border-color: var(--ui-border-strong);
-}
-
-.field label,
-.field span {
-  font-size: 11.5px;
-  color: var(--ui-ink-2);
-}
-
-.field select {
-  padding: 8px 10px !important;
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 10px;
-  color: var(--ui-ink) !important;
-  font-size: 13px;
-}
-
-.mini-toggle {
-  padding: 8px 4px !important;
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 10px;
-  color: var(--ui-ink-2);
-  font-size: 11px;
-}
-
-.mini-toggle i {
-  background: var(--ui-border-strong);
-}
-
-.mini-toggle input:checked + i {
-  background: var(--ui-sage);
-}
-
-.mini-toggle:has(input:checked) {
-  color: var(--ui-sage);
-  border-color: var(--ui-sage-border) !important;
-  background: var(--ui-sage-soft) !important;
-}
-
-/* Right Rail: TV Remote Object + Schedules */
-.side-stack {
-  display: grid;
-  grid-template-rows: auto auto !important;
-  gap: 16px !important;
-  align-content: start;
-}
-
-.desktop-tv {
-  background: var(--ui-surface) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 16px !important;
-  padding: 18px !important;
-  box-shadow: var(--ui-shadow) !important;
-}
-
-.remote-brand { color: var(--ui-sage); font-size: 9.5px; font-weight: 600; }
-.remote-power.is-on { color: var(--ui-sage); }
-
-.desktop-schedules {
-  padding: 18px 20px !important;
-  overflow: visible !important;
-  margin-top: 0 !important;
-}
-
-.desktop-schedule-list {
-  grid-template-columns: 1fr !important;
-  max-height: 360px !important;
-  overflow-y: auto;
-}
-
-.desktop-schedule-item {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  border-radius: 11px;
-}
-
-.desktop-schedule-item > span {
-  background: var(--ui-primary-bg) !important;
-  color: var(--ui-primary-text) !important;
-  font-weight: 500;
-}
-
-.desktop-schedule-item strong { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
-.desktop-schedule-item small { font-size: 11px; color: var(--ui-ink-2); }
-.desktop-schedule-item button { color: var(--ui-clay); }
-.desktop-schedule-empty { font-size: 12px; color: var(--ui-ink-3); }
-
-/* ---------- Architectural Dialogs & Toast ---------- */
-dialog {
-  background: var(--ui-surface) !important;
-  border: 1px solid var(--ui-border-strong) !important;
-  border-radius: 18px !important;
-  color: var(--ui-ink) !important;
-  box-shadow: var(--ui-shadow-dialog) !important;
-}
-
-dialog::backdrop {
-  background: rgba(18, 17, 15, 0.45);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
-
-dialog h3 {
-  font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 500;
-  color: var(--ui-ink);
-}
-
-dialog p,
-dialog label,
-#desktopWaterHeaterAuthDialog .wh-auth-form label {
-  color: var(--ui-ink-2) !important;
-  font-size: 12.5px;
-}
-
-dialog input,
-dialog select,
-#desktopAupuSetupDialog select,
-#desktopWaterHeaterAuthDialog .wh-auth-form input,
-#desktopWaterHeaterAuthDialog .wh-auth-form select {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink) !important;
-  border-radius: 10px;
-}
-
-dialog input:focus,
-dialog select:focus {
-  border-color: var(--ui-border-strong) !important;
-}
-
-.cloud-auth-device span {
-  background: var(--ui-inset);
-  border-color: var(--ui-border);
-}
-.cloud-auth-device strong { color: var(--ui-ink); }
-
-.cloud-auth-requirements,
-#desktopWaterHeaterAuthDialog .wh-auth-prompt {
-  background: var(--ui-inset) !important;
-  border: 1px solid var(--ui-border) !important;
-  color: var(--ui-ink-2) !important;
-}
-
-#desktopWaterHeaterAuthDialog .wh-auth-error,
-.dialog-error {
-  color: var(--ui-clay) !important;
-}
-
-.toast {
-  padding: 10px 18px;
-  border-radius: 999px;
-  border: 1px solid var(--ui-border-strong);
-  background: var(--ui-primary-bg);
-  color: var(--ui-primary-text);
-  font-size: 13px;
-  font-weight: 400;
-  box-shadow: var(--ui-shadow-dialog);
-}
-
-footer {
-  margin-top: 28px;
-  padding: 20px 0 8px !important;
-  border-top: 1px solid var(--ui-border);
-  color: var(--ui-ink-3);
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-}
-
-/* ---------- Desktop A.O. Smith Range Hood & Steam Oven Cards ---------- */
-.desktop-kitchen-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-@media (max-width: 960px) {
-  .desktop-kitchen-row { grid-template-columns: 1fr; }
-}
-
-.desktop-kitchen-slot .ka-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  height: 100%;
-  padding: 18px 20px;
-  border: 1px solid var(--ui-border);
-  border-radius: 16px;
-  background: var(--ui-surface);
-  box-shadow: var(--ui-shadow);
-  color: var(--ui-ink);
-}
-
+/* Kitchen Panels (Hood & Oven) */
+.desktop-kitchen-slot .ka-card { display: flex; flex-direction: column; gap: 12px; height: 100%; }
 .desktop-kitchen-slot .ka-card.is-busy { opacity: 0.68; pointer-events: none; }
 .desktop-kitchen-slot .ka-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.desktop-kitchen-slot .ka-head h2 { margin: 2px 0; font-size: 15px; font-weight: 500; color: var(--ui-ink); }
+.desktop-kitchen-slot .ka-head h2 { margin: 2px 0; font-family: var(--font-rounded); font-size: 15.5px; font-weight: 500; color: var(--ui-ink); }
 .desktop-kitchen-slot .ka-sub { margin: 0; font-size: 12px; color: var(--ui-ink-2); }
-.desktop-kitchen-slot .ka-power {
-  padding: 6px 13px; border-radius: 999px; border: 1px solid var(--ui-border);
-  background: var(--ui-inset); color: var(--ui-ink-2); font-size: 12px; cursor: pointer;
-}
+.desktop-kitchen-slot .ka-power { padding: 6px 13px; border-radius: 999px; border: 0.5px solid var(--ui-border); background: var(--ui-inset); color: var(--ui-ink-2); font-size: 12px; cursor: pointer; }
 .desktop-kitchen-slot .ka-power.is-on { background: var(--ui-sage); border-color: transparent; color: #ffffff; }
-.desktop-kitchen-slot .ka-warn { padding: 8px 11px; border-radius: 10px; background: var(--ui-brass-soft); border: 1px solid var(--ui-brass-border); color: var(--ui-brass); font-size: 12px; }
+.desktop-kitchen-slot .ka-warn { padding: 8px 11px; border-radius: 11px; background: var(--ui-brass-soft); color: var(--ui-brass); font-size: 12px; }
 .desktop-kitchen-slot .ka-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.desktop-kitchen-slot .ka-metrics > div { display: grid; gap: 2px; padding: 9px; border-radius: 10px; background: var(--ui-inset); border: 1px solid var(--ui-border); text-align: center; }
+.desktop-kitchen-slot .ka-metrics > div { display: grid; gap: 2px; padding: 9px; border-radius: 12px; background: var(--ui-inset); text-align: center; }
 .desktop-kitchen-slot .ka-metrics span { font-size: 11px; color: var(--ui-ink-3); }
-.desktop-kitchen-slot .ka-metrics strong { font-size: 14px; font-weight: 500; color: var(--ui-ink); font-variant-numeric: tabular-nums; }
-.desktop-kitchen-slot .ka-block { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--ui-inset); border: 1px solid var(--ui-border); }
+.desktop-kitchen-slot .ka-metrics strong { font-family: var(--font-rounded); font-size: 14px; font-weight: 500; color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+.desktop-kitchen-slot .ka-block { display: grid; gap: 8px; padding: 12px; border-radius: 13px; background: var(--ui-inset); }
 .desktop-kitchen-slot .ka-block-head { display: flex; justify-content: space-between; align-items: baseline; }
 .desktop-kitchen-slot .ka-block-head strong { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
 .desktop-kitchen-slot .ka-block-head small { font-size: 11px; color: var(--ui-ink-3); }
 .desktop-kitchen-slot .ka-pill-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .desktop-kitchen-slot .ka-pill-wrap { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.desktop-kitchen-slot .ka-pill {
-  padding: 7px 4px; border-radius: 9px; border: 1px solid var(--ui-border);
-  background: var(--ui-surface); color: var(--ui-ink-2); font-size: 12px; cursor: pointer;
-}
-.desktop-kitchen-slot .ka-pill.active { background: var(--ui-primary-bg); border-color: transparent; color: var(--ui-primary-text); font-weight: 500; }
+.desktop-kitchen-slot .ka-pill { padding: 7px 4px; border-radius: 9px; border: 0.5px solid var(--ui-border); background: var(--ui-surface); color: var(--ui-ink-2); font-size: 12px; cursor: pointer; }
+.desktop-kitchen-slot .ka-pill.active { background: var(--ui-accent-soft); border-color: var(--ui-accent-border); color: var(--ui-accent); font-weight: 500; }
 .desktop-kitchen-slot .ka-toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.desktop-kitchen-slot .ka-toggle-btn {
-  display: flex; justify-content: space-between; align-items: center; padding: 8px 11px;
-  border-radius: 10px; border: 1px solid var(--ui-border); background: var(--ui-inset); color: var(--ui-ink); font-size: 12px; cursor: pointer;
-}
+.desktop-kitchen-slot .ka-toggle-btn { display: flex; justify-content: space-between; align-items: center; padding: 9px 11px; border-radius: 11px; border: 0.5px solid var(--ui-border); background: var(--ui-inset); color: var(--ui-ink); font-size: 12px; cursor: pointer; }
 .desktop-kitchen-slot .ka-toggle-btn b { font-weight: 500; color: var(--ui-ink-2); }
-.desktop-kitchen-slot .ka-toggle-btn.active { background: var(--ui-sage-soft); border-color: var(--ui-sage-border); }
-.desktop-kitchen-slot .ka-toggle-btn.active b { color: var(--ui-sage); }
-.desktop-kitchen-slot .ka-toggle-btn.is-danger { background: var(--ui-clay-soft); border-color: var(--ui-clay-border); color: var(--ui-clay); }
+.desktop-kitchen-slot .ka-toggle-btn.active { background: var(--ui-accent-soft); border-color: var(--ui-accent-border); }
+.desktop-kitchen-slot .ka-toggle-btn.active b { color: var(--ui-accent); }
+.desktop-kitchen-slot .ka-toggle-btn.is-danger { background: var(--ui-clay-soft); border-color: transparent; color: var(--ui-clay); }
 .desktop-kitchen-slot .ka-toggle-btn.is-danger b { color: var(--ui-clay); }
 .desktop-kitchen-slot .ka-toggle-btn.is-static { cursor: default; }
 .desktop-kitchen-slot .ka-oven-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .desktop-kitchen-slot .ka-oven-inputs label { display: grid; gap: 4px; font-size: 11px; color: var(--ui-ink-2); }
-.desktop-kitchen-slot .ka-oven-inputs input { padding: 7px 10px; border-radius: 9px; border: 1px solid var(--ui-border); background: var(--ui-surface); color: var(--ui-ink); font-size: 13px; }
-.desktop-kitchen-slot .ka-start-btn { width: 100%; padding: 9px 14px; background: var(--ui-primary-bg); color: var(--ui-primary-text); border: 0; border-radius: 10px; font-size: 12.5px; font-weight: 500; cursor: pointer; }
-.desktop-kitchen-slot .ka-foot,
-.desktop-kitchen-slot .ka-empty { margin: 0; font-size: 11px; color: var(--ui-ink-3); text-align: center; }
+.desktop-kitchen-slot .ka-oven-inputs input { padding: 7px 10px; border-radius: 9px; border: 0.5px solid var(--ui-border-strong); background: var(--ui-surface); color: var(--ui-ink); font-size: 13px; }
+.desktop-kitchen-slot .ka-foot, .desktop-kitchen-slot .ka-empty { margin: 0; font-size: 11px; color: var(--ui-ink-3); text-align: center; }
+
+/* Cameras */
+.desktop-cameras .ezviz-card { background: var(--ui-inset) !important; border: 0 !important; border-radius: 13px; }
+.desktop-cameras .ezviz-card-header strong { color: var(--ui-ink); font-size: 14px; font-weight: 500; }
+.desktop-cameras .ezviz-card-header span { color: var(--ui-ink-2); font-size: 12px; }
+.camera-viewer-panel { background: var(--ui-surface) !important; border: 0.5px solid var(--ui-border-strong) !important; color: var(--ui-ink); border-radius: 18px; }
+.camera-viewer-panel header strong { color: var(--ui-ink); font-weight: 500; }
+.camera-viewer-panel header button { background: var(--ui-inset); color: var(--ui-ink); cursor: pointer; }
+
+/* Climate Workspace (AC Grid + Right Rail) */
+.shell > .section-heading { margin: 0 0 14px !important; align-items: baseline; }
+.shell > .section-heading h3 { margin: 2px 0 0 !important; font-family: var(--font-rounded); font-size: 16px !important; font-weight: 600; color: var(--ui-ink); }
+.shell > .section-heading > p { color: var(--ui-ink-3); font-size: 12px; }
+
+.workspace {
+  grid-template-columns: minmax(0, 1fr) 330px !important;
+  gap: 16px !important;
+  align-items: start !important;
+}
+
+.device-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.device-card, .skeleton-card { height: auto !important; min-height: 440px !important; overflow: visible !important; padding: 20px !important; }
+.device-card:hover { transform: none !important; border-color: var(--ui-border-strong) !important; }
+.device-card.is-on { border-color: var(--ui-accent-border) !important; }
+.room-name { font-family: var(--font-rounded); font-size: 17px; font-weight: 500; color: var(--ui-ink); }
+.device-ip { color: var(--ui-ink-3); font-size: 11px; }
+.power-button { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--ui-inset); color: var(--ui-ink-3); font-size: 16px; }
+.is-on .power-button { background: var(--ui-sage) !important; color: #ffffff !important; }
+.temperature { margin: 20px 0 14px !important; }
+.temp-value { font-family: var(--font-rounded); font-size: 52px !important; font-weight: 400; letter-spacing: -0.02em; color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+.temp-unit { color: var(--ui-ink-2); font-size: 15px; transform: translateY(-28px) !important; }
+.room-temp { font-size: 12px; color: var(--ui-ink-2); }
+.temp-controls button { padding: 8px !important; border-radius: 11px; border: 0; background: var(--ui-inset); color: var(--ui-ink); font-size: 18px; }
+.field label, .field span { font-size: 11.5px; color: var(--ui-ink-2); }
+.field select { padding: 8px 10px !important; background: var(--ui-inset) !important; border: 0.5px solid var(--ui-border) !important; border-radius: 10px; color: var(--ui-ink) !important; font-size: 13px; }
+.mini-toggle { padding: 8px 4px !important; background: var(--ui-inset) !important; border: 0 !important; border-radius: 10px; color: var(--ui-ink-2); font-size: 11px; }
+.mini-toggle i { background: var(--ui-border-strong); }
+.mini-toggle input:checked + i { background: var(--ui-sage); }
+.mini-toggle:has(input:checked) { color: var(--ui-accent); background: var(--ui-accent-soft) !important; }
+
+.side-stack { display: grid; grid-template-rows: auto auto !important; gap: 16px !important; align-content: start; }
+.desktop-tv { padding: 18px !important; }
+.remote-brand { color: var(--ui-accent); font-size: 9.5px; font-weight: 600; }
+.remote-power.is-on { color: var(--ui-sage); }
+.desktop-schedules { padding: 18px 20px !important; overflow: visible !important; margin-top: 0 !important; }
+.desktop-schedule-list { grid-template-columns: 1fr !important; max-height: 360px !important; overflow-y: auto; }
+.desktop-schedule-item { background: var(--ui-inset) !important; border: 0 !important; border-radius: 11px; }
+.desktop-schedule-item > span { background: var(--ui-accent-soft) !important; color: var(--ui-accent) !important; font-weight: 600; }
+.desktop-schedule-item strong { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
+.desktop-schedule-item small { font-size: 11px; color: var(--ui-ink-2); }
+.desktop-schedule-item button { color: var(--ui-clay); }
+
+/* Dialogs & Toast */
+dialog { background: var(--ui-surface) !important; border: 0.5px solid var(--ui-border-strong) !important; border-radius: 20px !important; color: var(--ui-ink) !important; box-shadow: var(--ui-shadow-dialog) !important; }
+dialog::backdrop { background: rgba(0, 0, 0, 0.42); backdrop-filter: blur(8px); }
+dialog h3 { font-family: var(--font-rounded); font-size: 18px; font-weight: 600; color: var(--ui-ink); }
+dialog p, dialog label, #desktopWaterHeaterAuthDialog .wh-auth-form label { color: var(--ui-ink-2) !important; font-size: 12.5px; }
+dialog input, dialog select, #desktopAupuSetupDialog select, #desktopWaterHeaterAuthDialog .wh-auth-form input, #desktopWaterHeaterAuthDialog .wh-auth-form select { background: var(--ui-inset) !important; border: 0.5px solid var(--ui-border-strong) !important; color: var(--ui-ink) !important; border-radius: 10px; }
+.cloud-auth-device span, .cloud-auth-requirements, #desktopWaterHeaterAuthDialog .wh-auth-prompt { background: var(--ui-inset) !important; border: 0 !important; color: var(--ui-ink-2) !important; }
+#desktopWaterHeaterAuthDialog .wh-auth-error, .dialog-error { color: var(--ui-clay) !important; }
+.toast { padding: 10px 18px; border-radius: 999px; background: rgba(28, 28, 32, 0.92); color: #f4f4f6; font-size: 13px; box-shadow: var(--ui-shadow-dialog); }
+footer { margin-top: 32px; padding: 18px 0 8px !important; border-top: 1px solid var(--ui-border); color: var(--ui-ink-3); font-size: 11.5px; }
+
+/* Responsive Tablet / Narrow Desktop */
+@media (max-width: 1120px) {
+  .do-tile-grid, .do-scene-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .workspace { grid-template-columns: 1fr !important; }
+  .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 900px) {
+  .desk-frame { grid-template-columns: 1fr; }
+  .desk-sidebar {
+    position: sticky;
+    top: 0;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--ui-border);
+    overflow-x: auto;
+  }
+  .desk-brand { padding: 0; flex-shrink: 0; }
+  .desk-brand span, .desk-sidebar-foot { display: none; }
+  .desk-nav { flex-direction: row; flex: 0 0 auto; }
+  .desk-nav-btn { width: auto; white-space: nowrap; padding: 8px 11px; font-size: 12.5px; }
+  .shell { padding: 16px 16px 36px !important; }
+  .do-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .do-tile-grid, .do-scene-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desktop-kitchen-row, .desktop-cloud-row, .device-grid { grid-template-columns: 1fr; }
+}

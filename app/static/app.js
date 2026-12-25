@@ -40,6 +40,7 @@ const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
 let purifierPanel;
 let purifierSchedulePanel;
 let kitchenPanels;
+let desktopDashboard;
 let hotataDraftDirty = false;
 let scenesAlertsPanel;
 let waterHeaterPanel;
@@ -277,6 +278,7 @@ function loadSecondaryData(keys = null) {
     include("purifier-schedules", () => purifierSchedulePanel?.load()),
     include("hood", () => kitchenPanels?.refreshHood(false)),
     include("oven", () => kitchenPanels?.refreshOven(false)),
+    include("desktop-overview", () => desktopDashboard?.load()),
     include("water-heater", () => loadSecondary("water-heater", "/api/water-heater", (value) => {
       state.waterHeater = value;
       renderWaterHeater();
@@ -1481,6 +1483,9 @@ async function bootstrap() {
   }
   if (typeof createKitchenPanels === "function") {
     kitchenPanels = createKitchenPanels({ mobile: false, api, headers, showToast });
+  }
+  if (typeof createDesktopDashboard === "function") {
+    desktopDashboard = createDesktopDashboard({ state, api, headers, showToast });
   }
   if (state.legacyToken) {
     const legacyToken = state.legacyToken;

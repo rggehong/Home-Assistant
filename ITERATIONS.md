@@ -2,6 +2,11 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-26 — Web 桌面端（/desktop）商业级左侧导航与家庭总览重构
+
+- 新增 `app/static/desktop_dashboard.js?v=1` 并升级 `app/static/desktop_polish.css?v=6`（`index.html`、`app.js?v=59`），与 H5 端统一为同一套商业级智能家居设计语言（浅色暖白优先 + 自动深色主题 + 1.75px 统一线性 SVG 图标 + 克制鼠尾草青与暖杏语义色）。
+- 彻底告别原先 14 个设备纵向堆叠的超长页面，重构为 **固定 228px 左侧导航栏 + 5 大聚焦工作区**：「家庭总览」（4 项环境 KPI、8 大一键场景网格、房间筛选 + 4 列实时设备控制卡片且支持空调/照明/插座/油烟机一步开关）、「空调与定时」、「厨卫家电」、「全屋与影音」与「场景与告警」；点击总览卡片即可直达对应设备精调区，零删除原有功能与 API。
+
 ## 2026-12-26 — 修复油烟机/蒸烤箱控制请求失败并新增蒸烤箱定时烹饪功能
 
 - 修复 `app/routers/appliances.py` 中 `hood_command` 与 `oven_command` 引用不存在属性 `main.PUBLIC_BASE_URL` 导致所有写入指令返回 HTTP 500 的缺陷，统一改用与 `purifier_command` 一致的 `same_origin` 校验；同步将 `app/ailink_kitchen.py` 的 `/device/invokeMethod` `profile` 收敛为官方 3 字段格式 `{deviceId, productType, deviceType}`。
