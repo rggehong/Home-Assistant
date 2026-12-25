@@ -1,4 +1,4 @@
-"""Durable recurring scheduler for A.O. Smith gas water heater zero-cold-water (preheat)."""
+"""Durable recurring time-range scheduler for A.O. Smith gas water heater zero-cold-water."""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 logger = logging.getLogger("gree_home.wh_scheduler")
 
@@ -30,36 +30,41 @@ ACTION_LABELS: dict[str, str] = {
 }
 
 
+def _valid_hhmm(value: str) -> str:
+    cleaned = value.strip()
+    if not re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", cleaned):
+        raise ValueError("时间格式必须为 HH:MM（例如 07:30）")
+    return cleaned
+
+
 class ZeroColdScheduleCreate(BaseModel):
-    action: Literal["on", "off"]
-    time: str = Field(description="HH:MM in 24-hour Beijing time")
+    start_time: str = Field(description="Start HH:MM (turn ON zero-cold-water)")
+    end_time: str = Field(description="End HH:MM (turn OFF zero-cold-water)")
     repeat: Literal["workdays", "weekends", "daily"] = "workdays"
     enabled: bool = True
 
-    @field_validator("time")
+    @field_validator("start_time", "end_time")
     @classmethod
-    def validate_hhmm(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", cleaned):
-            raise ValueError("时间格式必须为 HH:MM（例如 07:30）")
-        return cleaned
+    def validate_times(cls, value: str) -> str:
+        return _valid_hhmm(value)
+
+    @model_validator(mode="after")
+    def validate_distinct(self) -> "ZeroColdScheduleCreate":
+        if self.start_time == self.end_time:
+            raise ValueError("开启时间和关闭时间不能相同")
+        return self
 
 
 class ZeroColdScheduleUpdate(BaseModel):
     enabled: bool | None = None
-    action: Literal["on", "off"] | None = None
-    time: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
     repeat: Literal["workdays", "weekends", "daily"] | None = None
 
-    @field_validator("time")
+    @field_validator("start_time", "end_time")
     @classmethod
-    def validate_hhmm(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if not re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", cleaned):
-            raise ValueError("时间格式必须为 HH:MM（例如 07:30）")
-        return cleaned
+    def validate_times(cls, value: str | None) -> str | None:
+        return _valid_hhmm(value) if value is not None else None
 
 
 def _data_dir() -> Path:
@@ -95,8 +100,12 @@ def matches_weekday(repeat: str, weekday: int) -> bool:
     return False
 
 
+def _hhmm_to_sec(hhmm: str) -> int:
+    return int(hhmm[:2]) * 3600 + int(hhmm[3:5]) * 60
+
+
 class ZeroColdScheduleStore:
-    """Persists and executes recurring zero-cold-water schedules in Beijing time."""
+    """Persists and executes recurring zero-cold-water time-range schedules in Beijing time."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -116,33 +125,39 @@ class ZeroColdScheduleStore:
         _atomic_write_json(self._path(), {"items": items})
 
     def _enrich(self, item: dict[str, Any]) -> dict[str, Any]:
+        is_range = bool(item.get("start_time") and item.get("end_time"))
         return {
             **item,
+            "is_range": is_range,
             "repeat_label": REPEAT_LABELS.get(item.get("repeat", ""), item.get("repeat", "")),
-            "action_label": ACTION_LABELS.get(item.get("action", ""), item.get("action", "")),
+            "action_label": (
+                "零冷水时段"
+                if is_range
+                else ACTION_LABELS.get(item.get("action", ""), item.get("action", ""))
+            ),
         }
 
     def list_rules(self) -> list[dict[str, Any]]:
         items = self._load()
-        items.sort(key=lambda x: (x.get("time", ""), x.get("action", "")))
+        items.sort(key=lambda x: (x.get("start_time") or x.get("time") or "", x.get("end_time") or ""))
         return [self._enrich(x) for x in items]
 
     def add_rule(self, payload: ZeroColdScheduleCreate) -> dict[str, Any]:
         items = self._load()
         now_cn = datetime.now(CHINA_TZ)
-        # Prevent an immediately-created rule whose HH:MM is already past in the current 2-min window
-        # from firing unexpectedly in the past unless it's at or after the current minute.
         rule = {
             "id": uuid.uuid4().hex[:12],
-            "action": payload.action,
-            "time": payload.time,
+            "start_time": payload.start_time,
+            "end_time": payload.end_time,
             "repeat": payload.repeat,
             "enabled": payload.enabled,
             "created_at": now_cn.isoformat(),
-            "last_fired_date": None,
-            "last_fired_at": None,
-            "last_status": None,
-            "last_error": None,
+            "last_on_date": None,
+            "last_on_status": None,
+            "last_on_error": None,
+            "last_off_date": None,
+            "last_off_status": None,
+            "last_off_error": None,
         }
         items.append(rule)
         self._save(items)
@@ -155,14 +170,18 @@ class ZeroColdScheduleStore:
             raise KeyError(rule_id)
         if payload.enabled is not None:
             target["enabled"] = payload.enabled
-        if payload.action is not None:
-            target["action"] = payload.action
-        if payload.time is not None:
-            if payload.time != target.get("time"):
-                target["last_fired_date"] = None
-            target["time"] = payload.time
+        if payload.start_time is not None:
+            if payload.start_time != target.get("start_time"):
+                target["last_on_date"] = None
+            target["start_time"] = payload.start_time
+        if payload.end_time is not None:
+            if payload.end_time != target.get("end_time"):
+                target["last_off_date"] = None
+            target["end_time"] = payload.end_time
         if payload.repeat is not None:
             target["repeat"] = payload.repeat
+        if target.get("start_time") and target.get("end_time") and target["start_time"] == target["end_time"]:
+            raise ValueError("开启时间和关闭时间不能相同")
         self._save(items)
         return self._enrich(target)
 
@@ -175,67 +194,117 @@ class ZeroColdScheduleStore:
         return True
 
     async def tick(self, controller: Any, *, now_cn: datetime | None = None) -> list[dict[str, Any]]:
-        """Evaluate due rules once and execute matching zero-cold-water commands safely."""
+        """Evaluate due range & legacy rules once and execute zero-cold-water commands safely."""
         from app.water_heater import WaterHeaterCommand
 
         now = (now_cn or datetime.now(CHINA_TZ)).astimezone(CHINA_TZ)
         today = now.strftime("%Y-%m-%d")
         weekday = now.weekday()
+        yesterday_weekday = (now - timedelta(days=1)).weekday()
         now_sec = now.hour * 3600 + now.minute * 60 + now.second
 
         executed: list[dict[str, Any]] = []
         async with self._lock:
             items = self._load()
-            due: list[dict[str, Any]] = []
+            # Collect (item, action, is_range)
+            due: list[tuple[dict[str, Any], str, bool]] = []
+
             for item in items:
                 if not item.get("enabled", True):
                     continue
-                if item.get("last_fired_date") == today:
-                    continue
-                if not matches_weekday(str(item.get("repeat") or ""), weekday):
-                    continue
-                hhmm = str(item.get("time") or "")
-                if not re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", hhmm):
-                    continue
-                h, m = int(hhmm[:2]), int(hhmm[3:5])
-                target_sec = h * 3600 + m * 60
-                delta = now_sec - target_sec
-                # Safety window: ON only within 2 minutes; OFF within 5 minutes.
-                max_window = 120 if item.get("action") == "on" else 300
-                if 0 <= delta <= max_window:
-                    due.append(item)
+                repeat = str(item.get("repeat") or "")
+
+                if item.get("start_time") and item.get("end_time"):
+                    st = str(item["start_time"])
+                    et = str(item["end_time"])
+                    if not (re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", st) and re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", et)):
+                        continue
+                    st_sec = _hhmm_to_sec(st)
+                    et_sec = _hhmm_to_sec(et)
+                    cross_midnight = et_sec < st_sec
+
+                    # Check START (ON) trigger: today's weekday must match; 2-min safety window
+                    if item.get("last_on_date") != today and matches_weekday(repeat, weekday):
+                        delta_on = now_sec - st_sec
+                        if 0 <= delta_on <= 120:
+                            due.append((item, "on", True))
+
+                    # Check END (OFF) trigger: if cross-midnight, match yesterday's weekday; 5-min window
+                    end_wd = yesterday_weekday if cross_midnight else weekday
+                    if item.get("last_off_date") != today and matches_weekday(repeat, end_wd):
+                        delta_off = now_sec - et_sec
+                        if 0 <= delta_off <= 300:
+                            due.append((item, "off", True))
+                else:
+                    # Backward compatibility for legacy single-action rules
+                    if item.get("last_fired_date") == today or not matches_weekday(repeat, weekday):
+                        continue
+                    hhmm = str(item.get("time") or "")
+                    if not re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", hhmm):
+                        continue
+                    delta = now_sec - _hhmm_to_sec(hhmm)
+                    max_window = 120 if item.get("action") == "on" else 300
+                    if 0 <= delta <= max_window:
+                        due.append((item, str(item["action"]), False))
 
             if not due:
                 return executed
 
-            # Persist last_fired_date BEFORE issuing hardware commands so restarts never double-fire.
-            for item in due:
-                item["last_fired_date"] = today
-                item["last_fired_at"] = now.isoformat()
-                item["last_status"] = "running"
-                item["last_error"] = None
+            # Persist fired markers BEFORE hardware write so restarts never double-fire.
+            for item, action, is_range in due:
+                if is_range:
+                    if action == "on":
+                        item["last_on_date"] = today
+                        item["last_on_status"] = "running"
+                        item["last_on_error"] = None
+                    else:
+                        item["last_off_date"] = today
+                        item["last_off_status"] = "running"
+                        item["last_off_error"] = None
+                else:
+                    item["last_fired_date"] = today
+                    item["last_fired_at"] = now.isoformat()
+                    item["last_status"] = "running"
+                    item["last_error"] = None
             self._save(items)
 
-            # If both ON and OFF somehow match in the same tick, execute OFF last (safe preference).
-            due.sort(key=lambda x: 1 if x.get("action") == "off" else 0)
-            for item in due:
-                want_on = item["action"] == "on"
+            # Execute OFF after ON if both match in the same tick
+            due.sort(key=lambda pair: 1 if pair[1] == "off" else 0)
+            for item, action, is_range in due:
+                want_on = action == "on"
                 try:
                     await controller.command(WaterHeaterCommand(preheat=want_on))
-                    item["last_status"] = "ok"
-                    item["last_error"] = None
+                    if is_range:
+                        if want_on:
+                            item["last_on_status"] = "ok"
+                            item["last_on_error"] = None
+                        else:
+                            item["last_off_status"] = "ok"
+                            item["last_off_error"] = None
+                    else:
+                        item["last_status"] = "ok"
+                        item["last_error"] = None
                     logger.info(
-                        "zero-cold schedule executed id=%s action=%s time=%s repeat=%s",
-                        item["id"], item["action"], item["time"], item["repeat"],
+                        "zero-cold schedule executed id=%s action=%s repeat=%s",
+                        item["id"], action, item.get("repeat"),
                     )
                 except Exception as exc:
-                    item["last_status"] = "failed"
-                    item["last_error"] = str(exc)
+                    err_text = str(exc) or type(exc).__name__
+                    if is_range:
+                        if want_on:
+                            item["last_on_status"] = "failed"
+                            item["last_on_error"] = err_text
+                        else:
+                            item["last_off_status"] = "failed"
+                            item["last_off_error"] = err_text
+                    else:
+                        item["last_status"] = "failed"
+                        item["last_error"] = err_text
                     logger.warning(
                         "zero-cold schedule failed id=%s action=%s error=%s",
-                        item["id"], item["action"], exc,
+                        item["id"], action, err_text,
                     )
-                executed.append(self._enrich(item))
+                executed.append({"id": item["id"], "action": action, **self._enrich(item)})
             self._save(items)
         return executed
 

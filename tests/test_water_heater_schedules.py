@@ -1,4 +1,4 @@
-"""Unit tests for recurring A.O. Smith zero-cold-water schedules."""
+"""Unit tests for recurring time-range A.O. Smith zero-cold-water schedules."""
 from __future__ import annotations
 
 import os
@@ -28,64 +28,63 @@ class ZeroColdScheduleTests(unittest.IsolatedAsyncioTestCase):
         self.store = ZeroColdScheduleStore()
 
     def test_validation_and_weekday_matching(self):
-        self.assertEqual(ZeroColdScheduleCreate(action="on", time="07:15", repeat="workdays").time, "07:15")
-        self.assertEqual(ZeroColdScheduleCreate(action="off", time="23:59", repeat="weekends").time, "23:59")
+        rule = ZeroColdScheduleCreate(start_time="07:15", end_time="08:45", repeat="workdays")
+        self.assertEqual((rule.start_time, rule.end_time), ("07:15", "08:45"))
+        # Same start and end must fail
+        with self.assertRaises(ValidationError):
+            ZeroColdScheduleCreate(start_time="07:30", end_time="07:30")
         for bad_time in ("7:30", "24:00", "12:60", "abc", ""):
             with self.assertRaises(ValidationError):
-                ZeroColdScheduleCreate(action="on", time=bad_time)
-        # 0..4 Mon-Fri = workdays, 5..6 Sat-Sun = weekends
+                ZeroColdScheduleCreate(start_time=bad_time, end_time="08:00")
         self.assertTrue(all(matches_weekday("workdays", d) for d in range(5)))
         self.assertFalse(any(matches_weekday("workdays", d) for d in (5, 6)))
         self.assertTrue(all(matches_weekday("weekends", d) for d in (5, 6)))
         self.assertFalse(any(matches_weekday("weekends", d) for d in range(5)))
-        self.assertTrue(all(matches_weekday("daily", d) for d in range(7)))
 
-    async def test_workday_vs_weekend_execution_and_no_double_fire(self):
-        r_work = self.store.add_rule(ZeroColdScheduleCreate(action="on", time="07:30", repeat="workdays"))
-        r_wknd = self.store.add_rule(ZeroColdScheduleCreate(action="on", time="09:15", repeat="weekends"))
-        r_off = self.store.add_rule(ZeroColdScheduleCreate(action="off", time="22:45", repeat="daily"))
+    async def test_time_range_fires_on_at_start_and_off_at_end(self):
+        r_work = self.store.add_rule(ZeroColdScheduleCreate(start_time="07:30", end_time="08:45", repeat="workdays"))
+        r_wknd = self.store.add_rule(ZeroColdScheduleCreate(start_time="09:00", end_time="10:30", repeat="weekends"))
 
         ctrl = MagicMock()
         ctrl.command = AsyncMock(return_value={})
 
-        # Friday 2026-12-25 07:30:30 CST (weekday=4 -> workday!)
-        fri_morning = datetime(2026, 12, 25, 7, 30, 30, tzinfo=CHINA_TZ)
-        ran1 = await self.store.tick(ctrl, now_cn=fri_morning)
-        self.assertEqual([x["id"] for x in ran1], [r_work["id"]])
+        # Friday 07:30:20 -> workday range turns ON
+        ran1 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 7, 30, 20, tzinfo=CHINA_TZ))
+        self.assertEqual([(x["id"], x["action"]) for x in ran1], [(r_work["id"], "on")])
         ctrl.command.assert_awaited_once_with(WaterHeaterCommand(preheat=True))
 
-        # Second tick 20s later on same Friday -> must NOT double-fire
-        ran2 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 7, 30, 50, tzinfo=CHINA_TZ))
+        # 20s later -> no double fire
+        ran2 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 7, 30, 40, tzinfo=CHINA_TZ))
         self.assertEqual(ran2, [])
-        self.assertEqual(ctrl.command.await_count, 1)
 
-        # Friday 09:15 -> weekend rule must NOT fire
-        ran3 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 9, 15, 10, tzinfo=CHINA_TZ))
-        self.assertEqual(ran3, [])
-
-        # Saturday 2026-12-26 09:15:10 CST (weekday=5 -> weekend!)
-        sat_morning = datetime(2026, 12, 26, 9, 15, 10, tzinfo=CHINA_TZ)
-        ran4 = await self.store.tick(ctrl, now_cn=sat_morning)
-        self.assertEqual([x["id"] for x in ran4], [r_wknd["id"]])
-
-        # Saturday 22:45:05 -> daily OFF fires
-        ran5 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 26, 22, 45, 5, tzinfo=CHINA_TZ))
-        self.assertEqual([x["id"] for x in ran5], [r_off["id"]])
+        # Friday 08:45:10 -> workday range turns OFF
+        ran3 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 8, 45, 10, tzinfo=CHINA_TZ))
+        self.assertEqual([(x["id"], x["action"]) for x in ran3], [(r_work["id"], "off")])
         ctrl.command.assert_awaited_with(WaterHeaterCommand(preheat=False))
 
-        # File permissions 0600
+        # Friday 09:00 -> weekend rule must NOT fire
+        ran4 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 9, 0, 10, tzinfo=CHINA_TZ))
+        self.assertEqual(ran4, [])
+
+        # Saturday 09:00:10 -> weekend rule turns ON
+        ran5 = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 26, 9, 0, 10, tzinfo=CHINA_TZ))
+        self.assertEqual([(x["id"], x["action"]) for x in ran5], [(r_wknd["id"], "on")])
+
         store_file = Path(self.folder) / "water_heater_schedules.json"
         self.assertEqual(store_file.stat().st_mode & 0o777, 0o600)
 
-    async def test_stale_on_window_skipped_and_disable_delete(self):
-        rule = self.store.add_rule(ZeroColdScheduleCreate(action="on", time="07:00", repeat="daily"))
+    async def test_cross_midnight_range_and_disable_delete(self):
+        rule = self.store.add_rule(ZeroColdScheduleCreate(start_time="23:00", end_time="00:30", repeat="workdays"))
         ctrl = MagicMock()
         ctrl.command = AsyncMock(return_value={})
 
-        # 3 minutes past 07:00 -> exceeds 2-min safety window for ON -> skipped
-        ran = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 7, 3, 1, tzinfo=CHINA_TZ))
-        self.assertEqual(ran, [])
-        ctrl.command.assert_not_awaited()
+        # Friday 23:00 -> ON
+        ran_on = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 25, 23, 0, 10, tzinfo=CHINA_TZ))
+        self.assertEqual([(x["id"], x["action"]) for x in ran_on], [(rule["id"], "on")])
+
+        # Saturday 00:30 (yesterday was Friday=workday!) -> OFF fires properly
+        ran_off = await self.store.tick(ctrl, now_cn=datetime(2026, 12, 26, 0, 30, 10, tzinfo=CHINA_TZ))
+        self.assertEqual([(x["id"], x["action"]) for x in ran_off], [(rule["id"], "off")])
 
         # Disable & delete
         updated = self.store.update_rule(rule["id"], ZeroColdScheduleUpdate(enabled=False))

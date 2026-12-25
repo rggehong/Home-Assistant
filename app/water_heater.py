@@ -353,7 +353,7 @@ class WaterHeaterController:
         self._api = SmartHomeDiscoveryApi(timeout=20.0)
         self._mqtt = HuaweiMqttClient(connect_timeout=20.0)
         self._gateway = HuaweiCommandGateway(self._mqtt, timeout=12.0)
-        self._mqtt.set_message_handler(self._gateway.handle_message)
+        self._mqtt.set_message_handler(lambda _topic, payload: self._gateway.handle_message(payload))
         self._pending_logins: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, Any] | None = None
         self._cache_until = 0.0
@@ -839,7 +839,8 @@ class WaterHeaterController:
                     await self._mqtt.async_stop()
                 except Exception:
                     pass
-                raise WaterHeaterError(f"指令发送失败：{exc}") from exc
+                detail = "等待华为云端确认超时" if isinstance(exc, TimeoutError) else (str(exc) or type(exc).__name__)
+                raise WaterHeaterError(f"指令发送失败：{detail}") from exc
 
             await asyncio.sleep(0.8)
             self._cache = None

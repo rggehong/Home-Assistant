@@ -13,7 +13,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
   let savingSched = false;
   let tempDraft = null;
   let modeDraft = null;
-  let schedFormDraft = { action: "on", repeat: "workdays", time: "07:00" };
+  let schedFormDraft = { start_time: "07:00", end_time: "08:30", repeat: "workdays" };
   let authState = {
     step: "credentials",
     sessionId: "",
@@ -269,6 +269,21 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     }
   }
 
+  function formatRuleNote(item) {
+    if (!item.enabled) return "已暂停";
+    if (item.is_range) {
+      const parts = [];
+      if (item.last_on_status === "ok") parts.push(`开:已执行`);
+      else if (item.last_on_status === "failed") parts.push(`开:失败(${item.last_on_error || ""})`);
+      if (item.last_off_status === "ok") parts.push(`关:已执行`);
+      else if (item.last_off_status === "failed") parts.push(`关:失败(${item.last_off_error || ""})`);
+      return parts.length ? parts.join(" · ") : "自动按时段开关";
+    }
+    if (item.last_status === "ok") return `上次已执行 (${item.last_fired_date || ""})`;
+    if (item.last_status === "failed") return `上次失败：${item.last_error || ""}`;
+    return "等待执行";
+  }
+
   function render(device) {
     if (!device) return;
     data = device;
@@ -311,7 +326,6 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       return;
     }
 
-    // Do not clobber time input while user is actively picking a schedule time on iOS
     const activeEl = document.activeElement;
     if (activeEl && mount.contains(activeEl) && activeEl.matches("input, select")) {
       return;
@@ -395,20 +409,19 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       </div>
     ` : "";
 
-    // Recurring Zero-Cold-Water Schedules card (Workdays / Weekends / Daily + any HH:MM)
+    // Unified Time-Range Zero-Cold-Water Schedule card
     const schedListHtml = schedules.length
       ? schedules.map((item) => {
-          const lastNote = item.last_status === "ok"
-            ? `上次已执行 (${esc(item.last_fired_date || "")})`
-            : item.last_status === "failed"
-            ? `上次失败：${esc(item.last_error || "")}`
-            : item.enabled ? "等待执行" : "已暂停";
+          const title = item.is_range
+            ? `${esc(item.start_time)} ~ ${esc(item.end_time)}`
+            : esc(item.time);
+          const tag = item.is_range ? esc(item.repeat_label) : `${esc(item.action_label)} · ${esc(item.repeat_label)}`;
           return `
             <div class="wh-sched-item ${item.enabled ? "" : "is-disabled"}">
               <div class="wh-sched-info">
-                <span class="wh-sched-time">${esc(item.time)}</span>
-                <span class="wh-sched-tag ${item.action === "off" ? "is-off" : ""}">${esc(item.action_label)}</span>
-                <span class="wh-sched-sub">${esc(item.repeat_label)} · ${lastNote}</span>
+                <span class="wh-sched-time">${title}</span>
+                <span class="wh-sched-tag ${!item.is_range && item.action === "off" ? "is-off" : ""}">${tag}</span>
+                <span class="wh-sched-sub">${esc(formatRuleNote(item))}</span>
               </div>
               <div class="wh-sched-actions">
                 <button type="button" class="wh-btn secondary sm" data-wh-sched-toggle="${esc(item.id)}" data-wh-sched-next="${item.enabled ? "0" : "1"}">${item.enabled ? "暂停" : "启用"}</button>
@@ -417,26 +430,34 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
             </div>
           `;
         }).join("")
-      : `<p class="wh-sched-empty">尚未设置零冷水定时，可在上方添加工作日或周末定时</p>`;
+      : `<p class="wh-sched-empty">尚未设置零冷水定时时段（到点自动开、结束自动关）</p>`;
 
     const scheduleCardHtml = caps.includes("preheat") ? `
       <div class="wh-sched-card">
         <div class="wh-sched-head">
-          <strong>一键零冷水定时</strong>
-          <small>支持工作日 / 周末 / 每天</small>
+          <strong>一键零冷水定时时段</strong>
+          <small>到点自动开 · 结束自动关</small>
         </div>
         <form class="wh-sched-form" data-wh-sched-form>
-          <select class="wh-select" name="action" aria-label="零冷水动作">
-            <option value="on" ${schedFormDraft.action === "on" ? "selected" : ""}>开启零冷水</option>
-            <option value="off" ${schedFormDraft.action === "off" ? "selected" : ""}>关闭零冷水</option>
-          </select>
-          <select class="wh-select" name="repeat" aria-label="重复周期">
-            <option value="workdays" ${schedFormDraft.repeat === "workdays" ? "selected" : ""}>工作日 (周一~五)</option>
-            <option value="weekends" ${schedFormDraft.repeat === "weekends" ? "selected" : ""}>周末 (周六~日)</option>
-            <option value="daily" ${schedFormDraft.repeat === "daily" ? "selected" : ""}>每天</option>
-          </select>
-          <input class="wh-time-input" type="time" name="time" value="${esc(schedFormDraft.time)}" aria-label="执行时间" required>
-          <button type="submit" class="wh-btn" ${savingSched ? "disabled" : ""}>${savingSched ? "保存中…" : "添加定时"}</button>
+          <div class="wh-sched-time-row">
+            <label>
+              <span>开启时间</span>
+              <input class="wh-time-input" type="time" name="start_time" value="${esc(schedFormDraft.start_time)}" required>
+            </label>
+            <span class="wh-sched-sep">~</span>
+            <label>
+              <span>关闭时间</span>
+              <input class="wh-time-input" type="time" name="end_time" value="${esc(schedFormDraft.end_time)}" required>
+            </label>
+          </div>
+          <div class="wh-sched-submit-row">
+            <select class="wh-select" name="repeat" aria-label="重复周期">
+              <option value="workdays" ${schedFormDraft.repeat === "workdays" ? "selected" : ""}>工作日 (周一~五)</option>
+              <option value="weekends" ${schedFormDraft.repeat === "weekends" ? "selected" : ""}>周末 (周六~日)</option>
+              <option value="daily" ${schedFormDraft.repeat === "daily" ? "selected" : ""}>每天</option>
+            </select>
+            <button type="submit" class="wh-btn" ${savingSched ? "disabled" : ""}>${savingSched ? "保存中…" : "添加时段"}</button>
+          </div>
         </form>
         <div class="wh-sched-list">${schedListHtml}</div>
       </div>
@@ -510,9 +531,9 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       schedForm.addEventListener("change", () => {
         const fd = new FormData(schedForm);
         schedFormDraft = {
-          action: String(fd.get("action") || "on"),
+          start_time: String(fd.get("start_time") || "07:00"),
+          end_time: String(fd.get("end_time") || "08:30"),
           repeat: String(fd.get("repeat") || "workdays"),
-          time: String(fd.get("time") || "07:00"),
         };
       });
       schedForm.addEventListener("submit", async (e) => {
@@ -520,16 +541,20 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
         if (savingSched) return;
         const fd = new FormData(schedForm);
         const payload = {
-          action: String(fd.get("action") || "on"),
+          start_time: String(fd.get("start_time") || ""),
+          end_time: String(fd.get("end_time") || ""),
           repeat: String(fd.get("repeat") || "workdays"),
-          time: String(fd.get("time") || ""),
           enabled: true,
         };
-        if (!/^\d{2}:\d{2}$/.test(payload.time)) {
-          showToast("请选择有效时间");
+        if (!/^\d{2}:\d{2}$/.test(payload.start_time) || !/^\d{2}:\d{2}$/.test(payload.end_time)) {
+          showToast("请选择有效的开启和关闭时间");
           return;
         }
-        schedFormDraft = { action: payload.action, repeat: payload.repeat, time: payload.time };
+        if (payload.start_time === payload.end_time) {
+          showToast("开启时间和关闭时间不能相同");
+          return;
+        }
+        schedFormDraft = { start_time: payload.start_time, end_time: payload.end_time, repeat: payload.repeat };
         savingSched = true;
         render(data);
         try {
@@ -539,7 +564,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
             body: JSON.stringify(payload),
           });
           await loadSchedules();
-          showToast("零冷水定时已添加");
+          showToast("零冷水定时时段已添加");
         } catch (err) {
           showToast(err.message || "添加定时失败");
         } finally {
@@ -560,7 +585,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
             body: JSON.stringify({ enabled: nextEnabled }),
           });
           await loadSchedules();
-          showToast(nextEnabled ? "定时已启用" : "定时已暂停");
+          showToast(nextEnabled ? "定时时段已启用" : "定时时段已暂停");
         } catch (err) {
           showToast(err.message || "更新失败");
         }
@@ -570,14 +595,14 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     mount.querySelectorAll("[data-wh-sched-del]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.getAttribute("data-wh-sched-del");
-        if (!window.confirm("确认删除这条零冷水定时规则？")) return;
+        if (!window.confirm("确认删除这条零冷水定时时段？")) return;
         try {
           await api(`/api/water-heater/schedules/${encodeURIComponent(id)}`, {
             method: "DELETE",
             headers: headers(),
           });
           await loadSchedules();
-          showToast("定时已删除");
+          showToast("定时时段已删除");
         } catch (err) {
           showToast(err.message || "删除失败");
         }

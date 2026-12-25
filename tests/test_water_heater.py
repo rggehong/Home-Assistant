@@ -1,6 +1,7 @@
 """Unit tests for Huawei SmartHome A.O. Smith gas water heater controller."""
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 import unittest
@@ -173,3 +174,14 @@ class WaterHeaterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed["mode"], 2)
         self.assertIs(parsed["gas_safe"], True)
         self.assertIsNone(parsed["fault_code"])
+
+    async def test_mqtt_message_handler_accepts_topic_and_payload(self):
+        import json
+        target = "/devices/dev-jsq31/services/noColdWater"
+        fut = asyncio.get_running_loop().create_future()
+        self.ctrl._gateway._pending[target] = fut
+        ack = json.dumps({"header": {"notifyType": "commandRsp", "from": target}, "body": {"errcode": 0}}).encode()
+        handler = self.ctrl._mqtt._on_message
+        handler("/smartHome/signaltrans/v2/categories/command", ack)
+        self.assertTrue(fut.done())
+        self.assertEqual(fut.result(), 0)
