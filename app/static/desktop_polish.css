@@ -1,75 +1,165 @@
 /* ==========================================================================
-   Apple macOS Sequoia Dark Vibrancy Design System for Desktop (/desktop)
-   Loaded last in index.html — neutral obsidian-graphite vibrancy surfaces,
-   SF Pro typography, Apple System Blue/Green/Orange semantics, and full
-   dark-mode harmony across every card, control, and modal.
+   Architectural Home Console — Web Desktop Redesign (/desktop)
+   Inspired by Dieter Rams, Bang & Olufsen, and Japanese architectural
+   minimalism: warm travertine linen in daylight, matte basalt in dark mode.
+   - Zero AI clichés (no glowing ambient blobs, no neon gradients, no fake
+     heavy glassmorphism, no rainbow widget icons).
+   - Unlocks broken 100dvh overflow clipping so every panel breathes cleanly.
+   - Unified Swiss-grid card grammar, tonal monogram badges, restrained
+     graphite / sage / brass semantics, and crisp tabular typography.
    ========================================================================== */
 
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", system-ui, sans-serif;
+  color-scheme: light dark;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei",
+    system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* macOS Dark System Palette */
-  --mac-bg: #000000;
-  --mac-surface: rgba(28, 28, 30, 0.82);
-  --mac-surface-2: rgba(44, 44, 46, 0.72);
-  --mac-surface-3: rgba(58, 58, 60, 0.65);
-  --mac-border: rgba(255, 255, 255, 0.11);
-  --mac-border-strong: rgba(255, 255, 255, 0.18);
-  --mac-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  /* Daylight Architectural Travertine & Matte Graphite */
+  --ui-bg: #f4f2ed;
+  --ui-surface: #fcfbf9;
+  --ui-surface-hover: #ffffff;
+  --ui-inset: #f0ede6;
+  --ui-inset-hover: #e8e4db;
+  --ui-border: #e5e1d8;
+  --ui-border-strong: #d4cfc3;
 
-  --mac-blue: #0a84ff;
-  --mac-blue-soft: rgba(10, 132, 255, 0.16);
-  --mac-green: #30d158;
-  --mac-green-soft: rgba(48, 209, 88, 0.16);
-  --mac-orange: #ff9f0a;
-  --mac-orange-soft: rgba(255, 159, 10, 0.16);
-  --mac-red: #ff453a;
-  --mac-red-soft: rgba(255, 69, 58, 0.16);
+  --ui-ink: #1f1e1c;
+  --ui-ink-2: #68645d;
+  --ui-ink-3: #969188;
 
-  /* Remap legacy variables to macOS Dark System tokens (softened glare) */
-  --ink: #e5e5ea;
-  --muted: #8e8e93;
-  --line: var(--mac-border);
-  --panel: var(--mac-surface);
-  --panel-strong: #1c1c1e;
-  --green: var(--mac-blue);
-  --green-bright: var(--mac-blue);
-  --cream: #e5e5ea;
-  --dark: #000000;
-  --danger: var(--mac-red);
+  /* Primary structural action: Matte Espresso-Graphite */
+  --ui-primary-bg: #262522;
+  --ui-primary-hover: #383632;
+  --ui-primary-text: #faf9f6;
+
+  /* Quiet organic semantics (botanical sage, brushed brass, muted clay) */
+  --ui-sage: #4a7a5a;
+  --ui-sage-soft: #ebf2ed;
+  --ui-sage-border: rgba(74, 122, 90, 0.22);
+
+  --ui-brass: #b07840;
+  --ui-brass-soft: #f6efe6;
+  --ui-brass-border: rgba(176, 120, 64, 0.24);
+
+  --ui-clay: #b54b41;
+  --ui-clay-soft: #f8ecea;
+  --ui-clay-border: rgba(181, 75, 65, 0.22);
+
+  --ui-shadow: 0 1px 2px rgba(28, 25, 20, 0.04), 0 4px 14px rgba(28, 25, 20, 0.025);
+  --ui-shadow-dialog: 0 24px 64px rgba(20, 18, 15, 0.18);
+
+  /* Remap legacy styles.css tokens */
+  --ink: var(--ui-ink);
+  --muted: var(--ui-ink-2);
+  --line: var(--ui-border);
+  --panel: var(--ui-surface);
+  --panel-strong: var(--ui-surface);
+  --green: var(--ui-sage);
+  --green-bright: var(--ui-sage);
+  --cream: var(--ui-ink);
+  --dark: var(--ui-bg);
+  --danger: var(--ui-clay);
+
   font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+/* Automatic Dark Mode: Matte Architectural Basalt & Warm Parchment */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ui-bg: #141413;
+    --ui-surface: #1b1b19;
+    --ui-surface-hover: #20201d;
+    --ui-inset: #242321;
+    --ui-inset-hover: #2d2c29;
+    --ui-border: rgba(244, 240, 232, 0.085);
+    --ui-border-strong: rgba(244, 240, 232, 0.16);
+
+    --ui-ink: #eae7e0;
+    --ui-ink-2: #98938a;
+    --ui-ink-3: #68645d;
+
+    --ui-primary-bg: #eae7e0;
+    --ui-primary-hover: #ffffff;
+    --ui-primary-text: #181715;
+
+    --ui-sage: #70a581;
+    --ui-sage-soft: rgba(112, 165, 129, 0.14);
+    --ui-sage-border: rgba(112, 165, 129, 0.28);
+
+    --ui-brass: #d19860;
+    --ui-brass-soft: rgba(209, 152, 96, 0.14);
+    --ui-brass-border: rgba(209, 152, 96, 0.28);
+
+    --ui-clay: #d86e64;
+    --ui-clay-soft: rgba(216, 110, 100, 0.15);
+    --ui-clay-border: rgba(216, 110, 100, 0.28);
+
+    --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
+    --ui-shadow-dialog: 0 28px 80px rgba(0, 0, 0, 0.56);
+
+    --ink: var(--ui-ink);
+    --muted: var(--ui-ink-2);
+    --line: var(--ui-border);
+    --panel: var(--ui-surface);
+    --panel-strong: var(--ui-surface);
+    --green: var(--ui-sage);
+    --green-bright: var(--ui-sage);
+    --cream: var(--ui-ink);
+    --dark: var(--ui-bg);
+    --danger: var(--ui-clay);
+  }
+}
+
+/* ---------- Strip AI Ambient Blobs & Fix Broken Desktop 100dvh Clipping ---------- */
+.ambient,
+.ambient-one,
+.ambient-two {
+  display: none !important;
 }
 
 html,
 body {
+  height: auto !important;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto !important;
+  background: var(--ui-bg) !important;
+  color: var(--ui-ink);
   font-family: var(--font-sans);
+  font-weight: 400;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-body {
-  background:
-    radial-gradient(circle at 82% 8%, rgba(10, 132, 255, 0.13), transparent 36rem),
-    radial-gradient(circle at 12% 86%, rgba(94, 92, 230, 0.09), transparent 32rem),
-    linear-gradient(180deg, #0b0b0d 0%, #000000 100%);
-  color: var(--ink);
+.shell {
+  display: block !important;
+  height: auto !important;
+  min-height: 100vh;
+  width: min(1320px, calc(100% - 64px)) !important;
+  margin: 0 auto;
+  padding-bottom: 48px;
 }
 
-.ambient-one { background: #0a84ff; opacity: 0.1; }
-.ambient-two { background: #5e5ce6; opacity: 0.08; }
+@media (max-width: 900px) {
+  .shell {
+    width: calc(100% - 28px) !important;
+  }
+}
 
+/* Calm, deliberate micro-interactions (no tacky scaling or glowing) */
 button,
 a,
 select,
 input {
-  transition: background-color 0.16s ease, border-color 0.16s ease,
-    box-shadow 0.16s ease, transform 0.15s cubic-bezier(0.32, 0.72, 0, 1),
-    color 0.16s ease, opacity 0.16s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, opacity 0.15s ease;
 }
 
 button:focus-visible,
@@ -77,405 +167,605 @@ select:focus-visible,
 input:focus-visible,
 a:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.36);
+  box-shadow: 0 0 0 2px var(--ui-bg), 0 0 0 4px var(--ui-border-strong);
 }
 
-/* Native macOS thin overlay scrollbars */
-::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 99px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
+::-webkit-scrollbar-thumb { background: var(--ui-border-strong); border-radius: 99px; }
 
-/* ---------- Unified SF Pro Typography ---------- */
-.brand-mark {
-  font-family: var(--font-display);
-  font-weight: 700;
-  color: var(--mac-blue);
-  border-color: rgba(10, 132, 255, 0.35);
-  background: var(--mac-blue-soft);
-}
-
-.profile-button {
-  font-family: var(--font-display);
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.connection.online i {
-  background: var(--mac-green);
-  box-shadow: 0 0 10px rgba(48, 209, 88, 0.6);
-}
-
-.hero h2 {
-  font-family: var(--font-display);
-  font-size: clamp(32px, 4.2vw, 48px);
-  font-weight: 500;
-  letter-spacing: -0.03em;
-  line-height: 1.15;
-  color: var(--ink);
-}
-
-.hero h2 em {
-  color: var(--mac-blue);
-}
-
+/* Tabular figures everywhere */
 .summary strong,
 .temp-value,
 .sa-metric strong,
 .desktop-dreame-metrics b,
+.desktop-plug-metrics b,
 .desktop-hotata-state strong,
+.purifier-summary b,
+.water-heater-summary b,
 .wh-metric strong,
 .wh-temp-val,
 .wh-sched-time,
 .purifier-metrics dd {
-  font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
 }
 
-.summary strong { font-size: 22px; font-weight: 500; letter-spacing: -0.02em; }
-.temp-value { font-weight: 200; letter-spacing: -0.04em; }
-.eyebrow { color: var(--mac-blue); font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; }
-.section-heading h3 { font-family: var(--font-display); font-size: 18px; font-weight: 500; letter-spacing: -0.015em; }
-.section-heading > p, .summary span, footer { font-size: 12px; }
+/* ---------- Poised Top Navigation Bar ---------- */
+.topbar {
+  padding: 20px 0 18px !important;
+  border-bottom: 1px solid var(--ui-border);
+}
 
-/* ---------- macOS Vibrancy Material Across All Panels ---------- */
-.device-card,
+.brand { gap: 12px; }
+
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.eyebrow {
+  color: var(--ui-ink-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+.connection {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-ink-2);
+  font-size: 12px;
+  margin-right: 4px;
+}
+
+.connection i {
+  width: 7px;
+  height: 7px;
+  box-shadow: none;
+  background: var(--ui-brass);
+}
+
+.connection.online i { background: var(--ui-sage); }
+.connection.error i { background: var(--ui-clay); }
+
+.icon-button,
+.profile-button {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.icon-button { font-size: 17px; }
+
+.icon-button:hover,
+.profile-button:hover {
+  background: var(--ui-inset);
+  border-color: var(--ui-border-strong);
+  transform: none;
+}
+
+/* ---------- Editorial Status Header (Compact, Above-the-Fold Poise) ---------- */
+.hero {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  align-items: end;
+  gap: 32px;
+  padding: 26px 0 22px !important;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.hero h2 {
+  margin: 8px 0 0 !important;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 2.5vw, 30px) !important;
+  font-weight: 500;
+  line-height: 1.25 !important;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+}
+
+.hero h2 br { display: none; }
+
+.hero h2 em {
+  color: var(--ui-ink-2);
+  font-style: normal;
+  font-weight: 400;
+}
+
+.summary {
+  justify-content: flex-end;
+  gap: 32px;
+  padding: 0 !important;
+  border-top: 0;
+}
+
+.summary div {
+  display: grid;
+  gap: 3px;
+  padding-left: 24px;
+  border-left: 1px solid var(--ui-border);
+}
+
+.summary div:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.summary strong {
+  font-family: var(--font-display);
+  font-size: 22px !important;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+}
+
+.summary span {
+  color: var(--ui-ink-3);
+  font-size: 11.5px;
+}
+
+.section-heading {
+  margin: 24px 0 14px !important;
+  align-items: baseline;
+}
+
+.section-heading h3 {
+  margin: 4px 0 0 !important;
+  font-family: var(--font-display);
+  font-size: 17px !important;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+
+.section-heading > p {
+  color: var(--ui-ink-3);
+  font-size: 12px;
+}
+
+/* ---------- Unified Architectural Card System ---------- */
+.desktop-scenes-alerts,
 .desktop-aupu,
+.desktop-hotata,
+.desktop-plug,
+.desktop-opple,
+.desktop-cloud-row,
+.desktop-smart-row,
+.desktop-cameras {
+  margin-bottom: 16px !important;
+}
+
+.desktop-cloud-row,
+.desktop-smart-row {
+  gap: 16px;
+}
+
+.desktop-scenes-alerts .sa-card,
+.desktop-aupu,
+.desktop-hotata,
 .desktop-plug,
 .desktop-opple,
 .desktop-purifier,
 .desktop-water-heater,
-.desktop-hotata,
 .desktop-smart-card,
 .desktop-cameras,
-.desktop-schedules,
-.desktop-tv,
+.device-card,
+.skeleton-card,
+.desktop-schedules {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--ui-shadow) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--ui-ink);
+}
+
+.desktop-aupu,
+.desktop-hotata,
+.desktop-plug,
+.desktop-opple,
+.desktop-purifier,
+.desktop-water-heater,
+.desktop-smart-card,
+.desktop-cameras,
 .desktop-scenes-alerts .sa-card {
-  background: var(--mac-surface);
-  border: 1px solid var(--mac-border);
-  border-radius: 20px;
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
-  box-shadow: var(--mac-highlight), 0 14px 36px rgba(0, 0, 0, 0.36);
+  padding: 18px 20px !important;
 }
 
-.device-card:hover {
-  border-color: rgba(255, 255, 255, 0.2);
+/* Unified Monochrome Tonal Monogram Badges (No Rainbow Widget Circus) */
+.aupu-mark,
+.opple-mark,
+.water-heater-mark,
+.ezviz-mark,
+.tmall-mark,
+.dreame-mark,
+.purifier-mark,
+.plug-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-inset) !important;
+  color: var(--ui-ink) !important;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 500;
+  flex-shrink: 0;
 }
 
-/* Semantic Active Power & Toggles (Apple Green / Amber / Blue) */
-.is-on .power-button,
-.desktop-plug-power.is-on {
-  background: var(--mac-green);
-  color: #ffffff;
-  border-color: transparent;
-  box-shadow: 0 4px 16px rgba(48, 209, 88, 0.32);
+.desktop-aupu-title { gap: 12px; }
+.desktop-aupu-title strong {
+  font-size: 14.5px !important;
+  font-weight: 500;
+  color: var(--ui-ink);
+}
+.desktop-aupu-title small {
+  font-size: 12px !important;
+  color: var(--ui-ink-2);
 }
 
-.mini-toggle input:checked + i {
-  background: var(--mac-green);
+/* ---------- Unified Control Grammar (Inputs, Selects, Buttons) ---------- */
+select,
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="time"],
+input[type="tel"],
+input[type="datetime-local"] {
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 400;
 }
 
-.desktop-opple {
-  border-color: rgba(255, 159, 10, 0.24);
+select:hover,
+input[type="text"]:hover,
+input[type="number"]:hover,
+input[type="time"]:hover {
+  border-color: var(--ui-border-strong);
 }
 
-.opple-mark {
-  background: var(--mac-orange);
-  color: #ffffff;
-}
-
-.desktop-opple-power.is-on {
-  background: var(--mac-orange);
-  border-color: var(--mac-orange);
-  color: #ffffff;
-  box-shadow: 0 4px 18px rgba(255, 159, 10, 0.34);
-}
-
-.desktop-opple-slider b { color: var(--mac-orange); font-size: 11.5px; }
-.desktop-opple-slider input { accent-color: var(--mac-orange); }
-
-.water-heater-mark { background: var(--mac-orange); color: #ffffff; }
-.tmall-mark { background: var(--mac-blue); color: #ffffff; }
-.dreame-mark, .ezviz-mark { background: #30d158; color: #ffffff; }
-
-/* Readable Desktop Labels */
-.desktop-opple-slider,
-.desktop-hotata-setting,
-.desktop-dreame-controls label,
-.desktop-smart-note,
-.desktop-hotata-state,
-.desktop-hotata-state b,
-.water-heater-summary b,
-.desktop-water-heater-badge {
-  font-size: 11.5px;
-}
-.water-heater-summary small { font-size: 10px; }
-
-/* Primary Buttons */
+/* Primary Buttons: Matte Graphite (Light) / Warm Parchment (Dark) */
 .primary,
-.sa-scene-btn,
-.sa-btn-primary,
+.apply-button,
+.schedule-submit,
+.desktop-aupu-setup,
+.desktop-plug-schedule,
+.desktop-scenes-alerts .sa-scene-btn,
+.desktop-scenes-alerts .sa-btn-primary,
 .desktop-water-heater .wh-btn.primary,
 #desktopPurifier .wh-btn.primary,
-.ezviz-actions button:first-child {
-  background: var(--mac-blue);
-  color: #ffffff;
-  border: 0;
-  border-radius: 10px;
-  font-weight: 600;
-  box-shadow: none;
+.desktop-cameras .ezviz-actions button:first-child,
+.desktop-hotata-motor .is-stop,
+.desktop-hotata-best {
+  background: var(--ui-primary-bg) !important;
+  color: var(--ui-primary-text) !important;
+  border: 1px solid transparent !important;
+  border-radius: 10px !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  cursor: pointer;
 }
 
 .primary:hover:not(:disabled),
-.sa-scene-btn:hover:not(:disabled),
-.sa-btn-primary:hover:not(:disabled),
+.apply-button:hover:not(:disabled),
+.schedule-submit:hover:not(:disabled),
+.desktop-aupu-setup:hover:not(:disabled),
+.desktop-plug-schedule:hover:not(:disabled),
+.desktop-scenes-alerts .sa-scene-btn:hover:not(:disabled),
+.desktop-scenes-alerts .sa-btn-primary:hover:not(:disabled),
 .desktop-water-heater .wh-btn.primary:hover:not(:disabled),
-#desktopPurifier .wh-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+#desktopPurifier .wh-btn.primary:hover:not(:disabled),
+.desktop-cameras .ezviz-actions button:first-child:hover:not(:disabled) {
+  background: var(--ui-primary-hover) !important;
+  filter: none;
+}
+
+/* Secondary / Neutral Buttons */
+.secondary,
+.desktop-scenes-alerts .sa-btn-ghost,
+.desktop-purifier-detail,
+.desktop-water-heater-badge,
+.desktop-water-heater .wh-btn:not(.primary):not(.danger),
+#desktopPurifier .wh-btn:not(.primary):not(.danger),
+.desktop-hotata-motor button:not(.is-stop),
+.desktop-hotata-save,
+.desktop-dreame-actions button,
+.desktop-aupu-modes button,
+.desktop-cameras .ezviz-actions button:not(:first-child),
+.schedule-quick-times button {
+  background: var(--ui-inset) !important;
+  color: var(--ui-ink) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 10px !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.desktop-scenes-alerts .sa-btn-ghost:hover:not(:disabled),
+.desktop-purifier-detail:hover,
+.desktop-water-heater-badge:hover,
+.desktop-water-heater .wh-btn:not(.primary):not(.danger):hover:not(:disabled),
+#desktopPurifier .wh-btn:not(.primary):not(.danger):hover:not(:disabled),
+.desktop-hotata-motor button:not(.is-stop):hover:not(:disabled),
+.desktop-hotata-save:hover:not(:disabled),
+.desktop-dreame-actions button:hover:not(:disabled),
+.desktop-aupu-modes button:hover:not(:disabled),
+.schedule-quick-times button:hover {
+  background: var(--ui-inset-hover) !important;
+  border-color: var(--ui-border-strong) !important;
+}
+
+.desktop-aupu-modes button.active,
+.schedule-quick-times button.active {
+  background: var(--ui-primary-bg) !important;
+  color: var(--ui-primary-text) !important;
+  border-color: transparent !important;
+  font-weight: 500 !important;
+}
+
+.desktop-water-heater-badge.online {
+  background: var(--ui-sage-soft) !important;
+  border-color: var(--ui-sage-border) !important;
+  color: var(--ui-sage) !important;
+}
+
+.desktop-water-heater .wh-btn.danger,
+#desktopPurifier .wh-btn.danger {
+  background: var(--ui-clay-soft) !important;
+  border: 1px solid var(--ui-clay-border) !important;
+  color: var(--ui-clay) !important;
 }
 
 /* ---------- Scenes & Alerts (.desktop-scenes-alerts) ---------- */
-.desktop-scenes-alerts .sa-card {
-  padding: 16px 18px;
-  color: var(--ink);
-}
+.desktop-scenes-alerts .sa-stack { gap: 16px; }
 
 .desktop-scenes-alerts .sa-card-head h3 {
   font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ui-ink);
 }
 
-.desktop-scenes-alerts .sa-card-head small { color: var(--muted); font-size: 12px; }
-
-.desktop-scenes-alerts .sa-btn-ghost {
-  border: 0;
-  background: var(--mac-blue-soft);
-  color: var(--mac-blue);
-  border-radius: 10px;
-  padding: 6px 12px;
+.desktop-scenes-alerts .sa-card-head small,
+.desktop-scenes-alerts .sa-metric span,
+.desktop-scenes-alerts .sa-scene-desc,
+.desktop-scenes-alerts .sa-scene-meta,
+.desktop-scenes-alerts .sa-field,
+.desktop-scenes-alerts .sa-toggle-row {
+  color: var(--ui-ink-2);
   font-size: 12px;
 }
 
 .desktop-scenes-alerts .sa-metric {
-  background: var(--mac-surface-2);
-  border: 1px solid var(--mac-border);
-  border-radius: 13px;
-  padding: 10px 12px;
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  padding: 12px;
 }
 
-.desktop-scenes-alerts .sa-metric strong { color: var(--ink); font-size: 20px; font-weight: 600; }
-.desktop-scenes-alerts .sa-metric span { color: var(--muted); font-size: 11.5px; }
-.desktop-scenes-alerts .sa-metric.has-alert strong { color: var(--mac-orange); }
+.desktop-scenes-alerts .sa-metric strong {
+  color: var(--ui-ink);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.desktop-scenes-alerts .sa-metric.has-alert strong { color: var(--ui-clay); }
 
 .desktop-scenes-alerts .sa-chip {
-  background: var(--mac-green-soft);
-  border: 0;
-  color: var(--mac-green);
+  background: var(--ui-sage-soft);
+  border: 1px solid var(--ui-sage-border);
+  color: var(--ui-sage);
   font-size: 12px;
 }
 
 .desktop-scenes-alerts .sa-chip.offline {
-  background: var(--mac-surface-2);
-  color: var(--muted);
+  background: var(--ui-inset);
+  border-color: var(--ui-border);
+  color: var(--ui-ink-3);
 }
 
 .desktop-scenes-alerts .sa-alert-ok {
-  background: var(--mac-green-soft);
-  border: 0;
-  color: #6ee78e;
+  background: var(--ui-sage-soft);
+  border: 1px solid var(--ui-sage-border);
+  color: var(--ui-sage);
+  border-radius: 10px;
   font-size: 12.5px;
 }
 
 .desktop-scenes-alerts .sa-alert-item {
-  background: var(--mac-orange-soft);
-  border: 0;
-  color: #ffd080;
+  background: var(--ui-brass-soft);
+  border: 1px solid var(--ui-brass-border);
+  color: var(--ui-brass);
+  border-radius: 10px;
   font-size: 12.5px;
 }
 
 .desktop-scenes-alerts .sa-alert-item.error {
-  background: var(--mac-red-soft);
-  border: 0;
-  color: #ff8e88;
+  background: var(--ui-clay-soft);
+  border-color: var(--ui-clay-border);
+  color: var(--ui-clay);
 }
 
 .desktop-scenes-alerts .sa-scene-card {
-  border: 1px solid var(--mac-border);
-  border-radius: 14px;
-  padding: 13px;
-  background: var(--mac-surface-2);
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  padding: 14px;
 }
 
-.desktop-scenes-alerts .sa-scene-title { color: var(--ink); font-size: 14.5px; }
-.desktop-scenes-alerts .sa-scene-badge { background: var(--mac-blue-soft); color: var(--mac-blue); }
-.desktop-scenes-alerts .sa-scene-desc { color: #b9b9be; font-size: 12.5px; }
-.desktop-scenes-alerts .sa-scene-meta { color: var(--muted); font-size: 11.5px; }
-.desktop-scenes-alerts .sa-result-row { background: var(--mac-surface-2); border: 1px solid var(--mac-border); color: var(--ink); }
-.desktop-scenes-alerts .sa-status-ok { color: var(--mac-green); }
-.desktop-scenes-alerts .sa-status-skipped { color: var(--muted); }
-.desktop-scenes-alerts .sa-status-failed { color: var(--mac-red); }
-.desktop-scenes-alerts .sa-field, .desktop-scenes-alerts .sa-toggle-row { color: #c7c7cc; font-size: 12.5px; }
+.desktop-scenes-alerts .sa-scene-title {
+  color: var(--ui-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.desktop-scenes-alerts .sa-scene-badge {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-ink-2);
+  font-weight: 500;
+}
+
+.desktop-scenes-alerts .sa-result-row {
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-ink);
+}
+
+.desktop-scenes-alerts .sa-status-ok { color: var(--ui-sage); }
+.desktop-scenes-alerts .sa-status-skipped { color: var(--ui-ink-3); }
+.desktop-scenes-alerts .sa-status-failed { color: var(--ui-clay); }
 
 .desktop-scenes-alerts .sa-field input[type="text"],
 .desktop-scenes-alerts .sa-field input[type="password"],
 .desktop-scenes-alerts .sa-field input[type="number"] {
-  border: 1px solid var(--mac-border-strong);
-  background: rgba(0, 0, 0, 0.36);
-  color: var(--ink);
-  font-size: 13px;
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-ink);
   padding: 8px 11px;
+}
+
+/* ---------- Plug, Opple, Hotata, Purifier, Water Heater, Tmall, Dreame, Cameras ---------- */
+.desktop-plug-metrics span,
+.purifier-summary span,
+.water-heater-summary span,
+.desktop-dreame-metrics span,
+.desktop-dreame-toggles label,
+.desktop-dreame-footer span,
+.desktop-tmall-list span {
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink-2) !important;
   border-radius: 10px;
 }
 
-/* ---------- Hotata Drying Rack (.desktop-hotata) ---------- */
-.desktop-hotata {
-  padding: 16px 18px;
+.desktop-plug-metrics span { font-size: 11px; padding: 8px 8px; }
+.desktop-plug-metrics b { color: var(--ui-ink); font-size: 13px; font-weight: 500; }
+.desktop-plug-select { font-size: 11px; color: var(--ui-ink-2); }
+.desktop-plug-select select {
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
+  font-size: 12px;
+  padding: 6px 8px;
 }
 
-.desktop-hotata-state strong { color: var(--mac-blue); }
-
-.desktop-hotata-motor button {
-  background: var(--mac-surface-2);
-  border: 1px solid var(--mac-border-strong);
-  color: var(--ink);
-  font-size: 13px;
+.desktop-plug-power,
+.desktop-opple-power {
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink-3) !important;
+  border-radius: 10px;
   cursor: pointer;
 }
 
-.desktop-hotata-motor button:hover:not(:disabled) {
-  background: var(--mac-surface-3);
+.desktop-plug-power.is-on {
+  background: var(--ui-sage) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
 }
 
-.desktop-hotata-motor .is-stop,
-.desktop-hotata-best {
-  background: var(--mac-blue);
-  border-color: transparent;
-  color: #ffffff;
-  font-size: 13px;
-  cursor: pointer;
+.desktop-opple-power.is-on {
+  background: var(--ui-brass) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
 }
 
-.desktop-hotata-save {
-  background: var(--mac-blue-soft);
-  border: 0;
-  color: var(--mac-blue);
-  font-size: 13px;
-  cursor: pointer;
+.desktop-opple-slider,
+.desktop-hotata-setting,
+.desktop-dreame-controls label,
+.desktop-smart-note {
+  color: var(--ui-ink-2);
+  font-size: 12px !important;
 }
 
+.desktop-opple-slider b { color: var(--ui-brass); font-size: 12px; font-weight: 500; }
+.desktop-opple-slider input { accent-color: var(--ui-brass); }
+.desktop-hotata-setting input[type="range"],
+.desktop-dreame-volume input,
+.desktop-dreame-toggles input { accent-color: var(--ui-sage); }
+
+.desktop-hotata-state { font-size: 11.5px; color: var(--ui-ink-2); }
+.desktop-hotata-state strong { color: var(--ui-ink); font-size: 15px; font-weight: 500; }
+.desktop-hotata-state b { font-size: 11.5px; color: var(--ui-ink-2); font-weight: 400; }
 .desktop-hotata-time input {
-  background: rgba(0, 0, 0, 0.36);
-  border: 1px solid var(--mac-border-strong);
-  color: var(--ink);
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-ink);
   font-size: 13px;
 }
 
-/* ---------- Tmall Genie & Dreame Vacuum (.desktop-smart-card) ---------- */
-.desktop-smart-card {
-  padding: 16px 18px;
-  color: var(--ink);
-}
+.purifier-summary small,
+.water-heater-summary small { font-size: 10.5px; color: var(--ui-ink-3); }
+.purifier-summary b,
+.water-heater-summary b { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
 
-.desktop-tmall-list span {
-  background: var(--mac-surface-2);
-  border: 1px solid var(--mac-border);
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
+.desktop-tmall-list span { font-size: 12px; padding: 6px 11px; }
 .desktop-tmall-list span.online {
-  background: var(--mac-green-soft);
-  border-color: transparent;
-  color: var(--mac-green);
+  background: var(--ui-sage-soft) !important;
+  border-color: var(--ui-sage-border) !important;
+  color: var(--ui-sage) !important;
 }
 
 .desktop-tmall-bridge {
-  border: 1px solid rgba(255, 159, 10, 0.22);
-  background: var(--mac-orange-soft);
+  background: var(--ui-brass-soft) !important;
+  border: 1px solid var(--ui-brass-border) !important;
+  border-radius: 11px;
+  padding: 10px 12px;
 }
+.desktop-tmall-bridge strong { color: var(--ui-brass) !important; font-size: 12px; font-weight: 500; }
+.desktop-tmall-bridge span { color: var(--ui-ink-2) !important; font-size: 11.5px; }
+.desktop-tmall-bridge a { color: var(--ui-brass) !important; font-size: 11.5px; font-weight: 500; }
 
-.desktop-tmall-bridge strong { color: #ffd080; font-size: 12px; }
-.desktop-tmall-bridge span { color: #d6c5a9; font-size: 11px; }
-.desktop-tmall-bridge a { color: var(--mac-orange); font-size: 11px; }
-
-.desktop-dreame-metrics span {
-  background: var(--mac-surface-2);
-  border: 1px solid var(--mac-border);
-  padding: 8px 6px;
-}
-
-.desktop-dreame-metrics small { color: var(--muted); font-size: 10.5px; }
-.desktop-dreame-metrics b { color: var(--mac-blue); font-size: 15px; }
-
-.desktop-dreame-actions button {
-  color: var(--ink);
-  border: 1px solid var(--mac-border-strong);
-  background: var(--mac-surface-2);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.desktop-dreame-actions button:hover:not(:disabled) {
-  background: var(--mac-blue-soft);
-  border-color: transparent;
-  color: var(--mac-blue);
-}
-
+.desktop-dreame-metrics small { color: var(--ui-ink-3); font-size: 11px; }
+.desktop-dreame-metrics b { color: var(--ui-ink); font-size: 15px; font-weight: 500; }
 .desktop-dreame-controls select {
-  color: var(--ink);
-  border: 1px solid var(--mac-border-strong);
-  background: rgba(0, 0, 0, 0.36);
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
   font-size: 12px;
 }
+.desktop-dreame-toggles label { font-size: 12px; color: var(--ui-ink) !important; padding: 0 10px; }
+.desktop-dreame-footer span { font-size: 11.5px; padding: 5px 10px; border-radius: 999px; }
+.desktop-dreame-footer b { color: var(--ui-ink); font-weight: 500; }
 
-.desktop-dreame-volume input,
-.desktop-dreame-toggles input {
-  accent-color: var(--mac-blue);
-}
-
-.desktop-dreame-toggles label {
-  color: #e5e5ea;
-  border: 1px solid var(--mac-border);
-  background: var(--mac-surface-2);
-  font-size: 11.5px;
-}
-
-.desktop-dreame-footer span {
-  color: var(--muted);
-  background: var(--mac-surface-2);
-  border: 1px solid var(--mac-border);
-  font-size: 11px;
-}
-
-.desktop-dreame-footer b { color: var(--mac-blue); }
-
-/* ---------- Ezviz Cameras (.desktop-cameras) ---------- */
-.desktop-cameras { padding: 16px 18px; }
-.desktop-cameras .ezviz-card { background: var(--mac-surface-2); border: 1px solid var(--mac-border); }
-.desktop-cameras .ezviz-card-header strong { color: var(--ink); font-size: 14px; }
-.desktop-cameras .ezviz-card-header span { color: var(--muted); font-size: 12px; }
-.desktop-cameras .ezviz-actions button:not(:first-child) { background: var(--mac-blue-soft); border: 0; color: var(--mac-blue); }
-
-.camera-viewer-panel {
-  background: #1c1c1e;
-  border: 1px solid var(--mac-border-strong);
-  color: var(--ink);
-}
-.camera-viewer-panel header strong { color: var(--ink); }
-.camera-viewer-panel header button { color: var(--ink); background: var(--mac-surface-2); cursor: pointer; }
-
-/* ---------- Water Heater & Purifier Schedules on Desktop ---------- */
+/* Water Heater & Purifier Inner Cards & Schedules */
 .desktop-water-heater .wh-status-row,
 .desktop-water-heater .wh-metric,
 .desktop-water-heater .wh-ctrl-card,
 .desktop-water-heater .wh-sched-card,
-#desktopPurifier .wh-sched-card {
-  background: var(--mac-surface-2);
-  border: 1px solid var(--mac-border);
-  color: var(--ink);
+#desktopPurifier .wh-sched-card,
+#desktopPurifier .purifier-control {
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 12px;
+  color: var(--ui-ink);
 }
 
 .desktop-water-heater .wh-ctrl-title,
@@ -485,7 +775,8 @@ a:focus-visible {
 .desktop-water-heater .wh-sched-time,
 #desktopPurifier .wh-sched-head strong,
 #desktopPurifier .wh-sched-time {
-  color: var(--ink);
+  color: var(--ui-ink) !important;
+  font-weight: 500;
 }
 
 .desktop-water-heater .wh-status-meta,
@@ -500,95 +791,328 @@ a:focus-visible {
 #desktopPurifier .wh-sched-sep,
 #desktopPurifier .wh-sched-sub,
 #desktopPurifier .wh-sched-empty {
-  color: var(--muted);
+  color: var(--ui-ink-2) !important;
 }
 
-.desktop-water-heater .wh-badge.ok { background: var(--mac-green-soft); color: var(--mac-green); }
-.desktop-water-heater .wh-badge.warn { background: var(--mac-orange-soft); color: var(--mac-orange); }
+.desktop-water-heater .wh-badge.ok { background: var(--ui-sage-soft) !important; color: var(--ui-sage) !important; }
+.desktop-water-heater .wh-badge.warn { background: var(--ui-brass-soft) !important; color: var(--ui-brass) !important; }
 
 .desktop-water-heater .wh-sched-item,
 #desktopPurifier .wh-sched-item {
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--mac-border);
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 10px;
 }
 
 .desktop-water-heater .wh-sched-tag,
 #desktopPurifier .wh-sched-tag {
-  background: var(--mac-blue-soft);
-  color: var(--mac-blue);
-}
-
-.desktop-water-heater .wh-sched-item.is-off .wh-sched-tag,
-#desktopPurifier .wh-sched-item.is-off .wh-sched-tag {
-  background: var(--mac-surface-3);
-  color: var(--muted);
+  background: var(--ui-inset) !important;
+  color: var(--ui-ink-2) !important;
+  border: 1px solid var(--ui-border);
 }
 
 .desktop-water-heater .wh-select,
 .desktop-water-heater .wh-time-input,
 #desktopPurifier .wh-select,
 #desktopPurifier .wh-time-input {
-  background: rgba(0, 0, 0, 0.42);
-  border: 1px solid var(--mac-border-strong);
-  color: var(--ink);
-  color-scheme: dark;
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
 }
 
-.desktop-water-heater .wh-btn,
-#desktopPurifier .wh-btn {
-  background: var(--mac-surface-3);
-  border: 0;
-  color: var(--ink);
+/* Cameras */
+.desktop-cameras .ezviz-card {
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 12px;
+}
+.desktop-cameras .ezviz-card-header strong { color: var(--ui-ink); font-size: 14px; font-weight: 500; }
+.desktop-cameras .ezviz-card-header span { color: var(--ui-ink-2); font-size: 12px; }
+
+.camera-viewer-panel {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border-strong) !important;
+  color: var(--ui-ink);
+  border-radius: 18px;
+}
+.camera-viewer-panel header strong { color: var(--ui-ink); font-weight: 500; }
+.camera-viewer-panel header button { background: var(--ui-inset); color: var(--ui-ink); cursor: pointer; }
+
+/* ---------- Workspace: Spacious 3-Column AC Grid + Clean Right Rail ---------- */
+.workspace {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 330px !important;
+  gap: 16px !important;
+  align-items: start !important;
+  margin-top: 16px;
 }
 
-.desktop-water-heater .wh-btn.danger,
-#desktopPurifier .wh-btn.danger {
-  background: var(--mac-red-soft);
-  border: 0;
-  color: var(--mac-red);
+@media (max-width: 1120px) {
+  .workspace {
+    grid-template-columns: 1fr !important;
+  }
 }
 
-/* Water Heater Auth Modal */
-#desktopWaterHeaterAuthDialog .wh-auth-form label { color: #c7c7cc; font-size: 12.5px; }
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 960px) {
+  .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .device-grid { grid-template-columns: 1fr; }
+}
+
+.device-card,
+.skeleton-card {
+  height: auto !important;
+  min-height: 460px !important;
+  overflow: visible !important;
+  padding: 22px !important;
+}
+
+.device-card:hover {
+  transform: none !important;
+  border-color: var(--ui-border-strong) !important;
+}
+
+.device-card.is-on {
+  border-color: var(--ui-sage-border) !important;
+}
+
+.room-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--ui-ink);
+}
+
+.device-ip {
+  color: var(--ui-ink-3);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.power-button {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-inset);
+  color: var(--ui-ink-3);
+  font-size: 16px;
+}
+
+.is-on .power-button {
+  background: var(--ui-sage) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
+.temperature { margin: 22px 0 16px !important; }
+
+.temp-value {
+  font-family: var(--font-display);
+  font-size: 54px !important;
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  color: var(--ui-ink);
+}
+
+.temp-unit {
+  color: var(--ui-ink-2);
+  font-size: 16px;
+  transform: translateY(-30px) !important;
+}
+
+.room-temp {
+  font-size: 12px;
+  color: var(--ui-ink-2);
+}
+
+.temp-controls button {
+  padding: 8px !important;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-inset);
+  color: var(--ui-ink);
+  font-size: 18px;
+}
+
+.temp-controls button:hover:not(:disabled) {
+  background: var(--ui-inset-hover);
+  border-color: var(--ui-border-strong);
+}
+
+.field label,
+.field span {
+  font-size: 11.5px;
+  color: var(--ui-ink-2);
+}
+
+.field select {
+  padding: 8px 10px !important;
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 10px;
+  color: var(--ui-ink) !important;
+  font-size: 13px;
+}
+
+.mini-toggle {
+  padding: 8px 4px !important;
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 10px;
+  color: var(--ui-ink-2);
+  font-size: 11px;
+}
+
+.mini-toggle i {
+  background: var(--ui-border-strong);
+}
+
+.mini-toggle input:checked + i {
+  background: var(--ui-sage);
+}
+
+.mini-toggle:has(input:checked) {
+  color: var(--ui-sage);
+  border-color: var(--ui-sage-border) !important;
+  background: var(--ui-sage-soft) !important;
+}
+
+/* Right Rail: TV Remote Object + Schedules */
+.side-stack {
+  display: grid;
+  grid-template-rows: auto auto !important;
+  gap: 16px !important;
+  align-content: start;
+}
+
+.desktop-tv {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 16px !important;
+  padding: 18px !important;
+  box-shadow: var(--ui-shadow) !important;
+}
+
+.remote-brand { color: var(--ui-sage); font-size: 9.5px; font-weight: 600; }
+.remote-power.is-on { color: var(--ui-sage); }
+
+.desktop-schedules {
+  padding: 18px 20px !important;
+  overflow: visible !important;
+  margin-top: 0 !important;
+}
+
+.desktop-schedule-list {
+  grid-template-columns: 1fr !important;
+  max-height: 360px !important;
+  overflow-y: auto;
+}
+
+.desktop-schedule-item {
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 11px;
+}
+
+.desktop-schedule-item > span {
+  background: var(--ui-primary-bg) !important;
+  color: var(--ui-primary-text) !important;
+  font-weight: 500;
+}
+
+.desktop-schedule-item strong { font-size: 12.5px; font-weight: 500; color: var(--ui-ink); }
+.desktop-schedule-item small { font-size: 11px; color: var(--ui-ink-2); }
+.desktop-schedule-item button { color: var(--ui-clay); }
+.desktop-schedule-empty { font-size: 12px; color: var(--ui-ink-3); }
+
+/* ---------- Architectural Dialogs & Toast ---------- */
+dialog {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border-strong) !important;
+  border-radius: 18px !important;
+  color: var(--ui-ink) !important;
+  box-shadow: var(--ui-shadow-dialog) !important;
+}
+
+dialog::backdrop {
+  background: rgba(18, 17, 15, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+dialog h3 {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--ui-ink);
+}
+
+dialog p,
+dialog label,
+#desktopWaterHeaterAuthDialog .wh-auth-form label {
+  color: var(--ui-ink-2) !important;
+  font-size: 12.5px;
+}
+
+dialog input,
+dialog select,
+#desktopAupuSetupDialog select,
 #desktopWaterHeaterAuthDialog .wh-auth-form input,
 #desktopWaterHeaterAuthDialog .wh-auth-form select {
-  background: rgba(0, 0, 0, 0.42);
-  border: 1px solid var(--mac-border-strong);
-  color: var(--ink);
-  color-scheme: dark;
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
+  border-radius: 10px;
 }
+
+dialog input:focus,
+dialog select:focus {
+  border-color: var(--ui-border-strong) !important;
+}
+
+.cloud-auth-device span {
+  background: var(--ui-inset);
+  border-color: var(--ui-border);
+}
+.cloud-auth-device strong { color: var(--ui-ink); }
+
+.cloud-auth-requirements,
 #desktopWaterHeaterAuthDialog .wh-auth-prompt {
-  background: var(--mac-blue-soft);
-  border: 0;
-  color: #7cc0ff;
-}
-#desktopWaterHeaterAuthDialog .wh-auth-error { color: var(--mac-red); }
-
-/* TV remote brand & power accent */
-.remote-brand { color: var(--mac-blue); }
-.remote-power.is-on { color: var(--mac-green); }
-
-/* ---------- macOS Sheet Dialogs & Toast ---------- */
-dialog {
-  background: rgba(28, 28, 30, 0.94);
-  backdrop-filter: saturate(180%) blur(28px);
-  -webkit-backdrop-filter: saturate(180%) blur(28px);
-  border: 1px solid var(--mac-border-strong);
-  border-radius: 22px;
-  box-shadow: var(--mac-highlight), 0 32px 96px rgba(0, 0, 0, 0.65);
+  background: var(--ui-inset) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink-2) !important;
 }
 
-dialog h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+#desktopWaterHeaterAuthDialog .wh-auth-error,
+.dialog-error {
+  color: var(--ui-clay) !important;
+}
 
 .toast {
-  padding: 10px 20px;
+  padding: 10px 18px;
   border-radius: 999px;
-  border: 1px solid var(--mac-border-strong);
-  background: rgba(44, 44, 46, 0.9);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  color: #ffffff;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-primary-bg);
+  color: var(--ui-primary-text);
   font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  font-weight: 400;
+  box-shadow: var(--ui-shadow-dialog);
+}
+
+footer {
+  margin-top: 28px;
+  padding: 20px 0 8px !important;
+  border-top: 1px solid var(--ui-border);
+  color: var(--ui-ink-3);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
 }
