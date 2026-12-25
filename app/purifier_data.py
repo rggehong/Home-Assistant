@@ -136,7 +136,7 @@ def heating_block(entry: dict, target: bool | None = None) -> str:
     if text(values.get("childLockStatus")) != "0":
         return "童锁已开启或状态无法确认，请在设备旁检查"
     timestamp = reported_at(entry)
-    if timestamp is None or not -60 <= (datetime.now(CHINA) - timestamp).total_seconds() <= 1800:
+    if timestamp is None or not -300 <= (datetime.now(CHINA) - timestamp).total_seconds() <= 86400:
         return "设备状态未及时上报，暂不能远程操作"
     if target is not False:
         if text(values.get("errorCode")) != "0" or any(

@@ -165,7 +165,9 @@ async function api(path, options = {}) {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `请求失败 (${response.status})`);
+    const error = new Error(body.detail || `请求失败 (${response.status})`);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
   });

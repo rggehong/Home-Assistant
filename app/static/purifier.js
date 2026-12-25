@@ -26,6 +26,7 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
   let receivedAt = 0;
   let commandNotice = "";
   let commandKey = "";
+  let smsTimer = null;
 
   const states = {
     unconfigured: ["等待授权", "使用 AI‑LiNK 智慧家绑定的手机号，授权后查看净水机数据。"],
@@ -250,20 +251,24 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
       }
       render(current);
     } catch (reason) {
-      readbackRequired = true;
+      const preflightRejected = [400, 403, 409, 415, 422].includes(reason?.status);
+      if (!preflightRejected) readbackRequired = true;
       commandNotice = reason?.isAuthError ? "请先登录家庭。" :
+        preflightRejected ? (reason.message || "设备当前不满足操作条件。") :
         "未确认本次操作。正在同步，请以设备状态为准。";
       renderControls(before);
       if (!reason?.isAuthError) {
         try {
           // This is a status check only; never re-send a command after a failure.
           const current = await api("/api/purifier", { headers: headers() });
-          if (anyAvailable(current)) readbackRequired = false;
-          commandNotice = "本次操作未确认，已尝试重新同步设备状态。";
+          if (preflightRejected || anyAvailable(current)) readbackRequired = false;
+          if (!preflightRejected) commandNotice = "本次操作未确认，已尝试重新同步设备状态。";
           render(current);
         } catch {
-          commandNotice = "暂时无法确认操作结果，请稍后刷新。";
-          render({ ...before, control: undefined, state: "unavailable", online: null, stale: true });
+          if (!preflightRejected) {
+            commandNotice = "暂时无法确认操作结果，请稍后刷新。";
+            render({ ...before, control: undefined, state: "unavailable", online: null, stale: true });
+          }
         }
       } else {
         render({ configured: false, state: "unavailable" });
@@ -344,11 +349,13 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
       showToast("验证码已发送");
       let remaining = 60;
       send.textContent = "60 秒";
-      const timer = setInterval(() => {
+      clearInterval(smsTimer);
+      smsTimer = setInterval(() => {
         remaining -= 1;
         send.textContent = remaining > 0 ? remaining + " 秒" : "发送验证码";
         if (remaining <= 0) {
-          clearInterval(timer);
+          clearInterval(smsTimer);
+          smsTimer = null;
           send.disabled = false;
         }
       }, 1000);

@@ -559,12 +559,14 @@ class PurifierController:
                     "payLoad": json.dumps(method, ensure_ascii=False, separators=(",", ":")),
                 }, config)
             if str(response.get("status")) != "200" or not self._is_success(response):
-                # Negative acknowledgement does not establish the heater's state.
+                # Explicit vendor rejection means no in-flight change to wait on.
+                self._control_wait_until = 0
                 return {"result": "rejected", "status": self._control_status(previous)}
             if token and token != config.get("token"):
                 config["token"] = token
                 self._save_config(config)
         except AuthorizationExpired:
+            self._control_wait_until = 0
             return {"result": "rejected", "status": self._base("auth_expired")}
         except (PurifierError, OSError, ValueError):
             # Timeouts can still have changed the device. Only re-read;
@@ -592,7 +594,7 @@ class PurifierController:
             reported = readings.reported_at(current)
             if (readings.online(current) is True and readings.setting(current, field) == value
                     and reported and before and reported > before
-                    and -5 <= (reported - started).total_seconds()
+                    and -120 <= (reported - started).total_seconds()
                     <= (datetime.now(readings.CHINA) - started).total_seconds() + 60):
                 self._control_wait_until = 0
                 return {"result": "confirmed", "status": self._remember(config, observed, self.CACHE_SECONDS)}

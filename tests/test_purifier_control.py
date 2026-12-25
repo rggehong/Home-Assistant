@@ -123,7 +123,7 @@ class PurifierControlTests(unittest.IsolatedAsyncioTestCase):
         for options in (
             {"model": "DR1800HF2"}, {"dev_id": "different-device"}, {"category": 18},
             {"role": 2}, {"online": 0}, {"online": None}, {"powerStatus": 0},
-            {"childLockStatus": 1}, {"errorCode": 5}, {"alarm2": 1}, {"age": 1801},
+            {"childLockStatus": 1}, {"errorCode": 5}, {"alarm2": 1}, {"age": 86401},
             {"heater": None},
         ):
             with self.subTest(options=options):
@@ -211,3 +211,22 @@ class PurifierControlTests(unittest.IsolatedAsyncioTestCase):
             result = await first
         self.assertEqual(result["result"], "unchanged")
         self.assertEqual(self.paths(), [HOME, DETAIL])
+
+    async def test_event_driven_report_over_30_min_still_allows_control(self):
+        self.cloud.side_effect = [
+            self.home(), self.detail(0, age=4000),
+            ({"status": 200}, ""), self.detail(1, age=0),
+        ]
+        result = await self.perform(True)
+        self.assertEqual(result["result"], "confirmed")
+        self.assertIs(result["status"]["control"]["heating"], True)
+
+    async def test_explicit_rejection_does_not_lock_controls_for_30s(self):
+        self.cloud.side_effect = [
+            self.home(), self.detail(0),
+            ({"status": 500, "msg": "busy"}, ""),
+        ]
+        result = await self.perform(True)
+        self.assertEqual(result["result"], "rejected")
+        self.assertIs(result["status"]["control"]["can_write"], True)
+        self.assertEqual(self.ctrl._control_wait_until, 0)
