@@ -2,6 +2,13 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-25 — 接入华为智慧生活云端协议实现史密斯燃气热水器控制
+
+- 引入适配自 `duanyudan86/ha-huawei-smarthome`（GPL-3.0）的纯 Python 华为智慧生活云端协议层 `app/huawei_cloud/`（含 RSA-OAEP IDM 登录、CAS 二次验证码、HMS-lite/OAuth 自动刷新、设备发现、动态状态查询、华为 CDN Profile 缓存及 TLS 8883 MQTT 指令网关），新增依赖 `paho-mqtt>=2.1.0,<3`。
+- 重构 `app/water_heater.py` 并在 `app/routers/appliances.py` 新增 6 条接口：`/api/water-heater/auth/begin`、`/auth/send-code`、`/auth/verify`、`/auth/logout`、`/select`、`/command`（同源校验 + 故障拦截 + 35–60℃ 安全温度范围 + 单项修改），会话凭据原子写入 `data/huawei_water_heater.json`（`0600`），不保存账号密码。
+- 新增 Web/H5 共享前端模块 `app/static/water_heater.js` 与 `water_heater.css`（`h5.js?v=65`、`app.js?v=56`），支持两步华为账号登录/短信验证码授权、手动设备绑定以及电源开关/设定温度/零冷水预热的二次确认控制。
+- 验证：新增 `tests/test_water_heater.py` 并更新 81 路由回归测试，全量 134 项 Python 与 6 套 Node 测试通过；生产服务重启健康，待用户在页面完成首次华为智慧生活授权实机验收。
+
 ## 2026-12-25 — 修复史密斯净水机按钮不可点及其他前后端缺陷
 
 - 适配 DR1600HF2 事件驱动上报特性：将 `app/purifier_data.py` 中 `heating_block()` 的 `eventTime` 过期拦截从 30 分钟放宽至 24 小时（继续严格保留在线状态 `devState=1`、电源、童锁、故障码与告警检查），解决净水机静置超过 30 分钟后全部远程按钮被锁死的问题。

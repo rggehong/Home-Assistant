@@ -1,0 +1,413 @@
+// Shared Huawei SmartHome gas water heater panel for H5 and Desktop.
+function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
+  const host = document.querySelector(mobile ? "#waterHeaterView .water-heater-card" : "#desktopWaterHeater");
+  const dialog = document.querySelector(mobile ? "#waterHeaterAuthDialog" : "#desktopWaterHeaterAuthDialog");
+  if (!host || !dialog) {
+    return { render: () => {}, refresh: async () => {} };
+  }
+
+  let data = null;
+  let busy = false;
+  let tempDraft = null;
+  let authState = {
+    step: "credentials", // "credentials" | "challenge"
+    sessionId: "",
+    prompt: "",
+    channels: [],
+    error: "",
+    submitting: false,
+    sendingCode: false,
+  };
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function ensureControlsMount() {
+    let mount = host.querySelector(".wh-dynamic-mount");
+    if (!mount) {
+      mount = document.createElement("div");
+      mount.className = "wh-dynamic-mount";
+      const anchorBtn = host.querySelector(mobile ? "#waterHeaterAuthButton" : "#desktopWaterHeaterBadge");
+      if (anchorBtn && anchorBtn.parentNode === host) {
+        host.insertBefore(mount, anchorBtn);
+      } else {
+        host.appendChild(mount);
+      }
+    }
+    return mount;
+  }
+
+  function renderDialog() {
+    const closeId = mobile ? "closeWaterHeaterAuthDialog" : "closeDesktopWaterHeaterAuthDialog";
+    const challengeHtml = authState.step === "challenge" ? `
+      <p class="wh-auth-prompt">${esc(authState.prompt || "请输入华为账号安全验证码完成登录。")}</p>
+      <form class="wh-auth-form" data-wh-verify-form>
+        ${authState.channels.length ? `
+        <label>
+          <span>验证方式</span>
+          <div class="wh-auth-row">
+            <select name="channel_key">
+              ${authState.channels.map((ch) => `<option value="${esc(ch.key)}">${esc(ch.kind === "sms" ? "短信" : ch.kind === "email" ? "邮箱" : "设备")} · ${esc(ch.name)}</option>`).join("")}
+            </select>
+            <button type="button" class="wh-btn secondary" data-wh-send-code ${authState.sendingCode ? "disabled" : ""}>${authState.sendingCode ? "发送中…" : "发送验证码"}</button>
+          </div>
+        </label>` : ""}
+        <label>
+          <span>验证码</span>
+          <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="输入收到的验证码" required>
+        </label>
+        <div class="wh-footer-actions">
+          <button type="submit" class="wh-btn" ${authState.submitting ? "disabled" : ""}>${authState.submitting ? "验证中…" : "完成验证并接入"}</button>
+          <button type="button" class="wh-btn secondary" data-wh-back-cred>返回重填密码</button>
+        </div>
+        <p class="wh-auth-error">${esc(authState.error)}</p>
+      </form>
+    ` : `
+      <p>使用绑定了史密斯燃气热水器的<strong>华为智慧生活</strong>账号登录。密码仅用于本次向华为鉴权，服务器不会保存密码。</p>
+      <form class="wh-auth-form" data-wh-login-form>
+        <label>
+          <span>华为账号（手机号或邮箱）</span>
+          <input type="text" name="account" autocomplete="username" placeholder="例如 139xxxx0000" required>
+        </label>
+        <label>
+          <span>华为账号密码</span>
+          <input type="password" name="password" autocomplete="current-password" placeholder="华为账号密码" required>
+        </label>
+        <div class="wh-footer-actions">
+          <button type="submit" class="wh-btn" ${authState.submitting ? "disabled" : ""}>${authState.submitting ? "登录中…" : "登录华为智慧生活"}</button>
+          ${data?.cloud_authorized ? `<button type="button" class="wh-btn danger" data-wh-logout ${authState.submitting ? "disabled" : ""}>退出授权</button>` : ""}
+        </div>
+        <p class="wh-auth-error">${esc(authState.error)}</p>
+      </form>
+    `;
+
+    dialog.innerHTML = `
+      <div class="cloud-auth-dialog">
+        <button type="button" class="dialog-close" id="${closeId}" aria-label="关闭">×</button>
+        <span class="micro-label">HUAWEI SMART HOME</span>
+        <h3>华为智慧生活云端授权</h3>
+        ${challengeHtml}
+      </div>
+    `;
+
+    dialog.querySelector(`#${closeId}`)?.addEventListener("click", () => dialog.close());
+
+    const loginForm = dialog.querySelector("[data-wh-login-form]");
+    if (loginForm) {
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (authState.submitting) return;
+        const fd = new FormData(loginForm);
+        const account = String(fd.get("account") || "").trim();
+        const password = String(fd.get("password") || "");
+        if (!account || !password) return;
+        authState.submitting = true;
+        authState.error = "";
+        renderDialog();
+        try {
+          const res = await api("/api/water-heater/auth/begin", {
+            method: "POST",
+            headers: headers(true),
+            body: JSON.stringify({ account, password }),
+          });
+          if (res.status === "authenticated") {
+            dialog.close();
+            if (res.water_heater) render(res.water_heater);
+            showToast("华为智慧生活授权成功");
+          } else if (res.status === "challenge") {
+            authState.step = "challenge";
+            authState.sessionId = res.session_id || "";
+            authState.prompt = res.prompt || "";
+            authState.channels = Array.isArray(res.channels) ? res.channels : [];
+            authState.error = "";
+          }
+        } catch (err) {
+          authState.error = err.message || "华为登录失败";
+        } finally {
+          authState.submitting = false;
+          if (dialog.open) renderDialog();
+        }
+      });
+    }
+
+    const sendBtn = dialog.querySelector("[data-wh-send-code]");
+    if (sendBtn) {
+      sendBtn.addEventListener("click", async () => {
+        if (authState.sendingCode || !authState.sessionId) return;
+        const select = dialog.querySelector('select[name="channel_key"]');
+        const channelKey = select ? select.value : (authState.channels[0]?.key || "");
+        if (!channelKey) return;
+        authState.sendingCode = true;
+        authState.error = "";
+        renderDialog();
+        try {
+          const res = await api("/api/water-heater/auth/send-code", {
+            method: "POST",
+            headers: headers(true),
+            body: JSON.stringify({ session_id: authState.sessionId, channel_key: channelKey }),
+          });
+          authState.prompt = res.prompt || "验证码已发送，请查收。";
+          if (Array.isArray(res.channels)) authState.channels = res.channels;
+          showToast("验证码已发送");
+        } catch (err) {
+          authState.error = err.message || "发送验证码失败";
+        } finally {
+          authState.sendingCode = false;
+          if (dialog.open) renderDialog();
+        }
+      });
+    }
+
+    const verifyForm = dialog.querySelector("[data-wh-verify-form]");
+    if (verifyForm) {
+      verifyForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (authState.submitting || !authState.sessionId) return;
+        const fd = new FormData(verifyForm);
+        const code = String(fd.get("code") || "").trim();
+        if (!code) return;
+        authState.submitting = true;
+        authState.error = "";
+        renderDialog();
+        try {
+          const res = await api("/api/water-heater/auth/verify", {
+            method: "POST",
+            headers: headers(true),
+            body: JSON.stringify({ session_id: authState.sessionId, code }),
+          });
+          authState.step = "credentials";
+          authState.sessionId = "";
+          dialog.close();
+          if (res.water_heater) render(res.water_heater);
+          showToast("华为智慧生活验证通过，已同步设备");
+        } catch (err) {
+          authState.error = err.message || "验证码验证失败";
+        } finally {
+          authState.submitting = false;
+          if (dialog.open) renderDialog();
+        }
+      });
+    }
+
+    dialog.querySelector("[data-wh-back-cred]")?.addEventListener("click", () => {
+      authState.step = "credentials";
+      authState.sessionId = "";
+      authState.error = "";
+      renderDialog();
+    });
+
+    dialog.querySelector("[data-wh-logout]")?.addEventListener("click", async () => {
+      if (!window.confirm("确认退出华为智慧生活云端授权？")) return;
+      authState.submitting = true;
+      renderDialog();
+      try {
+        const res = await api("/api/water-heater/auth/logout", {
+          method: "POST",
+          headers: headers(),
+        });
+        dialog.close();
+        render(res);
+        showToast("已退出华为授权");
+      } catch (err) {
+        authState.error = err.message || "退出失败";
+      } finally {
+        authState.submitting = false;
+        if (dialog.open) renderDialog();
+      }
+    });
+  }
+
+  function openAuth() {
+    authState.error = "";
+    renderDialog();
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function sendCommand(payload, confirmText) {
+    if (busy || !data?.control_ready) return;
+    if (confirmText && !window.confirm(confirmText)) return;
+    busy = true;
+    render(data);
+    try {
+      const updated = await api("/api/water-heater/command", {
+        method: "POST",
+        headers: headers(true),
+        body: JSON.stringify(payload),
+      });
+      tempDraft = null;
+      render(updated);
+      showToast("燃气热水器指令已确认执行");
+    } catch (err) {
+      showToast(err.message || "燃气热水器操作失败");
+    } finally {
+      busy = false;
+      render(data);
+    }
+  }
+
+  function render(device) {
+    if (!device) return;
+    data = device;
+
+    if (mobile) {
+      const s = document.querySelector("#waterHeaterStatus");
+      const l = document.querySelector("#waterHeaterLanStatus");
+      const c = document.querySelector("#waterHeaterCloudStatus");
+      const n = document.querySelector("#waterHeaterNotice");
+      const b = document.querySelector("#waterHeaterAuthButton");
+      if (s) s.textContent = device.status_text || "";
+      if (l) l.textContent = device.online ? "在线" : (device.cloud_authorized ? "离线" : "未连接");
+      if (c) c.textContent = device.cloud_authorized ? (device.control_ready ? "已授权 · 可控" : "已授权") : "未授权";
+      if (n) n.textContent = device.notice || "";
+      if (b) b.textContent = device.cloud_authorized ? "管理华为云授权" : "登录华为智慧生活";
+    } else {
+      const s = document.querySelector("#desktopWaterHeaterStatus");
+      const c = document.querySelector("#desktopWaterHeaterControl");
+      const b = document.querySelector("#desktopWaterHeaterBadge");
+      if (s) s.textContent = `${device.model || "JSQ31-VJSAi"} · ${device.status_text || ""}`;
+      if (c) c.textContent = device.control_ready ? "已可控制" : (device.cloud_authorized ? "已授权" : "等待授权");
+      if (b) {
+        b.textContent = device.cloud_authorized ? "管理云授权" : "登录华为智慧生活";
+        b.classList.toggle("online", Boolean(device.online));
+      }
+    }
+
+    const mount = ensureControlsMount();
+    if (!device.cloud_authorized) {
+      mount.innerHTML = "";
+      return;
+    }
+
+    const caps = Array.isArray(device.capabilities) ? device.capabilities : [];
+    const minT = Number(device.min_temperature || 35);
+    const maxT = Number(device.max_temperature || 60);
+    const curTarget = device.target_temperature;
+    const selectedT = tempDraft ?? curTarget ?? 42;
+    const tempOptions = [];
+    for (let t = minT; t <= maxT; t += 1) {
+      tempOptions.push(`<option value="${t}" ${t === selectedT ? "selected" : ""}>${t}℃</option>`);
+    }
+
+    const metricsHtml = `
+      <div class="wh-metrics">
+        <div class="wh-metric"><strong>${device.power === true ? "开启" : device.power === false ? "关闭" : "—"}</strong><span>电源状态</span></div>
+        <div class="wh-metric"><strong>${curTarget != null ? curTarget + "℃" : "—"}</strong><span>设定温度</span></div>
+        <div class="wh-metric"><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong><span>实时水温</span></div>
+      </div>
+    `;
+
+    const powerRow = caps.includes("power") ? `
+      <div class="wh-control-row">
+        <div><strong>电源开关</strong><small>${device.power ? "当前已开启" : "当前已关闭"}</small></div>
+        <div class="wh-control-actions">
+          <button type="button" class="wh-btn" data-wh-power ${!device.control_ready || busy ? "disabled" : ""}>
+            ${busy ? "执行中…" : (device.power ? "关闭热水器" : "开启热水器")}
+          </button>
+        </div>
+      </div>
+    ` : "";
+
+    const tempRow = caps.includes("target_temperature") ? `
+      <div class="wh-control-row">
+        <div><strong>设定水温</strong><small>安全范围 ${minT}℃–${maxT}℃</small></div>
+        <div class="wh-control-actions">
+          <select class="wh-select" data-wh-temp-select ${!device.control_ready || busy ? "disabled" : ""}>
+            ${tempOptions.join("")}
+          </select>
+          <button type="button" class="wh-btn" data-wh-temp-apply ${!device.control_ready || busy || selectedT === curTarget ? "disabled" : ""}>应用</button>
+        </div>
+      </div>
+    ` : "";
+
+    const preheatRow = caps.includes("preheat") ? `
+      <div class="wh-control-row">
+        <div><strong>零冷水 / 预热</strong><small>${device.preheat ? "当前已开启" : "当前已关闭"}</small></div>
+        <div class="wh-control-actions">
+          <button type="button" class="wh-btn secondary" data-wh-preheat ${!device.control_ready || busy ? "disabled" : ""}>
+            ${device.preheat ? "关闭预热" : "开启预热"}
+          </button>
+        </div>
+      </div>
+    ` : "";
+
+    const discovered = Array.isArray(device.discovered_devices) ? device.discovered_devices : [];
+    const pickerHtml = (!device.dev_id && discovered.length) ? `
+      <div class="wh-device-picker">
+        <strong>在华为智慧生活中发现 ${discovered.length} 台设备，请选择燃气热水器：</strong>
+        <div class="wh-auth-row">
+          <select class="wh-select" data-wh-dev-select>
+            ${discovered.map((d) => `<option value="${esc(d.dev_id)}">${esc(d.name)} ${d.model ? "(" + esc(d.model) + ")" : ""} ${d.online ? "· 在线" : "· 离线"}</option>`).join("")}
+          </select>
+          <button type="button" class="wh-btn" data-wh-dev-bind>绑定</button>
+        </div>
+      </div>
+    ` : "";
+
+    mount.innerHTML = `
+      ${device.dev_id ? metricsHtml : ""}
+      ${pickerHtml}
+      ${(powerRow || tempRow || preheatRow) ? `<div class="wh-controls">${powerRow}${tempRow}${preheatRow}</div>` : ""}
+    `;
+
+    mount.querySelector("[data-wh-power]")?.addEventListener("click", () => {
+      const nextPower = !device.power;
+      sendCommand({ power: nextPower }, nextPower ? "确认远程开启燃气热水器？" : "确认关闭燃气热水器？");
+    });
+
+    const tempSel = mount.querySelector("[data-wh-temp-select]");
+    const tempApply = mount.querySelector("[data-wh-temp-apply]");
+    if (tempSel && tempApply) {
+      tempSel.addEventListener("change", () => {
+        tempDraft = Number(tempSel.value);
+        tempApply.disabled = !device.control_ready || busy || tempDraft === curTarget;
+      });
+      tempApply.addEventListener("click", () => {
+        const val = Number(tempSel.value);
+        sendCommand({ target_temperature: val }, `确认将燃气热水器设定温度调整为 ${val}℃？`);
+      });
+    }
+
+    mount.querySelector("[data-wh-preheat]")?.addEventListener("click", () => {
+      const nextPre = !device.preheat;
+      sendCommand({ preheat: nextPre }, nextPre ? "确认开启燃气热水器零冷水预热？" : "确认关闭零冷水预热？");
+    });
+
+    mount.querySelector("[data-wh-dev-bind]")?.addEventListener("click", async () => {
+      const sel = mount.querySelector("[data-wh-dev-select]");
+      if (!sel?.value) return;
+      try {
+        const updated = await api("/api/water-heater/select", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ dev_id: sel.value }),
+        });
+        render(updated);
+        showToast("已绑定目标燃气热水器");
+      } catch (err) {
+        showToast(err.message || "绑定失败");
+      }
+    });
+  }
+
+  // Open interactive Huawei login dialog via openAuth()
+  const authBtn = document.querySelector(mobile ? "#waterHeaterAuthButton" : "#desktopWaterHeaterBadge");
+  if (authBtn && typeof authBtn.addEventListener === "function") {
+    authBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      openAuth();
+    });
+  }
+
+  async function refresh() {
+    const res = await api("/api/water-heater", { headers: headers() });
+    render(res);
+    return res;
+  }
+
+  return { render, refresh, openAuth };
+}

@@ -71,6 +71,7 @@ const tvRefresh = createTVRefresh(model, {
 const aupuSetupDialog = el("#aupuSetupDialog");
 let purifierPanel;
 let scenesAlertsPanel;
+let waterHeaterPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
 const dreameSetupDialog = el("#dreameSetupDialog");
 const hotataSetupDialog = el("#hotataSetupDialog");
@@ -610,6 +611,7 @@ async function sendDreameSetting(setting, value, control) {
 function renderWaterHeater() {
   const device = model.waterHeater;
   if (!device) return;
+  if (waterHeaterPanel) { waterHeaterPanel.render(device); return; }
   el("#waterHeaterStatus").textContent = `${device.ip} · ${device.status_text}`;
   el("#waterHeaterLanStatus").textContent =
     device.reachable ? "局域网在线" : "当前离线";
@@ -1833,9 +1835,7 @@ el("#oppleColor").addEventListener("input", (event) => {
   el("#oppleColorValue").textContent = event.target.value;
   queueOppleCommand({ color_temperature: Number(event.target.value) });
 });
-el("#waterHeaterAuthButton").addEventListener("click", () => {
-  if (!waterHeaterAuthDialog.open) waterHeaterAuthDialog.showModal();
-});
+// Handled by waterHeaterPanel.openAuth()
 el("#dreameSetupButton").addEventListener("click", () => {
   el("#dreameSetupError").textContent = "";
   el("#dreamePassword").value = "";
@@ -2139,6 +2139,9 @@ logoutButton.addEventListener("click", async () => {
 });
 
 async function bootstrap() {
+  if (typeof createWaterHeaterPanel === "function") {
+    waterHeaterPanel = createWaterHeaterPanel({ mobile: true, api, headers: requestHeaders, showToast });
+  }
   if (typeof createScenesAlertsPanel === "function") {
     scenesAlertsPanel = createScenesAlertsPanel({ container: el("#scenesView"), mobile: true, api, headers: requestHeaders, showToast });
   }

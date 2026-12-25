@@ -9,6 +9,14 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app import main
+from app.water_heater import (
+    HuaweiAuthBeginRequest,
+    HuaweiAuthSendCodeRequest,
+    HuaweiAuthVerifyRequest,
+    WaterHeaterCommand,
+    WaterHeaterError,
+    WaterHeaterSelectRequest,
+)
 
 router = APIRouter()
 
@@ -203,6 +211,63 @@ async def purifier_command(payload: main.PurifierCommand, request: Request, resp
 @router.get("/api/water-heater", dependencies=[Depends(main.require_token)])
 async def water_heater_status() -> dict[str, Any]:
     return await main.water_heater.status()
+
+@router.post("/api/water-heater/auth/begin", dependencies=[Depends(main.require_token)])
+async def water_heater_auth_begin(payload: HuaweiAuthBeginRequest, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await main.water_heater.begin_auth(payload)
+    except WaterHeaterError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/api/water-heater/auth/send-code", dependencies=[Depends(main.require_token)])
+async def water_heater_auth_send_code(payload: HuaweiAuthSendCodeRequest, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await main.water_heater.send_auth_code(payload)
+    except WaterHeaterError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/api/water-heater/auth/verify", dependencies=[Depends(main.require_token)])
+async def water_heater_auth_verify(payload: HuaweiAuthVerifyRequest, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await main.water_heater.verify_auth_code(payload)
+    except WaterHeaterError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/api/water-heater/auth/logout", dependencies=[Depends(main.require_token)])
+async def water_heater_auth_logout(response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    return await main.water_heater.logout()
+
+
+@router.post("/api/water-heater/select", dependencies=[Depends(main.require_token)])
+async def water_heater_select(payload: WaterHeaterSelectRequest, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    return await main.water_heater.select_device(payload.dev_id)
+
+
+@router.post("/api/water-heater/command", dependencies=[Depends(main.require_token)])
+async def water_heater_command(payload: WaterHeaterCommand, request: Request, response: Response) -> dict[str, Any]:
+    origin = request.headers.get("origin")
+    site = request.headers.get("sec-fetch-site")
+    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
+    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
+    trusted_origins = {same_origin}
+    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
+        trusted_origins.add(f"https://{public_url.netloc}")
+    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await main.water_heater.command(payload)
+    except WaterHeaterError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 
 
 @router.get("/api/tmall", dependencies=[Depends(main.require_token)])

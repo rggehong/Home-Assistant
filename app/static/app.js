@@ -40,6 +40,7 @@ const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
 let purifierPanel;
 let hotataDraftDirty = false;
 let scenesAlertsPanel;
+let waterHeaterPanel;
 const waterHeaterAuthDialog = document.querySelector("#desktopWaterHeaterAuthDialog");
 const desktopDreameSetupDialog = document.querySelector("#desktopDreameSetupDialog");
 const desktopHotataSetupDialog = document.querySelector("#desktopHotataSetupDialog");
@@ -414,6 +415,7 @@ function render() {
 function renderWaterHeater() {
   const device = state.waterHeater;
   if (!device) return;
+  if (waterHeaterPanel) { waterHeaterPanel.render(device); return; }
   document.querySelector("#desktopWaterHeaterStatus").textContent =
     `${device.ip} · ${device.status_text}`;
   document.querySelector("#desktopWaterHeaterControl").textContent =
@@ -1316,9 +1318,7 @@ document.querySelector("#desktopOppleColor").addEventListener("input", (event) =
   document.querySelector("#desktopOppleColorValue").textContent = event.target.value;
   queueOppleCommand({ color_temperature: Number(event.target.value) });
 });
-document.querySelector("#desktopWaterHeaterBadge").addEventListener("click", () => {
-  if (!waterHeaterAuthDialog.open) waterHeaterAuthDialog.showModal();
-});
+// Handled by waterHeaterPanel.openAuth()
 document.querySelector("#closeDesktopWaterHeaterAuthDialog").addEventListener("click", () => {
   waterHeaterAuthDialog.close();
 });
@@ -1459,6 +1459,9 @@ logoutButton.addEventListener("click", async () => {
 });
 
 async function bootstrap() {
+  if (typeof createWaterHeaterPanel === "function") {
+    waterHeaterPanel = createWaterHeaterPanel({ mobile: false, api, headers, showToast });
+  }
   if (typeof createScenesAlertsPanel === "function") {
     scenesAlertsPanel = createScenesAlertsPanel({ container: document.querySelector("#desktopScenesAlerts"), mobile: false, api, headers, showToast });
   }

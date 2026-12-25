@@ -1,0 +1,170 @@
+/* Shared styles for Huawei SmartHome A.O. Smith Gas Water Heater (H5 + Desktop) */
+.wh-controls {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.wh-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f4f9f6;
+  border: 1px solid rgba(25, 72, 48, 0.1);
+}
+
+.wh-control-row > div strong {
+  display: block;
+  font-size: 13px;
+  color: #173226;
+}
+
+.wh-control-row > div small {
+  display: block;
+  font-size: 12px;
+  color: #5b6f64;
+  margin-top: 2px;
+}
+
+.wh-control-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wh-select {
+  border: 1px solid #c7d9ce;
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 13px;
+  background: #fff;
+  color: #173226;
+}
+
+.wh-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #2b7651;
+  color: #fff;
+  cursor: pointer;
+}
+
+.wh-btn.secondary {
+  background: #eaf3ed;
+  color: #1f5e3e;
+  border: 1px solid rgba(43, 118, 81, 0.25);
+}
+
+.wh-btn.danger {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.wh-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.wh-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.wh-metric {
+  background: #f4f9f6;
+  border-radius: 12px;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+.wh-metric strong {
+  display: block;
+  font-size: 16px;
+  color: #173226;
+}
+
+.wh-metric span {
+  font-size: 11px;
+  color: #5b6f64;
+}
+
+.wh-device-picker {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  color: #92400e;
+}
+
+.wh-auth-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.wh-auth-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: #324b3e;
+}
+
+.wh-auth-form input,
+.wh-auth-form select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cddfd4;
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 14px;
+  color: #173226;
+  background: #fff;
+}
+
+.wh-auth-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.wh-auth-row > input,
+.wh-auth-row > select {
+  flex: 1 1 auto;
+}
+
+.wh-auth-error {
+  margin: 0;
+  font-size: 12px;
+  color: #b91c1c;
+  min-height: 16px;
+}
+
+.wh-auth-prompt {
+  margin: 0;
+  font-size: 12px;
+  color: #1f5e3e;
+  background: #edf6f0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  line-height: 1.45;
+}
+
+.wh-footer-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
