@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app import main
+from app.water_heater_schedules import ZeroColdScheduleCreate, ZeroColdScheduleUpdate
 from app.water_heater import (
     HuaweiAuthBeginRequest,
     HuaweiAuthSendCodeRequest,
@@ -267,6 +268,41 @@ async def water_heater_command(payload: WaterHeaterCommand, request: Request, re
         return await main.water_heater.command(payload)
     except WaterHeaterError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+@router.get("/api/water-heater/schedules", dependencies=[Depends(main.require_token)])
+async def list_water_heater_schedules() -> list[dict[str, Any]]:
+    return main.zero_cold_schedules.list_rules()
+
+
+@router.post("/api/water-heater/schedules", dependencies=[Depends(main.require_token)])
+async def create_water_heater_schedule(payload: ZeroColdScheduleCreate, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return main.zero_cold_schedules.add_rule(payload)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
+
+
+@router.put("/api/water-heater/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+async def update_water_heater_schedule(rule_id: str, payload: ZeroColdScheduleUpdate, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return main.zero_cold_schedules.update_rule(rule_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="定时规则不存在") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
+
+
+@router.delete("/api/water-heater/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+async def delete_water_heater_schedule(rule_id: str, response: Response) -> dict[str, bool]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        main.zero_cold_schedules.delete_rule(rule_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="定时规则不存在") from exc
+
 
 
 

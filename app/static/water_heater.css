@@ -162,7 +162,8 @@ body[data-view="water-heater"] .water-heater-auth {
   flex-shrink: 0;
 }
 
-.wh-select {
+.wh-select,
+.wh-time-input {
   border: 1px solid #c7d9ce;
   border-radius: 10px;
   padding: 6px 8px;
@@ -170,6 +171,7 @@ body[data-view="water-heater"] .water-heater-auth {
   font-size: 16px;
   background: #fff;
   color: #173226;
+  box-sizing: border-box;
 }
 
 .wh-btn {
@@ -198,9 +200,122 @@ body[data-view="water-heater"] .water-heater-auth {
   border: 1px solid #fecaca;
 }
 
+.wh-btn.sm {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
 .wh-btn:disabled {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+/* Zero-cold-water recurring schedule card */
+.wh-sched-card {
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(25, 72, 48, 0.12);
+  display: grid;
+  gap: 10px;
+}
+
+.wh-sched-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wh-sched-head strong {
+  font-size: 13px;
+  color: #173226;
+}
+
+.wh-sched-head small {
+  font-size: 11px;
+  color: #62756b;
+}
+
+.wh-sched-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.wh-sched-form .wh-select,
+.wh-sched-form .wh-time-input,
+.wh-sched-form .wh-btn {
+  width: 100%;
+  min-width: 0;
+}
+
+.wh-sched-list {
+  display: grid;
+  gap: 7px;
+}
+
+.wh-sched-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #f4f8f5;
+  border: 1px solid rgba(25, 72, 48, 0.08);
+}
+
+.wh-sched-item.is-disabled {
+  opacity: 0.58;
+}
+
+.wh-sched-info {
+  min-width: 0;
+}
+
+.wh-sched-time {
+  font-size: 16px;
+  font-weight: 700;
+  color: #173226;
+  margin-right: 6px;
+}
+
+.wh-sched-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #e2f1e7;
+  color: #1f5e3e;
+  font-weight: 600;
+}
+
+.wh-sched-tag.is-off {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.wh-sched-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #62756b;
+}
+
+.wh-sched-actions {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.wh-sched-empty {
+  margin: 0;
+  font-size: 12px;
+  color: #7b887f;
+  text-align: center;
+  padding: 4px 0;
 }
 
 .wh-device-picker {

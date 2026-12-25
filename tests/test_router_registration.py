@@ -6,6 +6,7 @@ from app import main
 
 EXPECTED_ROUTES = [
     ('DELETE', '/api/schedules/{schedule_id}'),
+    ('DELETE', '/api/water-heater/schedules/{rule_id}'),
     ('GET', '/'),
     ('GET', '/aligenie/oauth/authorize'),
     ('GET', '/aligenie/{verification_file}'),
@@ -35,6 +36,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/tv/foreground'),
     ('GET', '/api/tv/screenshot'),
     ('GET', '/api/water-heater'),
+    ('GET', '/api/water-heater/schedules'),
     ('GET', '/api/xiaomi-scale'),
     ('GET', '/api/xiaomi-scale/export'),
     ('GET', '/api/xiaomi-scale/history'),
@@ -82,9 +84,11 @@ EXPECTED_ROUTES = [
     ('POST', '/api/water-heater/auth/send-code'),
     ('POST', '/api/water-heater/auth/verify'),
     ('POST', '/api/water-heater/command'),
+    ('POST', '/api/water-heater/schedules'),
     ('POST', '/api/water-heater/select'),
     ('PUT', '/api/alerts/config'),
     ('PUT', '/api/hotata/settings'),
+    ('PUT', '/api/water-heater/schedules/{rule_id}'),
     ('PUT', '/api/xiaomi-scale/preferences'),
 ]
 

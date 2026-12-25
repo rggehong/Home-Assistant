@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-25 — 燃气热水器一键零冷水周期定时与 iPhone 16 Pro 界面适配
+
+- 新增 `app/water_heater_schedules.py` 持久化周期调度器及 `/api/water-heater/schedules` 增删改查接口：支持按北京时间任意 `HH:MM` 定时开启或关闭一键零冷水，重复周期可选「工作日（周一~五）」「周末（周六~日）」「每天」。
+- 调度器原子持久化至 `data/water_heater_schedules.json`（`0600`），按日幂等防重启重放；开启窗口限制在 2 分钟内防逾期误开，关闭窗口 5 分钟，并复用华为云端安全门禁与 MQTT ACK 确认。
+- 优化燃气热水器 H5 卡片适配 iPhone 16 Pro 一屏布局与纵向顺滑滚动，直接在卡片内集成「一键零冷水定时」添加表单（原生时间滚轮）和规则启用/暂停/删除列表（`water_heater.css?v=3`、`water_heater.js?v=4`）。
+
 ## 2026-12-25 — 接入华为智慧生活云端协议实现史密斯燃气热水器控制
 
 - 引入适配自 `duanyudan86/ha-huawei-smarthome`（GPL-3.0）的纯 Python 华为智慧生活云端协议层 `app/huawei_cloud/`（含 RSA-OAEP IDM 登录、CAS 二次验证码、HMS-lite/OAuth 自动刷新、设备发现、动态状态查询、华为 CDN Profile 缓存及 TLS 8883 MQTT 指令网关），新增依赖 `paho-mqtt>=2.1.0,<3`。
