@@ -469,13 +469,11 @@ function renderEzviz() {
   grid.replaceChildren(...cameras.map((camera) => {
     const card = document.createElement("article");
     card.className = "ezviz-card";
-    const header = document.createElement("div");
-    header.className = "ezviz-card-header";
-    header.innerHTML = `<strong></strong><span></span>`;
-    header.querySelector("strong").textContent = camera.name;
-    const services = (camera.services || []).map((item) => `${item.name} ${item.port}`).join(" · ");
-    header.querySelector("span").textContent =
-      `${camera.ip}:${camera.port} · ${camera.online ? "在线" : "离线"}${services ? ` · ${services}` : ""}`;
+    const viewport = document.createElement("div");
+    viewport.className = "ezviz-viewport";
+    const badge = document.createElement("div");
+    badge.className = `ezviz-live-badge${camera.online ? " is-online" : ""}`;
+    badge.innerHTML = `<i></i><span>${camera.online ? "LIVE · 在线" : "设备离线"}</span>`;
     let media;
     if (camera.online) {
       media = document.createElement("img");
@@ -491,8 +489,16 @@ function renderEzviz() {
     } else {
       media = document.createElement("div");
       media.className = "ezviz-placeholder";
-      media.textContent = `${camera.protocol} 设备当前离线`;
+      media.textContent = `${camera.protocol || "视频"} 设备当前离线`;
     }
+    viewport.append(media, badge);
+    const footer = document.createElement("div");
+    footer.className = "ezviz-footer";
+    const header = document.createElement("div");
+    header.className = "ezviz-card-header";
+    header.innerHTML = `<strong></strong><span></span>`;
+    header.querySelector("strong").textContent = camera.name;
+    header.querySelector("span").textContent = `${camera.ip} · 本地局域网直连`;
     const actions = document.createElement("div");
     actions.className = "ezviz-actions";
     const live = document.createElement("button");
@@ -501,8 +507,8 @@ function renderEzviz() {
     live.disabled = !camera.online;
     live.addEventListener("click", () => openCameraViewer(camera));
     actions.append(live);
-    card.append(header, media);
-    if (actions.childElementCount) card.append(actions);
+    footer.append(header, actions);
+    card.append(viewport, footer);
     return card;
   }));
   if (!window.ezvizSnapshotTimer) {
@@ -575,6 +581,12 @@ function renderSmartDevices() {
     };
     Object.entries(consumables).forEach(([id, value]) => {
       el(`#${id}`).textContent = value ?? "—";
+      const bar = el(`#${id}Bar`);
+      if (bar?.style) {
+        const pct = Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Number(value))) : 0;
+        bar.style.width = `${pct}%`;
+        bar.classList?.toggle("is-low", pct > 0 && pct <= 20);
+      }
     });
     const baseStop = el("#dreameBaseStop");
     baseStop.hidden = ![1, 2].includes(dreame.base_status);
@@ -639,8 +651,15 @@ function renderHotata() {
     ? `${device.ip} · ${device.online ? "云端在线" : (device.error || "云端离线")}`
     : `${device.ip} · 等待好太太账号授权`;
   el("#hotataMotorText").textContent = device.motor_text || "状态未知";
-  el("#hotataPosition").textContent = `${device.simulated_position ?? 100}%`;
-  el("#hotataBestLabel").textContent = `${device.best_position ?? 50}%`;
+  const simPos = Math.max(0, Math.min(100, Number(device.simulated_position ?? 100)));
+  const bestPos = Math.max(0, Math.min(95, Number(device.best_position ?? 50)));
+  el("#hotataPosition").textContent = `${simPos}%`;
+  el("#hotataBestLabel").textContent = `${bestPos}%`;
+  const hStage = el("#hotataVisualStage");
+  if (hStage?.style?.setProperty) {
+    hStage.style.setProperty("--rack-pos", `${simPos}%`);
+    hStage.style.setProperty("--best-pos", `${bestPos}%`);
+  }
   const active = document.activeElement;
   const editingBest = hotataDraftDirty || active === el("#hotataBestPosition") || active === el("#hotataTravelSeconds");
   if (!editingBest) {
@@ -715,6 +734,24 @@ function renderPlug() {
   el("#plugPowerButton").classList.toggle("is-on", Boolean(device.on));
   el("#plugPowerButton").disabled = !device.configured || !device.online;
   el("#plugElectricPower").textContent = device.electric_power ?? "—";
+  const maxW = Number(device.max_power) > 0 ? Number(device.max_power) : 2500;
+  const curW = Number.isFinite(Number(device.electric_power)) ? Math.max(0, Number(device.electric_power)) : 0;
+  const loadPct = Math.min(100, Math.round((curW / maxW) * 100));
+  const fillEl = el("#plugLoadFill");
+  if (fillEl?.style) {
+    fillEl.style.width = `${device.online && device.on ? loadPct : 0}%`;
+    fillEl.classList?.toggle("is-warn", loadPct >= 65 && loadPct < 85);
+    fillEl.classList?.toggle("is-high", loadPct >= 85);
+  }
+  const badgeEl = el("#plugLoadBadge");
+  if (badgeEl) {
+    badgeEl.textContent = !device.online ? "离线" : (device.on ? `负载 ${loadPct}%` : "已断电");
+    badgeEl.classList?.toggle("is-online", Boolean(device.online && device.on && loadPct < 65));
+    badgeEl.classList?.toggle("is-warm", Boolean(device.online && device.on && loadPct >= 65 && loadPct < 85));
+    badgeEl.classList?.toggle("is-danger", Boolean(device.online && device.on && loadPct >= 85));
+  }
+  const capEl = el("#plugLoadCap");
+  if (capEl) capEl.textContent = `上限 ${maxW} W`;
   el("#plugEnergy").textContent = device.energy_kwh ?? "—";
   el("#plugTemperature").textContent = device.temperature ?? "—";
   el("#plugFault").textContent = device.fault_name || "—";
@@ -781,9 +818,34 @@ function renderOpple() {
     Number.isFinite(device.brightness) ? device.brightness : "—";
   el("#oppleColorValue").textContent =
     Number.isFinite(device.color_temperature) ? device.color_temperature : "—";
-  el("#oppleGlow").classList.toggle("is-on", Boolean(device.power));
-  if (Number.isFinite(device.brightness)) {
-    el("#oppleGlow").style.setProperty("--light-opacity", String(Math.max(.18, device.brightness / 100)));
+  const glow = el("#oppleGlow");
+  glow.classList.toggle("is-on", Boolean(device.power));
+  const bright = Number.isFinite(device.brightness) ? device.brightness : 50;
+  const kelvin = Number.isFinite(device.color_temperature) ? device.color_temperature : 4200;
+  if (glow.style?.setProperty) {
+    glow.style.setProperty("--light-opacity", String(Math.max(0.18, bright / 100)));
+    const ratio = Math.max(0, Math.min(1, (kelvin - 2700) / (6500 - 2700)));
+    const core = ratio < 0.35 ? "#fff4dc" : (ratio < 0.7 ? "#fffcf4" : "#f0f7ff");
+    const halo = ratio < 0.35 ? "#f0ba64" : (ratio < 0.7 ? "#eed9a6" : "#a9cef4");
+    glow.style.setProperty("--light-core", core);
+    glow.style.setProperty("--light-halo", halo);
+  }
+  if (brightness.style?.setProperty) {
+    const pct = Math.max(0, Math.min(100, ((bright - 4) / 96) * 100));
+    brightness.style.setProperty("--range-pct", `${pct.toFixed(1)}%`);
+  }
+  const glowLabel = el("#oppleGlowLabel");
+  if (glowLabel) {
+    glowLabel.textContent = !device.online ? "离线" : (device.power ? `${bright}% · ${kelvin}K` : "已关闭");
+  }
+  if (typeof document.querySelectorAll === "function") {
+    document.querySelectorAll(".opple-preset-btn").forEach((btn) => {
+      btn.disabled = !device.online;
+      const pb = Number(btn.dataset?.brightness);
+      const pc = Number(btn.dataset?.color);
+      const matched = Boolean(device.power) && Math.abs(bright - pb) <= 6 && Math.abs(kelvin - pc) <= 300;
+      btn.classList?.toggle("is-active", matched);
+    });
   }
 }
 
@@ -1085,6 +1147,14 @@ function renderAupu() {
     ? `${device.ip} · ${device.configured ? "本地在线" : "已发现，等待连接"}`
     : `${device.ip} · ${device.error || "离线"}`;
   el("#aupuModeName").textContent = device.mode_name || "—";
+  const aupuStage = el("#aupuStage");
+  if (aupuStage?.dataset) {
+    const mn = String(device.mode_name || "");
+    const mood = (!device.online || Number(device.mode) === 0 || mn.includes("待机") || mn.includes("关闭"))
+      ? "standby"
+      : ((mn.includes("暖") || mn.includes("热") || mn.includes("沐浴") || mn.includes("干燥")) ? "heat" : "vent");
+    aupuStage.dataset.aupuMood = mood;
+  }
   el("#aupuModes").replaceChildren(...device.modes.map((mode) => {
     const row = document.createElement("div");
     row.className = "aupu-mode-action";
@@ -1309,7 +1379,8 @@ function renderDevice() {
   const offline = device.online === false;
   const draft = ensureDraft(device);
   const card = el("#climateCard");
-  card.className = `climate-card ${!offline && device.power ? "" : "is-off"}`;
+  card.className = `climate-card ${!offline && device.power ? "" : "is-off"}${offline ? " is-offline" : ""}`;
+  if (card.dataset) card.dataset.acMode = !offline && device.power ? (draft.mode || "auto") : "off";
   el("#roomName").textContent = device.room;
   el("#deviceIp").textContent = device.ip;
   document.querySelectorAll("#controlView button, #controlView input, #controlView select").forEach((control) => {
@@ -1845,6 +1916,16 @@ el("#oppleColor").addEventListener("input", (event) => {
   el("#oppleColorValue").textContent = event.target.value;
   queueOppleCommand({ color_temperature: Number(event.target.value) });
 });
+if (typeof document.querySelectorAll === "function") {
+  document.querySelectorAll(".opple-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const b = Number(btn.dataset?.brightness);
+      const c = Number(btn.dataset?.color);
+      if (!Number.isFinite(b) || !Number.isFinite(c)) return;
+      sendOppleCommand({ power: true, brightness: b, color_temperature: c });
+    });
+  });
+}
 // Handled by waterHeaterPanel.openAuth()
 el("#dreameSetupButton").addEventListener("click", () => {
   el("#dreameSetupError").textContent = "";

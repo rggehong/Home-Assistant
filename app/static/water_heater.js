@@ -348,7 +348,25 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       : device.looping ? "零冷水循环"
       : "安全待机";
 
-    const metricsHtml = `
+    const metricsHtml = mobile ? `
+      <div class="wh-hero-stage">
+        <div class="wh-hero-top">
+          <div>
+            <span class="micro-label">设定沐浴水温</span>
+            <div class="wh-hero-temp"><strong data-wh-hero-temp>${selectedT != null ? selectedT : (curTarget != null ? curTarget : "—")}</strong><span>℃</span></div>
+          </div>
+          ${caps.includes("target_temperature") ? `
+          <div class="wh-temp-stepper">
+            <button type="button" class="wh-step-btn" data-wh-temp-step="-1" ${!device.control_ready || busy || selectedT <= minT ? "disabled" : ""} aria-label="降低水温">−</button>
+            <button type="button" class="wh-step-btn" data-wh-temp-step="1" ${!device.control_ready || busy || selectedT >= maxT ? "disabled" : ""} aria-label="升高水温">＋</button>
+          </div>` : ""}
+        </div>
+        <div class="wh-hero-sub">
+          <div><span>实时进水温度</span><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong></div>
+          <div class="${hasAlert ? "is-alert" : ""}"><span>当前运行状态</span><strong>${esc(safeLabel)}</strong></div>
+        </div>
+      </div>
+    ` : `
       <div class="wh-metrics">
         <div class="wh-metric"><strong>${curTarget != null ? curTarget + "℃" : "—"}</strong><span>设定温度</span></div>
         <div class="wh-metric"><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong><span>进水温度</span></div>
@@ -501,14 +519,29 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
 
     const tempSel = mount.querySelector("[data-wh-temp-select]");
     const tempApply = mount.querySelector("[data-wh-temp-apply]");
+    const heroTemp = mount.querySelector("[data-wh-hero-temp]");
     if (tempSel && tempApply) {
       tempSel.addEventListener("change", () => {
         tempDraft = Number(tempSel.value);
+        if (heroTemp) heroTemp.textContent = String(tempDraft);
         tempApply.disabled = !device.control_ready || busy || tempDraft === curTarget;
       });
       tempApply.addEventListener("click", () => {
         const val = Number(tempSel.value);
         sendCommand({ target_temperature: val }, `确认将燃气热水器设定温度调整为 ${val}℃？`);
+      });
+    }
+    if (typeof mount.querySelectorAll === "function") {
+      mount.querySelectorAll("[data-wh-temp-step]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const delta = Number(btn.dataset.whTempStep);
+          const base = Number.isFinite(tempDraft) ? tempDraft : (curTarget ?? 42);
+          const next = Math.max(minT, Math.min(maxT, base + delta));
+          tempDraft = next;
+          if (tempSel) tempSel.value = String(next);
+          if (heroTemp) heroTemp.textContent = String(next);
+          if (tempApply) tempApply.disabled = !device.control_ready || busy || next === curTarget;
+        });
       });
     }
 

@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/static/purifier.css?v=4">
     <link rel="stylesheet" href="/static/water_heater.css?v=4">
     <link rel="stylesheet" href="/static/h5_polish.css?v=6">
+    <link rel="stylesheet" href="/static/h5_devices.css?v=2">
   </head>
   <body data-view="home">
     <main class="app-shell">
@@ -85,11 +86,11 @@
           </div>
 
           <div class="mode-strip" id="modeStrip">
-            <button data-mode="auto">自动</button>
-            <button data-mode="cool">制冷</button>
-            <button data-mode="dry">除湿</button>
-            <button data-mode="fan">送风</button>
-            <button data-mode="heat">制热</button>
+            <button data-mode="auto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z"/></svg><span>自动</span></button>
+            <button data-mode="cool"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M4.93 7l14.14 10M19.07 7L4.93 17"/><circle cx="12" cy="12" r="2.2"/></svg><span>制冷</span></button>
+            <button data-mode="dry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7l5.6 7.5a7 7 0 1 1-11.2 0L12 2.7Z"/></svg><span>除湿</span></button>
+            <button data-mode="fan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.7 7.7A2.5 2.5 0 1 1 19 12H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg><span>送风</span></button>
+            <button data-mode="heat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/></svg><span>制热</span></button>
           </div>
         </article>
 
@@ -169,19 +170,25 @@
             </div>
           </header>
 
-          <div class="aupu-current">
-            <span>当前模式</span>
-            <strong id="aupuModeName">—</strong>
+          <div class="aupu-current" id="aupuStage" data-aupu-mood="standby">
+            <div class="aupu-current-copy">
+              <span>当前卫浴模式</span>
+              <strong id="aupuModeName">—</strong>
+            </div>
+            <div class="aupu-current-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0Z"/></svg>
+            </div>
           </div>
 
-          <div class="aupu-mode-grid" id="aupuModes" aria-label="浴霸运行模式"></div>
-
           <div class="aupu-switches">
-            <label class="switch-card">
-              <span><strong>主照明</strong><small>浴霸面板照明</small></span>
+            <label class="switch-card aupu-light-card">
+              <span><strong>主照明</strong><small>浴霸面板照明，独立开关</small></span>
               <input type="checkbox" id="aupuLight"><i></i>
             </label>
           </div>
+
+          <div class="dev-section-head"><strong>运行模式</strong><span>点模式立即运行，或选 30 分钟自动关</span></div>
+          <div class="aupu-mode-grid" id="aupuModes" aria-label="浴霸运行模式"></div>
 
           <button class="aupu-setup-button" id="aupuSetupButton" data-xiaomi-setup type="button">连接米家</button>
         </article>
@@ -198,59 +205,83 @@
             <button class="plug-power-button" id="plugPowerButton" type="button" aria-label="开关智能插座">⏻</button>
           </header>
 
+          <div class="plug-energy-hero">
+            <div class="plug-watt-row">
+              <div class="plug-watt-main">
+                <span>实时用电功率</span>
+                <div class="plug-watt-num"><strong id="plugElectricPower">—</strong><em>W</em></div>
+              </div>
+              <span class="dev-pill-badge" id="plugLoadBadge">负载 0%</span>
+            </div>
+            <div class="plug-load-track">
+              <div class="plug-load-bar"><div class="plug-load-fill" id="plugLoadFill"></div></div>
+              <div class="plug-load-caption"><span>0 W</span><span id="plugLoadCap">上限 2500 W</span></div>
+            </div>
+          </div>
+
           <div class="plug-metrics">
-            <div><strong id="plugElectricPower">—</strong><span>当前功率 W</span></div>
             <div><strong id="plugEnergy">—</strong><span>累计用电 kWh</span></div>
             <div><strong id="plugTemperature">—</strong><span>设备温度 °C</span></div>
           </div>
 
-          <div class="plug-health">
-            <span>设备状态</span>
-            <strong id="plugFault">等待连接</strong>
+          <div class="plug-quick-bar">
+            <div class="plug-health">
+              <span>运行与安全状态</span>
+              <strong id="plugFault">等待连接</strong>
+            </div>
+            <button class="plug-schedule-button" id="plugScheduleButton" type="button" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span>定时开关</span>
+            </button>
           </div>
 
-          <div class="plug-settings">
-            <label id="plugDefaultStateField">
-              <span>断电恢复</span>
-              <select id="plugDefaultState">
-                <option value="0">恢复断电前状态</option>
-                <option value="1">上电自动打开</option>
-                <option value="2">上电保持关闭</option>
-              </select>
-            </label>
-            <label id="plugMaxPowerField">
-              <span>最大功率保护</span>
-              <select id="plugMaxPower">
-                <option value="1500">1500 W</option>
-                <option value="1800">1800 W</option>
-                <option value="2000">2000 W</option>
-                <option value="2200">2200 W</option>
-                <option value="2500">2500 W</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="plug-switches">
+          <div class="dev-section-head"><strong>安全保护与指示灯</strong><span>即时生效</span></div>
+          <div class="plug-toggles">
             <label class="switch-card" id="plugLockCard">
-              <span><strong>物理按键锁</strong><small>防止误触按键</small></span>
+              <span><strong>按键童锁</strong><small>防误触</small></span>
               <input type="checkbox" id="plugLock"><i></i>
             </label>
             <label class="switch-card" id="plugIndicatorCard">
-              <span><strong>指示灯</strong><small>插座状态灯</small></span>
+              <span><strong>状态灯</strong><small>面板指示</small></span>
               <input type="checkbox" id="plugIndicator"><i></i>
             </label>
             <label class="switch-card" id="plugChargingCard">
-              <span><strong>充电保护</strong><small>低功率持续后断电</small></span>
+              <span><strong>充电保护</strong><small>低载断电</small></span>
               <input type="checkbox" id="plugCharging"><i></i>
             </label>
             <label class="switch-card" id="plugMaxPowerCard">
-              <span><strong>功率保护</strong><small>超过阈值自动保护</small></span>
+              <span><strong>过载保护</strong><small>超限断电</small></span>
               <input type="checkbox" id="plugMaxPowerEnabled"><i></i>
             </label>
           </div>
 
+          <details class="dev-fold">
+            <summary><span><strong>断电记忆与过载上限</strong><small>配置来电恢复策略及最大功率</small></span><i aria-hidden="true">›</i></summary>
+            <div class="dev-fold-body">
+              <div class="plug-settings">
+                <label id="plugDefaultStateField">
+                  <span>断电恢复</span>
+                  <select id="plugDefaultState">
+                    <option value="0">恢复断电前状态</option>
+                    <option value="1">上电自动打开</option>
+                    <option value="2">上电保持关闭</option>
+                  </select>
+                </label>
+                <label id="plugMaxPowerField">
+                  <span>最大功率保护</span>
+                  <select id="plugMaxPower">
+                    <option value="1500">1500 W</option>
+                    <option value="1800">1800 W</option>
+                    <option value="2000">2000 W</option>
+                    <option value="2200">2200 W</option>
+                    <option value="2500">2500 W</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </details>
+
           <button class="aupu-setup-button" id="plugSetupButton" data-xiaomi-setup type="button">扫码连接米家</button>
-          <button class="plug-schedule-button" id="plugScheduleButton" type="button" hidden>定时开关</button>
         </article>
       </section>
 
@@ -265,19 +296,36 @@
             <button class="opple-power-button" id="opplePowerButton" type="button" aria-label="开关欧普智能灯">⏻</button>
           </header>
 
-          <div class="opple-glow" id="oppleGlow" aria-hidden="true">
-            <span>灯</span>
+          <div class="opple-stage">
+            <div class="opple-glow" id="oppleGlow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z"/></svg>
+              <span id="oppleGlowLabel">已关闭</span>
+            </div>
+            <div class="opple-stage-meta">
+              <span id="oppleSceneHint">点击下方快捷氛围或拖动滑块无级调光</span>
+            </div>
           </div>
 
-          <label class="opple-control">
-            <span><strong>亮度</strong><b><i id="oppleBrightnessValue">—</i>%</b></span>
-            <input id="oppleBrightness" type="range" min="4" max="100" step="1">
-          </label>
-          <label class="opple-control">
-            <span><strong>色温</strong><b><i id="oppleColorValue">—</i>K</b></span>
-            <input id="oppleColor" type="range" min="2700" max="6500" step="100">
-            <small><span>暖光</span><span>自然光</span><span>冷白光</span></small>
-          </label>
+          <div class="dev-section-head"><strong>一键灯光氛围</strong><span>自动开灯并同步亮度与色温</span></div>
+          <div class="opple-presets" id="opplePresets" role="group" aria-label="灯光氛围预设">
+            <button type="button" class="opple-preset-btn" data-opple-preset="night" data-brightness="8" data-color="2700"><span class="swatch" style="background:#e89b48"></span><span>夜灯</span></button>
+            <button type="button" class="opple-preset-btn" data-opple-preset="warm" data-brightness="38" data-color="2900"><span class="swatch" style="background:#f4c578"></span><span>暖光</span></button>
+            <button type="button" class="opple-preset-btn" data-opple-preset="natural" data-brightness="75" data-color="4300"><span class="swatch" style="background:#f8eed8"></span><span>自然</span></button>
+            <button type="button" class="opple-preset-btn" data-opple-preset="bright" data-brightness="100" data-color="5800"><span class="swatch" style="background:#dcebfa"></span><span>明亮</span></button>
+          </div>
+
+          <div class="opple-sliders">
+            <label class="opple-control">
+              <span><strong>亮度</strong><b><i id="oppleBrightnessValue">—</i>%</b></span>
+              <input id="oppleBrightness" type="range" min="4" max="100" step="1">
+              <small><span>柔光 4%</span><span>舒适 50%</span><span>最亮 100%</span></small>
+            </label>
+            <label class="opple-control">
+              <span><strong>色温</strong><b><i id="oppleColorValue">—</i>K</b></span>
+              <input id="oppleColor" type="range" min="2700" max="6500" step="100">
+              <small><span>暖光 2700K</span><span>自然 4500K</span><span>冷白 6500K</span></small>
+            </label>
+          </div>
 
           <div class="opple-local-note">
             <span></span>
@@ -375,7 +423,12 @@
           <div class="tmall-device-list" id="tmallDeviceList"></div>
           <div class="tmall-bridge">
             <div><strong>全屋语音联动</strong><span id="tmallBridgeStatus">正在检查技能网关</span></div>
-            <p>接入后可直接对天猫精灵说“打开客厅空调”“把欧普照明调到 50%”。</p>
+            <p>支持通过天猫精灵直接语音控制家中空调、照明及插座设备：</p>
+            <div class="tmall-voice-chips" aria-label="语音指令示例">
+              <span>“打开客厅空调”</span>
+              <span>“把欧普灯调到 50%”</span>
+              <span>“关闭卧室空调”</span>
+            </div>
             <a id="tmallDeveloperLink" href="https://open.bot.tmall.com/" target="_blank" rel="noopener">打开 AliGenie 开放平台</a>
           </div>
           <p class="smart-device-note" id="tmallNotice"></p>
@@ -398,17 +451,22 @@
             <div><strong id="dreameCount">—</strong><span>累计清扫 次</span></div>
           </div>
           <div class="dreame-section">
-            <div class="dreame-section-title"><strong>清洁控制</strong><span id="dreameBaseStatus">基站状态读取中</span></div>
-            <div class="dreame-actions">
-              <button type="button" data-dreame-action="start">开始清扫</button>
+            <div class="dreame-section-title"><strong>主清洁控制</strong><span id="dreameBaseStatus">基站状态读取中</span></div>
+            <div class="dreame-primary-deck">
+              <button type="button" data-dreame-action="start">开始全屋清扫</button>
               <button type="button" data-dreame-action="pause">暂停</button>
-              <button type="button" data-dreame-action="charge">回充</button>
+              <button type="button" data-dreame-action="charge">返回基站</button>
               <button type="button" data-dreame-action="stop">停止</button>
+            </div>
+          </div>
+          <div class="dreame-section">
+            <div class="dreame-section-title"><strong>全能基站任务</strong><span>自动集尘与拖布养护</span></div>
+            <div class="dreame-base-deck">
               <button type="button" data-dreame-action="auto_empty">一键集尘</button>
               <button type="button" data-dreame-action="wash_mop">清洗拖布</button>
               <button type="button" data-dreame-action="dry_mop">烘干拖布</button>
-              <button type="button" data-dreame-action="locate">寻找设备</button>
-              <button type="button" id="dreameBaseStop" data-dreame-action="stop_washing" hidden>停止基站任务</button>
+              <button type="button" data-dreame-action="locate">寻找机器人</button>
+              <button type="button" id="dreameBaseStop" data-dreame-action="stop_washing" hidden>停止当前基站任务</button>
             </div>
           </div>
           <div class="dreame-section">
@@ -424,26 +482,26 @@
           <div class="dreame-section">
             <div class="dreame-section-title"><strong>智能与基站</strong><span>仅展示设备支持项</span></div>
             <div class="dreame-toggle-grid">
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="resume_cleaning"><span>断点续扫</span><input type="checkbox" data-dreame-setting="resume_cleaning"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="carpet_boost"><span>地毯增压</span><input type="checkbox" data-dreame-setting="carpet_boost"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="obstacle_avoidance"><span>智能避障</span><input type="checkbox" data-dreame-setting="obstacle_avoidance"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="child_lock"><span>童锁</span><input type="checkbox" data-dreame-setting="child_lock"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="dnd"><span>勿扰模式</span><input type="checkbox" data-dreame-setting="dnd"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="auto_add_detergent"><span>自动加清洁液</span><input type="checkbox" data-dreame-setting="auto_add_detergent"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="auto_water_refilling"><span>自动补水</span><input type="checkbox" data-dreame-setting="auto_water_refilling"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="auto_dust_collecting"><span>自动集尘</span><input type="checkbox" data-dreame-setting="auto_dust_collecting"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="smart_mop_washing"><span>智能洗拖布</span><input type="checkbox" data-dreame-setting="smart_mop_washing"></label>
-              <label class="dreame-toggle dreame-capability" data-dreame-capability="silent_drying"><span>静音烘干</span><input type="checkbox" data-dreame-setting="silent_drying"></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="resume_cleaning"><span><strong>断点续扫</strong></span><input type="checkbox" data-dreame-setting="resume_cleaning"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="carpet_boost"><span><strong>地毯增压</strong></span><input type="checkbox" data-dreame-setting="carpet_boost"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="obstacle_avoidance"><span><strong>智能避障</strong></span><input type="checkbox" data-dreame-setting="obstacle_avoidance"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="child_lock"><span><strong>机身童锁</strong></span><input type="checkbox" data-dreame-setting="child_lock"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="dnd"><span><strong>勿扰模式</strong></span><input type="checkbox" data-dreame-setting="dnd"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="auto_add_detergent"><span><strong>自动加液</strong></span><input type="checkbox" data-dreame-setting="auto_add_detergent"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="auto_water_refilling"><span><strong>自动补水</strong></span><input type="checkbox" data-dreame-setting="auto_water_refilling"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="auto_dust_collecting"><span><strong>自动集尘</strong></span><input type="checkbox" data-dreame-setting="auto_dust_collecting"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="smart_mop_washing"><span><strong>智能洗布</strong></span><input type="checkbox" data-dreame-setting="smart_mop_washing"><i></i></label>
+              <label class="switch-card dreame-capability" data-dreame-capability="silent_drying"><span><strong>静音烘干</strong></span><input type="checkbox" data-dreame-setting="silent_drying"><i></i></label>
             </div>
           </div>
           <div class="dreame-section">
-            <div class="dreame-section-title"><strong>耗材与水箱</strong><span id="dreameTankStatus">状态读取中</span></div>
+            <div class="dreame-section-title"><strong>耗材寿命与水箱</strong><span id="dreameTankStatus">状态读取中</span></div>
             <div class="dreame-consumables">
-              <span class="dreame-capability" data-dreame-capability="main_brush_left">主刷 <b id="dreameMainBrush">—</b>%</span>
-              <span class="dreame-capability" data-dreame-capability="side_brush_left">边刷 <b id="dreameSideBrush">—</b>%</span>
-              <span class="dreame-capability" data-dreame-capability="filter_left">滤网 <b id="dreameFilter">—</b>%</span>
-              <span class="dreame-capability" data-dreame-capability="sensor_dirty_left">传感器 <b id="dreameSensor">—</b>%</span>
-              <span class="dreame-capability" data-dreame-capability="silver_ion_left">银离子 <b id="dreameSilverIon">—</b>%</span>
+              <div class="dreame-life-item dreame-capability" data-dreame-capability="main_brush_left"><div class="dreame-life-row"><span>主刷剩余寿命</span><b><span id="dreameMainBrush">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameMainBrushBar"></i></div></div>
+              <div class="dreame-life-item dreame-capability" data-dreame-capability="side_brush_left"><div class="dreame-life-row"><span>边刷剩余寿命</span><b><span id="dreameSideBrush">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameSideBrushBar"></i></div></div>
+              <div class="dreame-life-item dreame-capability" data-dreame-capability="filter_left"><div class="dreame-life-row"><span>尘盒滤网</span><b><span id="dreameFilter">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameFilterBar"></i></div></div>
+              <div class="dreame-life-item dreame-capability" data-dreame-capability="sensor_dirty_left"><div class="dreame-life-row"><span>传感器清洁度</span><b><span id="dreameSensor">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameSensorBar"></i></div></div>
+              <div class="dreame-life-item dreame-capability" data-dreame-capability="silver_ion_left"><div class="dreame-life-row"><span>银离子除菌模块</span><b><span id="dreameSilverIon">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameSilverIonBar"></i></div></div>
             </div>
           </div>
           <button class="aupu-setup-button" id="dreameSetupButton" type="button">连接 Dreamehome</button>
@@ -550,9 +608,16 @@
             </div>
             <span class="hotata-position"><b id="hotataPosition">—</b><small>估算高度</small></span>
           </header>
-          <div class="hotata-state">
-            <span>当前状态</span>
-            <strong id="hotataMotorText">等待连接</strong>
+          <div class="hotata-visual-stage" id="hotataVisualStage" style="--rack-pos:100%;--best-pos:50%">
+            <div class="hotata-ceiling" aria-hidden="true"></div>
+            <div class="hotata-track-area" aria-hidden="true">
+              <div class="hotata-best-marker"><span>最佳收衣点</span></div>
+              <div class="hotata-rod"></div>
+            </div>
+            <div class="hotata-visual-footer">
+              <span>当前电机状态</span>
+              <strong id="hotataMotorText">等待连接</strong>
+            </div>
           </div>
           <div class="hotata-motor" aria-label="晾衣机升降控制">
             <button type="button" data-hotata-action="up"><b>↑</b><span>上升</span></button>
@@ -560,18 +625,23 @@
             <button type="button" data-hotata-action="down"><b>↓</b><span>下降</span></button>
           </div>
           <button class="hotata-best" id="hotataBestButton" type="button" data-hotata-action="best_position">
-            <span>到最佳收衣点</span><b id="hotataBestLabel">50%</b>
+            <span>一键到达最佳收衣点</span><b id="hotataBestLabel">50%</b>
           </button>
           <div class="hotata-switches">
-            <label class="switch-card"><span><strong>照明</strong><small>晾衣机主照明</small></span><input id="hotataLight" type="checkbox"><i></i></label>
-            <label class="switch-card"><span><strong>除菌</strong><small>衣物除菌功能</small></span><input id="hotataDisinfection" type="checkbox"><i></i></label>
+            <label class="switch-card"><span><strong>主照明</strong><small>阳台照明</small></span><input id="hotataLight" type="checkbox"><i></i></label>
+            <label class="switch-card"><span><strong>衣物除菌</strong><small>除菌护理</small></span><input id="hotataDisinfection" type="checkbox"><i></i></label>
           </div>
-          <div class="hotata-calibration">
-            <label><span>最佳收衣点 <b id="hotataBestValue">50%</b></span><input id="hotataBestPosition" type="range" min="0" max="95" step="5" value="50"></label>
-            <label><span>完整升降耗时</span><div><input id="hotataTravelSeconds" type="number" min="0" max="180" step="1" value="0" inputmode="numeric"><em>秒</em></div></label>
-            <button id="hotataSaveSettings" type="button">保存收衣点</button>
-          </div>
-          <p class="hotata-note">首次使用请实测从顶部到底部的完整耗时；填 0 时禁用自动收衣点，避免误动作。</p>
+          <details class="dev-fold">
+            <summary><span><strong>收衣点与升降行程校准</strong><small>调整停靠高度及完整升降耗时</small></span><i aria-hidden="true">›</i></summary>
+            <div class="dev-fold-body">
+              <div class="hotata-calibration">
+                <label><span>最佳收衣点 <b id="hotataBestValue">50%</b></span><input id="hotataBestPosition" type="range" min="0" max="95" step="5" value="50"></label>
+                <label><span>完整升降耗时</span><div><input id="hotataTravelSeconds" type="number" min="0" max="180" step="1" value="0" inputmode="numeric"><em>秒</em></div></label>
+                <button id="hotataSaveSettings" type="button">保存收衣点</button>
+              </div>
+              <p class="hotata-note">首次使用请实测从顶部到底部的完整耗时；填 0 时禁用自动收衣点，避免误动作。</p>
+            </div>
+          </details>
           <button class="aupu-setup-button" id="hotataSetupButton" type="button">连接好太太账号</button>
         </article>
       </section>
@@ -846,10 +916,10 @@
     <script src="/static/request.js?v=3" defer></script>
     <script src="/static/purifier.js?v=4" defer></script>
     <script src="/static/purifier_schedules.js?v=1" defer></script>
-    <script src="/static/water_heater.js?v=5" defer></script>
+    <script src="/static/water_heater.js?v=6" defer></script>
     <script src="/static/scenes_alerts.js?v=1" defer></script>
-    <script src="/static/kitchen_panels.js?v=3" defer></script>
+    <script src="/static/kitchen_panels.js?v=5" defer></script>
     <script src="/static/home_dashboard.js?v=3" defer></script>
-    <script src="/static/h5.js?v=68" defer></script>
+    <script src="/static/h5.js?v=69" defer></script>
   </body>
 </html>
