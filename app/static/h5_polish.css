@@ -1,9 +1,11 @@
 /* ==========================================================================
-   Apple iOS 18 / Apple Home UI — Calm Typography + Auto Light/Dark Mode
+   Apple Home Airy Neutral UI for H5 Mobile — Light & Auto Dark Mode
    Loaded last in h5.html.
-   - Restrained, eye-friendly SF Pro / PingFang SC type scale (no glaring
-     oversized bold headings or harsh pure-black/pure-white contrast).
-   - Automatic Light & Dark appearance via prefers-color-scheme matching iOS.
+   - Replaces saturated blues with airy, low-saturation light neutral & mist
+     tones (Apple Home inspired).
+   - Uses Apple's native SF Pro Rounded (`ui-rounded`) + PingFang SC in the
+     AC module and numeric readouts for a soft, organic, non-rigid feel.
+   - Full automatic Light / Dark appearance following iOS system settings.
    ========================================================================== */
 
 :root {
@@ -11,98 +13,114 @@
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
     "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", system-ui, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+  --font-rounded: ui-rounded, "SF Pro Rounded", "PingFang SC",
+    "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont,
+    "SF Pro Display", "PingFang SC", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Apple Light Mode — softened low-glare tokens */
-  --ios-bg: #f2f2f7;
+  /* Airy Light Neutral Palette (No harsh blue, no heavy black blocks) */
+  --ios-bg: #f6f6f8;
   --ios-card: #ffffff;
-  --ios-inset: #f2f2f7;
-  --ios-inset-2: #e9e9ef;
-  --ios-fill: rgba(118, 118, 128, 0.11);
-  --ios-fill-soft: rgba(118, 118, 128, 0.075);
+  --ios-inset: #f4f4f6;
+  --ios-inset-2: #ececf0;
+  --ios-fill: rgba(118, 118, 128, 0.09);
+  --ios-fill-soft: rgba(118, 118, 128, 0.065);
   --ios-elevated-seg: #ffffff;
-  --ios-tabbar: rgba(249, 249, 249, 0.84);
-  --ios-dialog: rgba(255, 255, 255, 0.96);
+  --ios-tabbar: rgba(250, 250, 252, 0.86);
+  --ios-dialog: rgba(255, 255, 255, 0.97);
 
-  --ios-label: #1d1d1f;
+  --ios-label: #242426;
   --ios-label-2: #6e6e73;
   --ios-label-3: #8e8e93;
-  --ios-sep: rgba(60, 60, 67, 0.1);
-  --ios-sep-strong: rgba(60, 60, 67, 0.16);
+  --ios-sep: rgba(60, 60, 67, 0.085);
+  --ios-sep-strong: rgba(60, 60, 67, 0.14);
 
-  --ios-blue: #007aff;
-  --ios-blue-soft: rgba(0, 122, 255, 0.1);
-  --ios-green: #34c759;
-  --ios-green-text: #248a3d;
-  --ios-green-soft: rgba(52, 199, 89, 0.13);
-  --ios-orange: #ff9500;
-  --ios-orange-text: #b86200;
-  --ios-orange-soft: rgba(255, 149, 0, 0.13);
-  --ios-red: #ff3b30;
-  --ios-red-text: #c8231a;
-  --ios-red-soft: rgba(255, 59, 48, 0.1);
+  /* Soft airy primary accent (pale misty sage-stone, ultra light & calm) */
+  --ios-accent: #4c7c6b;
+  --ios-accent-soft: #eaf2ee;
+  --ios-accent-border: rgba(76, 124, 107, 0.16);
+  --ios-neutral-btn: #f0f0f4;
+  --ios-neutral-btn-text: #3a3a3f;
 
-  --ios-card-shadow: 0 1px 6px rgba(0, 0, 0, 0.035), 0 0.5px 1px rgba(0, 0, 0, 0.03);
-  --ios-seg-shadow: 0 2px 6px rgba(0, 0, 0, 0.09), 0 1px 1px rgba(0, 0, 0, 0.04);
+  /* Gentle low-saturation semantic colors */
+  --ios-dial-a: #8bc2b0;
+  --ios-dial-b: #6ea997;
+  --ios-green: #58b882;
+  --ios-green-text: #2e754e;
+  --ios-green-soft: #ebf6ef;
+  --ios-orange: #df9e48;
+  --ios-orange-text: #a5671c;
+  --ios-orange-soft: #fcf3e6;
+  --ios-red: #d95a54;
+  --ios-red-text: #b43e38;
+  --ios-red-soft: #fceeed;
 
-  /* Remap legacy variables */
+  --ios-card-shadow: 0 2px 10px rgba(0, 0, 0, 0.03), 0 0.5px 1px rgba(0, 0, 0, 0.025);
+  --ios-seg-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.075), 0 0.5px 1px rgba(0, 0, 0, 0.035);
+
+  /* Remap legacy variables away from bright blue / neon green */
   --page: var(--ios-bg);
   --card: var(--ios-card);
   --ink: var(--ios-label);
   --muted: var(--ios-label-2);
   --line: var(--ios-sep);
-  --green: var(--ios-blue);
-  --green-soft: var(--ios-blue-soft);
-  --lime: rgba(0, 122, 255, 0.32);
+  --green: var(--ios-accent);
+  --green-soft: var(--ios-accent-soft);
+  --lime: rgba(110, 169, 151, 0.35);
   --shadow: var(--ios-card-shadow);
 
   font-family: var(--font-sans);
   font-size: 14px;
 }
 
-/* Automatic iPhone Dark Mode */
+/* Automatic iPhone Dark Mode — equally calm & low-glare */
 @media (prefers-color-scheme: dark) {
   :root {
     --ios-bg: #000000;
     --ios-card: #1c1c1e;
-    --ios-inset: #2c2c2e;
-    --ios-inset-2: #3a3a3c;
-    --ios-fill: rgba(118, 118, 128, 0.24);
-    --ios-fill-soft: rgba(118, 118, 128, 0.18);
-    --ios-elevated-seg: #3a3a3c;
-    --ios-tabbar: rgba(22, 22, 24, 0.84);
-    --ios-dialog: rgba(28, 28, 30, 0.96);
+    --ios-inset: #262629;
+    --ios-inset-2: #323236;
+    --ios-fill: rgba(142, 142, 147, 0.2);
+    --ios-fill-soft: rgba(142, 142, 147, 0.14);
+    --ios-elevated-seg: #36363a;
+    --ios-tabbar: rgba(22, 22, 24, 0.86);
+    --ios-dialog: rgba(28, 28, 30, 0.97);
 
     --ios-label: #e5e5ea;
     --ios-label-2: #98989d;
-    --ios-label-3: #636366;
-    --ios-sep: rgba(255, 255, 255, 0.1);
-    --ios-sep-strong: rgba(255, 255, 255, 0.16);
+    --ios-label-3: #68686e;
+    --ios-sep: rgba(255, 255, 255, 0.09);
+    --ios-sep-strong: rgba(255, 255, 255, 0.15);
 
-    --ios-blue: #0a84ff;
-    --ios-blue-soft: rgba(10, 132, 255, 0.18);
-    --ios-green: #30d158;
-    --ios-green-text: #4cd974;
-    --ios-green-soft: rgba(48, 209, 88, 0.16);
-    --ios-orange: #ff9f0a;
-    --ios-orange-text: #ffb340;
-    --ios-orange-soft: rgba(255, 159, 10, 0.16);
-    --ios-red: #ff453a;
-    --ios-red-text: #ff6961;
-    --ios-red-soft: rgba(255, 69, 58, 0.16);
+    --ios-accent: #8ccbb5;
+    --ios-accent-soft: rgba(140, 203, 181, 0.14);
+    --ios-accent-border: rgba(140, 203, 181, 0.22);
+    --ios-neutral-btn: #2c2c30;
+    --ios-neutral-btn-text: #d1d1d6;
 
-    --ios-card-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 4px 16px rgba(0, 0, 0, 0.38);
-    --ios-seg-shadow: 0 2px 6px rgba(0, 0, 0, 0.34);
+    --ios-dial-a: #7ec2ad;
+    --ios-dial-b: #5da690;
+    --ios-green: #4dbd7f;
+    --ios-green-text: #72d69d;
+    --ios-green-soft: rgba(77, 189, 127, 0.15);
+    --ios-orange: #e0a14c;
+    --ios-orange-text: #f0bc74;
+    --ios-orange-soft: rgba(224, 161, 76, 0.15);
+    --ios-red: #e36a64;
+    --ios-red-text: #f08984;
+    --ios-red-soft: rgba(227, 106, 100, 0.16);
+
+    --ios-card-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.055), 0 4px 16px rgba(0, 0, 0, 0.36);
+    --ios-seg-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
 
     --page: var(--ios-bg);
     --card: var(--ios-card);
     --ink: var(--ios-label);
     --muted: var(--ios-label-2);
     --line: var(--ios-sep);
-    --green: var(--ios-blue);
-    --green-soft: var(--ios-blue-soft);
+    --green: var(--ios-accent);
+    --green-soft: var(--ios-accent-soft);
     --shadow: var(--ios-card-shadow);
   }
 }
@@ -118,7 +136,6 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Keep iOS <select> sleek and compact (native iOS select picker never zooms viewport) */
 @media (max-width: 620px) {
   select {
     font-size: 13px !important;
@@ -143,7 +160,7 @@ select:focus-visible,
 input:focus-visible,
 a:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--ios-blue-soft);
+  box-shadow: 0 0 0 3px var(--ios-accent-soft);
 }
 
 /* Tabular numbers across live telemetry */
@@ -164,17 +181,17 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Calm, Refined Navigation Header ---------- */
+/* ---------- Soft Neutral Navigation Header ---------- */
 .mobile-header {
   min-height: 44px;
   padding: 2px 2px 8px;
 }
 
 .mobile-header p {
-  font-family: var(--font-display);
+  font-family: var(--font-rounded);
   font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--ios-label);
 }
 
@@ -204,29 +221,36 @@ a:focus-visible {
 .round-button {
   border: 0.5px solid var(--ios-sep);
   background: var(--ios-card);
-  color: var(--ios-blue);
+  color: var(--ios-label-2);
   font-size: 16px;
   font-weight: 400;
   box-shadow: none;
 }
 
 .avatar-button {
-  border: 0;
-  background: var(--ios-blue-soft);
-  color: var(--ios-blue);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 600;
+  border: 0.5px solid var(--ios-sep);
+  background: var(--ios-neutral-btn);
+  color: var(--ios-neutral-btn-text);
+  font-family: var(--font-rounded);
+  font-size: 12.5px;
+  font-weight: 500;
   box-shadow: none;
 }
 
-/* ---------- Native iOS Segmented Control (Rooms & Modes) ---------- */
+/* ---------- AC Module: Soft Organic SF Pro Rounded Typography ---------- */
+#controlView,
+.room-tabs,
+.climate-card,
+.control-panel {
+  font-family: var(--font-rounded);
+}
+
 .room-tabs {
   display: flex;
   gap: 2px;
   margin-bottom: 10px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--ios-fill);
 }
 
@@ -234,12 +258,13 @@ a:focus-visible {
   flex: 1 1 0;
   padding: 6px 8px;
   border: 0;
-  border-radius: 7.5px;
+  border-radius: 9px;
   background: transparent;
   color: var(--ios-label-2);
+  font-family: var(--font-rounded);
   font-size: 13px;
   font-weight: 400;
-  letter-spacing: -0.005em;
+  letter-spacing: 0.02em;
 }
 
 .room-tabs button.active {
@@ -257,15 +282,17 @@ a:focus-visible {
 .mode-strip {
   padding: 3px;
   gap: 2px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--ios-fill);
 }
 
 .mode-strip button {
-  border-radius: 7.5px;
+  border-radius: 9px;
   color: var(--ios-label-2);
-  font-size: 12px;
+  font-family: var(--font-rounded);
+  font-size: 12.5px;
   font-weight: 400;
+  letter-spacing: 0.02em;
   background: transparent;
 }
 
@@ -276,7 +303,7 @@ a:focus-visible {
   box-shadow: var(--ios-seg-shadow);
 }
 
-/* ---------- Unified iOS Grouped Cards & Restrained Headings ---------- */
+/* ---------- Unified Soft Cards & Gentle Headings ---------- */
 .climate-card,
 .control-panel,
 .schedule-panel,
@@ -290,19 +317,19 @@ a:focus-visible {
 .xiaomi-scale-card,
 .sa-card {
   border: 0.5px solid var(--ios-sep);
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--ios-card);
   box-shadow: var(--ios-card-shadow);
   color: var(--ios-label);
 }
 
 .micro-label {
-  font-family: var(--font-sans);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.05em;
+  font-family: var(--font-rounded);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   color: var(--ios-label-3);
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .card-topline h2,
@@ -313,22 +340,31 @@ a:focus-visible {
 .aupu-header h2,
 .plug-header h2,
 .opple-header h2 {
-  font-family: var(--font-display);
+  font-family: var(--font-rounded);
   font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--ios-label);
 }
 
 .section-title h3 {
   font-size: 14px;
+  font-weight: 500;
 }
 
-/* ---------- Calm Apple Home Thermostat Dial ---------- */
+#deviceIp {
+  font-family: var(--font-rounded);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ios-label-3);
+}
+
+/* ---------- Soft Apple Home Thermostat Dial (Rounded, Gentle Mist Arc) ---------- */
 .temperature-ring {
   background: conic-gradient(
     from 225deg,
-    var(--ios-blue) 0deg var(--dial-fill),
+    var(--ios-dial-a) 0deg,
+    var(--ios-dial-b) var(--dial-fill),
     var(--ios-fill) var(--dial-fill) 270deg,
     transparent 270deg 360deg
   );
@@ -337,7 +373,7 @@ a:focus-visible {
 
 .temperature-ring:hover,
 .temperature-ring:focus-visible {
-  box-shadow: 0 0 0 3px var(--ios-blue-soft);
+  box-shadow: 0 0 0 3px var(--ios-accent-soft);
 }
 
 .ring-inner {
@@ -347,38 +383,51 @@ a:focus-visible {
 }
 
 .ring-inner strong {
-  font-family: var(--font-display);
-  font-size: 50px;
-  font-weight: 200;
-  letter-spacing: -0.04em;
+  font-family: var(--font-rounded);
+  font-size: 46px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
   color: var(--ios-label);
 }
 
-.room-temperature {
-  font-size: 11px;
+.ring-inner sup {
+  font-family: var(--font-rounded);
+  font-size: 13px;
   font-weight: 400;
+  color: var(--ios-label-2);
+  margin-left: 2px;
+}
+
+.room-temperature {
+  font-family: var(--font-rounded);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
   color: var(--ios-label-2);
 }
 
 .dial-handle {
-  background: var(--ios-blue);
-  box-shadow: 0 2px 6px rgba(0, 122, 255, 0.32);
+  background: var(--ios-dial-b);
+  border: 2px solid var(--ios-card);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
 .temp-button {
   background: var(--ios-inset);
   color: var(--ios-label);
   border: 0;
+  font-family: var(--font-rounded);
   font-weight: 400;
   box-shadow: none;
 }
 
-/* Semantic Power Buttons */
+/* Soft Semantic Power Buttons */
 .power-button,
 .plug-power-button,
 .opple-power-button {
   color: var(--ios-label-3);
-  background: var(--ios-fill-soft);
+  background: var(--ios-inset);
   border: 0;
   box-shadow: none;
 }
@@ -387,29 +436,31 @@ a:focus-visible {
 .plug-power-button.is-on {
   color: #ffffff;
   background: var(--ios-green);
-  box-shadow: 0 3px 10px rgba(52, 199, 89, 0.24);
+  box-shadow: 0 3px 10px rgba(88, 184, 130, 0.24);
 }
 
 .opple-power-button.is-on {
   color: #ffffff;
   background: var(--ios-orange);
-  box-shadow: 0 3px 10px rgba(255, 149, 0, 0.25);
+  box-shadow: 0 3px 10px rgba(223, 158, 72, 0.25);
 }
 
-/* Device header icon badges (replace old loud neon green gradient) */
+/* Soft Neutral Device Icon Badges */
 .aupu-device-icon,
 .purifier-device-icon,
 .dreame-icon {
-  background: var(--ios-blue-soft);
-  color: var(--ios-blue);
+  background: var(--ios-inset);
+  color: var(--ios-label-2);
   box-shadow: none;
 }
 
-/* ---------- Native iOS Form Controls & UISwitch ---------- */
+/* ---------- Soft Controls & Native iOS UISwitch ---------- */
 .select-grid label > span,
 .schedule-fields label > span {
-  font-size: 11px;
+  font-family: var(--font-rounded);
+  font-size: 11.5px;
   font-weight: 400;
+  letter-spacing: 0.015em;
   color: var(--ios-label-2);
 }
 
@@ -418,22 +469,26 @@ select,
 input[type="datetime-local"],
 .schedule-fields select,
 .schedule-fields input {
-  border-radius: 10px;
+  border-radius: 11px;
   border: 0.5px solid var(--ios-sep);
   background-color: var(--ios-inset);
   color: var(--ios-label);
+  font-family: var(--font-rounded);
   font-weight: 400;
+  letter-spacing: 0.01em;
 }
 
 .switch-card {
-  border-radius: 12px;
+  border-radius: 13px;
   border: 0;
   background: var(--ios-inset);
 }
 
 .switch-card strong {
+  font-family: var(--font-rounded);
   font-size: 12.5px;
   font-weight: 400;
+  letter-spacing: 0.015em;
   color: var(--ios-label);
 }
 
@@ -452,7 +507,7 @@ input[type="datetime-local"],
   height: 21px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16), 0 1px 1px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14), 0 1px 1px rgba(0, 0, 0, 0.1);
   transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -464,18 +519,18 @@ input[type="datetime-local"],
   transform: translateX(17px);
 }
 
-/* ---------- Restrained Apple Buttons ---------- */
+/* ---------- Airy Light-Toned Buttons (No Heavy Saturated Blue!) ---------- */
 .primary-button,
 .wh-btn.primary,
 .sa-scene-btn,
 .sa-btn-primary,
 .ezviz-actions button:first-child,
 .purifier-heating:not(:disabled) {
-  background: var(--ios-blue);
-  color: #ffffff;
-  border: 0;
-  border-radius: 11px;
-  font-size: 13.5px;
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+  border: 1px solid var(--ios-accent-border);
+  border-radius: 12px;
+  font-size: 13px;
   font-weight: 500;
   box-shadow: none;
 }
@@ -485,10 +540,10 @@ input[type="datetime-local"],
 .wh-btn,
 .sa-btn-ghost,
 .ezviz-actions button:not(:first-child) {
-  background: var(--ios-blue-soft);
-  color: var(--ios-blue);
-  border: 0;
-  border-radius: 11px;
+  background: var(--ios-neutral-btn);
+  color: var(--ios-neutral-btn-text);
+  border: 0.5px solid var(--ios-sep);
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
 }
@@ -507,7 +562,7 @@ input[type="datetime-local"],
 
 .schedule-quick-times button {
   border-radius: 999px;
-  border: 0;
+  border: 0.5px solid var(--ios-sep);
   background: var(--ios-inset);
   color: var(--ios-label-2);
   font-size: 12px;
@@ -515,8 +570,9 @@ input[type="datetime-local"],
 }
 
 .schedule-quick-times button.active {
-  background: var(--ios-blue);
-  color: #ffffff;
+  background: var(--ios-accent-soft);
+  border-color: var(--ios-accent-border);
+  color: var(--ios-accent);
   font-weight: 500;
 }
 
@@ -550,13 +606,13 @@ input[type="datetime-local"],
   display: none;
 }
 
-/* ---------- Purifier & Water Heater Calm Scale + Dark Mode ---------- */
+/* ---------- Purifier & Water Heater Calm Neutral Styling ---------- */
 .purifier-model strong,
 .aupu-current strong {
-  font-family: var(--font-display);
-  font-size: 19px;
+  font-family: var(--font-rounded);
+  font-size: 18px;
   font-weight: 500;
-  color: var(--ios-blue);
+  color: var(--ios-label);
 }
 
 .purifier-status,
@@ -583,7 +639,7 @@ input[type="datetime-local"],
 .wh-sched-card {
   background: var(--ios-inset);
   border: 0;
-  border-radius: 13px;
+  border-radius: 14px;
   color: var(--ios-label);
 }
 
@@ -595,6 +651,7 @@ input[type="datetime-local"],
 
 .purifier-metrics dd,
 .wh-metric strong {
+  font-family: var(--font-rounded);
   font-size: 14px;
   font-weight: 500;
   color: var(--ios-label);
@@ -609,12 +666,14 @@ input[type="datetime-local"],
 }
 
 .wh-temp-val {
+  font-family: var(--font-rounded);
   font-size: 17px;
   font-weight: 500;
   color: var(--ios-label);
 }
 
 .wh-sched-time {
+  font-family: var(--font-rounded);
   font-size: 13.5px;
   font-weight: 500;
   color: var(--ios-label);
@@ -623,14 +682,14 @@ input[type="datetime-local"],
 .wh-sched-item {
   background: var(--ios-card);
   border: 0.5px solid var(--ios-sep);
-  border-radius: 11px;
+  border-radius: 12px;
 }
 
 .wh-sched-tag,
 .sa-scene-badge,
 .sa-chip {
-  background: var(--ios-blue-soft);
-  color: var(--ios-blue);
+  background: var(--ios-neutral-btn);
+  color: var(--ios-neutral-btn-text);
   border: 0;
   font-size: 11px;
   font-weight: 500;
@@ -639,7 +698,7 @@ input[type="datetime-local"],
 .wh-sched-item.is-off .wh-sched-tag,
 .sa-chip.offline {
   background: var(--ios-fill-soft);
-  color: var(--ios-label-2);
+  color: var(--ios-label-3);
 }
 
 .wh-badge.ok {
@@ -659,7 +718,7 @@ input[type="datetime-local"],
 .purifier-setting select {
   background: var(--ios-card);
   border: 0.5px solid var(--ios-sep-strong);
-  border-radius: 9px;
+  border-radius: 10px;
   color: var(--ios-label);
   font-weight: 400;
 }
@@ -688,11 +747,10 @@ input[type="datetime-local"],
 }
 
 .plug-metrics strong {
-  font-family: var(--font-display);
+  font-family: var(--font-rounded);
   font-size: 17px;
   font-weight: 500;
-  letter-spacing: -0.015em;
-  color: var(--ios-blue);
+  color: var(--ios-label);
 }
 
 .plug-metrics small,
@@ -712,16 +770,16 @@ input[type="datetime-local"],
 
 .hotata-position {
   width: 60px;
-  border: 0;
+  border: 0.5px solid var(--ios-sep);
   border-radius: 16px;
-  background: var(--ios-blue-soft);
-  color: var(--ios-blue);
+  background: var(--ios-inset);
+  color: var(--ios-label);
 }
 
 .hotata-position b {
-  font-family: var(--font-display);
+  font-family: var(--font-rounded);
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .hotata-position small {
@@ -737,23 +795,30 @@ input[type="datetime-local"],
   border-color: var(--ios-sep);
   color: var(--ios-label);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .aupu-mode-grid button.active,
-.dreame-actions button.active {
-  background: var(--ios-blue);
-  border-color: var(--ios-blue);
-  color: #ffffff;
+.dreame-actions button.active,
+.xiaomi-scale-periods button.active {
+  background: var(--ios-accent-soft);
+  border-color: var(--ios-accent-border);
+  color: var(--ios-accent);
+  font-weight: 500;
+  box-shadow: none;
 }
 
 .xiaomi-scale-weight strong {
-  font-family: var(--font-display);
-  font-size: clamp(38px, 11vw, 50px);
-  font-weight: 300;
-  letter-spacing: -0.035em;
+  font-family: var(--font-rounded);
+  font-size: clamp(36px, 10vw, 48px);
+  font-weight: 400;
+  letter-spacing: -0.02em;
   color: var(--ios-label);
 }
+
+.xiaomi-scale-trend-line { stroke: var(--ios-dial-b); }
+.xiaomi-scale-trend-dot { stroke: var(--ios-dial-b); }
+.xiaomi-scale-target-toggle input { accent-color: var(--ios-accent); }
 
 .xiaomi-scale-live.is-online i {
   background: var(--ios-green);
@@ -798,16 +863,8 @@ input[type="datetime-local"],
   box-shadow: var(--ios-card-shadow);
 }
 
-.ezviz-card-header strong {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ios-label);
-}
-
-.ezviz-card-header span {
-  font-size: 11px;
-  color: var(--ios-label-2);
-}
+.ezviz-card-header strong { font-size: 13.5px; font-weight: 500; color: var(--ios-label); }
+.ezviz-card-header span { font-size: 11px; color: var(--ios-label-2); }
 
 .camera-viewer-panel {
   background: var(--ios-card);
@@ -815,23 +872,15 @@ input[type="datetime-local"],
   border-color: var(--ios-sep-strong);
 }
 
-.camera-viewer-panel header strong {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ios-label);
-}
+.camera-viewer-panel header strong { font-size: 16px; font-weight: 500; color: var(--ios-label); }
+.camera-viewer-panel header button { background: var(--ios-fill); color: var(--ios-label); }
 
-.camera-viewer-panel header button {
-  background: var(--ios-fill);
-  color: var(--ios-label);
-}
-
-/* TV Remote subtle readable labels */
-.remote-brand { color: var(--ios-blue); font-size: 9.5px; font-weight: 600; letter-spacing: 0.14em; }
+/* TV Remote subtle labels */
+.remote-brand { color: var(--ios-dial-a); font-size: 9.5px; font-weight: 500; letter-spacing: 0.14em; }
 .remote-status { font-size: 10px; font-weight: 400; }
-.remote-key b { font-size: 10px; font-weight: 500; }
-.remote-volume-rocker span { font-size: 9px; font-weight: 500; letter-spacing: 0.08em; }
-.tv-input-field span { font-size: 10px; font-weight: 500; }
+.remote-key b { font-size: 10px; font-weight: 400; }
+.remote-volume-rocker span { font-size: 9px; font-weight: 400; letter-spacing: 0.08em; }
+.tv-input-field span { font-size: 10px; font-weight: 400; }
 
 /* Schedule Panel */
 .schedule-panel { padding: 15px; }
@@ -839,17 +888,9 @@ input[type="datetime-local"],
 .schedule-item small { font-size: 11px; font-weight: 400; color: var(--ios-label-2); }
 .schedule-empty { font-size: 12px; color: var(--ios-label-3); }
 
-/* ---------- Scenes & Alerts (#scenesView) Light + Dark Mode ---------- */
-#scenesView .sa-card {
-  padding: 14px 15px;
-}
-
-#scenesView .sa-card-head h3 {
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ios-label);
-}
+/* ---------- Scenes & Alerts (#scenesView) ---------- */
+#scenesView .sa-card { padding: 14px 15px; }
+#scenesView .sa-card-head h3 { font-family: var(--font-rounded); font-size: 15px; font-weight: 500; color: var(--ios-label); }
 
 #scenesView .sa-card-head small,
 #scenesView .sa-metric span,
@@ -862,52 +903,14 @@ input[type="datetime-local"],
   color: var(--ios-label-2);
 }
 
-#scenesView .sa-metric {
-  background: var(--ios-inset);
-  border: 0;
-  border-radius: 12px;
-}
-
-#scenesView .sa-metric strong {
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--ios-label);
-}
-
-#scenesView .sa-scene-card {
-  border-radius: 13px;
-  border: 0;
-  background: var(--ios-inset);
-}
-
-#scenesView .sa-scene-title {
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ios-label);
-}
-
-#scenesView .sa-result-row {
-  background: var(--ios-inset);
-  color: var(--ios-label);
-}
-
-#scenesView .sa-alert-ok {
-  background: var(--ios-green-soft);
-  border: 0;
-  color: var(--ios-green-text);
-}
-
-#scenesView .sa-alert-item {
-  background: var(--ios-orange-soft);
-  border: 0;
-  color: var(--ios-orange-text);
-}
-
-#scenesView .sa-alert-item.error {
-  background: var(--ios-red-soft);
-  border: 0;
-  color: var(--ios-red-text);
-}
+#scenesView .sa-metric { background: var(--ios-inset); border: 0; border-radius: 12px; }
+#scenesView .sa-metric strong { font-family: var(--font-rounded); font-size: 16px; font-weight: 500; color: var(--ios-label); }
+#scenesView .sa-scene-card { border-radius: 13px; border: 0; background: var(--ios-inset); }
+#scenesView .sa-scene-title { font-size: 13.5px; font-weight: 500; color: var(--ios-label); }
+#scenesView .sa-result-row { background: var(--ios-inset); color: var(--ios-label); }
+#scenesView .sa-alert-ok { background: var(--ios-green-soft); border: 0; color: var(--ios-green-text); }
+#scenesView .sa-alert-item { background: var(--ios-orange-soft); border: 0; color: var(--ios-orange-text); }
+#scenesView .sa-alert-item.error { background: var(--ios-red-soft); border: 0; color: var(--ios-red-text); }
 
 #scenesView .sa-field input[type="text"],
 #scenesView .sa-field input[type="password"],
@@ -921,7 +924,7 @@ input[type="datetime-local"],
   color: var(--ios-label);
 }
 
-/* ---------- Calm Translucent iOS UITabBar (.view-nav) ---------- */
+/* ---------- Airy Frosted Bottom Tab Bar (.view-nav — Soft Neutral Active Pill) ---------- */
 .view-nav {
   display: flex;
   flex: 0 0 auto;
@@ -950,6 +953,7 @@ input[type="datetime-local"],
   border: 0;
   border-radius: 10px;
   color: var(--ios-label-3);
+  font-family: var(--font-rounded);
   font-size: 10px;
   font-weight: 400;
   line-height: 1.15;
@@ -960,32 +964,26 @@ input[type="datetime-local"],
 .view-nav .brand-mark {
   height: 16px;
   line-height: 16px;
-  font-family: var(--font-display);
+  font-family: var(--font-rounded);
   font-size: 8.5px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0;
 }
 
-.view-nav .brand-sony {
-  font-family: var(--font-display);
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-
+.view-nav .brand-sony { font-family: var(--font-rounded); font-size: 9px; font-weight: 500; letter-spacing: 0.06em; }
 .view-nav .brand-dreame { font-size: 8px; }
 .view-nav .brand-smith { font-size: 7.5px; letter-spacing: -0.02em; }
-.view-nav .brand-scale { color: var(--ios-orange); font-size: 10px; font-weight: 600; }
+.view-nav .brand-scale { color: var(--ios-orange); font-size: 10px; font-weight: 500; }
 .view-nav .brand-symbol { font-size: 16px; font-weight: 400; }
 
 .view-nav button.active {
-  color: var(--ios-blue);
-  background: var(--ios-blue-soft);
+  color: var(--ios-label);
+  background: var(--ios-neutral-btn);
   font-weight: 500;
   box-shadow: none;
 }
 
-/* ---------- Native iOS Sheet Dialogs & Toast (Light + Dark) ---------- */
+/* ---------- Soft Sheet Dialogs & Toast ---------- */
 dialog {
   border: 0.5px solid var(--ios-sep-strong);
   border-radius: 22px;
@@ -993,20 +991,19 @@ dialog {
   backdrop-filter: saturate(180%) blur(24px);
   -webkit-backdrop-filter: saturate(180%) blur(24px);
   color: var(--ios-label);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
 }
 
 dialog::backdrop {
-  background: rgba(0, 0, 0, 0.42);
+  background: rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
 dialog h3 {
-  font-family: var(--font-display);
+  font-family: var(--font-rounded);
   font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-weight: 500;
   color: var(--ios-label);
 }
 
@@ -1032,12 +1029,12 @@ dialog select,
 dialog input:focus,
 dialog select:focus {
   background: var(--ios-card);
-  border-color: var(--ios-blue);
+  border-color: var(--ios-accent);
 }
 
 .wh-auth-prompt {
-  background: var(--ios-blue-soft);
-  color: var(--ios-blue);
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
 }
 
 .wh-auth-error {
@@ -1047,13 +1044,14 @@ dialog select:focus {
 .toast {
   padding: 9px 16px;
   border-radius: 999px;
-  background: rgba(32, 32, 34, 0.9);
+  background: rgba(34, 34, 38, 0.88);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   color: #f2f2f7;
+  font-family: var(--font-rounded);
   font-size: 12.5px;
   font-weight: 400;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
 }
 
 @media (max-height: 720px) {
