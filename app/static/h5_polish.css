@@ -1348,3 +1348,217 @@ dialog select:focus { background: var(--app-card); border-color: var(--app-accen
   .view-nav { padding: 4px 8px max(6px, env(safe-area-inset-bottom)); }
   .view-nav button { min-height: 42px; }
 }
+
+/* ==========================================================================
+   5. A.O. Smith Range Hood (#hoodView) & Steam Oven (#ovenView) Views
+   ========================================================================== */
+.kitchen-view {
+  display: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  scrollbar-width: none;
+}
+.kitchen-view::-webkit-scrollbar { display: none; }
+
+body[data-view="hood"] #controlView,
+body[data-view="hood"] .room-tabs,
+body[data-view="hood"] .status-line,
+body[data-view="oven"] #controlView,
+body[data-view="oven"] .room-tabs,
+body[data-view="oven"] .status-line { display: none !important; }
+
+body[data-view="hood"] #hoodView,
+body[data-view="oven"] #ovenView {
+  display: block;
+  animation: viewFadeIn 0.2s ease;
+}
+
+.ka-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.ka-card.is-busy { opacity: 0.72; pointer-events: none; }
+
+.ka-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ka-head h2 {
+  margin: 2px 0 3px;
+  font-family: var(--font-rounded);
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--app-ink);
+}
+
+.ka-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--app-ink-2);
+}
+
+.ka-power {
+  flex-shrink: 0;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 0.5px solid var(--app-sep);
+  background: var(--app-inset);
+  color: var(--app-ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ka-power.is-on {
+  background: var(--app-ok);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.ka-warn {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--app-warm-soft);
+  color: var(--app-warm);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ka-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ka-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  border-radius: 13px;
+  background: var(--app-inset);
+  text-align: center;
+}
+
+.ka-metrics span { font-size: 10.5px; color: var(--app-ink-2); }
+.ka-metrics strong { font-family: var(--font-rounded); font-size: 14.5px; font-weight: 500; color: var(--app-ink); font-variant-numeric: tabular-nums; }
+
+.ka-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--app-inset);
+}
+
+.ka-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ka-block-head strong { font-size: 13px; font-weight: 500; color: var(--app-ink); }
+.ka-block-head small { font-size: 11px; color: var(--app-ink-3); }
+
+.ka-pill-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ka-pill-wrap {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ka-pill {
+  padding: 8px 4px;
+  border-radius: 10px;
+  border: 0.5px solid var(--app-sep);
+  background: var(--app-card);
+  color: var(--app-ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.ka-pill.active {
+  background: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  font-weight: 500;
+}
+
+.ka-toggles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ka-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--app-sep);
+  background: var(--app-inset);
+  color: var(--app-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ka-toggle-btn b { font-weight: 500; color: var(--app-ink-2); font-size: 12px; }
+.ka-toggle-btn.active { background: var(--app-accent-soft); border-color: var(--app-accent-border); }
+.ka-toggle-btn.active b { color: var(--app-accent); }
+.ka-toggle-btn.is-danger { background: var(--app-danger-soft); border-color: transparent; color: var(--app-danger); }
+.ka-toggle-btn.is-danger b { color: var(--app-danger); }
+.ka-toggle-btn.is-static { cursor: default; }
+
+.ka-oven-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ka-oven-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--app-ink-2);
+}
+
+.ka-oven-inputs input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0.5px solid var(--app-sep-strong);
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-size: 16px;
+}
+
+.ka-start-btn {
+  width: 100%;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.ka-foot,
+.ka-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--app-ink-3);
+  text-align: center;
+}

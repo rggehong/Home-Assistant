@@ -257,13 +257,17 @@ class AlertMonitor:
 
         ac_devices = main_module.registry.cached()
         wh_coro = main_module.water_heater.status() if hasattr(main_module, "water_heater") else None
-        tv_state, aupu_state, plug_state, opple_state, purifier_state, wh_state = await asyncio.gather(
+        hood_coro = main_module.range_hood.status() if hasattr(main_module, "range_hood") else None
+        oven_coro = main_module.steam_oven.status() if hasattr(main_module, "steam_oven") else None
+        tv_state, aupu_state, plug_state, opple_state, purifier_state, wh_state, hood_state, oven_state = await asyncio.gather(
             self._safe_call(main_module.sony_tv.status()),
             self._safe_call(main_module.aupu.status()),
             self._safe_call(main_module.plug.status()),
             self._safe_call(main_module.opple_light.status()),
             self._safe_call(main_module.purifier.status()),
             self._safe_call(wh_coro) if wh_coro is not None else asyncio.sleep(0, result=None),
+            self._safe_call(hood_coro) if hood_coro is not None else asyncio.sleep(0, result=None),
+            self._safe_call(oven_coro) if oven_coro is not None else asyncio.sleep(0, result=None),
         )
 
         alerts: list[dict[str, Any]] = []
@@ -341,6 +345,21 @@ class AlertMonitor:
         if wh_state and wh_state.get("online") and (wh_state.get("preheat") or wh_state.get("burning")):
             active_devices.append({"device": "燃气热水器", "state": "零冷水预热" if wh_state.get("preheat") else "燃烧加热"})
 
+        if hood_state and hood_state.get("online") and (hood_state.get("power") or hood_state.get("light")):
+            active_devices.append({"device": "史密斯油烟机", "state": str(hood_state.get("wind_label") or "运行中")})
+
+        if oven_state and oven_state.get("online"):
+            if oven_state.get("device_status") == 1:
+                active_devices.append({"device": "史密斯蒸烤箱", "state": f"{oven_state.get('work_model_name') or '烹饪中'} {oven_state.get('temperature') or ''}℃"})
+            if oven_state.get("descaling_needed"):
+                alerts.append({
+                    "id": "oven_descaling",
+                    "severity": "warning",
+                    "device": "史密斯蒸烤箱",
+                    "title": "史密斯蒸烤箱提示需要除垢",
+                    "detail": "请按提示添加除垢剂并执行除垢程序，保持蒸汽效率。",
+                })
+
         if plug_state and plug_state.get("configured") and plug_state.get("online") and plug_state.get("on"):
             active_devices.append({"device": "米家插座", "state": "通电"})
 
@@ -381,6 +400,8 @@ class AlertMonitor:
                 {"name": "米家插座", "online": bool(plug_state and plug_state.get("online")), "detail": "通电" if (plug_state and plug_state.get("on")) else ("断电" if (plug_state and plug_state.get("online")) else "离线")},
                 {"name": "史密斯净水机", "online": bool(purifier_state and purifier_state.get("online")), "detail": "在线" if (purifier_state and purifier_state.get("online")) else (purifier_state.get("state") if purifier_state else "未知")},
                 {"name": "燃气热水器", "online": bool(wh_state and wh_state.get("online")), "detail": "零冷水" if (wh_state and wh_state.get("preheat")) else ("在线" if (wh_state and wh_state.get("online")) else "未连接")},
+                {"name": "史密斯油烟机", "online": bool(hood_state and hood_state.get("online")), "detail": str(hood_state.get("wind_label") or "待机") if (hood_state and hood_state.get("online")) else "离线"},
+                {"name": "史密斯蒸烤箱", "online": bool(oven_state and oven_state.get("online")), "detail": str(oven_state.get("status_label") or "待机") if (oven_state and oven_state.get("online")) else "离线"},
             ],
             "purifier_filters": purifier_filters,
             "alerts": alerts,

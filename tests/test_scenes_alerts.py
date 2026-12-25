@@ -64,6 +64,12 @@ def _fake_main_module():
     mod.dreame.status = AsyncMock(return_value={"configured": True, "online": True, "status_text": "清扫中"})
     mod.dreame.command = AsyncMock(return_value={"online": True})
     mod.DreameCommand = main.DreameCommand
+    mod.range_hood = MagicMock()
+    mod.range_hood.status = AsyncMock(return_value={"configured": True, "online": True, "can_write": True, "power": True, "wind_speed": 2, "light": True})
+    mod.range_hood.command = AsyncMock(return_value={"online": True})
+    mod.steam_oven = MagicMock()
+    mod.steam_oven.status = AsyncMock(return_value={"configured": True, "online": True, "can_write": True, "power": True, "device_status": 0, "light": True, "descaling_needed": False})
+    mod.steam_oven.command = AsyncMock(return_value={"online": True})
     return mod
 
 
@@ -79,7 +85,7 @@ class SceneManagerTests(unittest.IsolatedAsyncioTestCase):
 
         res = await self.manager.run_scene("away", mod)
         self.assertEqual(res["id"], "away")
-        self.assertEqual(res["ok_count"], 6)       # living AC, bedroom AC, TV, Aupu, water heater, purifier
+        self.assertEqual(res["ok_count"], 8)       # living AC, bedroom AC, TV, Aupu, water heater, purifier, hood, oven
         self.assertEqual(res["skipped_count"], 1)  # offline study AC
         self.assertEqual(res["failed_count"], 1)   # opple light error isolated
         # Smart plug must NOT be cut by away scene
@@ -124,6 +130,20 @@ class SceneManagerTests(unittest.IsolatedAsyncioTestCase):
         mod.sony_tv.set_power_verified.assert_awaited_once_with(True)
         mod.opple_light.command.assert_awaited_once_with(main.OppleCommand(power=True, brightness=20, color_temperature=3000))
         mod.dreame.command.assert_awaited_once_with(main.DreameCommand(action="charge"))
+
+    async def test_cooking_and_kitchen_clear_scenes(self):
+        mod = _fake_main_module()
+        mod.range_hood.status = AsyncMock(return_value={"configured": True, "online": True, "can_write": True, "power": False, "wind_speed": 0, "light": False})
+        mod.water_heater.status = AsyncMock(return_value={"control_ready": True, "online": True, "power": True, "preheat": False})
+        mod.purifier.status = AsyncMock(return_value={"configured": True, "online": True, "control": {"heating": False, "can_write": True}})
+        cook = await self.manager.run_scene("cooking", mod)
+        self.assertEqual(cook["ok_count"], 4)
+        self.assertEqual(mod.range_hood.command.await_count, 2)
+        mod.steam_oven.status = AsyncMock(return_value={"configured": True, "online": True, "can_write": True, "power": True, "device_status": 1, "light": True})
+        mod.range_hood.status = AsyncMock(return_value={"configured": True, "online": True, "can_write": True, "power": True, "wind_speed": 3, "light": True})
+        clear = await self.manager.run_scene("kitchen_clear", mod)
+        self.assertEqual(clear["ok_count"], 3)
+        self.assertEqual(clear["skipped_count"], 1)  # oven cooking -> safely skipped
 
     async def test_unknown_scene_raises_key_error(self):
         with self.assertRaises(KeyError):

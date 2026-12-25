@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from app import main
 from app.water_heater_schedules import ZeroColdScheduleCreate, ZeroColdScheduleUpdate
 from app.purifier_schedules import PurifierScheduleCreate, PurifierScheduleUpdate
+from app.ailink_kitchen import KitchenApplianceError, RangeHoodCommand, SteamOvenCommand
 from app.water_heater import (
     HuaweiAuthBeginRequest,
     HuaweiAuthSendCodeRequest,
@@ -242,6 +243,58 @@ async def purifier_command(payload: main.PurifierCommand, request: Request, resp
     try:
         return await main.purifier.set_control(payload)
     except main.PurifierControlError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/api/hood", dependencies=[Depends(main.require_token)])
+async def hood_status(refresh: bool = False) -> dict[str, Any]:
+    return await main.range_hood.status(refresh=refresh)
+
+
+@router.post("/api/hood/command", dependencies=[Depends(main.require_token)])
+async def hood_command(payload: RangeHoodCommand, request: Request, response: Response) -> dict[str, Any]:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
+    origin = request.headers.get("origin")
+    site = request.headers.get("sec-fetch-site")
+    host = request.headers.get("host", "")
+    trusted = {f"{request.url.scheme}://{host}"}
+    if main.PUBLIC_BASE_URL:
+        pub = urlsplit(main.PUBLIC_BASE_URL)
+        if pub.scheme and pub.netloc:
+            trusted.add(f"{pub.scheme}://{pub.netloc}")
+    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted):
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await main.range_hood.command(payload)
+    except KitchenApplianceError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/api/oven", dependencies=[Depends(main.require_token)])
+async def oven_status(refresh: bool = False) -> dict[str, Any]:
+    return await main.steam_oven.status(refresh=refresh)
+
+
+@router.post("/api/oven/command", dependencies=[Depends(main.require_token)])
+async def oven_command(payload: SteamOvenCommand, request: Request, response: Response) -> dict[str, Any]:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
+    origin = request.headers.get("origin")
+    site = request.headers.get("sec-fetch-site")
+    host = request.headers.get("host", "")
+    trusted = {f"{request.url.scheme}://{host}"}
+    if main.PUBLIC_BASE_URL:
+        pub = urlsplit(main.PUBLIC_BASE_URL)
+        if pub.scheme and pub.netloc:
+            trusted.add(f"{pub.scheme}://{pub.netloc}")
+    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted):
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await main.steam_oven.command(payload)
+    except KitchenApplianceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

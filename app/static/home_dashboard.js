@@ -15,6 +15,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     bath: '<path d="M4 12h16"/><path d="M6 12v4a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4v-4"/><path d="M8 7c0-1.4 1.2-2.2 1.2-3.5"/><path d="M12 7c0-1.4 1.2-2.2 1.2-3.5"/><path d="M16 7c0-1.4 1.2-2.2 1.2-3.5"/>',
     purifier: '<path d="M12 3.2C9 7.4 6.5 10.7 6.5 14a5.5 5.5 0 0 0 11 0c0-3.3-2.5-6.6-5.5-10.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.2"/>',
     heater: '<path d="M12 3.5c2.2 2.4 4.5 5.1 4.5 8.5a4.5 4.5 0 1 1-9 0c0-1.8.8-3.4 2-5 .3 1.4 1.1 2.2 2 2.4-.3-2.2.1-4.1.5-5.9Z"/>',
+    hood: '<path d="M9 4h6v4l5 4.5V15H4v-2.5L9 8V4Z"/><path d="M8 18.5h8"/><path d="M9.5 15v3.5"/><path d="M14.5 15v3.5"/>',
+    oven: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17"/><rect x="7" y="11.5" width="10" height="5" rx="1"/><circle cx="7.5" cy="6.8" r=".7"/><circle cx="11.5" cy="6.8" r=".7"/>',
     tv: '<rect x="3" y="5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7"/><path d="M12 17v3"/>',
     vacuum: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v2.5"/>',
     rack: '<path d="M4 7h16"/><path d="M12 4v3"/><path d="M7 7v4"/><path d="M17 7v4"/><path d="M5.5 14.5h13a1.5 1.5 0 0 1 0 3h-13a1.5 1.5 0 0 1 0-3Z"/>',
@@ -51,6 +53,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     tv: null,
     purifier: null,
     waterHeater: null,
+    hood: null,
+    oven: null,
     dreame: null,
     ezviz: null,
     tmall: null,
@@ -84,6 +88,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     if (id === "home_heat") return "heat";
     if (id === "bath_prep") return "bath";
     if (id === "cinema") return "tv";
+    if (id === "cooking") return "hood";
+    if (id === "kitchen_clear") return "oven";
     return "home";
   }
 
@@ -209,6 +215,55 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       stateText: whState,
       canQuickToggle: false,
       actionView: "water-heater",
+    });
+
+    // 5b. A.O. Smith Range Hood (CXW-350-Q2CAi/Wi)
+    const hood = snapshot.hood;
+    const hoodOnline = Boolean(hood && hood.online);
+    const hoodOn = hoodOnline && Boolean(hood.power);
+    const hoodState = hood
+      ? (hoodOnline
+          ? (hoodOn ? [hood.wind_label, hood.light ? "照明" : ""].filter(Boolean).join(" · ") : (hood.light ? "照明开启" : "待机中"))
+          : (hood.configured ? "离线" : "待授权"))
+      : "读取中…";
+    tiles.push({
+      key: "hood",
+      name: "史密斯油烟机",
+      roomLabel: "厨房",
+      roomGroup: "bath_kitchen",
+      icon: "hood",
+      tone: (hoodOn || hood?.light) ? "sage" : "neutral",
+      online: hood ? hoodOnline : true,
+      on: hoodOn || Boolean(hoodOnline && hood?.light),
+      stateText: hoodState,
+      canQuickToggle: Boolean(hoodOnline && hood?.can_write),
+      actionView: "hood",
+    });
+
+    // 5c. A.O. Smith Steam Oven (KZQ45-M1Wi)
+    const oven = snapshot.oven;
+    const ovenOnline = Boolean(oven && oven.online);
+    const ovenWorking = ovenOnline && oven.device_status === 1;
+    const ovenOn = ovenOnline && (ovenWorking || Boolean(oven.power));
+    const ovenState = oven
+      ? (ovenOnline
+          ? (ovenWorking
+              ? `${oven.work_model_name} · ${oven.temperature}°C · 剩${oven.remaining_minutes}分`
+              : (oven.door_open ? "炉门已打开" : (oven.descaling_needed ? "待机 · 建议除垢" : (oven.status_label || "待机中"))))
+          : (oven.configured ? "离线" : "待授权"))
+      : "读取中…";
+    tiles.push({
+      key: "oven",
+      name: "史密斯蒸烤箱",
+      roomLabel: "厨房",
+      roomGroup: "bath_kitchen",
+      icon: "oven",
+      tone: ovenWorking ? "warm" : (ovenOn ? "sage" : "neutral"),
+      online: oven ? ovenOnline : true,
+      on: ovenOn,
+      stateText: ovenState,
+      canQuickToggle: false,
+      actionView: "oven",
     });
 
     // 6. Aupu Bath Heater (/api/aupu uses `mode_name` and `light`)
@@ -422,6 +477,15 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         snapshot.plug = updated;
         model.plug = updated;
         showToast(`智能插座${nextOn ? "已通电" : "已断电"}`);
+      } else if (tile.key === "hood") {
+        const nextPower = !tile.on;
+        const updated = await api("/api/hood/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ power: nextPower }),
+        });
+        snapshot.hood = updated;
+        showToast(`史密斯油烟机${nextPower ? "已开启" : "已关闭"}`);
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);
@@ -605,7 +669,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     render();
     // Load primary devices first (serialized miIO devices are cached 3s server-side),
     // then fetch /api/overview so it hits warm caches instead of causing UDP contention.
-    const [scenesData, oppleData, plugData, aupuData, tvData, purifierData, whData, dreameData, ezvizData] = await Promise.all([
+    const [scenesData, oppleData, plugData, aupuData, tvData, purifierData, whData, hoodData, ovenData, dreameData, ezvizData] = await Promise.all([
       safeGet("/api/scenes"),
       safeGet("/api/opple"),
       safeGet("/api/plug"),
@@ -613,6 +677,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       safeGet("/api/tv"),
       safeGet("/api/purifier"),
       safeGet("/api/water-heater"),
+      safeGet("/api/hood"),
+      safeGet("/api/oven"),
       safeGet("/api/dreame"),
       safeGet("/api/ezviz"),
     ]);
@@ -624,6 +690,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     if (tvData) snapshot.tv = tvData;
     if (purifierData) { snapshot.purifier = purifierData; model.purifier = purifierData; }
     if (whData) { snapshot.waterHeater = whData; model.waterHeater = whData; }
+    if (hoodData) snapshot.hood = hoodData;
+    if (ovenData) snapshot.oven = ovenData;
     if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
     if (ezvizData) { snapshot.ezviz = ezvizData; model.ezviz = ezvizData; }
     render();

@@ -72,6 +72,7 @@ const aupuSetupDialog = el("#aupuSetupDialog");
 let purifierPanel;
 let purifierSchedulePanel;
 let homeDashboard;
+let kitchenPanels;
 let scenesAlertsPanel;
 let waterHeaterPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
@@ -364,6 +365,10 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
         renderEzviz();
       } else if (view === "purifier") {
         await Promise.all([purifierPanel?.refresh(), purifierSchedulePanel?.load()]);
+      } else if (view === "hood") {
+        await kitchenPanels?.refreshHood(force && !realtime);
+      } else if (view === "oven") {
+        await kitchenPanels?.refreshOven(force && !realtime);
       } else if (view === "water-heater") {
         model.waterHeater = await api("/api/water-heater", { headers: requestHeaders() });
         renderWaterHeater();
@@ -1954,6 +1959,8 @@ const SUBPAGE_TITLES = {
   "smart-device": "天猫精灵",
   purifier: "史密斯净水机",
   "water-heater": "燃气热水器",
+  hood: "史密斯油烟机",
+  oven: "史密斯蒸烤箱",
 };
 
 const TAB_TITLES = {
@@ -2191,6 +2198,9 @@ async function bootstrap() {
   }
   if (typeof createPurifierSchedulePanel === "function") {
     purifierSchedulePanel = createPurifierSchedulePanel({ mobile: true, api, headers: requestHeaders, showToast });
+  }
+  if (typeof createKitchenPanels === "function") {
+    kitchenPanels = createKitchenPanels({ mobile: true, api, headers: requestHeaders, showToast });
   }
   if (typeof createHomeDashboard === "function") {
     homeDashboard = createHomeDashboard({

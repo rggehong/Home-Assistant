@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.ailink_kitchen import RangeHoodCommand, SteamOvenCommand
 from app.water_heater import WaterHeaterCommand
 
 SCENE_DEFINITIONS: list[dict[str, Any]] = [
@@ -16,17 +17,33 @@ SCENE_DEFINITIONS: list[dict[str, Any]] = [
         "id": "away",
         "name": "离家全关",
         "icon": "出门",
-        "description": "关闭全部在线格力空调、客厅电视、欧普照明，浴霸切至待机，并关闭燃气热水器零冷水与净水机加热。",
+        "description": "关闭全部在线格力空调、客厅电视、欧普照明，浴霸切至待机，并关闭热水器零冷水、净水机加热、油烟机及蒸烤箱。",
         "note": "米家智能插座默认保持原状，避免误断常用电器。",
-        "confirm": "确认执行「离家全关」？将关闭空调、电视、照明、浴霸，并关闭热水器零冷水与净水机加热。",
+        "confirm": "确认执行「离家全关」？将关闭全屋空调、电视、照明、浴霸、油烟机、蒸烤箱，并关闭热水器零冷水与净水机加热。",
     },
     {
         "id": "sleep",
         "name": "安心睡眠",
         "icon": "安睡",
-        "description": "关闭客厅空调、客厅电视、欧普照明，浴霸待机，并关闭热水器零冷水与净水机加热；保留卧室空调设定。",
+        "description": "关闭客厅空调、客厅电视、欧普照明、油烟机，浴霸待机，并关闭热水器零冷水与净水机加热；保留卧室空调。",
         "note": "不改动主卧/次卧空调设定，夜间更安静省电。",
-        "confirm": "确认执行「安心睡眠」？将关闭客厅设备及热水器零冷水、净水机加热，保留卧室空调。",
+        "confirm": "确认执行「安心睡眠」？将关闭客厅及厨房常用设备，保留卧室空调。",
+    },
+    {
+        "id": "cooking",
+        "name": "开始烹饪",
+        "icon": "烹饪",
+        "description": "开启史密斯油烟机中速风量并打开灶台照明，同时开启燃气热水器零冷水与净水机加热。",
+        "note": "洗菜刷锅即开即热，烟机提前吸排油烟。",
+        "confirm": "确认执行「开始烹饪」？将开启油烟机中速+照明、燃气热水器零冷水及净水机加热。",
+    },
+    {
+        "id": "kitchen_clear",
+        "name": "饭后净味",
+        "icon": "净味",
+        "description": "将史密斯油烟机切换至低速风量并设置 3 分钟延时关机、关闭灶台照明；待机状态的蒸烤箱自动熄灯。",
+        "note": "吸净厨房余烟后自动关机；若蒸烤箱正在烹饪则安全跳过不打断。",
+        "confirm": "确认执行「饭后净味」？将把油烟机设为低速并 3 分钟后自动关闭。",
     },
     {
         "id": "home_cool",
@@ -145,6 +162,10 @@ class SceneManager:
                 results = await self._run_home(main_module, mode="heat", temp=22.0, warm_water=True)
             elif scene_id == "bath_prep":
                 results = await self._run_bath_prep(main_module)
+            elif scene_id == "cooking":
+                results = await self._run_cooking(main_module)
+            elif scene_id == "kitchen_clear":
+                results = await self._run_kitchen_clear(main_module)
             else:
                 results = await self._run_cinema(main_module)
 
@@ -322,6 +343,46 @@ class SceneManager:
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
 
+    async def _set_hood(self, main_module: Any, payload: RangeHoodCommand, action_label: str) -> dict[str, str]:
+        label = "史密斯油烟机"
+        hood = getattr(main_module, "range_hood", None)
+        if hood is None:
+            return {"target": label, "action": action_label, "status": "skipped", "detail": "未接入"}
+        try:
+            st = await hood.status()
+            if not st.get("configured") or not st.get("online") or not st.get("can_write"):
+                return {"target": label, "action": action_label, "status": "skipped", "detail": st.get("error") or "设备离线或未授权"}
+            if payload.power is False and not st.get("power") and not st.get("light"):
+                return {"target": label, "action": action_label, "status": "skipped", "detail": "已处于关闭状态"}
+            if payload.wind_speed is not None and st.get("wind_speed") == payload.wind_speed:
+                return {"target": label, "action": action_label, "status": "skipped", "detail": f"已处于{action_label}状态"}
+            if payload.light is not None and bool(st.get("light")) == payload.light:
+                return {"target": label, "action": action_label, "status": "skipped", "detail": f"照明已{'开启' if payload.light else '关闭'}"}
+            await hood.command(payload)
+            return {"target": label, "action": action_label, "status": "ok", "detail": f"已确认{action_label}"}
+        except Exception as exc:
+            return {"target": label, "action": action_label, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+
+    async def _set_oven_safe_off(self, main_module: Any, *, allow_stop_working: bool) -> dict[str, str]:
+        label = "史密斯蒸烤箱"
+        action = "安全关机" if allow_stop_working else "待机熄灯"
+        oven = getattr(main_module, "steam_oven", None)
+        if oven is None:
+            return {"target": label, "action": action, "status": "skipped", "detail": "未接入"}
+        try:
+            st = await oven.status()
+            if not st.get("configured") or not st.get("online") or not st.get("can_write"):
+                return {"target": label, "action": action, "status": "skipped", "detail": st.get("error") or "设备离线或未授权"}
+            if not allow_stop_working and st.get("device_status") == 1:
+                return {"target": label, "action": action, "status": "skipped", "detail": "正在烹饪中，已跳过不打断"}
+            if not st.get("power") and not st.get("light") and st.get("device_status") == 0:
+                return {"target": label, "action": action, "status": "skipped", "detail": "已处于关机待命状态"}
+            cmd = SteamOvenCommand(action="power_off" if allow_stop_working else "light_off")
+            await oven.command(cmd)
+            return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
+        except Exception as exc:
+            return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+
     async def _run_away(self, main_module: Any) -> list[dict[str, str]]:
         devices = main_module.registry.cached()
         tasks = [self._turn_off_ac(main_module, d) for d in devices]
@@ -331,6 +392,8 @@ class SceneManager:
             self._set_opple(main_module, power=False),
             self._set_water_heater_preheat(main_module, False),
             self._set_purifier_heating(main_module, False),
+            self._set_hood(main_module, RangeHoodCommand(power=False), "关机"),
+            self._set_oven_safe_off(main_module, allow_stop_working=True),
         ])
         return list(await asyncio.gather(*tasks))
 
@@ -344,6 +407,7 @@ class SceneManager:
             self._set_opple(main_module, power=False),
             self._set_water_heater_preheat(main_module, False),
             self._set_purifier_heating(main_module, False),
+            self._set_hood(main_module, RangeHoodCommand(power=False), "关机"),
         ])
         return list(await asyncio.gather(*tasks))
 
@@ -362,6 +426,32 @@ class SceneManager:
             self._set_water_heater_preheat(main_module, True),
             self._set_aupu(main_module, mode=2, light=True, action_label="强暖风+照明"),
         ))
+
+    async def _run_cooking(self, main_module: Any) -> list[dict[str, str]]:
+        async def start_hood() -> list[dict[str, str]]:
+            r1 = await self._set_hood(main_module, RangeHoodCommand(wind_speed=2), "中速风量")
+            r2 = await self._set_hood(main_module, RangeHoodCommand(light=True), "灶台照明")
+            return [r1, r2]
+
+        hood_res, wh_res, pf_res = await asyncio.gather(
+            start_hood(),
+            self._set_water_heater_preheat(main_module, True),
+            self._set_purifier_heating(main_module, True),
+        )
+        return [*hood_res, wh_res, pf_res]
+
+    async def _run_kitchen_clear(self, main_module: Any) -> list[dict[str, str]]:
+        async def clear_hood() -> list[dict[str, str]]:
+            r1 = await self._set_hood(main_module, RangeHoodCommand(wind_speed=1), "低速净味")
+            r2 = await self._set_hood(main_module, RangeHoodCommand(delay_minutes=3), "3分钟延时关机")
+            r3 = await self._set_hood(main_module, RangeHoodCommand(light=False), "关闭照明")
+            return [r1, r2, r3]
+
+        hood_res, oven_res = await asyncio.gather(
+            clear_hood(),
+            self._set_oven_safe_off(main_module, allow_stop_working=False),
+        )
+        return [*hood_res, oven_res]
 
     async def _run_cinema(self, main_module: Any) -> list[dict[str, str]]:
         return list(await asyncio.gather(

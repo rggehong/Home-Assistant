@@ -61,6 +61,7 @@ from app.sony import SonyError, TVCommand, sony_tv
 from app.water_heater import water_heater
 from app.water_heater_schedules import zero_cold_schedules
 from app.purifier_schedules import purifier_schedules
+from app.ailink_kitchen import KitchenApplianceError, RangeHoodCommand, SteamOvenCommand, range_hood, steam_oven
 from app.dreame import (
     DreameCommand,
     DreameError,
