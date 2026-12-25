@@ -152,3 +152,24 @@ class WaterHeaterTests(unittest.IsolatedAsyncioTestCase):
              patch.object(self.ctrl, "_fetch_profile_sync", return_value={}):
             with self.assertRaises(WaterHeaterError):
                 await self.ctrl.command(WaterHeaterCommand(power=True))
+
+    def test_parse_130O_profile_fields(self):
+        parsed = _parse_services({
+            "switch": {"on": 1},
+            "temperature": {"inlet": 27, "target": 45},
+            "noColdWater": {"on": 0},
+            "boost": {"on": 1},
+            "mode": {"mode": 2, "on": 1},
+            "burningStatus": {"on": 0},
+            "loopStatus": {"on": 0},
+            "gasSafeStatus": {"status": 0},
+            "machineSafeStatus": {"status": 0},
+            "faultCode": {"code": 0, "status": 0},
+        })
+        self.assertEqual(parsed["target_temperature"], 45)
+        self.assertEqual(parsed["current_temperature"], 27)
+        self.assertEqual(parsed["target_temp_map"], ("temperature", "target"))
+        self.assertIs(parsed["boost"], True)
+        self.assertEqual(parsed["mode"], 2)
+        self.assertIs(parsed["gas_safe"], True)
+        self.assertIsNone(parsed["fault_code"])

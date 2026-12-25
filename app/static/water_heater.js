@@ -293,11 +293,12 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       tempOptions.push(`<option value="${t}" ${t === selectedT ? "selected" : ""}>${t}℃</option>`);
     }
 
+    const safeLabel = device.gas_safe === false ? "燃气告警" : device.machine_safe === false ? "整机故障" : (device.burning ? "燃烧加热中" : (device.looping ? "零冷水循环" : "安全待机"));
     const metricsHtml = `
       <div class="wh-metrics">
-        <div class="wh-metric"><strong>${device.power === true ? "开启" : device.power === false ? "关闭" : "—"}</strong><span>电源状态</span></div>
         <div class="wh-metric"><strong>${curTarget != null ? curTarget + "℃" : "—"}</strong><span>设定温度</span></div>
-        <div class="wh-metric"><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong><span>实时水温</span></div>
+        <div class="wh-metric"><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong><span>进水温度</span></div>
+        <div class="wh-metric"><strong>${esc(safeLabel)}</strong><span>运行状态</span></div>
       </div>
     `;
 
@@ -326,11 +327,35 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
 
     const preheatRow = caps.includes("preheat") ? `
       <div class="wh-control-row">
-        <div><strong>零冷水 / 预热</strong><small>${device.preheat ? "当前已开启" : "当前已关闭"}</small></div>
+        <div><strong>一键零冷水</strong><small>${device.preheat ? "当前已开启" : "当前已关闭"}</small></div>
         <div class="wh-control-actions">
           <button type="button" class="wh-btn secondary" data-wh-preheat ${!device.control_ready || busy ? "disabled" : ""}>
-            ${device.preheat ? "关闭预热" : "开启预热"}
+            ${device.preheat ? "关闭零冷水" : "开启零冷水"}
           </button>
+        </div>
+      </div>
+    ` : "";
+
+    const boostRow = caps.includes("boost") ? `
+      <div class="wh-control-row">
+        <div><strong>增压模式</strong><small>${device.boost ? "当前已开启" : "当前已关闭"}</small></div>
+        <div class="wh-control-actions">
+          <button type="button" class="wh-btn secondary" data-wh-boost ${!device.control_ready || busy ? "disabled" : ""}>
+            ${device.boost ? "关闭增压" : "开启增压"}
+          </button>
+        </div>
+      </div>
+    ` : "";
+
+    const modes = [[0, "标准模式"], [1, "厨房模式"], [2, "夏季淋浴"], [3, "冬季泡澡"]];
+    const modeRow = caps.includes("mode") ? `
+      <div class="wh-control-row">
+        <div><strong>运行模式</strong><small>当前：${esc(device.mode_label || "标准模式")}</small></div>
+        <div class="wh-control-actions">
+          <select class="wh-select" data-wh-mode-select ${!device.control_ready || busy ? "disabled" : ""}>
+            ${modes.map(([mVal, mName]) => `<option value="${mVal}" ${mVal === device.mode ? "selected" : ""}>${mName}</option>`).join("")}
+          </select>
+          <button type="button" class="wh-btn" data-wh-mode-apply ${!device.control_ready || busy ? "disabled" : ""}>应用</button>
         </div>
       </div>
     ` : "";
@@ -351,7 +376,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     mount.innerHTML = `
       ${device.dev_id ? metricsHtml : ""}
       ${pickerHtml}
-      ${(powerRow || tempRow || preheatRow) ? `<div class="wh-controls">${powerRow}${tempRow}${preheatRow}</div>` : ""}
+      ${(powerRow || tempRow || preheatRow || boostRow || modeRow) ? `<div class="wh-controls">${powerRow}${tempRow}${preheatRow}${boostRow}${modeRow}</div>` : ""}
     `;
 
     mount.querySelector("[data-wh-power]")?.addEventListener("click", () => {
@@ -374,7 +399,20 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
 
     mount.querySelector("[data-wh-preheat]")?.addEventListener("click", () => {
       const nextPre = !device.preheat;
-      sendCommand({ preheat: nextPre }, nextPre ? "确认开启燃气热水器零冷水预热？" : "确认关闭零冷水预热？");
+      sendCommand({ preheat: nextPre }, nextPre ? "确认开启燃气热水器一键零冷水？" : "确认关闭一键零冷水？");
+    });
+
+    mount.querySelector("[data-wh-boost]")?.addEventListener("click", () => {
+      const nextBoost = !device.boost;
+      sendCommand({ boost: nextBoost }, nextBoost ? "确认开启燃气热水器增压模式？" : "确认关闭增压模式？");
+    });
+
+    mount.querySelector("[data-wh-mode-apply]")?.addEventListener("click", () => {
+      const sel = mount.querySelector("[data-wh-mode-select]");
+      if (!sel) return;
+      const val = Number(sel.value);
+      const label = modes.find(([v]) => v === val)?.[1] || String(val);
+      sendCommand({ mode: val }, `确认将燃气热水器切换为「${label}」？`);
     });
 
     mount.querySelector("[data-wh-dev-bind]")?.addEventListener("click", async () => {

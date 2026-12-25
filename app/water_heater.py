@@ -76,15 +76,25 @@ class WaterHeaterSelectRequest(BaseModel):
     dev_id: str = Field(min_length=1, max_length=128)
 
 
+MODE_LABELS: dict[int, str] = {
+    0: "标准模式",
+    1: "厨房模式",
+    2: "夏季淋浴",
+    3: "冬季泡澡",
+}
+
+
 class WaterHeaterCommand(BaseModel):
     power: StrictBool | None = None
     target_temperature: StrictInt | None = Field(default=None, ge=MIN_SAFE_TEMP, le=MAX_SAFE_TEMP)
     preheat: StrictBool | None = None
+    boost: StrictBool | None = None
+    mode: StrictInt | None = Field(default=None, ge=0, le=3)
 
     @model_validator(mode="after")
     def validate_single_field(self) -> "WaterHeaterCommand":
         provided = [
-            name for name in ("power", "target_temperature", "preheat")
+            name for name in ("power", "target_temperature", "preheat", "boost", "mode")
             if getattr(self, name) is not None
         ]
         if len(provided) != 1:
@@ -209,11 +219,11 @@ def _parse_services(services: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
     power_sids = ("switch", "power", "mainSwitch", "waterHeaterSwitch", "powerSwitch")
     power_keys = ("on", "switch", "power", "powerStatus", "switchStatus")
-    target_temp_keys = ("targetTemperature", "setTemperature", "tempSet", "waterTempSet", "temperature", "setTemp")
-    cur_temp_keys = ("currentTemperature", "curTemp", "outWaterTemp", "waterTemperature", "inWaterTemp", "realTemperature")
+    target_temp_keys = ("target", "targetTemperature", "setTemperature", "tempSet", "waterTempSet", "temperature", "setTemp")
+    cur_temp_keys = ("inlet", "currentTemperature", "curTemp", "outWaterTemp", "waterTemperature", "inWaterTemp", "realTemperature")
     preheat_keys = ("preheat", "zeroColdWater", "on", "enable", "status", "preHeatSwitch", "waterPreheat")
-    fault_keys = ("faultCode", "errorCode", "fault", "alarm", "errCode")
-    work_keys = ("workStatus", "heatingStatus", "burnStatus", "status", "state", "runState")
+    fault_keys = ("faultCode", "errorCode", "fault", "alarm", "errCode", "code")
+    work_keys = ("workStatus", "heatingStatus", "burnStatus", "state", "runState")
 
     for sid, data in services.items():
         if not isinstance(data, dict):
@@ -246,19 +256,46 @@ def _parse_services(services: dict[str, dict[str, Any]]) -> dict[str, Any]:
                 num = _as_number(raw)
                 if num is not None and 0 <= num <= 100:
                     current_temp = int(num) if num.is_integer() else round(num, 1)
-            if target_temp is None and (key in target_temp_keys or key_low in {k.lower() for k in target_temp_keys}):
+            if target_temp is None and ((key in target_temp_keys or key_low in {k.lower() for k in target_temp_keys}) and (key_low != "target" or "temp" in sid_low)):
                 if key_low == "temperature" and "current" in sid_low:
                     continue
                 num = _as_number(raw)
                 if num is not None and 25 <= num <= 75:
                     target_temp = int(round(num))
                     target_temp_map = (sid, key)
-            if fault_code is None and (key in fault_keys or key_low in {k.lower() for k in fault_keys}):
+            if fault_code is None and ((key in fault_keys and (key_low != "code" or "fault" in sid_low or "err" in sid_low)) or (key_low in {k.lower() for k in fault_keys} and (key_low != "code" or "fault" in sid_low or "err" in sid_low))):
                 if str(raw).strip() not in ("", "0", "0.0", "None", "False", "false"):
                     fault_code = raw
             if work_status is None and (key in work_keys or key_low in {k.lower() for k in work_keys}):
                 if "switch" not in sid_low and "preheat" not in sid_low:
                     work_status = raw
+
+    # Explicit A.O. Smith 130O service mappings (boost, mode, burning, loop, safety)
+    boost: bool | None = None
+    boost_map: tuple[str, str, Any, Any] | None = None
+    if isinstance(services.get("boost"), dict) and "on" in services["boost"]:
+        b = _as_bool(services["boost"]["on"])
+        if b is not None:
+            boost = b
+            on_v, off_v = (True, False) if isinstance(services["boost"]["on"], bool) else (1, 0)
+            boost_map = ("boost", "on", on_v, off_v)
+
+    mode_val: int | None = None
+    mode_map: tuple[str, str] | None = None
+    if isinstance(services.get("mode"), dict) and "mode" in services["mode"]:
+        n = _as_number(services["mode"]["mode"])
+        if n is not None and 0 <= int(n) <= 3:
+            mode_val = int(n)
+            mode_map = ("mode", "mode")
+
+    burning = _as_bool((services.get("burningStatus") or {}).get("on"))
+    looping = _as_bool((services.get("loopStatus") or {}).get("on"))
+    gas_unsafe = _as_bool((services.get("gasSafeStatus") or {}).get("status"))
+    machine_fault = _as_bool((services.get("machineSafeStatus") or {}).get("status"))
+    if gas_unsafe is True:
+        fault_code = "燃气安全告警"
+    elif machine_fault is True:
+        fault_code = fault_code or "整机故障"
 
     return {
         "power": power,
@@ -268,6 +305,14 @@ def _parse_services(services: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "current_temperature": current_temp,
         "preheat": preheat,
         "preheat_map": preheat_map,
+        "boost": boost,
+        "boost_map": boost_map,
+        "mode": mode_val,
+        "mode_map": mode_map,
+        "burning": burning,
+        "looping": looping,
+        "gas_safe": None if gas_unsafe is None else (not gas_unsafe),
+        "machine_safe": None if machine_fault is None else (not machine_fault),
         "fault_code": fault_code,
         "work_status": work_status,
     }
@@ -655,6 +700,10 @@ class WaterHeaterController:
             capabilities.append("target_temperature")
         if parsed["preheat_map"]:
             capabilities.append("preheat")
+        if parsed["boost_map"]:
+            capabilities.append("boost")
+        if parsed["mode_map"]:
+            capabilities.append("mode")
 
         is_online = bool(online)
         has_fault = parsed["fault_code"] is not None
@@ -689,6 +738,13 @@ class WaterHeaterController:
             "target_temperature": parsed["target_temperature"],
             "current_temperature": parsed["current_temperature"],
             "preheat": parsed["preheat"],
+            "boost": parsed["boost"],
+            "mode": parsed["mode"],
+            "mode_label": MODE_LABELS.get(parsed["mode"], "") if parsed["mode"] is not None else "",
+            "burning": parsed["burning"],
+            "looping": parsed["looping"],
+            "gas_safe": parsed["gas_safe"],
+            "machine_safe": parsed["machine_safe"],
             "work_status": parsed["work_status"],
             "fault_code": parsed["fault_code"],
             "min_temperature": MIN_SAFE_TEMP,
@@ -701,6 +757,8 @@ class WaterHeaterController:
                 "power": parsed["power"],
                 "target_temperature": parsed["target_temperature"],
                 "preheat": parsed["preheat"],
+                "boost": parsed["boost"],
+                "mode": parsed["mode"],
             },
         }
 
@@ -754,6 +812,18 @@ class WaterHeaterController:
                     raise WaterHeaterError("该机型未上报零冷水/预热开关属性")
                 sid, key, on_v, off_v = hmap
                 body = {key: on_v if payload.preheat else off_v}
+            elif payload.boost is not None:
+                bmap = self._last_parsed.get("boost_map")
+                if not bmap:
+                    raise WaterHeaterError("该机型未上报增压模式属性")
+                sid, key, on_v, off_v = bmap
+                body = {key: on_v if payload.boost else off_v}
+            elif payload.mode is not None:
+                mmap = self._last_parsed.get("mode_map")
+                if not mmap:
+                    raise WaterHeaterError("该机型未上报运行模式属性")
+                sid, key = mmap
+                body = {key: int(payload.mode)}
 
             try:
                 await self._ensure_mqtt_connected(session)
