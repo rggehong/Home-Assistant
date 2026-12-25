@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-25 — 全局 H5 与桌面端字体排版及视觉体系美化升级
+
+- 新增 `app/static/h5_polish.css?v=1` 与 `app/static/desktop_polish.css?v=1` 并在 `h5.html`、`index.html` 末位引入，统一全站字体栈为现代系统无衬线字体（SF Pro / PingFang SC / HarmonyOS Sans / Microsoft YaHei），开启抗锯齿渲染与全局等宽数字（`tabular-nums`），消除旧版中宋/Georgia/DIN/Arial 混排割裂感。
+- 全面修复 H5 移动端 14 个页面的微缩字号（将 6px–9px 提升至 10.5px–12px 可读层级），升级底部导航为毛玻璃可滚动胶囊栏（`backdrop-filter`），统一圆角、微阴影、按压反馈与纵向滚动安全留白，并同步 iOS `theme-color`。
+- 彻底修复桌面端暗色主题下的亮白卡片对比度冲突：将场景告警（`.desktop-scenes-alerts`）、好太太晾衣机（`.desktop-hotata`）、天猫精灵/追觅（`.desktop-smart-card`）、萤石摄像头（`.desktop-cameras` 及大图弹窗）与燃气热水器控件/授权弹窗统一为深邃暗色玻璃质感。
+
 ## 2026-12-25 — 史密斯净水机定时加热任务与 iPhone 16 Pro 界面适配
 
 - 新增 `app/purifier_schedules.py` 周期时段调度器及 `/api/purifier/schedules` 增删改查接口：一条规则统一管理加热开启与关闭时段（`HH:MM ~ HH:MM`，支持跨午夜），重复周期可选「工作日（周一~五）」「周末（周六~日）」「每天」，原子持久化至 `data/purifier_schedules.json`（`0600`），按日幂等防重复触发，并在 AI-LiNK 回读偏慢时补查一次设备状态防误报失败。

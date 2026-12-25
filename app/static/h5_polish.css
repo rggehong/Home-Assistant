@@ -1,0 +1,616 @@
+/* ==========================================================================
+   H5 Mobile UI & Typography Polish (Apple Home / Mijia Modern Aesthetic)
+   Loaded last in h5.html — enhances typography, readability, depth, scroll
+   safety, bottom navigation, and visual cohesion across all 14 H5 views.
+   ========================================================================== */
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB", "Microsoft YaHei",
+    system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  --page: #f2f5f3;
+  --card: #ffffff;
+  --surface-soft: #f5f8f6;
+  --ink: #18231d;
+  --ink-secondary: #4a5950;
+  --muted: #76847b;
+  --line: rgba(22, 46, 33, 0.08);
+  --line-strong: rgba(22, 46, 33, 0.14);
+  --green: #07c160;
+  --green-deep: #059b4d;
+  --green-soft: #e9f9f0;
+  --shadow: 0 10px 28px rgba(16, 40, 28, 0.055), 0 1px 2px rgba(16, 40, 28, 0.03);
+  --shadow-sm: 0 4px 12px rgba(16, 40, 28, 0.05);
+  font-family: var(--font-sans);
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background:
+    radial-gradient(ellipse 90% 34% at 50% -4%, rgba(7, 193, 96, 0.09), transparent 70%),
+    linear-gradient(180deg, #f7faf8 0%, #f2f5f3 220px, #eff3f0 100%);
+  color: var(--ink);
+}
+
+/* Smooth tactile transitions on interactive elements */
+button,
+a,
+select,
+input {
+  transition: background-color 0.16s ease, border-color 0.16s ease,
+    box-shadow 0.16s ease, transform 0.14s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.22);
+}
+
+/* Tabular numbers across all live telemetry & controls */
+.ring-inner strong,
+.room-temperature,
+.plug-metrics strong,
+.xiaomi-scale-weight strong,
+.xiaomi-scale-metrics strong,
+.hotata-position b,
+.purifier-metrics dd,
+.wh-metric strong,
+.wh-temp-val,
+.wh-sched-time,
+.sa-metric strong,
+.schedule-item strong,
+.dreame-metrics strong,
+.dreame-metrics b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Header & Top Navigation ---------- */
+.mobile-header {
+  min-height: 50px;
+  padding: 2px 2px 10px;
+}
+
+.mobile-header p {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.mobile-header .status-line {
+  max-width: min(50vw, 210px);
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(16, 40, 28, 0.04);
+}
+
+.round-button,
+.avatar-button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+.round-button {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.94);
+  color: #36453c;
+  font-size: 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+.avatar-button {
+  background: linear-gradient(145deg, #0cd16b, #05a853);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(7, 193, 96, 0.28);
+}
+
+/* Room tabs */
+.room-tabs {
+  gap: 6px;
+  padding: 0 0 10px;
+}
+
+.room-tabs button {
+  padding: 7px 14px 9px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: -0.01em;
+}
+
+.room-tabs button.active {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 2px 8px rgba(16, 40, 28, 0.05);
+}
+
+.room-tabs button.active::after {
+  bottom: 2px;
+  width: 18px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--green);
+}
+
+/* ---------- Unified Elevated Card Surface ---------- */
+.climate-card,
+.control-panel,
+.schedule-panel,
+.aupu-card,
+.plug-card,
+.opple-card,
+.purifier-card,
+.water-heater-card,
+.hotata-card,
+.smart-device-card,
+.xiaomi-scale-card,
+.sa-card {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.micro-label {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #7c8b82;
+  text-transform: uppercase;
+}
+
+.card-topline h2,
+.section-title h3,
+.smart-device-header h2,
+.hotata-header h2,
+.purifier-header h2,
+.aupu-header h2,
+.plug-header h2,
+.opple-header h2 {
+  font-family: var(--font-display);
+  color: var(--ink);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- AC Thermostat & Control Panel ---------- */
+.ring-inner strong {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: -0.045em;
+  color: var(--ink);
+}
+
+.room-temperature {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.mode-strip button {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+
+.select-grid label > span,
+.schedule-fields label > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.select-grid select {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background-color: var(--surface-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.switch-card {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.switch-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* ---------- Scroll Safety Across All Sub-Views ---------- */
+#scenesView,
+#scheduleView,
+#hotataView,
+#aupuView,
+#plugView,
+#oppleView,
+#xiaomiScaleView,
+#smartDeviceView,
+#dreameDeviceView,
+#ezvizView {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 12px;
+  scrollbar-width: none;
+}
+
+#scenesView::-webkit-scrollbar,
+#scheduleView::-webkit-scrollbar,
+#hotataView::-webkit-scrollbar,
+#aupuView::-webkit-scrollbar,
+#plugView::-webkit-scrollbar,
+#oppleView::-webkit-scrollbar,
+#xiaomiScaleView::-webkit-scrollbar,
+#smartDeviceView::-webkit-scrollbar,
+#dreameDeviceView::-webkit-scrollbar,
+#ezvizView::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- Smart Plug, Opple, Aupu, Hotata Typography Fixes ---------- */
+.plug-metrics strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--green-deep);
+}
+
+.plug-metrics small,
+.aupu-current span,
+.hotata-header p {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.hotata-card {
+  padding: 18px 16px;
+  gap: 12px;
+}
+
+.hotata-header h2 {
+  font-size: 21px;
+}
+
+.hotata-position {
+  border: 1px solid rgba(7, 193, 96, 0.16);
+  background: var(--green-soft);
+}
+
+.hotata-position b {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.hotata-position small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+/* ---------- Xiaomi Scale Clean Modern Digits & Legible Notes ---------- */
+.xiaomi-scale-weight strong {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+
+.xiaomi-scale-fold summary small,
+.xiaomi-scale-actions span,
+.xiaomi-scale-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.xiaomi-scale-settings label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.xiaomi-scale-raw {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* ---------- Smart Device / Dreame / Ezviz ---------- */
+.smart-device-header h2 {
+  font-size: 20px;
+}
+
+.smart-device-header p,
+.smart-device-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ezviz-card {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.ezviz-card-header strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ezviz-card-header span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---------- Sony TV Remote Legibility ---------- */
+.remote-brand {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.remote-status {
+  font-size: 10.5px;
+}
+
+.remote-key b {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.remote-volume-rocker span {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.tv-input-field span {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* ---------- Schedule Panel ---------- */
+.schedule-panel {
+  padding: 16px;
+}
+
+.schedule-item {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.schedule-item strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.schedule-item small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.schedule-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* ---------- Scenes & Alerts Panel (H5 Alignment) ---------- */
+#scenesView .sa-card {
+  padding: 15px 16px;
+}
+
+#scenesView .sa-card-head h3 {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+#scenesView .sa-metric {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+#scenesView .sa-scene-card {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: #fafcfb;
+}
+
+#scenesView .sa-scene-btn,
+#scenesView .sa-btn-primary {
+  background: linear-gradient(145deg, #09c964, #06a752);
+  box-shadow: 0 4px 12px rgba(7, 193, 96, 0.2);
+}
+
+#scenesView .sa-field input[type="text"],
+#scenesView .sa-field input[type="password"],
+#scenesView .sa-field input[type="number"] {
+  font-size: 16px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border-color: var(--line-strong);
+}
+
+/* ---------- Frosted Glass Bottom Navigation Bar ---------- */
+.view-nav {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin: auto -14px 0;
+  padding: 7px 10px max(9px, env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(22, 46, 33, 0.08);
+  border-radius: 22px 22px 0 0;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 -8px 26px rgba(16, 40, 28, 0.06);
+  scroll-snap-type: x proximity;
+}
+
+.view-nav button {
+  flex: 0 0 66px;
+  min-width: 64px;
+  min-height: 50px;
+  padding: 5px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 14px;
+  color: #7c8981;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.15;
+  white-space: nowrap;
+  scroll-snap-align: start;
+}
+
+.view-nav .brand-mark {
+  height: 18px;
+  line-height: 18px;
+  font-family: var(--font-display);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.view-nav .brand-sony {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.view-nav .brand-dreame {
+  font-size: 8.5px;
+  letter-spacing: 0;
+}
+
+.view-nav .brand-smith {
+  font-size: 8px;
+  letter-spacing: -0.02em;
+}
+
+.view-nav .brand-scale {
+  color: #ea6f10;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.view-nav .brand-symbol {
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.view-nav button.active {
+  color: var(--green-deep);
+  background: rgba(7, 193, 96, 0.12);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgba(7, 193, 96, 0.18);
+}
+
+/* ---------- Refined Dialogs & Toast ---------- */
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow: 0 28px 80px rgba(12, 28, 20, 0.24);
+}
+
+dialog::backdrop {
+  background: rgba(12, 24, 18, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+dialog h3 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+dialog p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+dialog input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+dialog select {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+dialog input:focus,
+dialog select:focus {
+  background: #ffffff;
+  border-color: var(--green);
+}
+
+.toast {
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(20, 30, 24, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f4faf6;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+@media (max-height: 720px) {
+  .view-nav {
+    padding: 5px 8px max(6px, env(safe-area-inset-bottom));
+  }
+  .view-nav button {
+    min-height: 44px;
+    padding: 3px 4px;
+  }
+}
