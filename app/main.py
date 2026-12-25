@@ -60,6 +60,7 @@ from app.purifier import (
 from app.sony import SonyError, TVCommand, sony_tv
 from app.water_heater import water_heater
 from app.water_heater_schedules import zero_cold_schedules
+from app.purifier_schedules import purifier_schedules
 from app.dreame import (
     DreameCommand,
     DreameError,
@@ -885,6 +886,7 @@ async def lifespan(_: FastAPI):
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
     alert_task = asyncio.create_task(alert_monitor.run_monitor(sys.modules[__name__]))
     wh_sched_task = asyncio.create_task(zero_cold_schedules.run_loop(water_heater))
+    purifier_sched_task = asyncio.create_task(purifier_schedules.run_loop(purifier))
     await ezviz.start()
     try:
         yield
@@ -895,7 +897,11 @@ async def lifespan(_: FastAPI):
         xiaomi_scale_task.cancel()
         alert_task.cancel()
         wh_sched_task.cancel()
-        await asyncio.gather(schedule_task, discovery_task, xiaomi_scale_task, alert_task, wh_sched_task, return_exceptions=True)
+        purifier_sched_task.cancel()
+        await asyncio.gather(
+            schedule_task, discovery_task, xiaomi_scale_task, alert_task, wh_sched_task, purifier_sched_task,
+            return_exceptions=True,
+        )
         registry.close()
 
 

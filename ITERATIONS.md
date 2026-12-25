@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-25 — 史密斯净水机定时加热任务与 iPhone 16 Pro 界面适配
+
+- 新增 `app/purifier_schedules.py` 周期时段调度器及 `/api/purifier/schedules` 增删改查接口：一条规则统一管理加热开启与关闭时段（`HH:MM ~ HH:MM`，支持跨午夜），重复周期可选「工作日（周一~五）」「周末（周六~日）」「每天」，原子持久化至 `data/purifier_schedules.json`（`0600`），按日幂等防重复触发，并在 AI-LiNK 回读偏慢时补查一次设备状态防误报失败。
+- 优化净水机 H5 视图适配 iPhone 16 Pro（`purifier.css?v=4`）：数据指标卡片调整为紧凑 3×2 网格、启用 `#purifierView` 纵向顺滑滚动与底部安全区留白、下拉框与时间输入统一 `16px` 防止 iOS Safari 聚焦放大。
+- 新增独立前端定时面板 `app/static/purifier_schedules.js?v=1` 并同时挂载至 H5（`h5.js?v=66`）与桌面端（`app.js?v=57`），新增 `tests/test_purifier_schedules.py` 并更新 89 路由回归测试。
+
 ## 2026-12-25 — 燃气热水器一键零冷水周期定时与 iPhone 16 Pro 界面适配
 
 - 新增 `app/water_heater_schedules.py` 持久化周期调度器及 `/api/water-heater/schedules` 增删改查接口：支持按北京时间任意 `HH:MM` 定时开启或关闭一键零冷水，重复周期可选「工作日（周一~五）」「周末（周六~日）」「每天」。

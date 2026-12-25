@@ -70,6 +70,7 @@ const tvRefresh = createTVRefresh(model, {
 });
 const aupuSetupDialog = el("#aupuSetupDialog");
 let purifierPanel;
+let purifierSchedulePanel;
 let scenesAlertsPanel;
 let waterHeaterPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
@@ -358,7 +359,7 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
         model.ezviz = await api("/api/ezviz", { headers: requestHeaders() });
         renderEzviz();
       } else if (view === "purifier") {
-        await purifierPanel?.refresh();
+        await Promise.all([purifierPanel?.refresh(), purifierSchedulePanel?.load()]);
       } else if (view === "water-heater") {
         model.waterHeater = await api("/api/water-heater", { headers: requestHeaders() });
         renderWaterHeater();
@@ -2150,6 +2151,9 @@ async function bootstrap() {
   } else {
     el("#purifierStatus").textContent = "加载失败，请刷新页面";
     el("#purifierSetupButton").disabled = true;
+  }
+  if (typeof createPurifierSchedulePanel === "function") {
+    purifierSchedulePanel = createPurifierSchedulePanel({ mobile: true, api, headers: requestHeaders, showToast });
   }
   if (model.legacyToken) {
     const legacyToken = model.legacyToken;

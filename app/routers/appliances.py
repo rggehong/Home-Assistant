@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app import main
 from app.water_heater_schedules import ZeroColdScheduleCreate, ZeroColdScheduleUpdate
+from app.purifier_schedules import PurifierScheduleCreate, PurifierScheduleUpdate
 from app.water_heater import (
     HuaweiAuthBeginRequest,
     HuaweiAuthSendCodeRequest,
@@ -171,6 +172,41 @@ async def ais_light_bind() -> dict[str, Any]:
 @router.get("/api/purifier", dependencies=[Depends(main.require_token)])
 async def purifier_status() -> dict[str, Any]:
     return await main.purifier.status()
+
+
+@router.get("/api/purifier/schedules", dependencies=[Depends(main.require_token)])
+async def list_purifier_schedules() -> list[dict[str, Any]]:
+    return main.purifier_schedules.list_rules()
+
+
+@router.post("/api/purifier/schedules", dependencies=[Depends(main.require_token)])
+async def create_purifier_schedule(payload: PurifierScheduleCreate, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return main.purifier_schedules.add_rule(payload)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
+
+
+@router.put("/api/purifier/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+async def update_purifier_schedule(rule_id: str, payload: PurifierScheduleUpdate, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return main.purifier_schedules.update_rule(rule_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="定时规则不存在") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
+
+
+@router.delete("/api/purifier/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+async def delete_purifier_schedule(rule_id: str, response: Response) -> dict[str, bool]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        main.purifier_schedules.delete_rule(rule_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="定时规则不存在") from exc
 
 
 @router.post("/api/purifier/captcha", dependencies=[Depends(main.require_token)])

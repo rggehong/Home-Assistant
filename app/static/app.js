@@ -38,6 +38,7 @@ const tvRefresh = createTVRefresh(state, {
 });
 const aupuSetupDialog = document.querySelector("#desktopAupuSetupDialog");
 let purifierPanel;
+let purifierSchedulePanel;
 let hotataDraftDirty = false;
 let scenesAlertsPanel;
 let waterHeaterPanel;
@@ -272,6 +273,7 @@ function loadSecondaryData(keys = null) {
     })),
     include("scenes", () => scenesAlertsPanel?.load(false)),
     include("purifier", () => purifierPanel?.refresh()),
+    include("purifier-schedules", () => purifierSchedulePanel?.load()),
     include("water-heater", () => loadSecondary("water-heater", "/api/water-heater", (value) => {
       state.waterHeater = value;
       renderWaterHeater();
@@ -1470,6 +1472,9 @@ async function bootstrap() {
   } else {
     document.querySelector("#desktopPurifierStatus").textContent = "加载失败，请刷新页面";
     document.querySelector("#desktopPurifierSetup").disabled = true;
+  }
+  if (typeof createPurifierSchedulePanel === "function") {
+    purifierSchedulePanel = createPurifierSchedulePanel({ mobile: false, api, headers, showToast });
   }
   if (state.legacyToken) {
     const legacyToken = state.legacyToken;

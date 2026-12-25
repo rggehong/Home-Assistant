@@ -1,9 +1,9 @@
-/* Keep the two themes; only the purifier uses this compact readings grid. */
+/* Keep the two themes; iPhone 16 Pro compact layout + Desktop support for DR1600HF2 purifier. */
 .purifier-status[data-online="true"] { color: var(--purifier-accent); }
 .purifier-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 2px 10px;
   justify-content: space-between;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -13,93 +13,121 @@
 .purifier-metrics[hidden], .purifier-hint[hidden], .purifier-meta [hidden] { display: none; }
 .purifier-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin: 0;
   overflow-wrap: anywhere;
 }
 .purifier-metrics div {
   display: grid;
   align-content: center;
-  gap: 5px;
-  padding: clamp(10px, 2vh, 22px) 12px;
-  border-radius: 15px;
-  background: #f6f7f7;
+  gap: 3px;
+  padding: 9px 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(7, 130, 72, 0.1);
+  text-align: center;
 }
-.purifier-metrics dt, .purifier-metrics small { color: var(--muted); font-size: 12px; }
+.purifier-metrics dt, .purifier-metrics small { color: var(--muted); font-size: 11px; }
 .purifier-metrics dd {
   margin: 0;
-  font-size: clamp(20px, 6vw, 27px);
-  font-weight: 650;
+  font-size: clamp(16px, 4.6vw, 20px);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
-.purifier-metrics small { margin-left: 4px; font-weight: 500; }
-.purifier-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
-.purifier-metrics:not([hidden]) + .purifier-hint { margin-top: 8px; }
+.purifier-metrics small { margin-left: 2px; font-weight: 500; }
+.purifier-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.purifier-metrics:not([hidden]) + .purifier-hint { margin-top: 6px; }
 .purifier-control[hidden] { display: none; }
 .purifier-control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  gap: 4px 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(25, 72, 48, 0.11);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.82);
 }
 .purifier-control strong, .purifier-control small { display: block; }
-.purifier-control strong { font-size: 13px; }
-.purifier-control small { color: var(--muted); font-size: 12px; }
+.purifier-control strong { font-size: 13px; color: #173226; }
+.purifier-control small { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .purifier-control .purifier-hint { grid-column: 1 / -1; }
 .purifier-heating {
-  min-height: 44px;
-  padding: 0 12px;
+  min-height: 36px;
+  padding: 0 13px;
   border: 1px solid var(--purifier-accent);
   border-radius: 10px;
-  color: var(--purifier-accent);
-  background: transparent;
+  color: #fff;
+  background: var(--purifier-accent);
   font: inherit;
   font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
 }
-.purifier-heating:disabled { opacity: .5; cursor: not-allowed; }
-.purifier-setting-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.purifier-heating:disabled { opacity: .48; cursor: not-allowed; }
+.purifier-setting-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; }
 .purifier-setting-actions select {
   min-width: 0;
   max-width: 100%;
-  min-height: 44px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #c7d9ce;
   border-radius: 10px;
-  background: transparent;
-  color: inherit;
+  background: #fff;
+  color: #173226;
   font: inherit;
-  font-size: 13px;
+  font-size: 16px;
 }
-.purifier-setting-actions select:disabled { opacity: .6; }
-#desktopPurifier .purifier-setting-actions select { color-scheme: dark; }
+.purifier-setting-actions select:disabled { opacity: .55; }
+#desktopPurifier .purifier-setting-actions select { color-scheme: dark; background: transparent; color: inherit; font-size: 13px; }
+#desktopPurifier .purifier-control { background: transparent; border-color: var(--line); }
+#desktopPurifier .purifier-control strong { color: inherit; }
+#desktopPurifier .purifier-heating { background: transparent; color: var(--purifier-accent); }
 @media (max-width: 340px) {
   .purifier-setting { grid-template-columns: minmax(0, 1fr); }
 }
 
-#purifierView .purifier-card {
-  --purifier-accent: #078248;
-  grid-template-columns: minmax(0, 1fr);
-  padding: clamp(14px, 4.5vw, 22px);
-  gap: 12px;
+/* iPhone 16 Pro scrollable & compact purifier view */
+body[data-view="purifier"] #purifierView {
+  display: block;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
 }
-#purifierView .purifier-status { margin-top: 6px; font-size: 13px; }
+
+#purifierView .purifier-card {
+  --purifier-accent: #2b7651;
+  display: flex;
+  flex-direction: column;
+  align-content: start;
+  padding: 16px 15px;
+  gap: 10px;
+  border-radius: 24px;
+}
+#purifierView .purifier-header h2 {
+  font-size: 20px;
+  margin: 2px 0;
+}
+#purifierView .purifier-status { margin-top: 2px; font-size: 12px; }
 #purifierView .purifier-metrics div:first-child {
   background: var(--green-soft);
   color: var(--purifier-accent);
 }
 #purifierView .purifier-metrics div:first-child :is(dt,small) { color: inherit; }
-#purifierView .purifier-metrics div:last-child:nth-child(odd) { grid-column: 1 / -1; }
-#purifierView .purifier-meta { flex-direction: column; }
-@media (max-height: 640px) {
-  #purifierView .purifier-card { gap: 8px; padding: 12px; }
-  #purifierView .purifier-metrics { gap: 6px; }
-  #purifierView .purifier-metrics div { gap: 2px; padding: 7px 10px; }
+#purifierView .purifier-meta { flex-direction: row; }
+#purifierView .aupu-setup-button {
+  margin-top: 2px;
+  min-height: 38px;
+  font-size: 12px;
+  padding: 8px 12px;
+}
+
+.purifier-sched-mount {
+  width: 100%;
 }
 
 #desktopPurifier {
@@ -109,7 +137,7 @@
   gap: 7px;
 }
 #desktopPurifier .desktop-aupu-title strong { white-space: normal; }
-#desktopPurifier :is(.purifier-meta, .purifier-readings, .purifier-control) { grid-column: 1 / -1; }
+#desktopPurifier :is(.purifier-meta, .purifier-readings, .purifier-control, .purifier-sched-mount) { grid-column: 1 / -1; }
 #desktopPurifier .purifier-metrics { grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 5px; }
 #desktopPurifier .purifier-metrics div {
   gap: 3px;
@@ -122,6 +150,25 @@
 #desktopPurifier .purifier-metrics dd { font-size: 14px; color: var(--purifier-accent); }
 #desktopPurifier .purifier-metrics :is(dt, small) { font-size: 9px; }
 #desktopPurifier :is(.purifier-meta, .purifier-hint, .purifier-status) { font-size: 10px; }
+#desktopPurifier .wh-sched-card {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--line);
+}
+#desktopPurifier .wh-sched-head strong,
+#desktopPurifier .wh-sched-time {
+  color: inherit;
+}
+#desktopPurifier .wh-sched-item {
+  background: rgba(255, 255, 255, 0.05);
+}
+#desktopPurifier .wh-sched-form .wh-select,
+#desktopPurifier .wh-sched-form .wh-time-input {
+  color-scheme: dark;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  border-color: var(--line);
+  font-size: 13px;
+}
 @media (max-width: 920px) {
   .desktop-cloud-row:has(#desktopPurifier) { grid-template-columns: minmax(0, 1fr); }
 }

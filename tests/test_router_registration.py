@@ -5,6 +5,7 @@ import tests._env  # noqa: F401
 from app import main
 
 EXPECTED_ROUTES = [
+    ('DELETE', '/api/purifier/schedules/{rule_id}'),
     ('DELETE', '/api/schedules/{schedule_id}'),
     ('DELETE', '/api/water-heater/schedules/{rule_id}'),
     ('GET', '/'),
@@ -29,6 +30,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/overview'),
     ('GET', '/api/plug'),
     ('GET', '/api/purifier'),
+    ('GET', '/api/purifier/schedules'),
     ('GET', '/api/scenes'),
     ('GET', '/api/schedules'),
     ('GET', '/api/tmall'),
@@ -74,6 +76,7 @@ EXPECTED_ROUTES = [
     ('POST', '/api/purifier/captcha'),
     ('POST', '/api/purifier/command'),
     ('POST', '/api/purifier/login'),
+    ('POST', '/api/purifier/schedules'),
     ('POST', '/api/scenes/{scene_id}/run'),
     ('POST', '/api/schedules'),
     ('POST', '/api/tv/apps/{app_id}'),
@@ -88,6 +91,7 @@ EXPECTED_ROUTES = [
     ('POST', '/api/water-heater/select'),
     ('PUT', '/api/alerts/config'),
     ('PUT', '/api/hotata/settings'),
+    ('PUT', '/api/purifier/schedules/{rule_id}'),
     ('PUT', '/api/water-heater/schedules/{rule_id}'),
     ('PUT', '/api/xiaomi-scale/preferences'),
 ]
