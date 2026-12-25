@@ -2,6 +2,11 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-26 — 柔和苹果字阶调优与 iPhone 自动跟随系统浅色/深色模式
+
+- 调优 `app/static/h5_polish.css?v=3` 与 `app/static/desktop_polish.css?v=3` 字重与字阶：将标题/数值/下拉框从偏粗扎眼的 `700`/`20px–28px`/`16px select` 整体收敛为柔和克制的苹果字阶（常规 `400`、标签与按钮 `500`、标题 `16px 600`、弱眩光深灰 `#1D1D1F` / 暗色柔白 `#E5E5EA`），兼顾 iPhone 16 Pro 观感舒适度与清晰度。
+- 为 H5 全部 14 个页面及所有弹窗完整接入 `@media (prefers-color-scheme: dark)` 自动深色模式（OLED 纯黑底 `#000000` + `#1C1C1E` 卡片 + `#2C2C2E` 内嵌控件 + 苹果暗色系统语义色），并在 `h5.html` 配置双 `theme-color` 元标签跟随系统切换 Safari 状态栏色调。
+
 ## 2026-12-26 — 全面对齐 Apple iOS 18 / macOS Sequoia 视觉规范
 
 - 升级 `app/static/h5_polish.css?v=2` 为原生 Apple iOS / Apple Home 视觉语言：采用标准 `systemGroupedBackground`（`#F2F2F7`）与纯白分组卡片、苹果系统蓝（`#007AFF`）主交互色与 iOS 语义绿（`#34C759`）/ 暖橙（`#FF9500`）/ 警示红（`#FF3B30`）；将房间切换栏与空调模式栏重构为原生 iOS 分段控制器（Segmented Control），升级拨动开关为原生 iOS `UISwitch` 风格，底部导航升级为通栏磨砂 `UITabBar`，并同步 Safari 状态栏 `theme-color` 为 `#f2f2f7`。
