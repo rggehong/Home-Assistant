@@ -7,9 +7,12 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
 
   let hoodState = null;
   let ovenState = null;
+  let ovenSchedules = [];
   let hoodBusy = false;
   let ovenBusy = false;
+  let ovenSchedBusy = false;
   let ovenDraft = { work_model: 4, temperature: 100, minutes: 20 };
+  let ovenSchedDraft = { start_time: "07:15", repeat: "once" };
 
   function esc(val) {
     return String(val ?? "")
@@ -220,6 +223,43 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
             启动${esc(activeMode?.name || "烹饪")}（${ovenDraft.temperature}°C · ${ovenDraft.minutes}分钟）
           </button>
         </div>` : ""}
+        <div class="ka-block">
+          <div class="ka-block-head"><strong>定时烹饪任务</strong><small>到达时间自动按下方所选模式启动</small></div>
+          <form class="wh-sched-form" data-oven-sched-form>
+            <div class="wh-sched-submit-row">
+              <input class="wh-time-input" type="time" data-oven-sched-time value="${esc(ovenSchedDraft.start_time)}" required>
+              <select class="wh-select" data-oven-sched-repeat>
+                <option value="once" ${ovenSchedDraft.repeat === "once" ? "selected" : ""}>仅一次</option>
+                <option value="workdays" ${ovenSchedDraft.repeat === "workdays" ? "selected" : ""}>工作日（周一~五）</option>
+                <option value="weekends" ${ovenSchedDraft.repeat === "weekends" ? "selected" : ""}>周末（周六~日）</option>
+                <option value="daily" ${ovenSchedDraft.repeat === "daily" ? "selected" : ""}>每天</option>
+              </select>
+              <button type="submit" class="wh-btn primary" ${ovenSchedBusy ? "disabled" : ""}>添加定时</button>
+            </div>
+          </form>
+          <div class="wh-sched-list">
+            ${ovenSchedules.length ? ovenSchedules.map((r) => {
+              const note = !r.enabled
+                ? (r.repeat === "once" && r.last_status === "ok" ? "单次已执行完成" : "已暂停")
+                : (r.last_status === "ok" ? `上次成功 (${r.last_run_date || ""})` : (r.last_status === "failed" ? `上次失败：${r.last_error || "请检查炉门"}` : "等待触发"));
+              return `
+                <div class="wh-sched-item${r.enabled ? "" : " is-off"}">
+                  <div class="wh-sched-info">
+                    <div class="wh-sched-time">
+                      <span>${esc(r.start_time)} · ${esc(r.mode_name)} ${r.temperature}°C/${r.minutes}分</span>
+                      <span class="wh-sched-tag">${esc(r.repeat_label || r.repeat)}</span>
+                    </div>
+                    <div class="wh-sched-sub">${esc(note)}</div>
+                  </div>
+                  <div class="wh-sched-actions">
+                    <button type="button" class="wh-btn" data-oven-sched-toggle="${esc(r.id)}" ${ovenSchedBusy ? "disabled" : ""}>${r.enabled ? "暂停" : "启用"}</button>
+                    <button type="button" class="wh-btn danger" data-oven-sched-del="${esc(r.id)}" ${ovenSchedBusy ? "disabled" : ""}>删除</button>
+                  </div>
+                </div>
+              `;
+            }).join("") : `<div class="wh-sched-empty">暂无蒸烤箱定时任务（使用上方所选模式、温度与时长）</div>`}
+          </div>
+        </div>
         ${d.reported_at ? `<p class="ka-foot">上次上报：${esc(d.reported_at)}</p>` : ""}
       </article>
     `;
@@ -265,6 +305,96 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
         `确认远程启动蒸烤箱「${m?.name || "烹饪"}」（${ovenDraft.temperature}℃，${ovenDraft.minutes} 分钟）？请确认炉腔内已放好食材且炉门闭合。`,
       );
     });
+    ovenRoot.querySelector("[data-oven-sched-time]")?.addEventListener("change", (e) => {
+      ovenSchedDraft.start_time = e.target.value || "07:15";
+    });
+    ovenRoot.querySelector("[data-oven-sched-repeat]")?.addEventListener("change", (e) => {
+      ovenSchedDraft.repeat = e.target.value || "once";
+    });
+    ovenRoot.querySelector("[data-oven-sched-form]")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (ovenSchedBusy) return;
+      const tVal = ovenRoot.querySelector("[data-oven-sched-time]")?.value || ovenSchedDraft.start_time;
+      const rVal = ovenRoot.querySelector("[data-oven-sched-repeat]")?.value || ovenSchedDraft.repeat;
+      ovenSchedDraft = { start_time: tVal, repeat: rVal };
+      ovenSchedBusy = true;
+      renderOven();
+      try {
+        await api("/api/oven/schedules", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({
+            start_time: tVal,
+            repeat: rVal,
+            work_model: ovenDraft.work_model,
+            temperature: ovenDraft.temperature,
+            minutes: ovenDraft.minutes,
+            enabled: true,
+          }),
+        });
+        showToast("蒸烤箱定时任务已添加");
+        await loadOvenSchedules();
+      } catch (err) {
+        showToast(err?.message || "添加蒸烤箱定时失败");
+      } finally {
+        ovenSchedBusy = false;
+        renderOven();
+      }
+    });
+    ovenRoot.querySelectorAll("[data-oven-sched-toggle]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (ovenSchedBusy) return;
+        const rule = ovenSchedules.find((x) => x.id === btn.dataset.ovenSchedToggle);
+        if (!rule) return;
+        ovenSchedBusy = true;
+        renderOven();
+        try {
+          await api(`/api/oven/schedules/${encodeURIComponent(rule.id)}`, {
+            method: "PUT",
+            headers: headers(true),
+            body: JSON.stringify({ enabled: !rule.enabled }),
+          });
+          showToast(rule.enabled ? "已暂停该定时" : "已启用该定时");
+          await loadOvenSchedules();
+        } catch (err) {
+          showToast(err?.message || "更新定时失败");
+        } finally {
+          ovenSchedBusy = false;
+          renderOven();
+        }
+      });
+    });
+    ovenRoot.querySelectorAll("[data-oven-sched-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (ovenSchedBusy) return;
+        const id = btn.dataset.ovenSchedDel;
+        if (!window.confirm("确认删除这条蒸烤箱定时任务？")) return;
+        ovenSchedBusy = true;
+        renderOven();
+        try {
+          await api(`/api/oven/schedules/${encodeURIComponent(id)}`, {
+            method: "DELETE",
+            headers: headers(true),
+          });
+          showToast("已删除定时任务");
+          await loadOvenSchedules();
+        } catch (err) {
+          showToast(err?.message || "删除定时失败");
+        } finally {
+          ovenSchedBusy = false;
+          renderOven();
+        }
+      });
+    });
+  }
+
+  async function loadOvenSchedules() {
+    try {
+      const list = await api("/api/oven/schedules", { headers: headers() });
+      ovenSchedules = Array.isArray(list) ? list : [];
+    } catch {
+      ovenSchedules = [];
+    }
   }
 
   async function refreshHood(force = false) {
@@ -280,7 +410,11 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
   async function refreshOven(force = false) {
     if (!ovenRoot) return;
     try {
-      ovenState = await api(`/api/oven${force ? "?refresh=1" : ""}`, { headers: headers() });
+      const [st] = await Promise.all([
+        api(`/api/oven${force ? "?refresh=1" : ""}`, { headers: headers() }),
+        loadOvenSchedules(),
+      ]);
+      ovenState = st;
     } catch (err) {
       ovenState = { configured: true, online: false, error: err?.message || "读取失败", name: "史密斯蒸烤箱", model: "KZQ45-M1Wi", status_label: "—", modes: [] };
     }

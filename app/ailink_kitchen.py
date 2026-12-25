@@ -184,16 +184,20 @@ async def _find_ailink_device(config: dict[str, Any], category: str, model_hint:
 
 
 async def _invoke_ailink(config: dict[str, Any], device_id: str, profile: dict[str, Any], identifier: str, input_data: dict[str, Any]) -> None:
-    """Send a single verified AI-LiNK invokeMethod command."""
+    """Send a single verified AI-LiNK invokeMethod command (exact official 3-field profile)."""
+    clean_profile = {
+        "deviceId": readings.text(profile.get("deviceId") or device_id),
+        "productType": readings.text(profile.get("productType")),
+        "deviceType": readings.text(profile.get("deviceType")),
+    }
     payload = {
         "userId": config["user_id"],
         "familyId": config["family_id"],
-        "deviceId": device_id,
         "appSource": 2,
         "commandSource": 1,
         "invokeTime": datetime.now(readings.CHINA).strftime("%Y-%m-%d %H:%M:%S"),
         "payLoad": json.dumps({
-            "profile": profile,
+            "profile": clean_profile,
             "service": {"identifier": identifier, "inputData": input_data},
         }, ensure_ascii=False, separators=(",", ":")),
     }
@@ -263,8 +267,12 @@ class RangeHoodController:
         err_code = _to_int(out.get("errorCode"), 0)
         can_write = online and err_code == 0 and not faults
 
-        self._last_profile = profile
         self._last_device_id = readings.text(detail.get("deviceId") or entry.get("deviceId"))
+        self._last_profile = {
+            "deviceId": self._last_device_id,
+            "productType": readings.text(detail.get("productMajorClassCode") or entry.get("deviceCategory") or profile.get("productType") or HOOD_CATEGORY),
+            "deviceType": readings.text(detail.get("productModel") or profile.get("deviceType") or HOOD_MODEL),
+        }
 
         return {
             "id": "aosmith-hood",
@@ -413,8 +421,12 @@ class SteamOvenController:
         has_error = err_code not in ("0", "") or _to_int(out.get("errorStatus"), 0) != 0 or bool(faults)
         can_write = online and not has_error
 
-        self._last_profile = profile
         self._last_device_id = readings.text(detail.get("deviceId") or entry.get("deviceId"))
+        self._last_profile = {
+            "deviceId": self._last_device_id,
+            "productType": readings.text(detail.get("productMajorClassCode") or entry.get("deviceCategory") or profile.get("productType") or OVEN_CATEGORY),
+            "deviceType": readings.text(detail.get("productModel") or profile.get("deviceType") or OVEN_MODEL),
+        }
         self._last_raw = dict(out)
 
         return {

@@ -12,6 +12,7 @@ from app import main
 from app.water_heater_schedules import ZeroColdScheduleCreate, ZeroColdScheduleUpdate
 from app.purifier_schedules import PurifierScheduleCreate, PurifierScheduleUpdate
 from app.ailink_kitchen import KitchenApplianceError, RangeHoodCommand, SteamOvenCommand
+from app.oven_schedules import OvenScheduleCreate, OvenScheduleUpdate
 from app.water_heater import (
     HuaweiAuthBeginRequest,
     HuaweiAuthSendCodeRequest,
@@ -251,20 +252,19 @@ async def hood_status(refresh: bool = False) -> dict[str, Any]:
     return await main.range_hood.status(refresh=refresh)
 
 
-@router.post("/api/hood/command", dependencies=[Depends(main.require_token)])
-async def hood_command(payload: RangeHoodCommand, request: Request, response: Response) -> dict[str, Any]:
+def _check_kitchen_origin(request: Request) -> None:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
     origin = request.headers.get("origin")
     site = request.headers.get("sec-fetch-site")
-    host = request.headers.get("host", "")
-    trusted = {f"{request.url.scheme}://{host}"}
-    if main.PUBLIC_BASE_URL:
-        pub = urlsplit(main.PUBLIC_BASE_URL)
-        if pub.scheme and pub.netloc:
-            trusted.add(f"{pub.scheme}://{pub.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted):
+    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
+    if (site and site not in ("same-origin", "none")) or (origin and origin != same_origin):
         raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+
+
+@router.post("/api/hood/command", dependencies=[Depends(main.require_token)])
+async def hood_command(payload: RangeHoodCommand, request: Request, response: Response) -> dict[str, Any]:
+    _check_kitchen_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         return await main.range_hood.command(payload)
@@ -279,23 +279,49 @@ async def oven_status(refresh: bool = False) -> dict[str, Any]:
 
 @router.post("/api/oven/command", dependencies=[Depends(main.require_token)])
 async def oven_command(payload: SteamOvenCommand, request: Request, response: Response) -> dict[str, Any]:
-    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
-        raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
-    origin = request.headers.get("origin")
-    site = request.headers.get("sec-fetch-site")
-    host = request.headers.get("host", "")
-    trusted = {f"{request.url.scheme}://{host}"}
-    if main.PUBLIC_BASE_URL:
-        pub = urlsplit(main.PUBLIC_BASE_URL)
-        if pub.scheme and pub.netloc:
-            trusted.add(f"{pub.scheme}://{pub.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted):
-        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    _check_kitchen_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         return await main.steam_oven.command(payload)
     except KitchenApplianceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/api/oven/schedules", dependencies=[Depends(main.require_token)])
+async def list_oven_schedules() -> list[dict[str, Any]]:
+    return main.oven_schedules.list_rules()
+
+
+@router.post("/api/oven/schedules", dependencies=[Depends(main.require_token)])
+async def create_oven_schedule(payload: OvenScheduleCreate, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return main.oven_schedules.add_rule(payload)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
+
+
+@router.put("/api/oven/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+async def update_oven_schedule(rule_id: str, payload: OvenScheduleUpdate, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return main.oven_schedules.update_rule(rule_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="定时规则不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
+
+
+@router.delete("/api/oven/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+async def delete_oven_schedule(rule_id: str, response: Response) -> dict[str, bool]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        main.oven_schedules.delete_rule(rule_id)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="定时规则不存在") from exc
 
 
 @router.get("/api/water-heater", dependencies=[Depends(main.require_token)])

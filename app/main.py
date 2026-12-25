@@ -62,6 +62,7 @@ from app.water_heater import water_heater
 from app.water_heater_schedules import zero_cold_schedules
 from app.purifier_schedules import purifier_schedules
 from app.ailink_kitchen import KitchenApplianceError, RangeHoodCommand, SteamOvenCommand, range_hood, steam_oven
+from app.oven_schedules import oven_schedules
 from app.dreame import (
     DreameCommand,
     DreameError,
@@ -888,6 +889,7 @@ async def lifespan(_: FastAPI):
     alert_task = asyncio.create_task(alert_monitor.run_monitor(sys.modules[__name__]))
     wh_sched_task = asyncio.create_task(zero_cold_schedules.run_loop(water_heater))
     purifier_sched_task = asyncio.create_task(purifier_schedules.run_loop(purifier))
+    oven_sched_task = asyncio.create_task(oven_schedules.run_loop(steam_oven))
     await ezviz.start()
     try:
         yield
@@ -899,8 +901,9 @@ async def lifespan(_: FastAPI):
         alert_task.cancel()
         wh_sched_task.cancel()
         purifier_sched_task.cancel()
+        oven_sched_task.cancel()
         await asyncio.gather(
-            schedule_task, discovery_task, xiaomi_scale_task, alert_task, wh_sched_task, purifier_sched_task,
+            schedule_task, discovery_task, xiaomi_scale_task, alert_task, wh_sched_task, purifier_sched_task, oven_sched_task,
             return_exceptions=True,
         )
         registry.close()

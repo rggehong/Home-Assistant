@@ -5,6 +5,7 @@ import tests._env  # noqa: F401
 from app import main
 
 EXPECTED_ROUTES = [
+    ('DELETE', '/api/oven/schedules/{rule_id}'),
     ('DELETE', '/api/purifier/schedules/{rule_id}'),
     ('DELETE', '/api/schedules/{schedule_id}'),
     ('DELETE', '/api/water-heater/schedules/{rule_id}'),
@@ -29,6 +30,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/hotata'),
     ('GET', '/api/opple'),
     ('GET', '/api/oven'),
+    ('GET', '/api/oven/schedules'),
     ('GET', '/api/overview'),
     ('GET', '/api/plug'),
     ('GET', '/api/purifier'),
@@ -76,6 +78,7 @@ EXPECTED_ROUTES = [
     ('POST', '/api/hotata/login'),
     ('POST', '/api/opple/command'),
     ('POST', '/api/oven/command'),
+    ('POST', '/api/oven/schedules'),
     ('POST', '/api/plug/command'),
     ('POST', '/api/purifier/captcha'),
     ('POST', '/api/purifier/command'),
@@ -95,6 +98,7 @@ EXPECTED_ROUTES = [
     ('POST', '/api/water-heater/select'),
     ('PUT', '/api/alerts/config'),
     ('PUT', '/api/hotata/settings'),
+    ('PUT', '/api/oven/schedules/{rule_id}'),
     ('PUT', '/api/purifier/schedules/{rule_id}'),
     ('PUT', '/api/water-heater/schedules/{rule_id}'),
     ('PUT', '/api/xiaomi-scale/preferences'),

@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-26 — 修复油烟机/蒸烤箱控制请求失败并新增蒸烤箱定时烹饪功能
+
+- 修复 `app/routers/appliances.py` 中 `hood_command` 与 `oven_command` 引用不存在属性 `main.PUBLIC_BASE_URL` 导致所有写入指令返回 HTTP 500 的缺陷，统一改用与 `purifier_command` 一致的 `same_origin` 校验；同步将 `app/ailink_kitchen.py` 的 `/device/invokeMethod` `profile` 收敛为官方 3 字段格式 `{deviceId, productType, deviceType}`。
+- 新增 `app/oven_schedules.py` 蒸烤箱定时烹饪调度器及 `/api/oven/schedules` 增删改查接口（接入 `app/main.py` 后台常驻任务）：支持按北京时间 `HH:MM` 设定单次（执行后自动停用）/ 工作日 / 周末 / 每天定时启动任意模式、温度与时长，持久化至 `data/oven_schedules.json`（`0600`），并强制复用炉门闭合安全校验。
+- 更新 `app/static/kitchen_panels.js?v=2`，在 H5 与桌面端蒸烤箱卡片内集成「定时烹饪任务」添加表单与启停/删除列表；新增 `tests/test_oven_schedules.py` 并更新 97 路由回归测试。
+
 ## 2026-12-26 — 接入史密斯油烟机与蒸烤箱，并新增厨房常规联动场景
 
 - 新增 `app/ailink_kitchen.py` 及 4 条鉴权接口（`GET/POST /api/hood`、`/api/oven`），复用已有 AI-LiNK 家庭授权零配置接入 **史密斯油烟机（CXW-350-Q2CAi/Wi）**（电源、0–4 档风速/爆炒、照明、延时关机、烟灶联动、新风换气、清洁锁屏）与 **史密斯蒸烤箱（KZQ45-M1Wi）**（实时模式/温度/剩余时间/炉门/水箱/除垢状态读取，以及门闭合安全拦截下的电源、炉灯、暂停/继续/停止与 9 种常用烹饪模式启动）。
