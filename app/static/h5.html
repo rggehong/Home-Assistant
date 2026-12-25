@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#f6f6f8" media="(prefers-color-scheme: light)">
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>智能家居</title>
@@ -13,20 +13,41 @@
     <link rel="stylesheet" href="/static/scenes_alerts.css?v=1">
     <link rel="stylesheet" href="/static/purifier.css?v=4">
     <link rel="stylesheet" href="/static/water_heater.css?v=4">
-    <link rel="stylesheet" href="/static/h5_polish.css?v=4">
+    <link rel="stylesheet" href="/static/h5_polish.css?v=5">
   </head>
-  <body>
+  <body data-view="home">
     <main class="app-shell">
       <header class="mobile-header">
         <div class="header-overview">
-          <p id="today">家庭气候</p>
+          <div class="home-title-stack">
+            <strong>我的家</strong>
+            <span id="homeEnvSummary">正在同步家庭状态…</span>
+          </div>
+          <div class="subpage-bar">
+            <button id="subpageBackBtn" class="subpage-back-btn" type="button" aria-label="返回首页">
+              <svg class="ln-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+              <span>返回</span>
+            </button>
+            <strong id="subpageTitle" class="subpage-title"></strong>
+          </div>
+          <p id="today">空调控制</p>
           <div class="status-line" id="statusLine"><i></i><span>正在连接本地空调</span></div>
         </div>
         <div class="header-actions">
-          <button id="syncButton" class="round-button" aria-label="刷新">↻</button>
-          <button id="authButton" class="avatar-button" aria-label="家庭账户">家</button>
+          <button id="alertBellButton" class="header-bell-button" type="button" aria-label="消息与告警">
+            <svg class="ln-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 15.5h11l-1.3-2.2V10a4.2 4.2 0 1 0-8.4 0v3.3l-1.3 2.2Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
+            <span id="alertBellBadge" class="bell-badge" hidden></span>
+          </button>
+          <button id="syncButton" class="round-button" type="button" aria-label="刷新">
+            <svg class="ln-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+          </button>
+          <button id="authButton" class="avatar-button" type="button" aria-label="家庭账户">
+            <svg class="ln-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19.5a6.5 6.5 0 0 1 13 0"/></svg>
+          </button>
         </div>
       </header>
+
+      <section class="home-view" id="homeView" aria-label="智能家居首页"></section>
 
       <nav class="room-tabs" id="roomTabs" aria-label="选择房间"></nav>
 
@@ -676,21 +697,23 @@
 
       <section id="scenesView" aria-label="场景联动与告警总览"></section>
 
-      <nav class="view-nav" aria-label="页面功能">
-        <button class="active" data-view="control"><span class="brand-mark brand-gree" aria-hidden="true">GREE</span><span>格力空调</span></button>
-        <button data-view="scenes"><span class="brand-mark" aria-hidden="true">SCENE</span><span>场景告警</span></button>
-        <button data-view="tv"><span class="brand-mark brand-sony" aria-hidden="true">SONY</span><span>索尼电视</span></button>
-        <button data-view="aupu"><span class="brand-mark" aria-hidden="true">AUPU</span><span>奥普浴霸</span></button>
-        <button data-view="opple"><span class="brand-mark" aria-hidden="true">OPPLE</span><span>欧普照明</span></button>
-        <button data-view="plug"><span class="brand-mark" aria-hidden="true">MIJIA</span><span>智能插座</span></button>
-        <button data-view="ezviz"><span class="brand-mark brand-ezviz" aria-hidden="true">EZVIZ</span><span>萤石摄像头</span></button>
-        <button data-view="xiaomi-scale"><span class="brand-mark brand-scale" aria-hidden="true">MI</span><span>小米电子秤</span></button>
-        <button data-view="dreame"><span class="brand-mark brand-dreame" aria-hidden="true">DREAME</span><span>追觅扫地机</span></button>
-        <button data-view="hotata"><span class="brand-mark brand-hotata" aria-hidden="true">HOTATA</span><span>好太太晾衣机</span></button>
-        <button data-view="schedule"><span class="brand-mark brand-symbol" aria-hidden="true">◷</span><span>定时任务</span></button>
-        <button data-view="smart-device"><span class="brand-mark" aria-hidden="true">TMALL</span><span>天猫精灵</span></button>
-        <button data-view="purifier"><span class="brand-mark brand-smith" aria-hidden="true">A.O.SMITH</span><span>史密斯净水机</span></button>
-        <button data-view="water-heater"><span class="brand-mark brand-smith" aria-hidden="true">A.O.SMITH</span><span>燃气热水器</span></button>
+      <nav class="view-nav" aria-label="底部导航">
+        <button class="active" type="button" data-view="home">
+          <span class="nav-ico"><svg class="ln-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10A1.5 1.5 0 0 0 18.5 19V9.5"/></svg></span>
+          <span>首页</span>
+        </button>
+        <button type="button" data-view="control">
+          <span class="nav-ico"><svg class="ln-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="8" rx="2.5"/><path d="M6.5 9.5h11"/><path d="M7.5 16c0 1.5-.8 2.5-1.5 3"/><path d="M12 16v3.2"/><path d="M16.5 16c0 1.5.8 2.5 1.5 3"/></svg></span>
+          <span>空调</span>
+        </button>
+        <button type="button" data-view="scenes">
+          <span class="nav-ico"><svg class="ln-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.4L20 10.5l-5.8 2.1L12 18l-2.2-5.4L4 10.5l5.8-2.1L12 3Z"/><path d="M18.5 16.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"/></svg><i id="scenesNavDot" class="nav-dot" hidden></i></span>
+          <span>场景</span>
+        </button>
+        <button type="button" data-view="schedule">
+          <span class="nav-ico"><svg class="ln-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+          <span>定时</span>
+        </button>
       </nav>
     </main>
 
@@ -822,6 +845,7 @@
     <script src="/static/purifier_schedules.js?v=1" defer></script>
     <script src="/static/water_heater.js?v=5" defer></script>
     <script src="/static/scenes_alerts.js?v=1" defer></script>
-    <script src="/static/h5.js?v=66" defer></script>
+    <script src="/static/home_dashboard.js?v=1" defer></script>
+    <script src="/static/h5.js?v=67" defer></script>
   </body>
 </html>

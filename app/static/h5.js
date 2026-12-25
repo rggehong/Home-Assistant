@@ -71,6 +71,7 @@ const tvRefresh = createTVRefresh(model, {
 const aupuSetupDialog = el("#aupuSetupDialog");
 let purifierPanel;
 let purifierSchedulePanel;
+let homeDashboard;
 let scenesAlertsPanel;
 let waterHeaterPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
@@ -84,6 +85,7 @@ let climateStatusLoad = null;
 let realtimeRefreshTimer = null;
 
 const realtimeRefreshIntervals = {
+  home: 15_000,
   control: 5_000,
   tv: 5_000,
   aupu: 5_000,
@@ -315,7 +317,9 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
 
   const request = (async () => {
     try {
-      if (view === "scenes") {
+      if (view === "home") {
+        if (homeDashboard) await homeDashboard.load(force && !realtime);
+      } else if (view === "scenes") {
         if (scenesAlertsPanel) await scenesAlertsPanel.load(force && !realtime);
       } else if (view === "tv") {
         if (document.hidden || tvRefresh.writing) return;
@@ -1938,6 +1942,39 @@ el("#hotataTravelSeconds").addEventListener("input", () => {
 });
 el("#hotataSaveSettings").addEventListener("click", saveHotataSettings);
 
+const SUBPAGE_TITLES = {
+  tv: "索尼电视",
+  aupu: "奥普浴霸",
+  opple: "欧普照明",
+  plug: "米家智能插座",
+  ezviz: "萤石摄像头",
+  "xiaomi-scale": "小米电子秤",
+  dreame: "追觅扫地机",
+  hotata: "好太太晾衣机",
+  "smart-device": "天猫精灵",
+  purifier: "史密斯净水机",
+  "water-heater": "燃气热水器",
+};
+
+const TAB_TITLES = {
+  control: "空调控制",
+  scenes: "智能场景",
+  schedule: "定时任务",
+};
+
+function syncHeaderChrome(view) {
+  const isSubpage = Boolean(SUBPAGE_TITLES[view]);
+  document.body.dataset.subpage = isSubpage ? "true" : "false";
+  const subTitle = document.querySelector("#subpageTitle");
+  if (subTitle) subTitle.textContent = SUBPAGE_TITLES[view] || "";
+  const todayEl = document.querySelector("#today");
+  if (todayEl && TAB_TITLES[view]) todayEl.textContent = TAB_TITLES[view];
+  const navKey = isSubpage ? "home" : view;
+  document.querySelectorAll(".view-nav button").forEach((item) => {
+    item.classList.toggle("active", item.dataset.view === navKey);
+  });
+}
+
 async function switchView(view, targetId = null) {
   if (view !== "tv") tvRefresh.suspend();
   if (view === "schedule" && targetId === MIJIA_PLUG_DEVICE_ID) {
@@ -1947,9 +1984,7 @@ async function switchView(view, targetId = null) {
   }
   if (view === "schedule") renderScheduleTargets();
   document.body.dataset.view = view;
-  document.querySelectorAll(".view-nav button").forEach((item) => {
-    item.classList.toggle("active", item.dataset.view === view);
-  });
+  syncHeaderChrome(view);
   await loadViewData(view);
   if (document.body.dataset.view !== view) return;
   scheduleRealtimeRefresh(realtimeRefreshIntervals[view] ?? 10_000);
@@ -1958,6 +1993,8 @@ async function switchView(view, targetId = null) {
 document.querySelectorAll(".view-nav button").forEach((button) => {
   button.addEventListener("click", () => switchView(button.dataset.view));
 });
+document.querySelector("#subpageBackBtn")?.addEventListener("click", () => switchView("home"));
+document.querySelector("#alertBellButton")?.addEventListener("click", () => switchView("scenes"));
 
 el("#plugScheduleButton").addEventListener("click", () => {
   switchView("schedule", MIJIA_PLUG_DEVICE_ID);
@@ -2155,6 +2192,20 @@ async function bootstrap() {
   if (typeof createPurifierSchedulePanel === "function") {
     purifierSchedulePanel = createPurifierSchedulePanel({ mobile: true, api, headers: requestHeaders, showToast });
   }
+  if (typeof createHomeDashboard === "function") {
+    homeDashboard = createHomeDashboard({
+      model,
+      api,
+      headers: requestHeaders,
+      showToast,
+      switchView,
+      selectAcRoom: (id) => {
+        model.selectedId = id;
+        if (typeof renderTabs === "function") renderTabs();
+        if (typeof renderDevice === "function") renderDevice();
+      },
+    });
+  }
   if (model.legacyToken) {
     const legacyToken = model.legacyToken;
     model.legacyToken = "";
@@ -2170,8 +2221,10 @@ async function bootstrap() {
       model.authenticated = false;
     }
   }
+  const initialView = document.body.dataset.view || "control";
+  syncHeaderChrome(initialView);
   await loadAll(true);
-  await loadViewData(document.body.dataset.view || "control");
+  await loadViewData(initialView);
   scheduleRealtimeRefresh();
 }
 

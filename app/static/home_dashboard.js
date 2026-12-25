@@ -1,0 +1,611 @@
+// Commercial-grade Smart Home Overview Dashboard for H5 (Apple Home x Mi Home x Aqara Home)
+// Uses only existing read/write APIs and keeps all legacy views 100% intact.
+
+function createHomeDashboard({ model, api, headers, showToast, switchView, selectAcRoom }) {
+  const container = document.querySelector("#homeView");
+  if (!container || typeof container.querySelectorAll !== "function") {
+    return { load: async () => {}, render: () => {}, updateHeader: () => {} };
+  }
+
+  const ICONS = {
+    home: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10A1.5 1.5 0 0 0 18.5 19V9.5"/>',
+    ac: '<rect x="3" y="5" width="18" height="8" rx="2.5"/><path d="M6.5 9.5h11"/><path d="M7.5 16c0 1.5-.8 2.5-1.5 3"/><path d="M12 16v3.2"/><path d="M16.5 16c0 1.5.8 2.5 1.5 3"/>',
+    light: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.2 1.4 1.3 2.4h5c.1-1 .6-1.8 1.3-2.4A6 6 0 0 0 12 3Z"/>',
+    plug: '<path d="M9 3v4"/><path d="M15 3v4"/><path d="M6 7h12v4a6 6 0 0 1-12 0V7Z"/><path d="M12 17v4"/>',
+    bath: '<path d="M4 12h16"/><path d="M6 12v4a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4v-4"/><path d="M8 7c0-1.4 1.2-2.2 1.2-3.5"/><path d="M12 7c0-1.4 1.2-2.2 1.2-3.5"/><path d="M16 7c0-1.4 1.2-2.2 1.2-3.5"/>',
+    purifier: '<path d="M12 3.2C9 7.4 6.5 10.7 6.5 14a5.5 5.5 0 0 0 11 0c0-3.3-2.5-6.6-5.5-10.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.2"/>',
+    heater: '<path d="M12 3.5c2.2 2.4 4.5 5.1 4.5 8.5a4.5 4.5 0 1 1-9 0c0-1.8.8-3.4 2-5 .3 1.4 1.1 2.2 2 2.4-.3-2.2.1-4.1.5-5.9Z"/>',
+    tv: '<rect x="3" y="5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7"/><path d="M12 17v3"/>',
+    vacuum: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v2.5"/>',
+    rack: '<path d="M4 7h16"/><path d="M12 4v3"/><path d="M7 7v4"/><path d="M17 7v4"/><path d="M5.5 14.5h13a1.5 1.5 0 0 1 0 3h-13a1.5 1.5 0 0 1 0-3Z"/>',
+    camera: '<rect x="3" y="7" width="13" height="10" rx="2.2"/><path d="M16 10.5l5-2.5v8l-5-2.5"/>',
+    scale: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 9.5a4.5 4.5 0 0 1 7 0"/><path d="M12 10.5l1.5-2"/>',
+    speaker: '<rect x="6" y="3.5" width="12" height="17" rx="3"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
+    power: '<path d="M12 3.5v7"/><path d="M7.2 6.5a7 7 0 1 0 9.6 0"/>',
+    chevron: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
+    away: '<path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4H9"/><path d="M15 16l4-4-4-4"/><path d="M19 12H9"/>',
+    sleep: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/>',
+    cool: '<path d="M12 3v18"/><path d="M4.2 7.5l15.6 9"/><path d="M19.8 7.5l-15.6 9"/>',
+    heat: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2.2"/><path d="M12 18.8V21"/><path d="M4.9 4.9l1.6 1.6"/><path d="M17.5 17.5l1.6 1.6"/><path d="M3 12h2.2"/><path d="M18.8 12H21"/><path d="M4.9 19.1l1.6-1.6"/><path d="M17.5 6.5l1.6-1.6"/>',
+    bell: '<path d="M6.5 15.5h11l-1.3-2.2V10a4.2 4.2 0 1 0-8.4 0v3.3l-1.3 2.2Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/>',
+  };
+
+  const ROOM_TABS = [
+    { id: "all", label: "全部" },
+    { id: "living", label: "客厅" },
+    { id: "bedroom", label: "卧室" },
+    { id: "bath_kitchen", label: "厨卫" },
+    { id: "utility", label: "阳台与安防" },
+  ];
+
+  const AC_MODE_CN = { auto: "自动", cool: "制冷", dry: "除湿", fan: "送风", heat: "制热" };
+
+  let activeRoom = "all";
+  let loading = true;
+  let scenes = [];
+  let overview = null;
+  let snapshot = {
+    opple: null,
+    plug: null,
+    aupu: null,
+    tv: null,
+    purifier: null,
+    waterHeater: null,
+    dreame: null,
+    ezviz: null,
+    tmall: null,
+  };
+  let busyKeys = new Set();
+  let runningSceneId = null;
+
+  function svg(name, size = 20) {
+    return `<svg class="ln-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.home}</svg>`;
+  }
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function classifyAcRoom(roomName) {
+    const text = String(roomName || "");
+    if (text.includes("客")) return "living";
+    if (text.includes("卧") || text.includes("房")) return "bedroom";
+    return "living";
+  }
+
+  function sceneIcon(id) {
+    if (id === "away") return "away";
+    if (id === "sleep") return "sleep";
+    if (id === "home_cool") return "cool";
+    if (id === "home_heat") return "heat";
+    return "home";
+  }
+
+  function buildTiles() {
+    const tiles = [];
+
+    // 1. Gree Air Conditioners (live from model.devices)
+    const acList = Array.isArray(model.devices) ? model.devices : [];
+    for (const dev of acList) {
+      const online = dev.online !== false;
+      const on = online && Boolean(dev.power);
+      const modeText = AC_MODE_CN[dev.mode] || "";
+      const target = dev.target_temperature != null ? `${dev.target_temperature}°C` : "";
+      const roomTemp = dev.ambient_temperature != null ? `室温 ${dev.ambient_temperature}°C` : "";
+      let stateText = "离线";
+      if (online) {
+        stateText = on
+          ? [modeText, target].filter(Boolean).join(" ") || "运行中"
+          : (roomTemp ? `已关闭 · ${roomTemp}` : "已关闭");
+      }
+      tiles.push({
+        key: `ac:${dev.id}`,
+        name: `${dev.room || "空调"}空调`,
+        roomLabel: dev.room || "房间",
+        roomGroup: classifyAcRoom(dev.room),
+        icon: "ac",
+        tone: on ? "sage" : "neutral",
+        online,
+        on,
+        stateText,
+        canQuickToggle: online,
+        actionView: "control",
+        acId: dev.id,
+      });
+    }
+
+    // 2. Opple Smart Ceiling Light
+    const opple = snapshot.opple || model.opple;
+    const oppleOnline = Boolean(opple && opple.online);
+    const oppleOn = oppleOnline && Boolean(opple.power);
+    let oppleState = opple ? (oppleOnline ? (oppleOn ? `已开启${opple.brightness != null ? ` · ${opple.brightness}%` : ""}` : "已关闭") : "离线") : "点击查看";
+    tiles.push({
+      key: "opple",
+      name: "欧普照明",
+      roomLabel: "客厅",
+      roomGroup: "living",
+      icon: "light",
+      tone: oppleOn ? "warm" : "neutral",
+      online: opple ? oppleOnline : true,
+      on: oppleOn,
+      stateText: oppleState,
+      canQuickToggle: oppleOnline,
+      actionView: "opple",
+    });
+
+    // 3. Mijia Smart Plug
+    const plug = snapshot.plug || model.plug;
+    const plugOnline = Boolean(plug && plug.online);
+    const plugOn = plugOnline && Boolean(plug.power);
+    const watt = plug && plug.power_watts != null ? `${Number(plug.power_watts).toFixed(1)}W` : "";
+    const plugState = plug
+      ? (plugOnline ? (plugOn ? (watt ? `通电中 · ${watt}` : "通电中") : "已断电") : "离线")
+      : "点击查看";
+    tiles.push({
+      key: "plug",
+      name: "米家智能插座",
+      roomLabel: "客厅",
+      roomGroup: "living",
+      icon: "plug",
+      tone: plugOn ? "sage" : "neutral",
+      online: plug ? plugOnline : true,
+      on: plugOn,
+      stateText: plugState,
+      canQuickToggle: plugOnline,
+      actionView: "plug",
+    });
+
+    // 4. A.O. Smith Purifier
+    const pf = snapshot.purifier || model.purifier;
+    const pfOnline = Boolean(pf && pf.online);
+    const pfHeating = pfOnline && Boolean(pf.heating);
+    const tdsMetric = pf && Array.isArray(pf.metrics) ? pf.metrics.find((m) => m.key === "clean_tds") : null;
+    const tdsText = tdsMetric && tdsMetric.value != null ? `TDS ${tdsMetric.value}` : "";
+    const pfState = pf
+      ? (pfOnline ? [pfHeating ? "加热中" : "待机中", tdsText].filter(Boolean).join(" · ") : (pf.configured ? "离线" : "待授权"))
+      : "点击查看";
+    tiles.push({
+      key: "purifier",
+      name: "史密斯净水机",
+      roomLabel: "厨房",
+      roomGroup: "bath_kitchen",
+      icon: "purifier",
+      tone: pfHeating ? "warm" : (pfOnline ? "sage" : "neutral"),
+      online: pf ? pfOnline : true,
+      on: pfHeating,
+      stateText: pfState,
+      canQuickToggle: false,
+      actionView: "purifier",
+    });
+
+    // 5. A.O. Smith Gas Water Heater
+    const wh = snapshot.waterHeater || model.waterHeater;
+    const whOnline = Boolean(wh && (wh.online || wh.reachable));
+    const whZeroCold = Boolean(wh && wh.zero_cold);
+    const whTemp = wh && wh.target_temperature != null ? `${wh.target_temperature}°C` : "";
+    const whState = wh
+      ? (whOnline ? [whZeroCold ? "零冷水开启" : (wh.power === false ? "已待机" : "在线"), whTemp].filter(Boolean).join(" · ") : (wh.control_ready ? "离线" : "待授权"))
+      : "点击查看";
+    tiles.push({
+      key: "water-heater",
+      name: "燃气热水器",
+      roomLabel: "厨卫",
+      roomGroup: "bath_kitchen",
+      icon: "heater",
+      tone: whZeroCold ? "warm" : (whOnline ? "sage" : "neutral"),
+      online: wh ? whOnline : true,
+      on: whZeroCold,
+      stateText: whState,
+      canQuickToggle: false,
+      actionView: "water-heater",
+    });
+
+    // 6. Aupu Bath Heater
+    const aupu = snapshot.aupu || model.aupu;
+    const aupuOnline = Boolean(aupu && aupu.online);
+    const aupuActive = aupuOnline && aupu.mode != null && aupu.mode !== 0;
+    const aupuState = aupu
+      ? (aupuOnline ? (aupuActive ? (aupu.mode_label || "运行中") : "待机中") : (aupu.configured ? "离线" : "待配置"))
+      : "点击查看";
+    tiles.push({
+      key: "aupu",
+      name: "奥普浴霸",
+      roomLabel: "卫生间",
+      roomGroup: "bath_kitchen",
+      icon: "bath",
+      tone: aupuActive ? "warm" : "neutral",
+      online: aupu ? aupuOnline : true,
+      on: aupuActive,
+      stateText: aupuState,
+      canQuickToggle: false,
+      actionView: "aupu",
+    });
+
+    // 7. Sony TV
+    const tv = snapshot.tv;
+    const tvOnline = Boolean(tv && tv.online);
+    const tvOn = tvOnline && Boolean(tv.power);
+    tiles.push({
+      key: "tv",
+      name: "索尼电视",
+      roomLabel: "客厅",
+      roomGroup: "living",
+      icon: "tv",
+      tone: tvOn ? "sage" : "neutral",
+      online: tv ? tvOnline : true,
+      on: tvOn,
+      stateText: tv ? (tvOn ? "已开机" : (tvOnline ? "待机中" : "离线")) : "遥控与投屏",
+      canQuickToggle: false,
+      actionView: "tv",
+    });
+
+    // 8. Hotata Drying Rack (Never background-polled to protect official app session)
+    const hotata = model.hotata;
+    const hotataPos = hotata && hotata.position != null ? `位置 ${hotata.position}%` : "点击进入控制";
+    tiles.push({
+      key: "hotata",
+      name: "好太太晾衣机",
+      roomLabel: "阳台",
+      roomGroup: "utility",
+      icon: "rack",
+      tone: "neutral",
+      online: true,
+      on: false,
+      stateText: hotata ? hotataPos : "阳台 · 按需连接",
+      canQuickToggle: false,
+      actionView: "hotata",
+    });
+
+    // 9. Dreame Vacuum
+    const dreame = snapshot.dreame || model.dreame;
+    const dreameOnline = Boolean(dreame && dreame.online);
+    const dreameBat = dreame && dreame.battery != null ? `电量 ${dreame.battery}%` : "";
+    const dreameState = dreame
+      ? (dreameOnline ? [dreame.state_label || "在线", dreameBat].filter(Boolean).join(" · ") : (dreame.configured ? "离线" : "待配置"))
+      : "点击查看";
+    tiles.push({
+      key: "dreame",
+      name: "追觅扫地机",
+      roomLabel: "全屋",
+      roomGroup: "living",
+      icon: "vacuum",
+      tone: dreameOnline && dreame.cleaning ? "sage" : "neutral",
+      online: dreame ? dreameOnline : true,
+      on: Boolean(dreameOnline && dreame.cleaning),
+      stateText: dreameState,
+      canQuickToggle: false,
+      actionView: "dreame",
+    });
+
+    // 10. Ezviz Cameras
+    const ez = snapshot.ezviz || model.ezviz;
+    const ezCount = ez && Array.isArray(ez.cameras) ? ez.cameras.length : 0;
+    tiles.push({
+      key: "ezviz",
+      name: "萤石摄像头",
+      roomLabel: "安防",
+      roomGroup: "utility",
+      icon: "camera",
+      tone: ezCount > 0 ? "sage" : "neutral",
+      online: true,
+      on: ezCount > 0,
+      stateText: ezCount > 0 ? `${ezCount} 路画面在线` : "查看实时画面",
+      canQuickToggle: false,
+      actionView: "ezviz",
+    });
+
+    // 11. Xiaomi Scale
+    tiles.push({
+      key: "xiaomi-scale",
+      name: "小米电子秤",
+      roomLabel: "健康",
+      roomGroup: "bedroom",
+      icon: "scale",
+      tone: "neutral",
+      online: true,
+      on: false,
+      stateText: "蓝牙体脂趋势",
+      canQuickToggle: false,
+      actionView: "xiaomi-scale",
+    });
+
+    // 12. Tmall Genie
+    tiles.push({
+      key: "smart-device",
+      name: "天猫精灵",
+      roomLabel: "客厅",
+      roomGroup: "living",
+      icon: "speaker",
+      tone: "neutral",
+      online: true,
+      on: false,
+      stateText: "语音桥接与灯控",
+      canQuickToggle: false,
+      actionView: "smart-device",
+    });
+
+    return tiles;
+  }
+
+  function computeEnvSummary(tiles) {
+    const acs = Array.isArray(model.devices) ? model.devices : [];
+    const temps = acs
+      .map((d) => Number(d.ambient_temperature))
+      .filter((v) => Number.isFinite(v) && v > -20 && v < 60);
+    const avgTemp = temps.length ? `${(temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)}°C` : "—";
+    const onlineCount = tiles.filter((t) => t.online).length;
+    const activeCount = tiles.filter((t) => t.on).length;
+    const alertCount = overview && Array.isArray(overview.alerts) ? overview.alerts.length : 0;
+    return { avgTemp, onlineCount, totalCount: tiles.length, activeCount, alertCount };
+  }
+
+  function updateHeader(summary) {
+    const envEl = document.querySelector("#homeEnvSummary");
+    const badgeEl = document.querySelector("#alertBellBadge");
+    const navDot = document.querySelector("#scenesNavDot");
+    if (envEl && summary) {
+      const parts = [];
+      if (summary.avgTemp !== "—") parts.push(`室温 ${summary.avgTemp}`);
+      parts.push(`${summary.activeCount} 台运行中`);
+      if (summary.alertCount > 0) parts.push(`${summary.alertCount} 条提醒`);
+      envEl.textContent = parts.join(" · ");
+    }
+    if (badgeEl && summary) {
+      badgeEl.hidden = summary.alertCount === 0;
+      badgeEl.textContent = summary.alertCount > 9 ? "9+" : String(summary.alertCount || "");
+    }
+    if (navDot && summary) {
+      navDot.hidden = summary.alertCount === 0;
+    }
+  }
+
+  async function quickToggle(tile) {
+    if (busyKeys.has(tile.key)) return;
+    busyKeys.add(tile.key);
+    render();
+    try {
+      if (tile.key.startsWith("ac:") && tile.acId) {
+        const nextPower = !tile.on;
+        const updated = await api(`/api/devices/${encodeURIComponent(tile.acId)}/command`, {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ power: nextPower }),
+        });
+        if (updated && Array.isArray(model.devices)) {
+          model.devices = model.devices.map((d) => (d.id === tile.acId ? { ...d, ...updated } : d));
+        }
+        showToast(`${tile.name}${nextPower ? "已开启" : "已关闭"}`);
+      } else if (tile.key === "opple") {
+        const nextPower = !tile.on;
+        const updated = await api("/api/opple/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ power: nextPower }),
+        });
+        snapshot.opple = updated;
+        model.opple = updated;
+        showToast(`欧普照明${nextPower ? "已开启" : "已关闭"}`);
+      } else if (tile.key === "plug") {
+        const nextPower = !tile.on;
+        const updated = await api("/api/plug/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ power: nextPower }),
+        });
+        snapshot.plug = updated;
+        model.plug = updated;
+        showToast(`智能插座${nextPower ? "已通电" : "已断电"}`);
+      }
+    } catch (err) {
+      showToast(err?.message || `${tile.name}操作失败`);
+    } finally {
+      busyKeys.delete(tile.key);
+      render();
+    }
+  }
+
+  async function executeScene(scene) {
+    if (!scene || runningSceneId) return;
+    if (scene.confirm && !window.confirm(scene.confirm)) return;
+    runningSceneId = scene.id;
+    render();
+    try {
+      const res = await api(`/api/scenes/${encodeURIComponent(scene.id)}/run`, {
+        method: "POST",
+        headers: headers(true),
+      });
+      const failed = Array.isArray(res?.results) ? res.results.filter((r) => r.status === "failed").length : 0;
+      showToast(failed > 0 ? `「${scene.name}」完成（${failed} 项未成功）` : `已执行「${scene.name}」`);
+      await load(true);
+    } catch (err) {
+      showToast(err?.message || `「${scene.name}」执行失败`);
+    } finally {
+      runningSceneId = null;
+      render();
+    }
+  }
+
+  function render() {
+    const tiles = buildTiles();
+    const summary = computeEnvSummary(tiles);
+    updateHeader(summary);
+
+    const visibleTiles = activeRoom === "all"
+      ? tiles
+      : tiles.filter((t) => t.roomGroup === activeRoom);
+
+    const sceneCards = scenes.length
+      ? scenes.map((sc) => {
+          const isRunning = runningSceneId === sc.id;
+          return `
+            <button type="button" class="hd-scene-pill${isRunning ? " is-busy" : ""}" data-hd-scene="${esc(sc.id)}" ${runningSceneId ? "disabled" : ""}>
+              <span class="hd-scene-ico">${svg(sceneIcon(sc.id), 17)}</span>
+              <span class="hd-scene-text">
+                <strong>${esc(sc.name)}</strong>
+                <small>${isRunning ? "执行中…" : "一键执行"}</small>
+              </span>
+            </button>
+          `;
+        }).join("")
+      : (loading
+          ? `<div class="hd-scene-skeleton"></div><div class="hd-scene-skeleton"></div><div class="hd-scene-skeleton"></div>`
+          : `<div class="hd-inline-empty">暂无快捷场景</div>`);
+
+    const roomPills = ROOM_TABS.map((r) => {
+      const count = r.id === "all" ? tiles.length : tiles.filter((t) => t.roomGroup === r.id).length;
+      return `<button type="button" class="hd-room-pill${activeRoom === r.id ? " active" : ""}" data-hd-room="${esc(r.id)}">${esc(r.label)}<span>${count}</span></button>`;
+    }).join("");
+
+    const tileHtml = visibleTiles.length
+      ? visibleTiles.map((t) => {
+          const isBusy = busyKeys.has(t.key);
+          const classes = [
+            "hd-tile",
+            t.on ? "is-on" : "is-off",
+            !t.online ? "is-offline" : "",
+            isBusy ? "is-busy" : "",
+            `tone-${t.tone}`,
+          ].filter(Boolean).join(" ");
+          const rightControl = t.canQuickToggle
+            ? `<button type="button" class="hd-tile-power${t.on ? " is-on" : ""}" data-hd-toggle="${esc(t.key)}" aria-label="${t.on ? "关闭" : "开启"}${esc(t.name)}" ${isBusy ? "disabled" : ""}>${svg("power", 16)}</button>`
+            : `<span class="hd-tile-arrow" aria-hidden="true">${svg("chevron", 15)}</span>`;
+          return `
+            <article class="${classes}" data-hd-open="${esc(t.key)}" tabindex="0" role="button" aria-label="打开${esc(t.name)}">
+              <div class="hd-tile-top">
+                <span class="hd-tile-icon">${svg(t.icon, 20)}</span>
+                ${rightControl}
+              </div>
+              <div class="hd-tile-body">
+                <strong class="hd-tile-name">${esc(t.name)}</strong>
+                <span class="hd-tile-status">
+                  <i class="hd-dot${t.online ? (t.on ? " is-on" : " is-idle") : " is-off"}"></i>
+                  <span>${esc(isBusy ? "执行中…" : t.stateText)}</span>
+                </span>
+              </div>
+            </article>
+          `;
+        }).join("")
+      : `<div class="hd-empty-card">当前房间暂无设备</div>`;
+
+    container.innerHTML = `
+      <section class="hd-env-strip" aria-label="家庭环境概览">
+        <div class="hd-env-item">
+          <span class="hd-env-label">室内均温</span>
+          <strong class="hd-env-val">${esc(summary.avgTemp)}</strong>
+        </div>
+        <div class="hd-env-item">
+          <span class="hd-env-label">运行中</span>
+          <strong class="hd-env-val">${summary.activeCount} <em>台</em></strong>
+        </div>
+        <button type="button" class="hd-env-item hd-env-btn${summary.alertCount > 0 ? " has-alert" : ""}" data-hd-goto="scenes">
+          <span class="hd-env-label">提醒状态</span>
+          <strong class="hd-env-val">${summary.alertCount > 0 ? `${summary.alertCount} 条` : "一切正常"}</strong>
+        </button>
+      </section>
+
+      <section class="hd-section" aria-label="常用智能场景">
+        <div class="hd-section-head">
+          <h2>常用场景</h2>
+          <button type="button" class="hd-link-btn" data-hd-goto="scenes">全部场景</button>
+        </div>
+        <div class="hd-scenes-row">${sceneCards}</div>
+      </section>
+
+      <section class="hd-section" aria-label="全屋设备">
+        <div class="hd-section-head">
+          <h2>全屋设备</h2>
+          <span class="hd-count-note">${summary.onlineCount}/${summary.totalCount} 在线</span>
+        </div>
+        <div class="hd-rooms-row" role="tablist" aria-label="房间筛选">${roomPills}</div>
+        <div class="hd-tile-grid">${tileHtml}</div>
+      </section>
+    `;
+
+    // Wire events
+    container.querySelectorAll("[data-hd-goto]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.hdGoto));
+    });
+
+    container.querySelectorAll("[data-hd-room]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeRoom = btn.dataset.hdRoom;
+        render();
+      });
+    });
+
+    container.querySelectorAll("[data-hd-scene]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sc = scenes.find((item) => item.id === btn.dataset.hdScene);
+        if (sc) executeScene(sc);
+      });
+    });
+
+    container.querySelectorAll("[data-hd-toggle]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const tile = tiles.find((item) => item.key === btn.dataset.hdToggle);
+        if (tile) quickToggle(tile);
+      });
+    });
+
+    container.querySelectorAll("[data-hd-open]").forEach((card) => {
+      const openTile = () => {
+        const tile = tiles.find((item) => item.key === card.dataset.hdOpen);
+        if (!tile) return;
+        if (tile.acId && typeof selectAcRoom === "function") {
+          selectAcRoom(tile.acId);
+        }
+        switchView(tile.actionView);
+      };
+      card.addEventListener("click", openTile);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openTile();
+        }
+      });
+    });
+  }
+
+  async function safeGet(url) {
+    try {
+      return await api(url, { headers: headers() });
+    } catch {
+      return null;
+    }
+  }
+
+  async function load(force = false) {
+    render();
+    const [scenesData, overviewData, oppleData, plugData, aupuData, tvData, purifierData, whData, dreameData, ezvizData] = await Promise.all([
+      safeGet("/api/scenes"),
+      safeGet("/api/overview"),
+      safeGet("/api/opple"),
+      safeGet("/api/plug"),
+      safeGet("/api/aupu"),
+      safeGet("/api/tv"),
+      safeGet("/api/purifier"),
+      safeGet("/api/water-heater"),
+      safeGet("/api/dreame"),
+      safeGet("/api/ezviz"),
+    ]);
+    loading = false;
+    if (Array.isArray(scenesData)) scenes = scenesData;
+    if (overviewData) overview = overviewData;
+    if (oppleData) { snapshot.opple = oppleData; model.opple = oppleData; }
+    if (plugData) { snapshot.plug = plugData; model.plug = plugData; }
+    if (aupuData) { snapshot.aupu = aupuData; model.aupu = aupuData; }
+    if (tvData) snapshot.tv = tvData;
+    if (purifierData) { snapshot.purifier = purifierData; model.purifier = purifierData; }
+    if (whData) { snapshot.waterHeater = whData; model.waterHeater = whData; }
+    if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
+    if (ezvizData) { snapshot.ezviz = ezvizData; model.ezviz = ezvizData; }
+    render();
+  }
+
+  return { load, render, updateHeader };
+}
