@@ -1,26 +1,46 @@
 /* ==========================================================================
-   Desktop Dark-Glass UI & Typography Polish
-   Loaded last in index.html — unifies typography, fixes legacy white-on-dark
-   and white-on-white contrast bugs across Scenes/Alerts, Hotata, Ezviz,
-   Tmall/Dreame, and Water Heater panels, and elevates glassmorphic depth.
+   Apple macOS Sequoia Dark Vibrancy Design System for Desktop (/desktop)
+   Loaded last in index.html — neutral obsidian-graphite vibrancy surfaces,
+   SF Pro typography, Apple System Blue/Green/Orange semantics, and full
+   dark-mode harmony across every card, control, and modal.
    ========================================================================== */
 
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB", "Microsoft YaHei",
-    system-ui, sans-serif;
+    "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
-  --ink: #eef3ec;
-  --muted: #98a89e;
-  --line: rgba(235, 244, 236, 0.11);
-  --line-strong: rgba(235, 244, 236, 0.18);
-  --glass-bg: linear-gradient(145deg, rgba(38, 50, 43, 0.88), rgba(22, 30, 25, 0.9));
-  --glass-inset: rgba(12, 18, 15, 0.42);
-  --green: #07c160;
-  --green-bright: #34dc88;
+  /* macOS Dark System Palette */
+  --mac-bg: #000000;
+  --mac-surface: rgba(28, 28, 30, 0.82);
+  --mac-surface-2: rgba(44, 44, 46, 0.72);
+  --mac-surface-3: rgba(58, 58, 60, 0.65);
+  --mac-border: rgba(255, 255, 255, 0.11);
+  --mac-border-strong: rgba(255, 255, 255, 0.18);
+  --mac-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+
+  --mac-blue: #0a84ff;
+  --mac-blue-soft: rgba(10, 132, 255, 0.16);
+  --mac-green: #30d158;
+  --mac-green-soft: rgba(48, 209, 88, 0.16);
+  --mac-orange: #ff9f0a;
+  --mac-orange-soft: rgba(255, 159, 10, 0.16);
+  --mac-red: #ff453a;
+  --mac-red-soft: rgba(255, 69, 58, 0.16);
+
+  /* Remap legacy variables to macOS Dark System tokens */
+  --ink: #f5f5f7;
+  --muted: #98989d;
+  --line: var(--mac-border);
+  --panel: var(--mac-surface);
+  --panel-strong: #1c1c1e;
+  --green: var(--mac-blue);
+  --green-bright: var(--mac-blue);
+  --cream: #f5f5f7;
+  --dark: #000000;
+  --danger: var(--mac-red);
   font-family: var(--font-sans);
 }
 
@@ -34,18 +54,22 @@ body {
 
 body {
   background:
-    radial-gradient(circle at 80% 8%, rgba(52, 220, 136, 0.12), transparent 34rem),
-    radial-gradient(circle at 12% 85%, rgba(239, 195, 143, 0.08), transparent 28rem),
-    linear-gradient(150deg, #131b16 0%, #0b100d 72%);
+    radial-gradient(circle at 82% 8%, rgba(10, 132, 255, 0.13), transparent 36rem),
+    radial-gradient(circle at 12% 86%, rgba(94, 92, 230, 0.09), transparent 32rem),
+    linear-gradient(180deg, #0b0b0d 0%, #000000 100%);
+  color: var(--ink);
 }
 
-/* Smooth transitions & accessible focus rings */
+.ambient-one { background: #0a84ff; opacity: 0.1; }
+.ambient-two { background: #5e5ce6; opacity: 0.08; }
+
 button,
 a,
 select,
 input {
   transition: background-color 0.16s ease, border-color 0.16s ease,
-    box-shadow 0.16s ease, transform 0.15s ease, color 0.16s ease, opacity 0.16s ease;
+    box-shadow 0.16s ease, transform 0.15s cubic-bezier(0.32, 0.72, 0, 1),
+    color 0.16s ease, opacity 0.16s ease;
 }
 
 button:focus-visible,
@@ -53,40 +77,45 @@ select:focus-visible,
 input:focus-visible,
 a:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(52, 220, 136, 0.28);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.36);
 }
 
-/* Sleek dark scrollbars */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
+/* Native macOS thin overlay scrollbars */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(235, 244, 236, 0.16);
-  border-radius: 99px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(235, 244, 236, 0.28);
-}
-
-/* ---------- Unified Modern Display Typography (Replace Clashing Serifs) ---------- */
-.brand-mark,
-.profile-button {
+/* ---------- Unified SF Pro Typography ---------- */
+.brand-mark {
   font-family: var(--font-display);
   font-weight: 700;
+  color: var(--mac-blue);
+  border-color: rgba(10, 132, 255, 0.35);
+  background: var(--mac-blue-soft);
+}
+
+.profile-button {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.connection.online i {
+  background: var(--mac-green);
+  box-shadow: 0 0 10px rgba(48, 209, 88, 0.6);
 }
 
 .hero h2 {
   font-family: var(--font-display);
   font-weight: 600;
   letter-spacing: -0.035em;
-  line-height: 1.12;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.hero h2 em {
+  color: var(--mac-blue);
 }
 
 .summary strong,
@@ -102,84 +131,112 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.summary strong {
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
+.summary strong { font-weight: 600; letter-spacing: -0.02em; }
+.temp-value { font-weight: 200; letter-spacing: -0.045em; }
+.eyebrow { color: var(--mac-blue); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; }
+.section-heading h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+.section-heading > p, .summary span, footer { font-size: 12px; }
 
-.temp-value {
-  font-weight: 300;
-  letter-spacing: -0.04em;
-}
-
-.eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-}
-
-.section-heading h3 {
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.section-heading > p,
-.summary span,
-footer {
-  font-size: 12px;
-}
-
-/* ---------- Glassmorphic Depth on Core Cards ---------- */
+/* ---------- macOS Vibrancy Material Across All Panels ---------- */
 .device-card,
 .desktop-aupu,
 .desktop-plug,
 .desktop-opple,
 .desktop-purifier,
 .desktop-water-heater,
+.desktop-hotata,
+.desktop-smart-card,
+.desktop-cameras,
 .desktop-schedules,
-.desktop-tv {
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+.desktop-tv,
+.desktop-scenes-alerts .sa-card {
+  background: var(--mac-surface);
+  border: 1px solid var(--mac-border);
+  border-radius: 20px;
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  box-shadow: var(--mac-highlight), 0 14px 36px rgba(0, 0, 0, 0.36);
 }
 
 .device-card:hover {
-  border-color: rgba(52, 220, 136, 0.24);
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
-/* Bump tiny desktop micro-labels to readable sizes */
+/* Semantic Active Power & Toggles (Apple Green / Amber / Blue) */
+.is-on .power-button,
+.desktop-plug-power.is-on {
+  background: var(--mac-green);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 16px rgba(48, 209, 88, 0.32);
+}
+
+.mini-toggle input:checked + i {
+  background: var(--mac-green);
+}
+
+.desktop-opple {
+  border-color: rgba(255, 159, 10, 0.24);
+}
+
+.opple-mark {
+  background: var(--mac-orange);
+  color: #ffffff;
+}
+
+.desktop-opple-power.is-on {
+  background: var(--mac-orange);
+  border-color: var(--mac-orange);
+  color: #ffffff;
+  box-shadow: 0 4px 18px rgba(255, 159, 10, 0.34);
+}
+
+.desktop-opple-slider b { color: var(--mac-orange); font-size: 11.5px; }
+.desktop-opple-slider input { accent-color: var(--mac-orange); }
+
+.water-heater-mark { background: var(--mac-orange); color: #ffffff; }
+.tmall-mark { background: var(--mac-blue); color: #ffffff; }
+.dreame-mark, .ezviz-mark { background: #30d158; color: #ffffff; }
+
+/* Readable Desktop Labels */
 .desktop-opple-slider,
 .desktop-hotata-setting,
 .desktop-dreame-controls label,
-.desktop-smart-note {
-  font-size: 11.5px;
-}
-
-.desktop-opple-slider b,
+.desktop-smart-note,
 .desktop-hotata-state,
 .desktop-hotata-state b,
 .water-heater-summary b,
 .desktop-water-heater-badge {
   font-size: 11.5px;
 }
+.water-heater-summary small { font-size: 10px; }
 
-.water-heater-summary small {
-  font-size: 10px;
+/* Primary Buttons */
+.primary,
+.sa-scene-btn,
+.sa-btn-primary,
+.desktop-water-heater .wh-btn.primary,
+#desktopPurifier .wh-btn.primary,
+.ezviz-actions button:first-child {
+  background: var(--mac-blue);
+  color: #ffffff;
+  border: 0;
+  border-radius: 10px;
+  font-weight: 600;
+  box-shadow: none;
 }
 
-/* ==========================================================================
-   FIX 1: Desktop Scenes & Alerts (.desktop-scenes-alerts) -> Dark Glass
-   (Previously rendered bright white #fff boxes on dark #0d120f background)
-   ========================================================================== */
+.primary:hover:not(:disabled),
+.sa-scene-btn:hover:not(:disabled),
+.sa-btn-primary:hover:not(:disabled),
+.desktop-water-heater .wh-btn.primary:hover:not(:disabled),
+#desktopPurifier .wh-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* ---------- Scenes & Alerts (.desktop-scenes-alerts) ---------- */
 .desktop-scenes-alerts .sa-card {
-  background: var(--glass-bg);
-  border: 1px solid var(--line);
-  border-radius: 20px;
   padding: 16px 18px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--ink);
 }
 
@@ -190,359 +247,233 @@ footer {
   color: var(--ink);
 }
 
-.desktop-scenes-alerts .sa-card-head small {
-  color: var(--muted);
-  font-size: 12px;
-}
+.desktop-scenes-alerts .sa-card-head small { color: var(--muted); font-size: 12px; }
 
 .desktop-scenes-alerts .sa-btn-ghost {
-  border: 1px solid rgba(52, 220, 136, 0.28);
-  background: rgba(52, 220, 136, 0.1);
-  color: var(--green-bright);
+  border: 0;
+  background: var(--mac-blue-soft);
+  color: var(--mac-blue);
   border-radius: 10px;
   padding: 6px 12px;
   font-size: 12px;
 }
 
-.desktop-scenes-alerts .sa-btn-ghost:hover:not(:disabled) {
-  background: rgba(52, 220, 136, 0.18);
-}
-
 .desktop-scenes-alerts .sa-metric {
-  background: var(--glass-inset);
-  border: 1px solid var(--line);
+  background: var(--mac-surface-2);
+  border: 1px solid var(--mac-border);
   border-radius: 13px;
   padding: 10px 12px;
 }
 
-.desktop-scenes-alerts .sa-metric strong {
-  color: var(--ink);
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.desktop-scenes-alerts .sa-metric span {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.desktop-scenes-alerts .sa-metric.has-alert strong {
-  color: #fb923c;
-}
+.desktop-scenes-alerts .sa-metric strong { color: var(--ink); font-size: 20px; font-weight: 600; }
+.desktop-scenes-alerts .sa-metric span { color: var(--muted); font-size: 11.5px; }
+.desktop-scenes-alerts .sa-metric.has-alert strong { color: var(--mac-orange); }
 
 .desktop-scenes-alerts .sa-chip {
-  background: rgba(52, 220, 136, 0.14);
-  border: 1px solid rgba(52, 220, 136, 0.22);
-  color: #8ce9b5;
+  background: var(--mac-green-soft);
+  border: 0;
+  color: var(--mac-green);
   font-size: 12px;
 }
 
 .desktop-scenes-alerts .sa-chip.offline {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--line);
+  background: var(--mac-surface-2);
   color: var(--muted);
 }
 
 .desktop-scenes-alerts .sa-alert-ok {
-  background: rgba(7, 193, 96, 0.12);
-  border: 1px solid rgba(52, 220, 136, 0.25);
-  color: #8eeab8;
+  background: var(--mac-green-soft);
+  border: 0;
+  color: #6ee78e;
   font-size: 12.5px;
 }
 
 .desktop-scenes-alerts .sa-alert-item {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(251, 191, 36, 0.28);
-  color: #fcd34d;
+  background: var(--mac-orange-soft);
+  border: 0;
+  color: #ffd080;
   font-size: 12.5px;
 }
 
 .desktop-scenes-alerts .sa-alert-item.error {
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(248, 113, 113, 0.3);
-  color: #fca5a5;
+  background: var(--mac-red-soft);
+  border: 0;
+  color: #ff8e88;
 }
 
 .desktop-scenes-alerts .sa-scene-card {
-  border: 1px solid var(--line);
-  border-radius: 15px;
+  border: 1px solid var(--mac-border);
+  border-radius: 14px;
   padding: 13px;
-  background: var(--glass-inset);
+  background: var(--mac-surface-2);
 }
 
-.desktop-scenes-alerts .sa-scene-title {
-  color: var(--ink);
-  font-size: 14.5px;
-}
-
-.desktop-scenes-alerts .sa-scene-badge {
-  background: rgba(52, 220, 136, 0.16);
-  color: var(--green-bright);
-}
-
-.desktop-scenes-alerts .sa-scene-desc {
-  color: #b7c4bc;
-  font-size: 12.5px;
-}
-
-.desktop-scenes-alerts .sa-scene-meta {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.desktop-scenes-alerts .sa-scene-btn,
-.desktop-scenes-alerts .sa-btn-primary {
-  background: linear-gradient(145deg, #09c964, #06a752);
-  color: #ffffff;
-  box-shadow: 0 6px 18px rgba(7, 193, 96, 0.24);
-}
-
-.desktop-scenes-alerts .sa-scene-btn:hover:not(:disabled),
-.desktop-scenes-alerts .sa-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-}
-
-.desktop-scenes-alerts .sa-result-row {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--line);
-  color: var(--ink);
-}
-
-.desktop-scenes-alerts .sa-status-ok {
-  color: var(--green-bright);
-}
-
-.desktop-scenes-alerts .sa-status-skipped {
-  color: var(--muted);
-}
-
-.desktop-scenes-alerts .sa-status-failed {
-  color: #fca5a5;
-}
-
-.desktop-scenes-alerts .sa-field,
-.desktop-scenes-alerts .sa-toggle-row {
-  color: #c2cfc7;
-  font-size: 12.5px;
-}
+.desktop-scenes-alerts .sa-scene-title { color: var(--ink); font-size: 14.5px; }
+.desktop-scenes-alerts .sa-scene-badge { background: var(--mac-blue-soft); color: var(--mac-blue); }
+.desktop-scenes-alerts .sa-scene-desc { color: #b9b9be; font-size: 12.5px; }
+.desktop-scenes-alerts .sa-scene-meta { color: var(--muted); font-size: 11.5px; }
+.desktop-scenes-alerts .sa-result-row { background: var(--mac-surface-2); border: 1px solid var(--mac-border); color: var(--ink); }
+.desktop-scenes-alerts .sa-status-ok { color: var(--mac-green); }
+.desktop-scenes-alerts .sa-status-skipped { color: var(--muted); }
+.desktop-scenes-alerts .sa-status-failed { color: var(--mac-red); }
+.desktop-scenes-alerts .sa-field, .desktop-scenes-alerts .sa-toggle-row { color: #c7c7cc; font-size: 12.5px; }
 
 .desktop-scenes-alerts .sa-field input[type="text"],
 .desktop-scenes-alerts .sa-field input[type="password"],
 .desktop-scenes-alerts .sa-field input[type="number"] {
-  border: 1px solid var(--line-strong);
-  background: rgba(8, 13, 10, 0.55);
+  border: 1px solid var(--mac-border-strong);
+  background: rgba(0, 0, 0, 0.36);
   color: var(--ink);
   font-size: 13px;
   padding: 8px 11px;
+  border-radius: 10px;
 }
 
-/* ==========================================================================
-   FIX 2: Desktop Hotata Drying Rack (.desktop-hotata) -> Dark Glass
-   (Previously white background + white buttons with light --ink text!)
-   ========================================================================== */
+/* ---------- Hotata Drying Rack (.desktop-hotata) ---------- */
 .desktop-hotata {
-  background: var(--glass-bg);
-  border: 1px solid var(--line);
-  border-radius: 20px;
   padding: 16px 18px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
-.desktop-hotata-motor button,
-.desktop-hotata-save {
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--line-strong);
+.desktop-hotata-state strong { color: var(--mac-blue); }
+
+.desktop-hotata-motor button {
+  background: var(--mac-surface-2);
+  border: 1px solid var(--mac-border-strong);
   color: var(--ink);
   font-size: 13px;
   cursor: pointer;
 }
 
-.desktop-hotata-motor button:hover:not(:disabled),
-.desktop-hotata-save:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.13);
+.desktop-hotata-motor button:hover:not(:disabled) {
+  background: var(--mac-surface-3);
 }
 
 .desktop-hotata-motor .is-stop,
 .desktop-hotata-best {
-  background: linear-gradient(145deg, #09c964, #06a752);
-  border-color: rgba(52, 220, 136, 0.45);
+  background: var(--mac-blue);
+  border-color: transparent;
   color: #ffffff;
   font-size: 13px;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(7, 193, 96, 0.22);
 }
 
 .desktop-hotata-save {
-  color: var(--green-bright);
-  border-color: rgba(52, 220, 136, 0.3);
-  background: rgba(7, 193, 96, 0.12);
+  background: var(--mac-blue-soft);
+  border: 0;
+  color: var(--mac-blue);
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .desktop-hotata-time input {
-  background: rgba(8, 13, 10, 0.55);
-  border: 1px solid var(--line-strong);
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid var(--mac-border-strong);
   color: var(--ink);
   font-size: 13px;
 }
 
-/* ==========================================================================
-   FIX 3: Desktop Smart Cards (Tmall Genie + Dreame Vacuum) -> Dark Glass
-   (Previously white card + light pastel tiles + near-invisible text!)
-   ========================================================================== */
+/* ---------- Tmall Genie & Dreame Vacuum (.desktop-smart-card) ---------- */
 .desktop-smart-card {
-  background: var(--glass-bg);
-  border: 1px solid var(--line);
-  border-radius: 20px;
   padding: 16px 18px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--ink);
 }
 
 .desktop-tmall-list span {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--line);
+  background: var(--mac-surface-2);
+  border: 1px solid var(--mac-border);
   color: var(--muted);
   font-size: 11.5px;
 }
 
 .desktop-tmall-list span.online {
-  background: rgba(7, 193, 96, 0.15);
-  border-color: rgba(52, 220, 136, 0.28);
-  color: var(--green-bright);
+  background: var(--mac-green-soft);
+  border-color: transparent;
+  color: var(--mac-green);
 }
 
 .desktop-tmall-bridge {
-  border: 1px solid rgba(239, 195, 143, 0.26);
-  background: rgba(154, 101, 57, 0.14);
+  border: 1px solid rgba(255, 159, 10, 0.22);
+  background: var(--mac-orange-soft);
 }
 
-.desktop-tmall-bridge strong {
-  color: #f3cba0;
-  font-size: 12px;
-}
-
-.desktop-tmall-bridge span {
-  color: #c7b8a8;
-  font-size: 11px;
-}
-
-.desktop-tmall-bridge a {
-  color: #fb923c;
-  font-size: 11px;
-}
+.desktop-tmall-bridge strong { color: #ffd080; font-size: 12px; }
+.desktop-tmall-bridge span { color: #d6c5a9; font-size: 11px; }
+.desktop-tmall-bridge a { color: var(--mac-orange); font-size: 11px; }
 
 .desktop-dreame-metrics span {
-  background: var(--glass-inset);
-  border: 1px solid var(--line);
+  background: var(--mac-surface-2);
+  border: 1px solid var(--mac-border);
   padding: 8px 6px;
 }
 
-.desktop-dreame-metrics small {
-  color: var(--muted);
-  font-size: 10.5px;
-}
-
-.desktop-dreame-metrics b {
-  color: var(--green-bright);
-  font-size: 15px;
-}
+.desktop-dreame-metrics small { color: var(--muted); font-size: 10.5px; }
+.desktop-dreame-metrics b { color: var(--mac-blue); font-size: 15px; }
 
 .desktop-dreame-actions button {
   color: var(--ink);
-  border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--mac-border-strong);
+  background: var(--mac-surface-2);
   font-size: 11.5px;
   cursor: pointer;
 }
 
 .desktop-dreame-actions button:hover:not(:disabled) {
-  background: rgba(52, 220, 136, 0.16);
-  border-color: rgba(52, 220, 136, 0.35);
-  color: var(--green-bright);
+  background: var(--mac-blue-soft);
+  border-color: transparent;
+  color: var(--mac-blue);
 }
 
 .desktop-dreame-controls select {
   color: var(--ink);
-  border: 1px solid var(--line-strong);
-  background: rgba(8, 13, 10, 0.55);
+  border: 1px solid var(--mac-border-strong);
+  background: rgba(0, 0, 0, 0.36);
   font-size: 12px;
 }
 
+.desktop-dreame-volume input,
+.desktop-dreame-toggles input {
+  accent-color: var(--mac-blue);
+}
+
 .desktop-dreame-toggles label {
-  color: #d5dfd9;
-  border: 1px solid var(--line);
-  background: var(--glass-inset);
+  color: #e5e5ea;
+  border: 1px solid var(--mac-border);
+  background: var(--mac-surface-2);
   font-size: 11.5px;
 }
 
 .desktop-dreame-footer span {
   color: var(--muted);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--line);
+  background: var(--mac-surface-2);
+  border: 1px solid var(--mac-border);
   font-size: 11px;
 }
 
-.desktop-dreame-footer b {
-  color: var(--green-bright);
-}
+.desktop-dreame-footer b { color: var(--mac-blue); }
 
-/* ==========================================================================
-   FIX 4: Desktop Cameras (.desktop-cameras & Viewer Modal) -> Dark Glass
-   ========================================================================== */
-.desktop-cameras {
-  background: var(--glass-bg);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  padding: 16px 18px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-}
-
-.desktop-cameras .ezviz-card {
-  background: var(--glass-inset);
-  border: 1px solid var(--line);
-}
-
-.desktop-cameras .ezviz-card-header strong {
-  color: var(--ink);
-  font-size: 14px;
-}
-
-.desktop-cameras .ezviz-card-header span {
-  color: var(--muted);
-  font-size: 12px;
-}
+/* ---------- Ezviz Cameras (.desktop-cameras) ---------- */
+.desktop-cameras { padding: 16px 18px; }
+.desktop-cameras .ezviz-card { background: var(--mac-surface-2); border: 1px solid var(--mac-border); }
+.desktop-cameras .ezviz-card-header strong { color: var(--ink); font-size: 14px; }
+.desktop-cameras .ezviz-card-header span { color: var(--muted); font-size: 12px; }
+.desktop-cameras .ezviz-actions button:not(:first-child) { background: var(--mac-blue-soft); border: 0; color: var(--mac-blue); }
 
 .camera-viewer-panel {
-  background: #1a231e;
-  border: 1px solid var(--line-strong);
+  background: #1c1c1e;
+  border: 1px solid var(--mac-border-strong);
   color: var(--ink);
 }
+.camera-viewer-panel header strong { color: var(--ink); }
+.camera-viewer-panel header button { color: var(--ink); background: var(--mac-surface-2); cursor: pointer; }
 
-.camera-viewer-panel header strong {
-  color: var(--ink);
-}
-
-.camera-viewer-panel header button {
-  color: var(--ink);
-  background: rgba(255, 255, 255, 0.1);
-  cursor: pointer;
-}
-
-/* ==========================================================================
-   FIX 5: Desktop Water Heater Controls, Schedules & Auth Dialog -> Dark Glass
-   ========================================================================== */
+/* ---------- Water Heater & Purifier Schedules on Desktop ---------- */
 .desktop-water-heater .wh-status-row,
 .desktop-water-heater .wh-metric,
 .desktop-water-heater .wh-ctrl-card,
-.desktop-water-heater .wh-sched-card {
-  background: rgba(12, 18, 15, 0.45);
-  border: 1px solid var(--line);
+.desktop-water-heater .wh-sched-card,
+#desktopPurifier .wh-sched-card {
+  background: var(--mac-surface-2);
+  border: 1px solid var(--mac-border);
   color: var(--ink);
 }
 
@@ -550,7 +481,9 @@ footer {
 .desktop-water-heater .wh-metric strong,
 .desktop-water-heater .wh-temp-val,
 .desktop-water-heater .wh-sched-head strong,
-.desktop-water-heater .wh-sched-time {
+.desktop-water-heater .wh-sched-time,
+#desktopPurifier .wh-sched-head strong,
+#desktopPurifier .wh-sched-time {
   color: var(--ink);
 }
 
@@ -561,107 +494,100 @@ footer {
 .desktop-water-heater .wh-sched-sep,
 .desktop-water-heater .wh-sched-sub,
 .desktop-water-heater .wh-sched-empty,
-.desktop-water-heater .wh-notice {
+.desktop-water-heater .wh-notice,
+#desktopPurifier .wh-sched-head small,
+#desktopPurifier .wh-sched-sep,
+#desktopPurifier .wh-sched-sub,
+#desktopPurifier .wh-sched-empty {
   color: var(--muted);
 }
 
-.desktop-water-heater .wh-badge.ok {
-  background: rgba(7, 193, 96, 0.16);
-  color: var(--green-bright);
+.desktop-water-heater .wh-badge.ok { background: var(--mac-green-soft); color: var(--mac-green); }
+.desktop-water-heater .wh-badge.warn { background: var(--mac-orange-soft); color: var(--mac-orange); }
+
+.desktop-water-heater .wh-sched-item,
+#desktopPurifier .wh-sched-item {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--mac-border);
 }
 
-.desktop-water-heater .wh-badge.warn {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
+.desktop-water-heater .wh-sched-tag,
+#desktopPurifier .wh-sched-tag {
+  background: var(--mac-blue-soft);
+  color: var(--mac-blue);
 }
 
-.desktop-water-heater .wh-sched-item {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--line);
-}
-
-.desktop-water-heater .wh-sched-tag {
-  background: rgba(52, 220, 136, 0.15);
-  color: var(--green-bright);
-}
-
-.desktop-water-heater .wh-sched-item.is-off .wh-sched-tag {
-  background: rgba(255, 255, 255, 0.08);
+.desktop-water-heater .wh-sched-item.is-off .wh-sched-tag,
+#desktopPurifier .wh-sched-item.is-off .wh-sched-tag {
+  background: var(--mac-surface-3);
   color: var(--muted);
 }
 
 .desktop-water-heater .wh-select,
-.desktop-water-heater .wh-time-input {
-  background: rgba(8, 13, 10, 0.65);
-  border: 1px solid var(--line-strong);
+.desktop-water-heater .wh-time-input,
+#desktopPurifier .wh-select,
+#desktopPurifier .wh-time-input {
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--mac-border-strong);
   color: var(--ink);
   color-scheme: dark;
 }
 
-.desktop-water-heater .wh-btn {
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--line-strong);
+.desktop-water-heater .wh-btn,
+#desktopPurifier .wh-btn {
+  background: var(--mac-surface-3);
+  border: 0;
   color: var(--ink);
 }
 
-.desktop-water-heater .wh-btn.primary {
-  background: linear-gradient(145deg, #09c964, #06a752);
-  border-color: transparent;
-  color: #ffffff;
+.desktop-water-heater .wh-btn.danger,
+#desktopPurifier .wh-btn.danger {
+  background: var(--mac-red-soft);
+  border: 0;
+  color: var(--mac-red);
 }
 
-.desktop-water-heater .wh-btn.danger {
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(248, 113, 113, 0.3);
-  color: #fca5a5;
-}
-
-/* Water heater auth modal inside dark desktop dialog */
-#desktopWaterHeaterAuthDialog .wh-auth-form label {
-  color: #c2cfc7;
-  font-size: 12.5px;
-}
-
+/* Water Heater Auth Modal */
+#desktopWaterHeaterAuthDialog .wh-auth-form label { color: #c7c7cc; font-size: 12.5px; }
 #desktopWaterHeaterAuthDialog .wh-auth-form input,
 #desktopWaterHeaterAuthDialog .wh-auth-form select {
-  background: rgba(8, 13, 10, 0.6);
-  border: 1px solid var(--line-strong);
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--mac-border-strong);
   color: var(--ink);
   color-scheme: dark;
 }
-
 #desktopWaterHeaterAuthDialog .wh-auth-prompt {
-  background: rgba(7, 193, 96, 0.14);
-  border: 1px solid rgba(52, 220, 136, 0.25);
-  color: #9beec0;
+  background: var(--mac-blue-soft);
+  border: 0;
+  color: #7cc0ff;
 }
+#desktopWaterHeaterAuthDialog .wh-auth-error { color: var(--mac-red); }
 
-#desktopWaterHeaterAuthDialog .wh-auth-error {
-  color: #fca5a5;
-}
+/* TV remote brand & power accent */
+.remote-brand { color: var(--mac-blue); }
+.remote-power.is-on { color: var(--mac-green); }
 
-/* ---------- Refined Desktop Dialogs & Toast ---------- */
+/* ---------- macOS Sheet Dialogs & Toast ---------- */
 dialog {
-  background: #1b241f;
-  border: 1px solid var(--line-strong);
-  border-radius: 24px;
-  box-shadow: 0 32px 100px rgba(0, 0, 0, 0.58);
+  background: rgba(28, 28, 30, 0.94);
+  backdrop-filter: saturate(180%) blur(28px);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  border: 1px solid var(--mac-border-strong);
+  border-radius: 22px;
+  box-shadow: var(--mac-highlight), 0 32px 96px rgba(0, 0, 0, 0.65);
 }
 
-dialog h3 {
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
+dialog h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
 
 .toast {
-  padding: 11px 20px;
+  padding: 10px 20px;
   border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: rgba(24, 34, 28, 0.94);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--mac-border-strong);
+  background: rgba(44, 44, 46, 0.9);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 500;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
 }

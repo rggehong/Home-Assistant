@@ -2,6 +2,11 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-26 — 全面对齐 Apple iOS 18 / macOS Sequoia 视觉规范
+
+- 升级 `app/static/h5_polish.css?v=2` 为原生 Apple iOS / Apple Home 视觉语言：采用标准 `systemGroupedBackground`（`#F2F2F7`）与纯白分组卡片、苹果系统蓝（`#007AFF`）主交互色与 iOS 语义绿（`#34C759`）/ 暖橙（`#FF9500`）/ 警示红（`#FF3B30`）；将房间切换栏与空调模式栏重构为原生 iOS 分段控制器（Segmented Control），升级拨动开关为原生 iOS `UISwitch` 风格，底部导航升级为通栏磨砂 `UITabBar`，并同步 Safari 状态栏 `theme-color` 为 `#f2f2f7`。
+- 升级 `app/static/desktop_polish.css?v=2` 为 macOS Sequoia 暗色毛玻璃材质（中性纯黑/深灰 `#1C1C1E` Vibrancy + 顶部高光细线 + `#0A84FF` / `#30D158` / `#FF9F0A` 暗色系统语义色），全站桌面设备卡片与弹窗均与 macOS 风格协调统一。
+
 ## 2026-12-25 — 全局 H5 与桌面端字体排版及视觉体系美化升级
 
 - 新增 `app/static/h5_polish.css?v=1` 与 `app/static/desktop_polish.css?v=1` 并在 `h5.html`、`index.html` 末位引入，统一全站字体栈为现代系统无衬线字体（SF Pro / PingFang SC / HarmonyOS Sans / Microsoft YaHei），开启抗锯齿渲染与全局等宽数字（`tabular-nums`），消除旧版中宋/Georgia/DIN/Arial 混排割裂感。
