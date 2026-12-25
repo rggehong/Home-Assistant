@@ -1,19 +1,145 @@
-/* Shared styles for Huawei SmartHome A.O. Smith Gas Water Heater (H5 + Desktop) */
-.wh-controls {
+/* Shared styles for Huawei SmartHome A.O. Smith Gas Water Heater (iPhone 16 Pro H5 + Desktop) */
+body[data-view="water-heater"] #waterHeaterView {
+  display: block;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+body[data-view="water-heater"] .water-heater-card {
+  display: flex;
+  flex-direction: column;
+  align-content: start;
+  gap: 10px;
+  padding: 16px 15px;
+  border-radius: 24px;
+}
+
+body[data-view="water-heater"] .water-heater-card.is-connected .water-heater-model,
+body[data-view="water-heater"] .water-heater-card.is-connected .purifier-info,
+body[data-view="water-heater"] .water-heater-card.is-connected .water-heater-notice {
+  display: none;
+}
+
+body[data-view="water-heater"] .water-heater-card .purifier-header h2 {
+  font-size: 20px;
+  margin: 2px 0;
+}
+
+body[data-view="water-heater"] .water-heater-card .purifier-header p {
+  font-size: 12px;
+  margin: 0;
+}
+
+body[data-view="water-heater"] .water-heater-auth {
+  margin-top: 2px;
+  min-height: 38px;
+  font-size: 12px;
+  padding: 8px 12px;
+}
+
+.wh-dynamic-mount {
   display: grid;
   gap: 10px;
-  margin-top: 12px;
+}
+
+.wh-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wh-metric {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(154, 101, 57, 0.14);
+  border-radius: 14px;
+  padding: 9px 6px;
+  text-align: center;
+}
+
+.wh-metric strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 700;
+  color: #173226;
+  line-height: 1.25;
+}
+
+.wh-metric span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #6b6359;
+}
+
+.wh-metric.is-alert strong {
+  color: #b91c1c;
+}
+
+.wh-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wh-quick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 56px;
+  padding: 8px 6px;
+  border-radius: 15px;
+  border: 1px solid rgba(25, 72, 48, 0.14);
+  background: rgba(255, 255, 255, 0.85);
+  color: #173226;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wh-quick-btn small {
+  font-size: 11px;
+  font-weight: 500;
+  color: #62756b;
+}
+
+.wh-quick-btn.is-on {
+  background: #2b7651;
+  border-color: #2b7651;
+  color: #fff;
+}
+
+.wh-quick-btn.is-on small {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.wh-quick-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.wh-controls {
+  display: grid;
+  gap: 8px;
 }
 
 .wh-control-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 10px 12px;
-  border-radius: 14px;
-  background: #f4f9f6;
-  border: 1px solid rgba(25, 72, 48, 0.1);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(25, 72, 48, 0.11);
+}
+
+.wh-control-row > div {
+  min-width: 0;
 }
 
 .wh-control-row > div strong {
@@ -24,22 +150,24 @@
 
 .wh-control-row > div small {
   display: block;
-  font-size: 12px;
-  color: #5b6f64;
+  font-size: 11px;
+  color: #62756b;
   margin-top: 2px;
 }
 
 .wh-control-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .wh-select {
   border: 1px solid #c7d9ce;
   border-radius: 10px;
-  padding: 6px 10px;
-  font-size: 13px;
+  padding: 6px 8px;
+  min-height: 36px;
+  font-size: 16px;
   background: #fff;
   color: #173226;
 }
@@ -47,12 +175,15 @@
 .wh-btn {
   border: 0;
   border-radius: 10px;
-  padding: 7px 14px;
+  padding: 8px 13px;
+  min-height: 36px;
   font-size: 13px;
   font-weight: 600;
   background: #2b7651;
   color: #fff;
   cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
 }
 
 .wh-btn.secondary {
@@ -68,37 +199,11 @@
 }
 
 .wh-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.48;
   cursor: not-allowed;
 }
 
-.wh-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.wh-metric {
-  background: #f4f9f6;
-  border-radius: 12px;
-  padding: 8px 10px;
-  text-align: center;
-}
-
-.wh-metric strong {
-  display: block;
-  font-size: 16px;
-  color: #173226;
-}
-
-.wh-metric span {
-  font-size: 11px;
-  color: #5b6f64;
-}
-
 .wh-device-picker {
-  margin-top: 10px;
   padding: 10px 12px;
   border-radius: 14px;
   background: #fffbeb;
@@ -129,7 +234,7 @@
   border: 1px solid #cddfd4;
   border-radius: 10px;
   padding: 9px 11px;
-  font-size: 14px;
+  font-size: 16px;
   color: #173226;
   background: #fff;
 }
@@ -143,6 +248,7 @@
 .wh-auth-row > input,
 .wh-auth-row > select {
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 .wh-auth-error {
@@ -165,6 +271,12 @@
 .wh-footer-actions {
   display: flex;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 8px;
   flex-wrap: wrap;
+}
+
+.desktop-water-heater .wh-dynamic-mount {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-top: 6px;
 }

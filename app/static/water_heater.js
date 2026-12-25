@@ -1,16 +1,17 @@
-// Shared Huawei SmartHome gas water heater panel for H5 and Desktop.
+// Shared Huawei SmartHome gas water heater panel for H5 (iPhone 16 Pro optimized) and Desktop.
 function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
   const host = document.querySelector(mobile ? "#waterHeaterView .water-heater-card" : "#desktopWaterHeater");
   const dialog = document.querySelector(mobile ? "#waterHeaterAuthDialog" : "#desktopWaterHeaterAuthDialog");
   if (!host || !dialog) {
-    return { render: () => {}, refresh: async () => {} };
+    return { render: () => {}, refresh: async () => {}, openAuth: () => {} };
   }
 
   let data = null;
   let busy = false;
   let tempDraft = null;
+  let modeDraft = null;
   let authState = {
-    step: "credentials", // "credentials" | "challenge"
+    step: "credentials",
     sessionId: "",
     prompt: "",
     channels: [],
@@ -240,6 +241,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
         body: JSON.stringify(payload),
       });
       tempDraft = null;
+      modeDraft = null;
       render(updated);
       showToast("燃气热水器指令已确认执行");
     } catch (err) {
@@ -253,6 +255,8 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
   function render(device) {
     if (!device) return;
     data = device;
+    const connected = Boolean(device.cloud_authorized && device.dev_id);
+    if (host.classList) host.classList.toggle("is-connected", connected);
 
     if (mobile) {
       const s = document.querySelector("#waterHeaterStatus");
@@ -260,7 +264,9 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       const c = document.querySelector("#waterHeaterCloudStatus");
       const n = document.querySelector("#waterHeaterNotice");
       const b = document.querySelector("#waterHeaterAuthButton");
-      if (s) s.textContent = device.status_text || "";
+      if (s) s.textContent = connected
+        ? `${device.room || "厨房"} · ${device.model || "JSQ-SJS"} · ${device.status_text || ""}`
+        : (device.status_text || "");
       if (l) l.textContent = device.online ? "在线" : (device.cloud_authorized ? "离线" : "未连接");
       if (c) c.textContent = device.cloud_authorized ? (device.control_ready ? "已授权 · 可控" : "已授权") : "未授权";
       if (n) n.textContent = device.notice || "";
@@ -269,7 +275,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       const s = document.querySelector("#desktopWaterHeaterStatus");
       const c = document.querySelector("#desktopWaterHeaterControl");
       const b = document.querySelector("#desktopWaterHeaterBadge");
-      if (s) s.textContent = `${device.model || "JSQ31-VJSAi"} · ${device.status_text || ""}`;
+      if (s) s.textContent = `${device.model || "JSQ-SJS"} · ${device.status_text || ""}`;
       if (c) c.textContent = device.control_ready ? "已可控制" : (device.cloud_authorized ? "已授权" : "等待授权");
       if (b) {
         b.textContent = device.cloud_authorized ? "管理云授权" : "登录华为智慧生活";
@@ -287,35 +293,58 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     const minT = Number(device.min_temperature || 35);
     const maxT = Number(device.max_temperature || 60);
     const curTarget = device.target_temperature;
-    const selectedT = tempDraft ?? curTarget ?? 42;
+    const selectedT = tempDraft ?? curTarget ?? 45;
     const tempOptions = [];
     for (let t = minT; t <= maxT; t += 1) {
       tempOptions.push(`<option value="${t}" ${t === selectedT ? "selected" : ""}>${t}℃</option>`);
     }
 
-    const safeLabel = device.gas_safe === false ? "燃气告警" : device.machine_safe === false ? "整机故障" : (device.burning ? "燃烧加热中" : (device.looping ? "零冷水循环" : "安全待机"));
+    const hasAlert = device.gas_safe === false || device.machine_safe === false || Boolean(device.fault_code);
+    const safeLabel = device.gas_safe === false ? "燃气告警"
+      : device.machine_safe === false ? "整机故障"
+      : device.burning ? "燃烧中"
+      : device.looping ? "零冷水循环"
+      : "安全待机";
+
     const metricsHtml = `
       <div class="wh-metrics">
         <div class="wh-metric"><strong>${curTarget != null ? curTarget + "℃" : "—"}</strong><span>设定温度</span></div>
         <div class="wh-metric"><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong><span>进水温度</span></div>
-        <div class="wh-metric"><strong>${esc(safeLabel)}</strong><span>运行状态</span></div>
+        <div class="wh-metric ${hasAlert ? "is-alert" : ""}"><strong>${esc(safeLabel)}</strong><span>运行状态</span></div>
       </div>
     `;
 
-    const powerRow = caps.includes("power") ? `
-      <div class="wh-control-row">
-        <div><strong>电源开关</strong><small>${device.power ? "当前已开启" : "当前已关闭"}</small></div>
-        <div class="wh-control-actions">
-          <button type="button" class="wh-btn" data-wh-power ${!device.control_ready || busy ? "disabled" : ""}>
-            ${busy ? "执行中…" : (device.power ? "关闭热水器" : "开启热水器")}
-          </button>
-        </div>
-      </div>
-    ` : "";
+    // Compact 3-button quick toggle row (fits iPhone 16 Pro in one crisp row!)
+    const quickButtons = [];
+    if (caps.includes("power")) {
+      quickButtons.push(`
+        <button type="button" class="wh-quick-btn ${device.power ? "is-on" : ""}" data-wh-power ${!device.control_ready || busy ? "disabled" : ""}>
+          <span>电源开关</span>
+          <small>${busy ? "执行中" : (device.power ? "已开启" : "已关闭")}</small>
+        </button>
+      `);
+    }
+    if (caps.includes("preheat")) {
+      quickButtons.push(`
+        <button type="button" class="wh-quick-btn ${device.preheat ? "is-on" : ""}" data-wh-preheat ${!device.control_ready || busy ? "disabled" : ""}>
+          <span>一键零冷水</span>
+          <small>${device.preheat ? "已开启" : "已关闭"}</small>
+        </button>
+      `);
+    }
+    if (caps.includes("boost")) {
+      quickButtons.push(`
+        <button type="button" class="wh-quick-btn ${device.boost ? "is-on" : ""}" data-wh-boost ${!device.control_ready || busy ? "disabled" : ""}>
+          <span>增压模式</span>
+          <small>${device.boost ? "已开启" : "已关闭"}</small>
+        </button>
+      `);
+    }
+    const quickRowHtml = quickButtons.length ? `<div class="wh-quick-grid">${quickButtons.join("")}</div>` : "";
 
     const tempRow = caps.includes("target_temperature") ? `
       <div class="wh-control-row">
-        <div><strong>设定水温</strong><small>安全范围 ${minT}℃–${maxT}℃</small></div>
+        <div><strong>设定水温</strong><small>${minT}℃–${maxT}℃</small></div>
         <div class="wh-control-actions">
           <select class="wh-select" data-wh-temp-select ${!device.control_ready || busy ? "disabled" : ""}>
             ${tempOptions.join("")}
@@ -325,37 +354,16 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       </div>
     ` : "";
 
-    const preheatRow = caps.includes("preheat") ? `
-      <div class="wh-control-row">
-        <div><strong>一键零冷水</strong><small>${device.preheat ? "当前已开启" : "当前已关闭"}</small></div>
-        <div class="wh-control-actions">
-          <button type="button" class="wh-btn secondary" data-wh-preheat ${!device.control_ready || busy ? "disabled" : ""}>
-            ${device.preheat ? "关闭零冷水" : "开启零冷水"}
-          </button>
-        </div>
-      </div>
-    ` : "";
-
-    const boostRow = caps.includes("boost") ? `
-      <div class="wh-control-row">
-        <div><strong>增压模式</strong><small>${device.boost ? "当前已开启" : "当前已关闭"}</small></div>
-        <div class="wh-control-actions">
-          <button type="button" class="wh-btn secondary" data-wh-boost ${!device.control_ready || busy ? "disabled" : ""}>
-            ${device.boost ? "关闭增压" : "开启增压"}
-          </button>
-        </div>
-      </div>
-    ` : "";
-
     const modes = [[0, "标准模式"], [1, "厨房模式"], [2, "夏季淋浴"], [3, "冬季泡澡"]];
+    const selectedMode = modeDraft ?? device.mode ?? 0;
     const modeRow = caps.includes("mode") ? `
       <div class="wh-control-row">
         <div><strong>运行模式</strong><small>当前：${esc(device.mode_label || "标准模式")}</small></div>
         <div class="wh-control-actions">
           <select class="wh-select" data-wh-mode-select ${!device.control_ready || busy ? "disabled" : ""}>
-            ${modes.map(([mVal, mName]) => `<option value="${mVal}" ${mVal === device.mode ? "selected" : ""}>${mName}</option>`).join("")}
+            ${modes.map(([mVal, mName]) => `<option value="${mVal}" ${mVal === selectedMode ? "selected" : ""}>${mName}</option>`).join("")}
           </select>
-          <button type="button" class="wh-btn" data-wh-mode-apply ${!device.control_ready || busy ? "disabled" : ""}>应用</button>
+          <button type="button" class="wh-btn" data-wh-mode-apply ${!device.control_ready || busy || selectedMode === device.mode ? "disabled" : ""}>应用</button>
         </div>
       </div>
     ` : "";
@@ -374,14 +382,25 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     ` : "";
 
     mount.innerHTML = `
-      ${device.dev_id ? metricsHtml : ""}
+      ${connected ? metricsHtml : ""}
       ${pickerHtml}
-      ${(powerRow || tempRow || preheatRow || boostRow || modeRow) ? `<div class="wh-controls">${powerRow}${tempRow}${preheatRow}${boostRow}${modeRow}</div>` : ""}
+      ${quickRowHtml}
+      ${(tempRow || modeRow) ? `<div class="wh-controls">${tempRow}${modeRow}</div>` : ""}
     `;
 
     mount.querySelector("[data-wh-power]")?.addEventListener("click", () => {
       const nextPower = !device.power;
       sendCommand({ power: nextPower }, nextPower ? "确认远程开启燃气热水器？" : "确认关闭燃气热水器？");
+    });
+
+    mount.querySelector("[data-wh-preheat]")?.addEventListener("click", () => {
+      const nextPre = !device.preheat;
+      sendCommand({ preheat: nextPre }, nextPre ? "确认开启燃气热水器一键零冷水？" : "确认关闭一键零冷水？");
+    });
+
+    mount.querySelector("[data-wh-boost]")?.addEventListener("click", () => {
+      const nextBoost = !device.boost;
+      sendCommand({ boost: nextBoost }, nextBoost ? "确认开启燃气热水器增压模式？" : "确认关闭增压模式？");
     });
 
     const tempSel = mount.querySelector("[data-wh-temp-select]");
@@ -397,23 +416,19 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       });
     }
 
-    mount.querySelector("[data-wh-preheat]")?.addEventListener("click", () => {
-      const nextPre = !device.preheat;
-      sendCommand({ preheat: nextPre }, nextPre ? "确认开启燃气热水器一键零冷水？" : "确认关闭一键零冷水？");
-    });
-
-    mount.querySelector("[data-wh-boost]")?.addEventListener("click", () => {
-      const nextBoost = !device.boost;
-      sendCommand({ boost: nextBoost }, nextBoost ? "确认开启燃气热水器增压模式？" : "确认关闭增压模式？");
-    });
-
-    mount.querySelector("[data-wh-mode-apply]")?.addEventListener("click", () => {
-      const sel = mount.querySelector("[data-wh-mode-select]");
-      if (!sel) return;
-      const val = Number(sel.value);
-      const label = modes.find(([v]) => v === val)?.[1] || String(val);
-      sendCommand({ mode: val }, `确认将燃气热水器切换为「${label}」？`);
-    });
+    const modeSel = mount.querySelector("[data-wh-mode-select]");
+    const modeApply = mount.querySelector("[data-wh-mode-apply]");
+    if (modeSel && modeApply) {
+      modeSel.addEventListener("change", () => {
+        modeDraft = Number(modeSel.value);
+        modeApply.disabled = !device.control_ready || busy || modeDraft === device.mode;
+      });
+      modeApply.addEventListener("click", () => {
+        const val = Number(modeSel.value);
+        const label = modes.find(([v]) => v === val)?.[1] || String(val);
+        sendCommand({ mode: val }, `确认将燃气热水器切换为「${label}」？`);
+      });
+    }
 
     mount.querySelector("[data-wh-dev-bind]")?.addEventListener("click", async () => {
       const sel = mount.querySelector("[data-wh-dev-select]");
@@ -432,7 +447,6 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     });
   }
 
-  // Open interactive Huawei login dialog via openAuth()
   const authBtn = document.querySelector(mobile ? "#waterHeaterAuthButton" : "#desktopWaterHeaterBadge");
   if (authBtn && typeof authBtn.addEventListener === "function") {
     authBtn.addEventListener("click", (event) => {
