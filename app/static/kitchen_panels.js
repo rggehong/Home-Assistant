@@ -69,6 +69,7 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
       return;
     }
     const disabled = hoodBusy || !d.can_write;
+    const needPower = disabled || !d.power;
     const gears = [
       { v: 0, label: "关闭" },
       { v: 1, label: "低速" },
@@ -79,9 +80,8 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
     const delays = [
       { v: 0, label: "取消" },
       { v: 1, label: "1分" },
+      { v: 2, label: "2分" },
       { v: 3, label: "3分" },
-      { v: 5, label: "5分" },
-      { v: 9, label: "9分" },
     ];
     hoodRoot.innerHTML = `
       <article class="purifier-card ka-card${hoodBusy ? " is-busy" : ""}">
@@ -110,17 +110,16 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
         </div>
 
         <div class="ka-block">
-          <div class="ka-block-head"><strong>延时关机</strong><small>${d.delay_minutes > 0 ? `当前 ${d.delay_minutes} 分钟` : "未设置"}</small></div>
-          <div class="ka-pill-row">
-            ${delays.map((dl) => `<button type="button" class="ka-pill${d.delay_minutes === dl.v ? " active" : ""}" data-hood-delay="${dl.v}" ${disabled ? "disabled" : ""}>${dl.label}</button>`).join("")}
+          <div class="ka-block-head"><strong>延时关机</strong><small>${!d.power ? "开机后可设" : (d.delay_minutes > 0 ? `当前 ${d.delay_minutes} 分钟` : "未设置")}</small></div>
+          <div class="ka-pill-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+            ${delays.map((dl) => `<button type="button" class="ka-pill${d.delay_minutes === dl.v ? " active" : ""}" data-hood-delay="${dl.v}" ${needPower ? "disabled" : ""}>${dl.label}</button>`).join("")}
           </div>
         </div>
 
         <div class="ka-toggles">
           <button type="button" class="ka-toggle-btn${d.light ? " active" : ""}" data-hood-toggle="light" ${disabled ? "disabled" : ""}><span>照明灯</span><b>${d.light ? "开" : "关"}</b></button>
-          <button type="button" class="ka-toggle-btn${d.linkage ? " active" : ""}" data-hood-toggle="linkage" ${disabled ? "disabled" : ""}><span>烟灶联动</span><b>${d.linkage ? "开" : "关"}</b></button>
-          <button type="button" class="ka-toggle-btn${d.change_air ? " active" : ""}" data-hood-toggle="change_air" ${disabled ? "disabled" : ""}><span>新风换气</span><b>${d.change_air ? "开" : "关"}</b></button>
-          <button type="button" class="ka-toggle-btn${d.cleaning_lock ? " active" : ""}" data-hood-toggle="cleaning_lock" ${disabled ? "disabled" : ""}><span>清洁锁屏</span><b>${d.cleaning_lock ? "开" : "关"}</b></button>
+          <button type="button" class="ka-toggle-btn${d.linkage ? " active" : ""}" data-hood-toggle="linkage" ${needPower ? "disabled" : ""}><span>烟灶联动</span><b>${!d.power ? "开机可调" : (d.linkage ? "开" : "关")}</b></button>
+          <button type="button" class="ka-toggle-btn${d.cleaning_lock ? " active" : ""}" data-hood-toggle="cleaning_lock" ${needPower ? "disabled" : ""} style="grid-column:1/-1"><span>清洁锁屏</span><b>${!d.power ? "开机可用" : (d.cleaning_lock ? "已锁屏" : "关")}</b></button>
         </div>
         ${d.reported_at ? `<p class="ka-foot">上次上报：${esc(d.reported_at)}</p>` : ""}
       </article>

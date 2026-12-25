@@ -76,15 +76,14 @@ class RangeHoodCommand(BaseModel):
     power: StrictBool | None = None
     wind_speed: StrictInt | None = Field(default=None, ge=0, le=4)
     light: StrictBool | None = None
-    delay_minutes: StrictInt | None = Field(default=None, ge=0, le=9)
+    delay_minutes: StrictInt | None = Field(default=None, ge=0, le=3)
     linkage: StrictBool | None = None
-    change_air: StrictBool | None = None
     cleaning_lock: StrictBool | None = None
 
     @model_validator(mode="after")
     def require_single_action(self) -> "RangeHoodCommand":
         fields = [
-            k for k in ("power", "wind_speed", "light", "delay_minutes", "linkage", "change_air", "cleaning_lock")
+            k for k in ("power", "wind_speed", "light", "delay_minutes", "linkage", "cleaning_lock")
             if getattr(self, k) is not None
         ]
         if len(fields) != 1:
@@ -343,8 +342,6 @@ class RangeHoodController:
                     ident, data = "CookerHoodDelayOffSet", {"CommandValue": str(payload.delay_minutes)}
                 elif payload.linkage is not None:
                     ident, data = "CookerHoodLinkage", {"CommandValue": "1" if payload.linkage else "0"}
-                elif payload.change_air is not None:
-                    ident, data = "ChangeAirEn", {"changeAirOnOff": "1" if payload.change_air else "0"}
                 else:
                     ident, data = "CleaningMode", {"CommandValue": "1" if payload.cleaning_lock else "0"}
 
