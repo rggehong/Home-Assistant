@@ -62,6 +62,7 @@ class AupuController:
         )
         self.path = data_dir / "aupu.json"
         self.lock = asyncio.Lock()
+        self._status_cache: tuple[float, dict[str, Any]] | None = None
         self.qr_sessions: dict[str, dict[str, Any]] = {}
         self.qr_tasks: set[asyncio.Task[Any]] = set()
 
@@ -404,7 +405,16 @@ class AupuController:
                 "external_light": None,
             }
         try:
-            return await asyncio.to_thread(self._read, config)
+            async with self.lock:
+                if self._status_cache and (time.monotonic() - self._status_cache[0]) < 3.0:
+                    return dict(self._status_cache[1])
+                try:
+                    state = await asyncio.to_thread(self._read, config)
+                except AupuError:
+                    await asyncio.sleep(0.15)
+                    state = await asyncio.to_thread(self._read, config)
+                self._status_cache = (time.monotonic(), dict(state))
+                return state
         except AupuError as exc:
             return {
                 "configured": True,
@@ -450,6 +460,7 @@ class AupuController:
 
     async def command(self, payload: AupuCommand) -> dict[str, Any]:
         async with self.lock:
+            self._status_cache = None
             config = self._load_config()
             if not config.get("token"):
                 raise AupuError("请先连接米家账号以获取浴霸本地控制令牌")
@@ -462,6 +473,7 @@ class AupuController:
                 state = await asyncio.to_thread(self._read, config)
                 if state.get("mode") != payload.mode:
                     raise AupuError("浴霸未确认切换到目标模式，请检查实际状态")
+            self._status_cache = (time.monotonic(), dict(state))
             return state
 
 

@@ -256,12 +256,14 @@ class AlertMonitor:
         cfg = self._load_raw_config()
 
         ac_devices = main_module.registry.cached()
-        tv_state, aupu_state, plug_state, opple_state, purifier_state = await asyncio.gather(
+        wh_coro = main_module.water_heater.status() if hasattr(main_module, "water_heater") else None
+        tv_state, aupu_state, plug_state, opple_state, purifier_state, wh_state = await asyncio.gather(
             self._safe_call(main_module.sony_tv.status()),
             self._safe_call(main_module.aupu.status()),
             self._safe_call(main_module.plug.status()),
             self._safe_call(main_module.opple_light.status()),
             self._safe_call(main_module.purifier.status()),
+            self._safe_call(wh_coro) if wh_coro is not None else asyncio.sleep(0, result=None),
         )
 
         alerts: list[dict[str, Any]] = []
@@ -336,6 +338,9 @@ class AlertMonitor:
         if opple_state and opple_state.get("online") and opple_state.get("power"):
             active_devices.append({"device": "欧普照明", "state": "开启"})
 
+        if wh_state and wh_state.get("online") and (wh_state.get("preheat") or wh_state.get("burning")):
+            active_devices.append({"device": "燃气热水器", "state": "零冷水预热" if wh_state.get("preheat") else "燃烧加热"})
+
         if plug_state and plug_state.get("configured") and plug_state.get("online") and plug_state.get("on"):
             active_devices.append({"device": "米家插座", "state": "通电"})
 
@@ -375,6 +380,7 @@ class AlertMonitor:
                 {"name": "欧普照明", "online": bool(opple_state and opple_state.get("online")), "detail": "开启" if (opple_state and opple_state.get("power")) else ("关闭" if (opple_state and opple_state.get("online")) else "离线")},
                 {"name": "米家插座", "online": bool(plug_state and plug_state.get("online")), "detail": "通电" if (plug_state and plug_state.get("on")) else ("断电" if (plug_state and plug_state.get("online")) else "离线")},
                 {"name": "史密斯净水机", "online": bool(purifier_state and purifier_state.get("online")), "detail": "在线" if (purifier_state and purifier_state.get("online")) else (purifier_state.get("state") if purifier_state else "未知")},
+                {"name": "燃气热水器", "online": bool(wh_state and wh_state.get("online")), "detail": "零冷水" if (wh_state and wh_state.get("preheat")) else ("在线" if (wh_state and wh_state.get("online")) else "未连接")},
             ],
             "purifier_filters": purifier_filters,
             "alerts": alerts,

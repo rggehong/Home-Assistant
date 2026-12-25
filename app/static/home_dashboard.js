@@ -82,6 +82,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     if (id === "sleep") return "sleep";
     if (id === "home_cool") return "cool";
     if (id === "home_heat") return "heat";
+    if (id === "bath_prep") return "bath";
+    if (id === "cinema") return "tv";
     return "home";
   }
 
@@ -122,7 +124,9 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const opple = snapshot.opple || model.opple;
     const oppleOnline = Boolean(opple && opple.online);
     const oppleOn = oppleOnline && Boolean(opple.power);
-    let oppleState = opple ? (oppleOnline ? (oppleOn ? `已开启${opple.brightness != null ? ` · ${opple.brightness}%` : ""}` : "已关闭") : "离线") : "点击查看";
+    const oppleState = opple
+      ? (oppleOnline ? (oppleOn ? `已开启${opple.brightness != null ? ` · ${opple.brightness}%` : ""}` : "已关闭") : "离线")
+      : "读取中…";
     tiles.push({
       key: "opple",
       name: "欧普照明",
@@ -137,14 +141,15 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       actionView: "opple",
     });
 
-    // 3. Mijia Smart Plug
+    // 3. Mijia Smart Plug (/api/plug uses `on` and `electric_power`)
     const plug = snapshot.plug || model.plug;
     const plugOnline = Boolean(plug && plug.online);
-    const plugOn = plugOnline && Boolean(plug.power);
-    const watt = plug && plug.power_watts != null ? `${Number(plug.power_watts).toFixed(1)}W` : "";
+    const plugOn = plugOnline && Boolean(plug.on ?? plug.power);
+    const wattsRaw = plug ? (plug.electric_power ?? plug.power_watts) : null;
+    const watt = wattsRaw != null ? `${Number(wattsRaw)}W` : "";
     const plugState = plug
       ? (plugOnline ? (plugOn ? (watt ? `通电中 · ${watt}` : "通电中") : "已断电") : "离线")
-      : "点击查看";
+      : "读取中…";
     tiles.push({
       key: "plug",
       name: "米家智能插座",
@@ -159,15 +164,15 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       actionView: "plug",
     });
 
-    // 4. A.O. Smith Purifier
+    // 4. A.O. Smith Purifier (/api/purifier stores heating in `control.heating`)
     const pf = snapshot.purifier || model.purifier;
     const pfOnline = Boolean(pf && pf.online);
-    const pfHeating = pfOnline && Boolean(pf.heating);
+    const pfHeating = pfOnline && Boolean(pf.control?.heating ?? pf.heating);
     const tdsMetric = pf && Array.isArray(pf.metrics) ? pf.metrics.find((m) => m.key === "clean_tds") : null;
     const tdsText = tdsMetric && tdsMetric.value != null ? `TDS ${tdsMetric.value}` : "";
     const pfState = pf
       ? (pfOnline ? [pfHeating ? "加热中" : "待机中", tdsText].filter(Boolean).join(" · ") : (pf.configured ? "离线" : "待授权"))
-      : "点击查看";
+      : "读取中…";
     tiles.push({
       key: "purifier",
       name: "史密斯净水机",
@@ -182,35 +187,51 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       actionView: "purifier",
     });
 
-    // 5. A.O. Smith Gas Water Heater
+    // 5. A.O. Smith Gas Water Heater (/api/water-heater uses `preheat` for zero-cold)
     const wh = snapshot.waterHeater || model.waterHeater;
     const whOnline = Boolean(wh && (wh.online || wh.reachable));
-    const whZeroCold = Boolean(wh && wh.zero_cold);
+    const whZeroCold = Boolean(wh && (wh.preheat ?? wh.zero_cold));
+    const whBurning = Boolean(wh && wh.burning);
     const whTemp = wh && wh.target_temperature != null ? `${wh.target_temperature}°C` : "";
+    const whLabel = whBurning ? "燃烧加热中" : (whZeroCold ? "零冷水开启" : (wh?.power === false ? "已待机" : "在线"));
     const whState = wh
-      ? (whOnline ? [whZeroCold ? "零冷水开启" : (wh.power === false ? "已待机" : "在线"), whTemp].filter(Boolean).join(" · ") : (wh.control_ready ? "离线" : "待授权"))
-      : "点击查看";
+      ? (whOnline ? [whLabel, whTemp].filter(Boolean).join(" · ") : (wh.control_ready ? "离线" : "待授权"))
+      : "读取中…";
     tiles.push({
       key: "water-heater",
       name: "燃气热水器",
       roomLabel: "厨卫",
       roomGroup: "bath_kitchen",
       icon: "heater",
-      tone: whZeroCold ? "warm" : (whOnline ? "sage" : "neutral"),
+      tone: (whZeroCold || whBurning) ? "warm" : (whOnline ? "sage" : "neutral"),
       online: wh ? whOnline : true,
-      on: whZeroCold,
+      on: whZeroCold || whBurning,
       stateText: whState,
       canQuickToggle: false,
       actionView: "water-heater",
     });
 
-    // 6. Aupu Bath Heater
+    // 6. Aupu Bath Heater (/api/aupu uses `mode_name` and `light`)
     const aupu = snapshot.aupu || model.aupu;
     const aupuOnline = Boolean(aupu && aupu.online);
-    const aupuActive = aupuOnline && aupu.mode != null && aupu.mode !== 0;
-    const aupuState = aupu
-      ? (aupuOnline ? (aupuActive ? (aupu.mode_label || "运行中") : "待机中") : (aupu.configured ? "离线" : "待配置"))
-      : "点击查看";
+    const aupuModeOn = aupuOnline && aupu.mode != null && aupu.mode !== 0;
+    const aupuLightOn = aupuOnline && Boolean(aupu.light);
+    const aupuActive = aupuModeOn || aupuLightOn;
+    const aupuModeText = aupu?.mode_name || aupu?.mode_label || "待机";
+    let aupuState = "读取中…";
+    if (aupu) {
+      if (!aupuOnline) {
+        aupuState = aupu.configured ? "离线" : "待配置";
+      } else if (aupuModeOn && aupuLightOn) {
+        aupuState = `${aupuModeText} · 照明`;
+      } else if (aupuModeOn) {
+        aupuState = aupuModeText;
+      } else if (aupuLightOn) {
+        aupuState = "照明开启";
+      } else {
+        aupuState = "待机中";
+      }
+    }
     tiles.push({
       key: "aupu",
       name: "奥普浴霸",
@@ -260,22 +281,24 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       actionView: "hotata",
     });
 
-    // 9. Dreame Vacuum
+    // 9. Dreame Vacuum (/api/dreame uses `status_text` / `state_text`)
     const dreame = snapshot.dreame || model.dreame;
     const dreameOnline = Boolean(dreame && dreame.online);
-    const dreameBat = dreame && dreame.battery != null ? `电量 ${dreame.battery}%` : "";
+    const dreameText = dreame?.status_text || dreame?.state_text || "在线";
+    const dreameCleaning = dreameOnline && /清扫|扫拖|拖地|工作/.test(dreameText);
+    const dreameBat = dreame && dreame.battery != null ? `${dreame.battery}%` : "";
     const dreameState = dreame
-      ? (dreameOnline ? [dreame.state_label || "在线", dreameBat].filter(Boolean).join(" · ") : (dreame.configured ? "离线" : "待配置"))
-      : "点击查看";
+      ? (dreameOnline ? [dreameText, dreameBat].filter(Boolean).join(" · ") : (dreame.configured ? "离线" : "待配置"))
+      : "读取中…";
     tiles.push({
       key: "dreame",
       name: "追觅扫地机",
       roomLabel: "全屋",
       roomGroup: "living",
       icon: "vacuum",
-      tone: dreameOnline && dreame.cleaning ? "sage" : "neutral",
+      tone: dreameCleaning ? "sage" : "neutral",
       online: dreame ? dreameOnline : true,
-      on: Boolean(dreameOnline && dreame.cleaning),
+      on: dreameCleaning,
       stateText: dreameState,
       canQuickToggle: false,
       actionView: "dreame",
@@ -390,15 +413,15 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         model.opple = updated;
         showToast(`欧普照明${nextPower ? "已开启" : "已关闭"}`);
       } else if (tile.key === "plug") {
-        const nextPower = !tile.on;
+        const nextOn = !tile.on;
         const updated = await api("/api/plug/command", {
           method: "POST",
           headers: headers(true),
-          body: JSON.stringify({ power: nextPower }),
+          body: JSON.stringify({ on: nextOn }),
         });
         snapshot.plug = updated;
         model.plug = updated;
-        showToast(`智能插座${nextPower ? "已通电" : "已断电"}`);
+        showToast(`智能插座${nextOn ? "已通电" : "已断电"}`);
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);
@@ -525,7 +548,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       </section>
     `;
 
-    // Wire events
     container.querySelectorAll("[data-hd-goto]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.hdGoto));
     });
@@ -581,9 +603,10 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
 
   async function load(force = false) {
     render();
-    const [scenesData, overviewData, oppleData, plugData, aupuData, tvData, purifierData, whData, dreameData, ezvizData] = await Promise.all([
+    // Load primary devices first (serialized miIO devices are cached 3s server-side),
+    // then fetch /api/overview so it hits warm caches instead of causing UDP contention.
+    const [scenesData, oppleData, plugData, aupuData, tvData, purifierData, whData, dreameData, ezvizData] = await Promise.all([
       safeGet("/api/scenes"),
-      safeGet("/api/overview"),
       safeGet("/api/opple"),
       safeGet("/api/plug"),
       safeGet("/api/aupu"),
@@ -595,7 +618,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     ]);
     loading = false;
     if (Array.isArray(scenesData)) scenes = scenesData;
-    if (overviewData) overview = overviewData;
     if (oppleData) { snapshot.opple = oppleData; model.opple = oppleData; }
     if (plugData) { snapshot.plug = plugData; model.plug = plugData; }
     if (aupuData) { snapshot.aupu = aupuData; model.aupu = aupuData; }
@@ -605,6 +627,12 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
     if (ezvizData) { snapshot.ezviz = ezvizData; model.ezviz = ezvizData; }
     render();
+
+    const overviewData = await safeGet("/api/overview");
+    if (overviewData) {
+      overview = overviewData;
+      render();
+    }
   }
 
   return { load, render, updateHeader };

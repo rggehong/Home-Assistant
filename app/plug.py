@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import json
 import os
 import time
@@ -89,6 +90,7 @@ class PlugController:
         )
         self.path = data_dir / "plug.json"
         self.lock = asyncio.Lock()
+        self._status_cache: tuple[float, dict[str, Any]] | None = None
 
     def _load_config(self) -> dict[str, Any]:
         token = os.getenv("MIJIA_PLUG_TOKEN", "").strip()
@@ -207,11 +209,15 @@ class PlugController:
             }
         try:
             async with self.lock:
+                if self._status_cache and (time.monotonic() - self._status_cache[0]) < 3.0:
+                    return dict(self._status_cache[1])
                 try:
-                    return await asyncio.to_thread(self._read, config)
+                    state = await asyncio.to_thread(self._read, config)
                 except AupuError:
                     await asyncio.sleep(0.15)
-                    return await asyncio.to_thread(self._read, config)
+                    state = await asyncio.to_thread(self._read, config)
+                self._status_cache = (time.monotonic(), dict(state))
+                return state
         except AupuError as exc:
             return {
                 **self._base(True, False),
@@ -254,6 +260,7 @@ class PlugController:
 
     async def command(self, payload: PlugCommand) -> dict[str, Any]:
         async with self.lock:
+            self._status_cache = None
             config = self._load_config()
             if not config.get("token"):
                 raise AupuError("请先扫码连接米家以获取智能插座本地令牌")

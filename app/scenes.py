@@ -9,38 +9,56 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.water_heater import WaterHeaterCommand
+
 SCENE_DEFINITIONS: list[dict[str, Any]] = [
     {
         "id": "away",
         "name": "离家全关",
         "icon": "出门",
-        "description": "关闭全部在线格力空调、客厅电视、欧普照明，并将奥普浴霸切至待机。",
-        "note": "智能插座默认保持原状，避免误断常用电器。",
-        "confirm": "确认执行「离家全关」？将关闭空调、客厅电视、欧普照明并让浴霸待机。",
+        "description": "关闭全部在线格力空调、客厅电视、欧普照明，浴霸切至待机，并关闭燃气热水器零冷水与净水机加热。",
+        "note": "米家智能插座默认保持原状，避免误断常用电器。",
+        "confirm": "确认执行「离家全关」？将关闭空调、电视、照明、浴霸，并关闭热水器零冷水与净水机加热。",
     },
     {
         "id": "sleep",
-        "name": "睡眠模式",
+        "name": "安心睡眠",
         "icon": "安睡",
-        "description": "关闭客厅空调、客厅电视与欧普照明，浴霸切至待机；保留卧室空调当前状态。",
-        "note": "不改动主卧/次卧空调设定，避免打扰休息。",
-        "confirm": "确认执行「睡眠模式」？将关闭客厅空调、客厅电视、欧普照明并让浴霸待机。",
+        "description": "关闭客厅空调、客厅电视、欧普照明，浴霸待机，并关闭热水器零冷水与净水机加热；保留卧室空调设定。",
+        "note": "不改动主卧/次卧空调设定，夜间更安静省电。",
+        "confirm": "确认执行「安心睡眠」？将关闭客厅设备及热水器零冷水、净水机加热，保留卧室空调。",
     },
     {
         "id": "home_cool",
-        "name": "回家制冷",
+        "name": "回家清凉",
         "icon": "清凉",
-        "description": "开启客厅空调（制冷 26℃，自动风）并打开欧普照明。",
-        "note": "仅操作客厅空调与欧普照明，写入后按设备回读确认。",
-        "confirm": "确认执行「回家制冷」？将开启客厅空调至 26℃ 制冷并打开欧普照明。",
+        "description": "开启客厅空调（制冷 26℃，自动风）、打开欧普照明，并开启史密斯净水机加热。",
+        "note": "已开启的设备自动跳过，单台离线不影响其余设备。",
+        "confirm": "确认执行「回家清凉」？将开启客厅空调 26℃ 制冷、欧普照明及净水机加热。",
     },
     {
         "id": "home_heat",
-        "name": "回家制热",
+        "name": "回家温暖",
         "icon": "温暖",
-        "description": "开启客厅空调（制热 22℃，自动风）并打开欧普照明。",
-        "note": "仅操作客厅空调与欧普照明，写入后按设备回读确认。",
-        "confirm": "确认执行「回家制热」？将开启客厅空调至 22℃ 制热并打开欧普照明。",
+        "description": "开启客厅空调（制热 22℃，自动风）、打开欧普照明、开启净水机加热及燃气热水器一键零冷水。",
+        "note": "回家即可享温暖室温、热水直饮与即开即热的生活热水。",
+        "confirm": "确认执行「回家温暖」？将开启客厅空调 22℃ 制热、欧普照明、净水机加热与热水器零冷水。",
+    },
+    {
+        "id": "bath_prep",
+        "name": "沐浴准备",
+        "icon": "沐浴",
+        "description": "开启燃气热水器一键零冷水预热，同时开启奥普浴霸强暖风与卫生间照明。",
+        "note": "提前暖好卫生间并预热管道热水；洗完可一键切换「安心睡眠」收尾。",
+        "confirm": "确认执行「沐浴准备」？将开启燃气热水器一键零冷水，并开启奥普浴霸强暖风与照明。",
+    },
+    {
+        "id": "cinema",
+        "name": "客厅影院",
+        "icon": "影院",
+        "description": "唤醒客厅索尼电视，将欧普照明调至柔和观影暖光（亮度 20%、3000K）；若追觅扫地机在清扫则自动回充静音。",
+        "note": "离线或未在清扫的设备会自动优雅跳过。",
+        "confirm": "确认执行「客厅影院」？将开启客厅电视、调暗欧普照明为暖光，并让清扫中的扫地机回充。",
     },
 ]
 
@@ -65,94 +83,92 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
 
 
 class SceneManager:
-    """Executes predefined multi-device scenes with per-step isolation and readback."""
+    """Executes multi-device scenes with strict per-device failure isolation."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
 
+    @property
     def _state_path(self) -> Path:
         return _data_dir() / "scenes_state.json"
 
     def _load_state(self) -> dict[str, Any]:
-        path = self._state_path()
+        if not self._state_path.exists():
+            return {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(self._state_path.read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+        except (OSError, ValueError):
             return {}
 
-    def _save_state(self, state: dict[str, Any]) -> None:
-        try:
-            _atomic_write_json(self._state_path(), state)
-        except OSError:
-            pass
+    def _save_run(self, scene_id: str, run_record: dict[str, Any]) -> None:
+        state = self._load_state()
+        runs = state.get("last_runs")
+        if not isinstance(runs, dict):
+            runs = {}
+        runs[scene_id] = run_record
+        state["last_runs"] = runs
+        _atomic_write_json(self._state_path, state)
 
     def list_scenes(self) -> list[dict[str, Any]]:
         state = self._load_state()
-        items = []
-        for scene in SCENE_DEFINITIONS:
-            record = state.get(scene["id"], {})
-            items.append({
-                **scene,
-                "last_run_at": record.get("last_run_at"),
-                "last_summary": record.get("last_summary"),
-                "last_results": record.get("last_results", []),
-            })
-        return items
+        runs = state.get("last_runs") if isinstance(state.get("last_runs"), dict) else {}
+        output = []
+        for item in SCENE_DEFINITIONS:
+            entry = dict(item)
+            entry["last_run"] = runs.get(item["id"])
+            output.append(entry)
+        return output
 
     async def run_scene(self, scene_id: str, main_module: Any) -> dict[str, Any]:
         if scene_id not in SCENE_MAP:
             raise KeyError(scene_id)
         async with self._lock:
-            results: list[dict[str, str]] = []
+            scene = SCENE_MAP[scene_id]
+            started_at = _now_iso()
             if scene_id == "away":
                 results = await self._run_away(main_module)
             elif scene_id == "sleep":
                 results = await self._run_sleep(main_module)
             elif scene_id == "home_cool":
-                results = await self._run_home(main_module, mode="cool", temp=26.0)
+                results = await self._run_home(main_module, mode="cool", temp=26.0, warm_water=False)
             elif scene_id == "home_heat":
-                results = await self._run_home(main_module, mode="heat", temp=22.0)
+                results = await self._run_home(main_module, mode="heat", temp=22.0, warm_water=True)
+            elif scene_id == "bath_prep":
+                results = await self._run_bath_prep(main_module)
+            else:
+                results = await self._run_cinema(main_module)
 
             ok_count = sum(1 for r in results if r["status"] == "ok")
             skipped_count = sum(1 for r in results if r["status"] == "skipped")
             failed_count = sum(1 for r in results if r["status"] == "failed")
-            summary = f"成功 {ok_count} · 跳过 {skipped_count} · 失败 {failed_count}"
-            ran_at = _now_iso()
-
-            state = self._load_state()
-            state[scene_id] = {
-                "last_run_at": ran_at,
-                "last_summary": summary,
-                "last_results": results,
-            }
-            self._save_state(state)
-
-            return {
+            record = {
                 "id": scene_id,
-                "name": SCENE_MAP[scene_id]["name"],
-                "ran_at": ran_at,
-                "summary": summary,
+                "name": scene["name"],
+                "executed_at": started_at,
+                "finished_at": _now_iso(),
                 "ok_count": ok_count,
                 "skipped_count": skipped_count,
                 "failed_count": failed_count,
                 "results": results,
             }
+            self._save_run(scene_id, record)
+            return record
 
     async def _turn_off_ac(self, main_module: Any, device: dict[str, Any]) -> dict[str, str]:
-        label = f"{device.get('room', '空调')}空调"
+        label = f"{device.get('room') or device.get('id')}空调"
         if not device.get("online", True):
             return {"target": label, "action": "关机", "status": "skipped", "detail": "设备离线"}
-        if device.get("power") is False:
+        if not device.get("power"):
             return {"target": label, "action": "关机", "status": "skipped", "detail": "已处于关机状态"}
         try:
             await main_module.registry.command(device["id"], main_module.Command(power=False))
@@ -161,63 +177,148 @@ class SceneManager:
             return {"target": label, "action": "关机", "status": "failed", "detail": str(getattr(exc, "detail", exc))}
 
     async def _turn_on_living_ac(self, main_module: Any, mode: str, temp: float) -> dict[str, str]:
-        label = "客厅空调"
-        mode_cn = "制冷" if mode == "cool" else "制热"
-        action = f"{mode_cn} {temp:g}℃"
         devices = main_module.registry.cached()
         living = next((d for d in devices if d.get("room") == "客厅"), None)
-        if not living:
-            return {"target": label, "action": action, "status": "skipped", "detail": "未发现客厅空调"}
+        if living is None:
+            return {"target": "客厅空调", "action": f"{mode} {temp:g}℃", "status": "skipped", "detail": "未发现客厅空调"}
         if not living.get("online", True):
-            return {"target": label, "action": action, "status": "skipped", "detail": "设备离线"}
+            return {"target": "客厅空调", "action": f"{mode} {temp:g}℃", "status": "skipped", "detail": "设备离线"}
         try:
             await main_module.registry.command(
                 living["id"],
                 main_module.Command(power=True, mode=mode, target_temperature=temp, fan_speed="auto"),
             )
-            return {"target": label, "action": action, "status": "ok", "detail": f"已确认开启（{action}）"}
+            mode_label = "制冷" if mode == "cool" else "制热"
+            return {"target": "客厅空调", "action": f"{mode_label} {temp:g}℃", "status": "ok", "detail": "已回读确认"}
+        except Exception as exc:
+            return {"target": "客厅空调", "action": f"{mode} {temp:g}℃", "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+
+    async def _set_tv_power(self, main_module: Any, power: bool) -> dict[str, str]:
+        label = "客厅电视"
+        action = "开机" if power else "待机"
+        if not getattr(main_module.sony_tv, "configured", False):
+            return {"target": label, "action": action, "status": "skipped", "detail": "未配置"}
+        try:
+            status = await main_module.sony_tv.status()
+            if not power and not status.get("online"):
+                return {"target": label, "action": action, "status": "skipped", "detail": "电视已离线或待机"}
+            if bool(status.get("power")) == power:
+                return {"target": label, "action": action, "status": "skipped", "detail": f"已处于{'开机' if power else '待机'}状态"}
+            await main_module.sony_tv.set_power_verified(power)
+            return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
 
-    async def _turn_off_tv(self, main_module: Any) -> dict[str, str]:
-        label = "客厅电视"
-        if not main_module.sony_tv.configured:
-            return {"target": label, "action": "关机", "status": "skipped", "detail": "未配置"}
-        try:
-            status = await main_module.sony_tv.status()
-            if not status.get("online"):
-                return {"target": label, "action": "关机", "status": "skipped", "detail": "设备离线"}
-            if status.get("power") is False:
-                return {"target": label, "action": "关机", "status": "skipped", "detail": "已处于待机状态"}
-            await main_module.sony_tv.set_power_verified(False)
-            return {"target": label, "action": "关机", "status": "ok", "detail": "已确认待机"}
-        except Exception as exc:
-            return {"target": label, "action": "关机", "status": "failed", "detail": str(getattr(exc, "detail", exc))}
-
-    async def _standby_aupu(self, main_module: Any) -> dict[str, str]:
+    async def _set_aupu(
+        self,
+        main_module: Any,
+        *,
+        mode: int,
+        light: bool | None = None,
+        action_label: str,
+    ) -> dict[str, str]:
         label = "奥普浴霸"
         try:
             status = await main_module.aupu.status()
             if not status.get("configured") or not status.get("online"):
-                return {"target": label, "action": "待机", "status": "skipped", "detail": "未连接"}
-            if status.get("mode") == 0:
-                return {"target": label, "action": "待机", "status": "skipped", "detail": "已处于待机状态"}
-            await main_module._change_aupu(main_module.AupuCommand(mode=0))
-            return {"target": label, "action": "待机", "status": "ok", "detail": "已切至待机"}
+                return {"target": label, "action": action_label, "status": "skipped", "detail": "设备未连接或离线"}
+            same_mode = status.get("mode") == mode
+            same_light = light is None or bool(status.get("light")) == light
+            if same_mode and same_light:
+                return {"target": label, "action": action_label, "status": "skipped", "detail": f"已处于{action_label}状态"}
+            cmd_kwargs: dict[str, Any] = {"mode": mode}
+            if light is not None:
+                cmd_kwargs["light"] = light
+            await main_module._change_aupu(main_module.AupuCommand(**cmd_kwargs))
+            return {"target": label, "action": action_label, "status": "ok", "detail": f"已确认{action_label}"}
         except Exception as exc:
-            return {"target": label, "action": "待机", "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+            return {"target": label, "action": action_label, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
 
-    async def _set_opple(self, main_module: Any, power: bool) -> dict[str, str]:
+    async def _set_opple(
+        self,
+        main_module: Any,
+        *,
+        power: bool,
+        brightness: int | None = None,
+        color_temperature: int | None = None,
+        action_label: str | None = None,
+    ) -> dict[str, str]:
         label = "欧普照明"
-        action = "开灯" if power else "关灯"
+        action = action_label or ("开灯" if power else "关灯")
         try:
             status = await main_module.opple_light.status()
             if not status.get("online"):
                 return {"target": label, "action": action, "status": "skipped", "detail": "设备离线"}
-            if bool(status.get("power")) == power:
-                return {"target": label, "action": action, "status": "skipped", "detail": f"已处于{'开启' if power else '关闭'}状态"}
-            await main_module.opple_light.command(main_module.OppleCommand(power=power))
+            if not power and not status.get("power"):
+                return {"target": label, "action": action, "status": "skipped", "detail": "已处于关闭状态"}
+            if power and brightness is None and color_temperature is None and status.get("power"):
+                return {"target": label, "action": action, "status": "skipped", "detail": "已处于开启状态"}
+            kwargs: dict[str, Any] = {"power": power}
+            if brightness is not None:
+                kwargs["brightness"] = brightness
+            if color_temperature is not None:
+                kwargs["color_temperature"] = color_temperature
+            await main_module.opple_light.command(main_module.OppleCommand(**kwargs))
             return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
+        except Exception as exc:
+            return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+
+    async def _set_water_heater_preheat(self, main_module: Any, enabled: bool) -> dict[str, str]:
+        label = "燃气热水器"
+        action = "开启零冷水" if enabled else "关闭零冷水"
+        wh = getattr(main_module, "water_heater", None)
+        if wh is None:
+            return {"target": label, "action": action, "status": "skipped", "detail": "未接入"}
+        try:
+            status = await wh.status()
+            if not status.get("control_ready") or not status.get("online"):
+                return {"target": label, "action": action, "status": "skipped", "detail": "设备离线或未授权"}
+            if bool(status.get("preheat")) == enabled:
+                return {"target": label, "action": action, "status": "skipped", "detail": f"零冷水已{'开启' if enabled else '关闭'}"}
+            await wh.command(WaterHeaterCommand(preheat=enabled))
+            return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
+        except Exception as exc:
+            return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+
+    async def _set_purifier_heating(self, main_module: Any, enabled: bool) -> dict[str, str]:
+        label = "史密斯净水机"
+        action = "开启加热" if enabled else "关闭加热"
+        pf = getattr(main_module, "purifier", None)
+        if pf is None:
+            return {"target": label, "action": action, "status": "skipped", "detail": "未接入"}
+        try:
+            status = await pf.status()
+            if not status.get("configured") or not status.get("online"):
+                return {"target": label, "action": action, "status": "skipped", "detail": "设备离线或未授权"}
+            ctrl = status.get("control") if isinstance(status.get("control"), dict) else {}
+            if not ctrl or not ctrl.get("can_write"):
+                return {"target": label, "action": action, "status": "skipped", "detail": ctrl.get("reason") or "当前暂不可远程控制"}
+            if ctrl.get("heating") is enabled:
+                return {"target": label, "action": action, "status": "skipped", "detail": f"加热已{'开启' if enabled else '关闭'}"}
+            reply = await pf.set_heating(enabled)
+            res = reply.get("result") if isinstance(reply, dict) else "confirmed"
+            if res in ("confirmed", "unchanged"):
+                return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
+            return {"target": label, "action": action, "status": "failed", "detail": "等待设备上报确认"}
+        except Exception as exc:
+            return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
+
+    async def _dock_dreame_if_cleaning(self, main_module: Any) -> dict[str, str]:
+        label = "追觅扫地机"
+        action = "回充静音"
+        dreame = getattr(main_module, "dreame", None)
+        if dreame is None:
+            return {"target": label, "action": action, "status": "skipped", "detail": "未接入"}
+        try:
+            status = await dreame.status()
+            if not status.get("configured") or not status.get("online"):
+                return {"target": label, "action": action, "status": "skipped", "detail": "设备离线或未配置"}
+            status_text = str(status.get("status_text") or status.get("state_text") or "")
+            is_cleaning = any(word in status_text for word in ("清扫", "扫拖", "拖地", "工作"))
+            if not is_cleaning:
+                return {"target": label, "action": action, "status": "skipped", "detail": f"当前{status_text or '未在清扫'}"}
+            await dreame.command(main_module.DreameCommand(action="charge"))
+            return {"target": label, "action": action, "status": "ok", "detail": "已发送回充指令"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
 
@@ -225,9 +326,11 @@ class SceneManager:
         devices = main_module.registry.cached()
         tasks = [self._turn_off_ac(main_module, d) for d in devices]
         tasks.extend([
-            self._turn_off_tv(main_module),
-            self._standby_aupu(main_module),
-            self._set_opple(main_module, False),
+            self._set_tv_power(main_module, False),
+            self._set_aupu(main_module, mode=0, light=False, action_label="待机"),
+            self._set_opple(main_module, power=False),
+            self._set_water_heater_preheat(main_module, False),
+            self._set_purifier_heating(main_module, False),
         ])
         return list(await asyncio.gather(*tasks))
 
@@ -236,14 +339,36 @@ class SceneManager:
         living = [d for d in devices if d.get("room") == "客厅"]
         tasks = [self._turn_off_ac(main_module, d) for d in living]
         tasks.extend([
-            self._turn_off_tv(main_module),
-            self._standby_aupu(main_module),
-            self._set_opple(main_module, False),
+            self._set_tv_power(main_module, False),
+            self._set_aupu(main_module, mode=0, light=False, action_label="待机"),
+            self._set_opple(main_module, power=False),
+            self._set_water_heater_preheat(main_module, False),
+            self._set_purifier_heating(main_module, False),
         ])
         return list(await asyncio.gather(*tasks))
 
-    async def _run_home(self, main_module: Any, *, mode: str, temp: float) -> list[dict[str, str]]:
-        return list(await asyncio.gather(
+    async def _run_home(self, main_module: Any, *, mode: str, temp: float, warm_water: bool) -> list[dict[str, str]]:
+        tasks = [
             self._turn_on_living_ac(main_module, mode, temp),
-            self._set_opple(main_module, True),
+            self._set_opple(main_module, power=True),
+            self._set_purifier_heating(main_module, True),
+        ]
+        if warm_water:
+            tasks.append(self._set_water_heater_preheat(main_module, True))
+        return list(await asyncio.gather(*tasks))
+
+    async def _run_bath_prep(self, main_module: Any) -> list[dict[str, str]]:
+        return list(await asyncio.gather(
+            self._set_water_heater_preheat(main_module, True),
+            self._set_aupu(main_module, mode=2, light=True, action_label="强暖风+照明"),
         ))
+
+    async def _run_cinema(self, main_module: Any) -> list[dict[str, str]]:
+        return list(await asyncio.gather(
+            self._set_tv_power(main_module, True),
+            self._set_opple(main_module, power=True, brightness=20, color_temperature=3000, action_label="观影暖光"),
+            self._dock_dreame_if_cleaning(main_module),
+        ))
+
+
+scene_manager = SceneManager()

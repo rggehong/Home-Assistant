@@ -45,11 +45,25 @@ def _fake_main_module():
         "configured": True,
         "online": True,
         "state": "ok",
+        "control": {"heating": True, "can_write": True},
         "metrics": [
             {"key": "composite_filter", "label": "复合滤芯", "value": 8, "unit": "%"},
             {"key": "ro_filter", "label": "RO膜滤芯", "value": 65, "unit": "%"},
         ],
     })
+    mod.purifier.set_heating = AsyncMock(return_value={"result": "confirmed"})
+    mod.water_heater = MagicMock()
+    mod.water_heater.status = AsyncMock(return_value={
+        "control_ready": True,
+        "online": True,
+        "power": True,
+        "preheat": True,
+    })
+    mod.water_heater.command = AsyncMock(return_value={"online": True, "preheat": False})
+    mod.dreame = MagicMock()
+    mod.dreame.status = AsyncMock(return_value={"configured": True, "online": True, "status_text": "清扫中"})
+    mod.dreame.command = AsyncMock(return_value={"online": True})
+    mod.DreameCommand = main.DreameCommand
     return mod
 
 
@@ -65,7 +79,7 @@ class SceneManagerTests(unittest.IsolatedAsyncioTestCase):
 
         res = await self.manager.run_scene("away", mod)
         self.assertEqual(res["id"], "away")
-        self.assertEqual(res["ok_count"], 4)       # living AC, bedroom AC, TV, Aupu
+        self.assertEqual(res["ok_count"], 6)       # living AC, bedroom AC, TV, Aupu, water heater, purifier
         self.assertEqual(res["skipped_count"], 1)  # offline study AC
         self.assertEqual(res["failed_count"], 1)   # opple light error isolated
         # Smart plug must NOT be cut by away scene
@@ -85,12 +99,31 @@ class SceneManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_home_cool_turns_on_living_ac_and_light(self):
         mod = _fake_main_module()
         mod.opple_light.status = AsyncMock(return_value={"online": True, "power": False})
+        mod.purifier.status = AsyncMock(return_value={"configured": True, "online": True, "control": {"heating": False, "can_write": True}})
         res = await self.manager.run_scene("home_cool", mod)
-        self.assertEqual(res["ok_count"], 2)
+        self.assertEqual(res["ok_count"], 3)
         mod.registry.command.assert_awaited_once_with(
             "living", main.Command(power=True, mode="cool", target_temperature=26.0, fan_speed="auto")
         )
         mod.opple_light.command.assert_awaited_once_with(main.OppleCommand(power=True))
+        mod.purifier.set_heating.assert_awaited_once_with(True)
+
+    async def test_bath_prep_and_cinema_scenes(self):
+        mod = _fake_main_module()
+        mod.water_heater.status = AsyncMock(return_value={"control_ready": True, "online": True, "power": True, "preheat": False})
+        mod.aupu.status = AsyncMock(return_value={"configured": True, "online": True, "mode": 0, "light": False})
+        bath = await self.manager.run_scene("bath_prep", mod)
+        self.assertEqual(bath["ok_count"], 2)
+        mod.water_heater.command.assert_awaited_once()
+        mod._change_aupu.assert_awaited_once_with(main.AupuCommand(mode=2, light=True))
+
+        mod.sony_tv.status = AsyncMock(return_value={"online": True, "power": False})
+        mod.opple_light.status = AsyncMock(return_value={"online": True, "power": False})
+        cinema = await self.manager.run_scene("cinema", mod)
+        self.assertEqual(cinema["ok_count"], 3)
+        mod.sony_tv.set_power_verified.assert_awaited_once_with(True)
+        mod.opple_light.command.assert_awaited_once_with(main.OppleCommand(power=True, brightness=20, color_temperature=3000))
+        mod.dreame.command.assert_awaited_once_with(main.DreameCommand(action="charge"))
 
     async def test_unknown_scene_raises_key_error(self):
         with self.assertRaises(KeyError):
