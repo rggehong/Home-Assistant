@@ -370,8 +370,10 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
       } else if (view === "oven") {
         await kitchenPanels?.refreshOven(force && !realtime);
       } else if (view === "water-heater") {
-        model.waterHeater = await api("/api/water-heater", { headers: requestHeaders() });
+        const whUrl = (force && !realtime) ? "/api/water-heater?refresh=1" : "/api/water-heater";
+        model.waterHeater = await api(whUrl, { headers: requestHeaders() });
         renderWaterHeater();
+        homeDashboard?.syncWaterHeater?.(model.waterHeater);
       } else if (view === "hotata") {
         model.hotata = await api("/api/hotata", { headers: requestHeaders() });
         renderHotata();
@@ -2273,7 +2275,17 @@ logoutButton.addEventListener("click", async () => {
 
 async function bootstrap() {
   if (typeof createWaterHeaterPanel === "function") {
-    waterHeaterPanel = createWaterHeaterPanel({ mobile: true, api, headers: requestHeaders, showToast });
+    waterHeaterPanel = createWaterHeaterPanel({
+      mobile: true,
+      api,
+      headers: requestHeaders,
+      showToast,
+      onUpdate: (updated) => {
+        if (!updated || typeof updated !== "object") return;
+        model.waterHeater = updated;
+        homeDashboard?.syncWaterHeater?.(updated);
+      },
+    });
   }
   if (typeof createScenesAlertsPanel === "function") {
     scenesAlertsPanel = createScenesAlertsPanel({ container: el("#scenesView"), mobile: true, api, headers: requestHeaders, showToast });
@@ -2301,6 +2313,11 @@ async function bootstrap() {
         model.selectedId = id;
         if (typeof renderTabs === "function") renderTabs();
         if (typeof renderDevice === "function") renderDevice();
+      },
+      onWaterHeaterUpdate: (updated) => {
+        if (!updated || typeof updated !== "object") return;
+        model.waterHeater = updated;
+        waterHeaterPanel?.render?.(updated);
       },
     });
   }

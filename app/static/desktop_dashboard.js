@@ -3,10 +3,10 @@
 // Persistent left sidebar + Overview tab (env KPIs, 8 quick scenes, room-filtered
 // 4-column live device control tiles with 1-tap toggles) + focused device workspaces.
 
-function createDesktopDashboard({ state, api, headers, showToast }) {
+function createDesktopDashboard({ state, api, headers, showToast, onWaterHeaterUpdate }) {
   const overviewRoot = document.querySelector("#desktopOverview");
   if (!overviewRoot || typeof overviewRoot.querySelectorAll !== "function") {
-    return { load: async () => {}, render: () => {}, switchTab: () => {} };
+    return { load: async () => {}, render: () => {}, switchTab: () => {}, syncWaterHeater: () => {} };
   }
 
   const ICONS = {
@@ -58,6 +58,8 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
   let extra = { hood: null, oven: null, tv: null };
   let busyKeys = new Set();
   let runningSceneId = null;
+  let whSeq = 0;
+  let whFollowUpTimer = null;
 
   function svg(name, size = 20) {
     return `<svg class="ln-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.home}</svg>`;
@@ -432,13 +434,36 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
         showToast(confirmed ? `净水机加热${nextHeat ? "已开启" : "已关闭"}` : "净水机指令已下发，请以设备回读为准");
       } else if (tile.key === "water-heater") {
         const nextPre = !tile.quickOn;
+        if (whFollowUpTimer) {
+          clearTimeout(whFollowUpTimer);
+          whFollowUpTimer = null;
+        }
+        const mySeq = ++whSeq;
         const updated = await api("/api/water-heater/command", {
           method: "POST",
           headers: headers(true),
           body: JSON.stringify({ preheat: nextPre }),
         });
-        if (updated && typeof updated === "object") state.waterHeater = updated;
-        showToast(`燃气热水器一键零冷水${nextPre ? "已开启" : "已关闭"}`);
+        if (updated && typeof updated === "object") {
+          state.waterHeater = updated;
+          if (typeof onWaterHeaterUpdate === "function") onWaterHeaterUpdate(updated);
+        }
+        const actualOn = Boolean(updated && (updated.preheat ?? updated.zero_cold));
+        if (updated?.command_confirmed === false || actualOn !== nextPre) {
+          showToast("零冷水指令已下发，等待热水器同步状态…");
+          whFollowUpTimer = setTimeout(async () => {
+            whFollowUpTimer = null;
+            if (whSeq !== mySeq) return;
+            const fresh = await safeGet("/api/water-heater?refresh=1");
+            if (fresh && whSeq === mySeq) {
+              state.waterHeater = fresh;
+              if (typeof onWaterHeaterUpdate === "function") onWaterHeaterUpdate(fresh);
+              render();
+            }
+          }, 2200);
+        } else {
+          showToast(`燃气热水器一键零冷水${actualOn ? "已开启" : "已关闭"}`);
+        }
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);
@@ -588,10 +613,19 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
     try { return await api(url, { headers: headers() }); } catch { return null; }
   }
 
-  async function load() {
+  function syncWaterHeater(updated) {
+    if (!updated || typeof updated !== "object") return;
+    whSeq += 1;
+    state.waterHeater = updated;
     render();
-    const [scenesData, hoodData, ovenData, tvData, overviewData] = await Promise.all([
+  }
+
+  async function load(force = false) {
+    render();
+    const whLoadSeq = whSeq;
+    const [scenesData, whData, hoodData, ovenData, tvData, overviewData] = await Promise.all([
       safeGet("/api/scenes"),
+      safeGet(force ? "/api/water-heater?refresh=1" : "/api/water-heater"),
       safeGet("/api/hood"),
       safeGet("/api/oven"),
       safeGet("/api/tv"),
@@ -599,6 +633,10 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
     ]);
     loading = false;
     if (Array.isArray(scenesData)) scenes = scenesData;
+    if (whData && whLoadSeq === whSeq) {
+      state.waterHeater = whData;
+      if (typeof onWaterHeaterUpdate === "function") onWaterHeaterUpdate(whData);
+    }
     if (hoodData) extra.hood = hoodData;
     if (ovenData) extra.oven = ovenData;
     if (tvData) extra.tv = tvData;
@@ -619,5 +657,5 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
   });
   switchTab(activeTab);
 
-  return { load, render, switchTab };
+  return { load, render, switchTab, syncWaterHeater };
 }

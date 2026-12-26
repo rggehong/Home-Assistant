@@ -1,10 +1,10 @@
 // Commercial-grade Smart Home Overview Dashboard for H5 (Apple Home x Mi Home x Aqara Home)
 // Uses only existing read/write APIs and keeps all legacy views 100% intact.
 
-function createHomeDashboard({ model, api, headers, showToast, switchView, selectAcRoom }) {
+function createHomeDashboard({ model, api, headers, showToast, switchView, selectAcRoom, onWaterHeaterUpdate }) {
   const container = document.querySelector("#homeView");
   if (!container || typeof container.querySelectorAll !== "function") {
-    return { load: async () => {}, render: () => {}, updateHeader: () => {} };
+    return { load: async () => {}, render: () => {}, updateHeader: () => {}, syncWaterHeater: () => {} };
   }
 
   const ICONS = {
@@ -61,6 +61,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   };
   let busyKeys = new Set();
   let runningSceneId = null;
+  let whSeq = 0;
+  let whFollowUpTimer = null;
 
   function svg(name, size = 20) {
     return `<svg class="ln-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.home}</svg>`;
@@ -523,6 +525,11 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         showToast(confirmed ? `净水机加热${nextHeat ? "已开启" : "已关闭"}` : "净水机指令已下发，请以设备回读为准");
       } else if (tile.key === "water-heater") {
         const nextPre = !tile.quickOn;
+        if (whFollowUpTimer) {
+          clearTimeout(whFollowUpTimer);
+          whFollowUpTimer = null;
+        }
+        const mySeq = ++whSeq;
         const updated = await api("/api/water-heater/command", {
           method: "POST",
           headers: headers(true),
@@ -531,8 +538,25 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         if (updated && typeof updated === "object") {
           snapshot.waterHeater = updated;
           model.waterHeater = updated;
+          if (typeof onWaterHeaterUpdate === "function") onWaterHeaterUpdate(updated);
         }
-        showToast(`燃气热水器一键零冷水${nextPre ? "已开启" : "已关闭"}`);
+        const actualOn = Boolean(updated && (updated.preheat ?? updated.zero_cold));
+        if (updated?.command_confirmed === false || actualOn !== nextPre) {
+          showToast("零冷水指令已下发，等待热水器同步状态…");
+          whFollowUpTimer = setTimeout(async () => {
+            whFollowUpTimer = null;
+            if (whSeq !== mySeq) return;
+            const fresh = await safeGet("/api/water-heater?refresh=1");
+            if (fresh && whSeq === mySeq) {
+              snapshot.waterHeater = fresh;
+              model.waterHeater = fresh;
+              if (typeof onWaterHeaterUpdate === "function") onWaterHeaterUpdate(fresh);
+              render();
+            }
+          }, 2200);
+        } else {
+          showToast(`燃气热水器一键零冷水${actualOn ? "已开启" : "已关闭"}`);
+        }
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);
@@ -715,8 +739,17 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     }
   }
 
+  function syncWaterHeater(updated) {
+    if (!updated || typeof updated !== "object") return;
+    whSeq += 1;
+    snapshot.waterHeater = updated;
+    model.waterHeater = updated;
+    render();
+  }
+
   async function load(force = false) {
     render();
+    const whLoadSeq = whSeq;
     // Load primary devices first (serialized miIO devices are cached 3s server-side),
     // then fetch /api/overview so it hits warm caches instead of causing UDP contention.
     const [scenesData, oppleData, plugData, aupuData, tvData, purifierData, whData, hoodData, ovenData, dreameData, ezvizData] = await Promise.all([
@@ -726,7 +759,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       safeGet("/api/aupu"),
       safeGet("/api/tv"),
       safeGet("/api/purifier"),
-      safeGet("/api/water-heater"),
+      safeGet(force ? "/api/water-heater?refresh=1" : "/api/water-heater"),
       safeGet("/api/hood"),
       safeGet("/api/oven"),
       safeGet("/api/dreame"),
@@ -739,7 +772,10 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     if (aupuData) { snapshot.aupu = aupuData; model.aupu = aupuData; }
     if (tvData) snapshot.tv = tvData;
     if (purifierData) { snapshot.purifier = purifierData; model.purifier = purifierData; }
-    if (whData) { snapshot.waterHeater = whData; model.waterHeater = whData; }
+    if (whData && whLoadSeq === whSeq) {
+      snapshot.waterHeater = whData;
+      model.waterHeater = whData;
+    }
     if (hoodData) snapshot.hood = hoodData;
     if (ovenData) snapshot.oven = ovenData;
     if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
@@ -753,5 +789,5 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     }
   }
 
-  return { load, render, updateHeader };
+  return { load, render, updateHeader, syncWaterHeater };
 }

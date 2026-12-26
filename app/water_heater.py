@@ -41,6 +41,7 @@ from app.huawei_cloud.domain.models import (
 )
 from app.huawei_cloud.errors import HuaweiSmartHomeError
 from app.huawei_cloud.mqtt.commands import HuaweiCommandGateway, HuaweiCommandRejectedError
+from app.huawei_cloud.mqtt.protocol import decode_message
 from app.huawei_cloud.mqtt_client import HuaweiMqttClient
 
 logger = logging.getLogger("gree_home.water_heater")
@@ -345,7 +346,9 @@ def _match_water_heater(
 class WaterHeaterController:
     """Huawei SmartHome cloud controller for the A.O. Smith gas water heater."""
 
-    CACHE_SECONDS = 30.0
+    CACHE_SECONDS = 5.0
+    SNAPSHOT_TTL_SECONDS = 300.0
+    READBACK_RETRY_DELAYS = (0.6, 0.9, 1.2, 1.5, 1.8)
     LOGIN_TTL_SECONDS = 600.0
 
     def __init__(self) -> None:
@@ -353,12 +356,70 @@ class WaterHeaterController:
         self._api = SmartHomeDiscoveryApi(timeout=20.0)
         self._mqtt = HuaweiMqttClient(connect_timeout=20.0)
         self._gateway = HuaweiCommandGateway(self._mqtt, timeout=12.0)
-        self._mqtt.set_message_handler(lambda _topic, payload: self._gateway.handle_message(payload))
+        self._mqtt.set_message_handler(self._handle_mqtt_message)
         self._pending_logins: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, Any] | None = None
         self._cache_until = 0.0
         self._last_device: RemoteDeviceDescriptor | None = None
+        self._last_discovered: list[dict[str, Any]] = []
+        self._last_services: dict[str, dict[str, Any]] = {}
+        self._last_online: bool = False
         self._last_parsed: dict[str, Any] = {}
+        self._snapshot_at: float = 0.0
+        self._state_event: asyncio.Event | None = None
+        self._state_loop: asyncio.AbstractEventLoop | None = None
+
+    def _handle_mqtt_message(self, _topic: str, payload: bytes) -> None:
+        if self._gateway.handle_message(payload):
+            return
+        device = self._last_device
+        if device is None:
+            return
+        msg = decode_message(payload)
+        if msg is None:
+            return
+        updates: dict[str, dict[str, Any]] = {}
+        src = msg.header.get("from")
+        if isinstance(src, str) and f"/devices/{device.dev_id}/services/" in src:
+            sid = src.rsplit("/services/", 1)[-1].split("/", 1)[0].strip()
+            if sid and "errcode" not in msg.body:
+                data = msg.body.get("data") if isinstance(msg.body.get("data"), dict) else dict(msg.body)
+                if isinstance(data, dict) and data:
+                    updates[sid] = dict(data)
+        body_dev = msg.body.get("devId") or msg.header.get("devId")
+        if not updates and (body_dev is None or body_dev == device.dev_id):
+            raw_svcs = msg.body.get("services")
+            if isinstance(raw_svcs, list):
+                for item in raw_svcs:
+                    if not isinstance(item, dict):
+                        continue
+                    sid = str(item.get("sid") or item.get("serviceId") or "").strip()
+                    data = item.get("data")
+                    if sid and isinstance(data, dict):
+                        updates[sid] = dict(data)
+            elif isinstance(raw_svcs, dict):
+                for sid, data in raw_svcs.items():
+                    if isinstance(sid, str) and isinstance(data, dict):
+                        updates[sid] = dict(data)
+        if not updates:
+            return
+        merged = {sid: dict(vals) for sid, vals in self._last_services.items()}
+        for sid, data in updates.items():
+            cur = dict(merged.get(sid) or {})
+            cur.update(data)
+            merged[sid] = cur
+        self._last_services = merged
+        self._last_online = True
+        rebuilt = self._build_status(device, True, merged, self._last_discovered)
+        self._cache = rebuilt
+        self._cache_until = time.monotonic() + self.CACHE_SECONDS
+        event = self._state_event
+        loop = self._state_loop
+        if event is not None and loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                pass
 
     def _store_path(self) -> Path:
         return _data_dir() / "huawei_water_heater.json"
@@ -481,7 +542,11 @@ class WaterHeaterController:
             self._cache = None
             self._cache_until = 0.0
             self._last_device = None
+            self._last_discovered = []
+            self._last_services = {}
+            self._last_online = False
             self._last_parsed = {}
+            self._snapshot_at = 0.0
             try:
                 await self._mqtt.async_stop()
             except Exception:
@@ -495,6 +560,9 @@ class WaterHeaterController:
             self._save_store(store)
             self._cache = None
             self._cache_until = 0.0
+            self._last_device = None
+            self._last_services = {}
+            self._snapshot_at = 0.0
         return await self.status(force=True)
 
     async def _save_authenticated_session(self, store: dict[str, Any], session: AuthSession) -> None:
@@ -601,7 +669,13 @@ class WaterHeaterController:
                 self._cache_until = now + 5.0
                 return result
             try:
-                result = await self._sync_locked(store)
+                if (
+                    self._last_device is not None
+                    and (now - self._snapshot_at) < self.SNAPSHOT_TTL_SECONDS
+                ):
+                    result = await self._poll_dynamic_locked(store)
+                else:
+                    result = await self._sync_locked(store)
             except (AuthExpiredError, HuaweiSmartHomeError) as exc:
                 if isinstance(exc, AuthExpiredError):
                     result = self._base_unconfigured(error="华为智慧生活会话已过期，请重新授权", auth_expired=True)
@@ -689,8 +763,21 @@ class WaterHeaterController:
         if device.prod_id:
             await asyncio.to_thread(self._fetch_profile_sync, device.prod_id)
 
-        parsed = _parse_services(services)
         self._last_device = device
+        self._last_discovered = discovered
+        self._last_services = {sid: dict(vals) for sid, vals in services.items()}
+        self._last_online = bool(online)
+        self._snapshot_at = time.monotonic()
+        return self._build_status(device, bool(online), self._last_services, discovered)
+
+    def _build_status(
+        self,
+        device: RemoteDeviceDescriptor,
+        online: bool,
+        services: dict[str, dict[str, Any]],
+        discovered: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        parsed = _parse_services(services)
         self._last_parsed = parsed
 
         capabilities = []
@@ -749,7 +836,7 @@ class WaterHeaterController:
             "fault_code": parsed["fault_code"],
             "min_temperature": MIN_SAFE_TEMP,
             "max_temperature": MAX_SAFE_TEMP,
-            "services": services,
+            "services": {sid: dict(vals) for sid, vals in services.items()},
             "discovered_devices": discovered,
             "control": {
                 "can_write": control_ready,
@@ -761,6 +848,42 @@ class WaterHeaterController:
                 "mode": parsed["mode"],
             },
         }
+
+    async def _poll_dynamic_locked(
+        self,
+        store: dict[str, Any],
+        session: AuthSession | None = None,
+    ) -> dict[str, Any]:
+        device = self._last_device
+        if device is None:
+            return await self._sync_locked(store)
+        if session is None:
+            session = await self._ensure_session(store, need_oauth=False)
+        try:
+            dyn_list = await self._api.async_get_dynamic_states(
+                session, [device.dev_id], home_id=device.home_id
+            )
+        except AuthExpiredError:
+            provider = self._make_provider(store)
+            session = await provider.async_refresh_hms_lite(session)
+            store["session"] = _session_to_dict(session)
+            self._save_store(store)
+            dyn_list = await self._api.async_get_dynamic_states(
+                session, [device.dev_id], home_id=device.home_id
+            )
+        except Exception as exc:
+            logger.debug("Huawei fast dynamic poll failed, falling back to full sync: %s", exc)
+            return await self._sync_locked(store)
+        if not dyn_list or not dyn_list[0].services:
+            return await self._sync_locked(store)
+        dyn = dyn_list[0]
+        online = self._last_online if dyn.online is None else bool(dyn.online)
+        services = {sid: dict(vals) for sid, vals in self._last_services.items()}
+        for sid, svc in dyn.services.items():
+            services[sid] = dict(svc.data)
+        self._last_services = services
+        self._last_online = online
+        return self._build_status(device, online, services, self._last_discovered)
 
     async def _ensure_mqtt_connected(self, session: AuthSession) -> None:
         if self._mqtt.state is ConnectionState.RUNNING:
@@ -786,7 +909,13 @@ class WaterHeaterController:
         async with self.lock:
             store = self._load_store()
             session = await self._ensure_session(store, need_oauth=True)
-            current = await self._sync_locked(store)
+            if (
+                self._last_device is not None
+                and (time.monotonic() - self._snapshot_at) < self.SNAPSHOT_TTL_SECONDS
+            ):
+                current = await self._poll_dynamic_locked(store, session)
+            else:
+                current = await self._sync_locked(store)
             if not current.get("online") or not self._last_device:
                 raise WaterHeaterError("燃气热水器离线或未匹配，未发送指令")
             if current.get("fault_code") is not None:
@@ -794,61 +923,102 @@ class WaterHeaterController:
 
             sid = ""
             body: dict[str, Any] = {}
+            expected_field = ""
+            expected_value: Any = None
             if payload.power is not None:
                 pmap = self._last_parsed.get("power_map")
                 if not pmap:
                     raise WaterHeaterError("未识别到燃气热水器开关属性")
                 sid, key, on_v, off_v = pmap
                 body = {key: on_v if payload.power else off_v}
+                expected_field, expected_value = "power", payload.power
             elif payload.target_temperature is not None:
                 tmap = self._last_parsed.get("target_temp_map")
                 if not tmap:
                     raise WaterHeaterError("未识别到燃气热水器温度设定属性")
                 sid, key = tmap
                 body = {key: int(payload.target_temperature)}
+                expected_field, expected_value = "target_temperature", int(payload.target_temperature)
             elif payload.preheat is not None:
                 hmap = self._last_parsed.get("preheat_map")
                 if not hmap:
                     raise WaterHeaterError("该机型未上报零冷水/预热开关属性")
                 sid, key, on_v, off_v = hmap
                 body = {key: on_v if payload.preheat else off_v}
+                expected_field, expected_value = "preheat", payload.preheat
             elif payload.boost is not None:
                 bmap = self._last_parsed.get("boost_map")
                 if not bmap:
                     raise WaterHeaterError("该机型未上报增压模式属性")
                 sid, key, on_v, off_v = bmap
                 body = {key: on_v if payload.boost else off_v}
+                expected_field, expected_value = "boost", payload.boost
             elif payload.mode is not None:
                 mmap = self._last_parsed.get("mode_map")
                 if not mmap:
                     raise WaterHeaterError("该机型未上报运行模式属性")
                 sid, key = mmap
                 body = {key: int(payload.mode)}
+                expected_field, expected_value = "mode", int(payload.mode)
 
-            try:
-                await self._ensure_mqtt_connected(session)
-                await self._gateway.async_send(
-                    device_id=self._last_device.dev_id,
-                    sid=sid,
-                    body=body,
-                )
-            except HuaweiCommandRejectedError as exc:
-                raise WaterHeaterError(f"华为云端拒绝指令：{exc}") from exc
-            except Exception as exc:
-                try:
-                    await self._mqtt.async_stop()
-                except Exception:
-                    pass
-                detail = "等待华为云端确认超时" if isinstance(exc, TimeoutError) else (str(exc) or type(exc).__name__)
-                raise WaterHeaterError(f"指令发送失败：{detail}") from exc
-
-            await asyncio.sleep(0.8)
+            state_event = asyncio.Event()
+            self._state_event = state_event
+            self._state_loop = asyncio.get_running_loop()
             self._cache = None
             self._cache_until = 0.0
-            updated = await self._sync_locked(store)
-            self._cache = updated
-            self._cache_until = time.monotonic() + self.CACHE_SECONDS
-            return updated
+            try:
+                try:
+                    await self._ensure_mqtt_connected(session)
+                    await self._gateway.async_send(
+                        device_id=self._last_device.dev_id,
+                        sid=sid,
+                        body=body,
+                    )
+                except HuaweiCommandRejectedError as exc:
+                    raise WaterHeaterError(f"华为云端拒绝指令：{exc}") from exc
+                except Exception as exc:
+                    try:
+                        await self._mqtt.async_stop()
+                    except Exception:
+                        pass
+                    detail = "等待华为云端确认超时" if isinstance(exc, TimeoutError) else (str(exc) or type(exc).__name__)
+                    raise WaterHeaterError(f"指令发送失败：{detail}") from exc
+
+                updated = current
+                confirmed = False
+                for delay in self.READBACK_RETRY_DELAYS:
+                    if not state_event.is_set():
+                        wait_task = asyncio.create_task(state_event.wait())
+                        sleep_task = asyncio.create_task(asyncio.sleep(delay))
+                        done, pending = await asyncio.wait(
+                            {wait_task, sleep_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        for task in pending:
+                            task.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    if state_event.is_set():
+                        state_event.clear()
+                        if self._cache is not None and self._cache.get(expected_field) == expected_value:
+                            updated = self._cache
+                            confirmed = True
+                            break
+                    updated = await self._poll_dynamic_locked(store, session)
+                    if updated.get(expected_field) == expected_value:
+                        confirmed = True
+                        break
+            finally:
+                self._state_event = None
+                self._state_loop = None
+
+            result = {**updated, "command_confirmed": confirmed}
+            if confirmed:
+                self._cache = result
+                self._cache_until = time.monotonic() + self.CACHE_SECONDS
+            else:
+                self._cache = None
+                self._cache_until = 0.0
+            return result
 
 
 water_heater = WaterHeaterController()

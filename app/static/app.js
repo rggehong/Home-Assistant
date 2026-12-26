@@ -282,6 +282,7 @@ function loadSecondaryData(keys = null) {
     include("water-heater", () => loadSecondary("water-heater", "/api/water-heater", (value) => {
       state.waterHeater = value;
       renderWaterHeater();
+      desktopDashboard?.syncWaterHeater?.(value);
     })),
     include("hotata", () => loadSecondary("hotata", "/api/hotata", (value) => {
       state.hotata = value;
@@ -1467,7 +1468,17 @@ logoutButton.addEventListener("click", async () => {
 
 async function bootstrap() {
   if (typeof createWaterHeaterPanel === "function") {
-    waterHeaterPanel = createWaterHeaterPanel({ mobile: false, api, headers, showToast });
+    waterHeaterPanel = createWaterHeaterPanel({
+      mobile: false,
+      api,
+      headers,
+      showToast,
+      onUpdate: (updated) => {
+        if (!updated || typeof updated !== "object") return;
+        state.waterHeater = updated;
+        desktopDashboard?.syncWaterHeater?.(updated);
+      },
+    });
   }
   if (typeof createScenesAlertsPanel === "function") {
     scenesAlertsPanel = createScenesAlertsPanel({ container: document.querySelector("#desktopScenesAlerts"), mobile: false, api, headers, showToast });
@@ -1485,7 +1496,17 @@ async function bootstrap() {
     kitchenPanels = createKitchenPanels({ mobile: false, api, headers, showToast });
   }
   if (typeof createDesktopDashboard === "function") {
-    desktopDashboard = createDesktopDashboard({ state, api, headers, showToast });
+    desktopDashboard = createDesktopDashboard({
+      state,
+      api,
+      headers,
+      showToast,
+      onWaterHeaterUpdate: (updated) => {
+        if (!updated || typeof updated !== "object") return;
+        state.waterHeater = updated;
+        waterHeaterPanel?.render?.(updated);
+      },
+    });
   }
   if (state.legacyToken) {
     const legacyToken = state.legacyToken;

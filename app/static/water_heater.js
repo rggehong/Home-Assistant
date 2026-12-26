@@ -1,5 +1,5 @@
 // Shared Huawei SmartHome gas water heater panel for H5 (iPhone 16 Pro optimized) and Desktop.
-function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
+function createWaterHeaterPanel({ mobile, api, headers, showToast, onUpdate }) {
   const host = document.querySelector(mobile ? "#waterHeaterView .water-heater-card" : "#desktopWaterHeater");
   const dialog = document.querySelector(mobile ? "#waterHeaterAuthDialog" : "#desktopWaterHeaterAuthDialog");
   if (!host || !dialog) {
@@ -10,6 +10,9 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
   let schedules = [];
   let schedulesLoaded = false;
   let busy = false;
+  let pendingField = null;
+  let whSeq = 0;
+  let followUpTimer = null;
   let savingSched = false;
   let tempDraft = null;
   let modeDraft = null;
@@ -249,6 +252,12 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
   async function sendCommand(payload) {
     if (busy || !data?.control_ready) return;
     busy = true;
+    pendingField = Object.keys(payload || {})[0] || null;
+    if (followUpTimer) {
+      clearTimeout(followUpTimer);
+      followUpTimer = null;
+    }
+    const mySeq = ++whSeq;
     render(data);
     try {
       const updated = await api("/api/water-heater/command", {
@@ -258,12 +267,25 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       });
       tempDraft = null;
       modeDraft = null;
+      whSeq = Math.max(whSeq, mySeq);
       render(updated);
-      showToast("燃气热水器指令已确认执行");
+      if (typeof onUpdate === "function") onUpdate(updated);
+      if (updated && updated.command_confirmed === false) {
+        showToast("指令已下发，等待热水器同步最新状态…");
+        const followSeq = whSeq;
+        followUpTimer = setTimeout(() => {
+          followUpTimer = null;
+          if (whSeq !== followSeq) return;
+          refresh(true).catch(() => {});
+        }, 2200);
+      } else {
+        showToast("燃气热水器状态已同步");
+      }
     } catch (err) {
       showToast(err.message || "燃气热水器操作失败");
     } finally {
       busy = false;
+      pendingField = null;
       render(data);
     }
   }
@@ -382,7 +404,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       quickButtons.push(`
         <button type="button" class="wh-quick-btn ${device.power ? "is-on" : ""}" data-wh-power ${!device.control_ready || busy ? "disabled" : ""}>
           <span>电源开关</span>
-          <small>${busy ? "执行中" : (device.power ? "已开启" : "已关闭")}</small>
+          <small>${busy && pendingField === "power" ? "同步中…" : (device.power ? "已开启" : "已关闭")}</small>
         </button>
       `);
     }
@@ -390,7 +412,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       quickButtons.push(`
         <button type="button" class="wh-quick-btn ${device.preheat ? "is-on" : ""}" data-wh-preheat ${!device.control_ready || busy ? "disabled" : ""}>
           <span>一键零冷水</span>
-          <small>${device.preheat ? "已开启" : "已关闭"}</small>
+          <small>${busy && pendingField === "preheat" ? "同步中…" : (device.preheat ? "已开启" : "已关闭")}</small>
         </button>
       `);
     }
@@ -398,7 +420,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
       quickButtons.push(`
         <button type="button" class="wh-quick-btn ${device.boost ? "is-on" : ""}" data-wh-boost ${!device.control_ready || busy ? "disabled" : ""}>
           <span>增压模式</span>
-          <small>${device.boost ? "已开启" : "已关闭"}</small>
+          <small>${busy && pendingField === "boost" ? "同步中…" : (device.boost ? "已开启" : "已关闭")}</small>
         </button>
       `);
     }
@@ -697,10 +719,14 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     });
   }
 
-  async function refresh() {
-    const res = await api("/api/water-heater", { headers: headers() });
+  async function refresh(force = false) {
+    const reqSeq = whSeq;
+    const url = force ? "/api/water-heater?refresh=1" : "/api/water-heater";
+    const res = await api(url, { headers: headers() });
     await loadSchedules();
+    if (reqSeq !== whSeq) return data;
     render(res);
+    if (typeof onUpdate === "function") onUpdate(res);
     return res;
   }
 

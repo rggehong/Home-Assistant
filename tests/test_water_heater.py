@@ -185,3 +185,53 @@ class WaterHeaterTests(unittest.IsolatedAsyncioTestCase):
         handler("/smartHome/signaltrans/v2/categories/command", ack)
         self.assertTrue(fut.done())
         self.assertEqual(fut.result(), 0)
+
+    async def test_command_retries_readback_until_dynamic_state_confirms(self):
+        store = self.ctrl._load_store()
+        await self.ctrl._save_authenticated_session(store, _fake_session())
+
+        dev_initial = _fake_device(online=True, power=1, target_temp=43, fault=0)
+        snap = RemoteDiscoverySnapshot(homes=(), devices=(dev_initial,), received_at=datetime.now(timezone.utc))
+        dyn_stale = (RemoteDeviceState(dev_id="dev-jsq31", online=True, services={"preheat": RemoteServiceState(sid="preheat", data={"on": 0})}),)
+        dyn_confirmed = (RemoteDeviceState(dev_id="dev-jsq31", online=True, services={"preheat": RemoteServiceState(sid="preheat", data={"on": 1})}),)
+
+        with patch.object(self.ctrl._api, "async_get_snapshot", AsyncMock(return_value=snap)),              patch.object(self.ctrl._api, "async_get_dynamic_states", AsyncMock(side_effect=[dyn_stale, dyn_stale, dyn_confirmed])),              patch.object(self.ctrl, "_fetch_profile_sync", return_value={}),              patch.object(self.ctrl, "_ensure_mqtt_connected", AsyncMock()),              patch.object(self.ctrl._gateway, "async_send", AsyncMock()),              patch("app.water_heater.asyncio.sleep", AsyncMock()):
+            updated = await self.ctrl.command(WaterHeaterCommand(preheat=True))
+            self.assertTrue(updated["preheat"])
+            self.assertTrue(updated["command_confirmed"])
+
+    async def test_unconfirmed_command_does_not_poison_cache(self):
+        store = self.ctrl._load_store()
+        await self.ctrl._save_authenticated_session(store, _fake_session())
+
+        dev_initial = _fake_device(online=True, power=1, target_temp=43, fault=0)
+        snap = RemoteDiscoverySnapshot(homes=(), devices=(dev_initial,), received_at=datetime.now(timezone.utc))
+        dyn_stale = (RemoteDeviceState(dev_id="dev-jsq31", online=True, services={"preheat": RemoteServiceState(sid="preheat", data={"on": 0})}),)
+
+        with patch.object(self.ctrl._api, "async_get_snapshot", AsyncMock(return_value=snap)),              patch.object(self.ctrl._api, "async_get_dynamic_states", AsyncMock(return_value=dyn_stale)),              patch.object(self.ctrl, "_fetch_profile_sync", return_value={}),              patch.object(self.ctrl, "_ensure_mqtt_connected", AsyncMock()),              patch.object(self.ctrl._gateway, "async_send", AsyncMock()),              patch("app.water_heater.asyncio.sleep", AsyncMock()):
+            updated = await self.ctrl.command(WaterHeaterCommand(preheat=True))
+            self.assertFalse(updated["preheat"])
+            self.assertFalse(updated["command_confirmed"])
+            self.assertIsNone(self.ctrl._cache)
+            self.assertEqual(self.ctrl._cache_until, 0.0)
+
+    async def test_mqtt_push_updates_live_state_and_confirms_command(self):
+        import json
+        store = self.ctrl._load_store()
+        await self.ctrl._save_authenticated_session(store, _fake_session())
+
+        dev_initial = _fake_device(online=True, power=1, target_temp=43, fault=0)
+        snap = RemoteDiscoverySnapshot(homes=(), devices=(dev_initial,), received_at=datetime.now(timezone.utc))
+
+        async def fake_send(*, device_id, sid, body):
+            push = json.dumps({
+                "header": {"notifyType": "deviceDataChanged", "from": f"/devices/{device_id}/services/{sid}"},
+                "body": {"data": dict(body)},
+            }).encode()
+            self.ctrl._handle_mqtt_message("/smartHome/signaltrans/v2/categories/event", push)
+
+        with patch.object(self.ctrl._api, "async_get_snapshot", AsyncMock(return_value=snap)),              patch.object(self.ctrl._api, "async_get_dynamic_states", AsyncMock(return_value=())),              patch.object(self.ctrl, "_fetch_profile_sync", return_value={}),              patch.object(self.ctrl, "_ensure_mqtt_connected", AsyncMock()),              patch.object(self.ctrl._gateway, "async_send", AsyncMock(side_effect=fake_send)),              patch("app.water_heater.asyncio.sleep", AsyncMock()):
+            updated = await self.ctrl.command(WaterHeaterCommand(preheat=True))
+            self.assertTrue(updated["preheat"])
+            self.assertTrue(updated["command_confirmed"])
+

@@ -329,8 +329,9 @@ async def delete_oven_schedule(rule_id: str, response: Response) -> dict[str, bo
 
 
 @router.get("/api/water-heater", dependencies=[Depends(main.require_token)])
-async def water_heater_status() -> dict[str, Any]:
-    return await main.water_heater.status()
+async def water_heater_status(response: Response, refresh: bool = False) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    return await main.water_heater.status(force=refresh)
 
 @router.post("/api/water-heater/auth/begin", dependencies=[Depends(main.require_token)])
 async def water_heater_auth_begin(payload: HuaweiAuthBeginRequest, response: Response) -> dict[str, Any]:
