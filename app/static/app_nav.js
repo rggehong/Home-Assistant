@@ -12,14 +12,14 @@ function createAppNavigation({ onViewActivate }) {
   const win = typeof window !== "undefined" ? window : globalThis;
   const doc = typeof document !== "undefined" ? document : null;
 
-  const ROOT_TABS = new Set(["home", "control", "scenes", "schedule"]);
+  const ROOT_TABS = new Set(["home", "tv", "scenes", "schedule"]);
 
   const VIEW_META = {
     home: { title: "我的家", isRoot: true, showStatus: false },
-    control: { title: "空调控制", isRoot: true, showStatus: true },
+    control: { title: "空调控制", isRoot: false, showStatus: true },
     scenes: { title: "智能场景", isRoot: true, showStatus: false },
     schedule: { title: "定时任务", isRoot: true, showStatus: false },
-    tv: { title: "索尼电视", isRoot: false, showStatus: false },
+    tv: { title: "索尼电视", isRoot: true, showStatus: false },
     aupu: { title: "奥普浴霸", isRoot: false, showStatus: false },
     opple: { title: "欧普照明", isRoot: false, showStatus: false },
     plug: { title: "米家智能插座", isRoot: false, showStatus: false },

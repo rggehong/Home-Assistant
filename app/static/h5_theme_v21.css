@@ -1413,6 +1413,10 @@ body[data-can-back="true"] .mobile-header.app-bar #today {
   white-space: nowrap;
 }
 
+body[data-has-status="true"] .mobile-header.app-bar .status-line {
+  display: inline-flex !important;
+}
+
 body[data-has-status="false"] .mobile-header.app-bar .status-line {
   display: none !important;
 }

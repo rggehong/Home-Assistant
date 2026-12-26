@@ -65,6 +65,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   let whFollowUpTimer = null;
   let whCountdownTimer = null;
   let whExpiryRefreshPending = false;
+  let savedScenesScroll = 0;
+  let savedRoomsScroll = 0;
 
   function formatCountdown(isoAt) {
     if (!isoAt) return "";
@@ -713,6 +715,11 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         }).join("")
       : `<div class="hd-empty-card">当前房间暂无设备</div>`;
 
+    const prevScenesRow = container.querySelector(".hd-scenes-row");
+    if (prevScenesRow) savedScenesScroll = prevScenesRow.scrollLeft;
+    const prevRoomsRow = container.querySelector(".hd-rooms-row");
+    if (prevRoomsRow) savedRoomsScroll = prevRoomsRow.scrollLeft;
+
     container.innerHTML = `
       <section class="hd-env-strip" aria-label="家庭环境概览">
         <div class="hd-env-item">
@@ -746,6 +753,21 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         <div class="hd-tile-grid">${tileHtml}</div>
       </section>
     `;
+
+    const newScenesRow = container.querySelector(".hd-scenes-row");
+    if (newScenesRow) {
+      if (savedScenesScroll > 0) newScenesRow.scrollLeft = savedScenesScroll;
+      newScenesRow.addEventListener("scroll", () => {
+        savedScenesScroll = newScenesRow.scrollLeft;
+      }, { passive: true });
+    }
+    const newRoomsRow = container.querySelector(".hd-rooms-row");
+    if (newRoomsRow) {
+      if (savedRoomsScroll > 0) newRoomsRow.scrollLeft = savedRoomsScroll;
+      newRoomsRow.addEventListener("scroll", () => {
+        savedRoomsScroll = newRoomsRow.scrollLeft;
+      }, { passive: true });
+    }
 
     container.querySelectorAll("[data-hd-goto]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.hdGoto));

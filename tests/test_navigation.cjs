@@ -16,7 +16,7 @@ function createHarness({ initialUrl = 'http://127.0.0.1:8765/h5' } = {}) {
   };
   const subTitle = { textContent: '' };
   const todayEl = { textContent: '' };
-  const navButtons = ['home', 'control', 'scenes', 'schedule'].map((v) => ({
+  const navButtons = ['home', 'tv', 'scenes', 'schedule'].map((v) => ({
     dataset: { view: v },
     classes: new Set(),
     classList: {
@@ -110,9 +110,9 @@ test('bottom tab entry to AC hides back button; home card entry shows back butto
   assert.equal(h.nav.canGoBack(), false);
   assert.equal(h.backBtn.hidden, true);
 
-  // Enter AC from bottom tab -> no back button
-  await h.nav.navigate('control', { source: 'tab' });
-  assert.equal(h.doc.body.dataset.view, 'control');
+  // Enter TV from bottom tab -> no back button
+  await h.nav.navigate('tv', { source: 'tab' });
+  assert.equal(h.doc.body.dataset.view, 'tv');
   assert.equal(h.doc.body.dataset.canBack, 'false');
   assert.equal(h.backBtn.hidden, true);
 
