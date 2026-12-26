@@ -116,6 +116,25 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
   function buildTiles() {
     const tiles = [];
 
+    // 0. Sony TV (pinned first with quick power toggle)
+    const tv = extra.tv || state.tv;
+    const tvConfigured = tv ? tv.configured !== false : true;
+    const tvOnline = Boolean(tv && tv.online);
+    const tvOn = tvOnline && Boolean(tv.power);
+    tiles.push({
+      key: "tv",
+      name: "索尼电视",
+      roomGroup: "living",
+      icon: "tv",
+      tone: tvOn ? "sage" : "neutral",
+      online: tv ? (tvOnline || tvConfigured) : true,
+      on: tvOn,
+      stateText: tv ? (tvOn ? "已开机" : (tvOnline ? "待机中" : "已待机")) : "待机中",
+      canQuickToggle: tvConfigured,
+      targetTab: "climate",
+      focusSel: ".desktop-tv",
+    });
+
     // 1. ACs
     for (const dev of (Array.isArray(state.devices) ? state.devices : [])) {
       const online = dev.online !== false;
@@ -270,24 +289,6 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
       focusSel: "#desktopAupu",
     });
 
-    // 9. Sony TV
-    const tv = extra.tv || state.tv;
-    const tvOnline = Boolean(tv && tv.online);
-    const tvOn = tvOnline && Boolean(tv.power);
-    tiles.push({
-      key: "tv",
-      name: "索尼电视",
-      roomGroup: "living",
-      icon: "tv",
-      tone: tvOn ? "sage" : "neutral",
-      online: tv ? tvOnline : true,
-      on: tvOn,
-      stateText: tv ? (tvOn ? "已开机" : (tvOnline ? "待机中" : "离线")) : "遥控与投屏",
-      canQuickToggle: false,
-      targetTab: "climate",
-      focusSel: ".desktop-tv",
-    });
-
     // 10. Hotata Drying Rack
     const hotata = state.hotata;
     tiles.push({
@@ -398,6 +399,18 @@ function createDesktopDashboard({ state, api, headers, showToast }) {
           body: JSON.stringify({ power: nextPower }),
         });
         showToast(`史密斯油烟机${nextPower ? "已开启" : "已关闭"}`);
+      } else if (tile.key === "tv") {
+        const nextPower = !tile.on;
+        const updated = await api("/api/tv/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ power: nextPower }),
+        });
+        if (updated) {
+          extra.tv = updated;
+          state.tv = updated;
+        }
+        showToast(`索尼电视${nextPower ? "已唤醒开机" : "已切至待机"}`);
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);

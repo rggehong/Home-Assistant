@@ -96,6 +96,25 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   function buildTiles() {
     const tiles = [];
 
+    // 0. Sony TV (pinned first with quick power toggle)
+    const tv = snapshot.tv || model.tv;
+    const tvConfigured = tv ? tv.configured !== false : true;
+    const tvOnline = Boolean(tv && tv.online);
+    const tvOn = tvOnline && Boolean(tv.power);
+    tiles.push({
+      key: "tv",
+      name: "索尼电视",
+      roomLabel: "客厅",
+      roomGroup: "living",
+      icon: "tv",
+      tone: tvOn ? "sage" : "neutral",
+      online: tv ? (tvOnline || tvConfigured) : true,
+      on: tvOn,
+      stateText: tv ? (tvOn ? "已开机" : (tvOnline ? "待机中" : "已待机")) : "待机中",
+      canQuickToggle: tvConfigured,
+      actionView: "tv",
+    });
+
     // 1. Gree Air Conditioners (live from model.devices)
     const acList = Array.isArray(model.devices) ? model.devices : [];
     for (const dev of acList) {
@@ -301,24 +320,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       actionView: "aupu",
     });
 
-    // 7. Sony TV
-    const tv = snapshot.tv;
-    const tvOnline = Boolean(tv && tv.online);
-    const tvOn = tvOnline && Boolean(tv.power);
-    tiles.push({
-      key: "tv",
-      name: "索尼电视",
-      roomLabel: "客厅",
-      roomGroup: "living",
-      icon: "tv",
-      tone: tvOn ? "sage" : "neutral",
-      online: tv ? tvOnline : true,
-      on: tvOn,
-      stateText: tv ? (tvOn ? "已开机" : (tvOnline ? "待机中" : "离线")) : "遥控与投屏",
-      canQuickToggle: false,
-      actionView: "tv",
-    });
-
     // 8. Hotata Drying Rack (Never background-polled to protect official app session)
     const hotata = model.hotata;
     const hotataPos = hotata && hotata.position != null ? `位置 ${hotata.position}%` : "点击进入控制";
@@ -486,6 +487,18 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         });
         snapshot.hood = updated;
         showToast(`史密斯油烟机${nextPower ? "已开启" : "已关闭"}`);
+      } else if (tile.key === "tv") {
+        const nextPower = !tile.on;
+        const updated = await api("/api/tv/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ power: nextPower }),
+        });
+        if (updated) {
+          snapshot.tv = updated;
+          model.tv = updated;
+        }
+        showToast(`索尼电视${nextPower ? "已唤醒开机" : "已切至待机"}`);
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);
