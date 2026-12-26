@@ -2,6 +2,16 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-26 — 空调控制页及全站 H5 移动端底部溢出与滚动裁切根治
+- **根因定位**：
+  1. `h5.css` 第 509–546 行将 `#controlView` 锁死在 `grid-template-rows: minmax(0, 1.08fr) minmax(0, 0.92fr)` 固定比例网格，并对 `.climate-card` 与 `.control-panel` 施加 `overflow: hidden`，导致底部功能开关（防直吹/强劲风/健康/辅热）向下溢出被硬裁切且无法滚动。
+  2. `h5.css` 第 879/1127/1214 行将 `#plugView`、`#hotataView`、`#xiaomiScaleView` 等单卡片滚动容器设为 `display: grid`，在小屏（`375×667`）下导致网格行被钳制、子元素底部超出可滚动范围。
+  3. `h5.css` `@media (max-height: 720px)` 曾隐藏 `.control-panel .section-title` 并压缩按钮/拨盘尺寸。
+- **彻底修复**（`app/static/h5_devices.css?v=7`）：
+  - 统一 `.app-shell` 为 `100dvh` 弹性列布局，顶部与底部 `.view-nav`（完整保留 `env(safe-area-inset-bottom)` 安全区）严格固定不收缩（`flex: 0 0 auto`）。
+  - 将全部 17 个视图容器统一升级为可滚动内容视口（`flex: 1 1 0%; min-height: 0; overflow-y: auto; padding-bottom: 24px`），单卡片视图激活态统一为 `display: block` 避免 Grid 行高钳制；`#controlView` 改为自然堆叠弹性流，温度环 `− / ＋` 居中对齐，取消小屏暴力压缩。
+- **多尺寸真机实测验证**：覆盖 `360×740`（Android）、`375×667`（iPhone SE 小屏）、`390×844`（iPhone 14）、`393×852`（iPhone 16 Pro）、`430×932`（iPhone 16 Pro Max），空调页全部 18 个交互控件 `elementFromPoint` 命中率 100%、底边距导航栏净空 24px、0 裁切、0 横向滚动；其余 16 个视图在 `375×667` 下全部 0 底部遮挡；147 项 Python + 59 项 Node 回归测试全通。
+
 ## 2026-12-26 — 第二轮全设备 H5 UI/UX 深度审查与 ≥90 分达标重构
 - **消除全局卡片套娃**：将 12 个设备页外层容器转为透明画布堆叠，各核心功能区直接以纯白（深色模式 `#18181B`）独立卡片浮于画布之上，彻底消除三层嵌套边框与奥普浴霸异常留白。
 - **专项审查缺陷清零**：

@@ -3242,5 +3242,267 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
   width: 100% !important;
 }
 
+/* ==========================================================================
+   VIEWPORT, SAFE-AREA & AIR CONDITIONER (#controlView) OVERFLOW FIX
+   Root causes fixed:
+   1. h5.css forced #controlView into rigid `grid-template-rows: 1.08fr 0.92fr`
+      with `overflow: hidden` on both .climate-card and .control-panel,
+      hard-clipping bottom switches (防直吹/强劲风/健康/辅热) without scroll.
+   2. h5.css @media (max-height: 900px / 720px) added extra bottom padding on
+      .app-shell, hid .control-panel .section-title, and shrunk controls on
+      compact-height devices (e.g., 375x667 iPhone SE).
+   3. Unifies all 17 H5 views as proper flex scroll viewports (`flex: 1 1 0%`,
+      `min-height: 0`, `overflow-y: auto`) cleanly separated from .view-nav
+      with proper env(safe-area-inset-bottom) clearance.
+   ========================================================================== */
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.app-shell {
+  width: min(100%, 500px) !important;
+  height: 100% !important;
+  height: 100dvh !important;
+  min-height: 0 !important;
+  max-height: 100dvh !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  padding: max(12px, env(safe-area-inset-top)) 15px 0 !important;
+  box-sizing: border-box !important;
+}
+
+.mobile-header,
+.room-tabs,
+.view-nav {
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+}
+
+.view-nav {
+  position: relative !important;
+  z-index: 20;
+  margin: 0 -15px 0 !important;
+  padding: 6px 10px max(10px, env(safe-area-inset-bottom)) !important;
+  box-sizing: border-box !important;
+}
+
+/* Unified Flex Scroll Viewport across ALL 17 H5 views */
+/* Single-card views MUST be display:block when active so CSS Grid row clamping cannot break scrollHeight */
+body[data-view="aupu"] #aupuView,
+body[data-view="plug"] #plugView,
+body[data-view="opple"] #oppleView,
+body[data-view="purifier"] #purifierView,
+body[data-view="water-heater"] #waterHeaterView,
+body[data-view="hood"] #hoodView,
+body[data-view="oven"] #ovenView,
+body[data-view="tv"] #tvView,
+body[data-view="hotata"] #hotataView,
+body[data-view="dreame"] #dreameDeviceView,
+body[data-view="ezviz"] #ezvizView,
+body[data-view="xiaomi-scale"] #xiaomiScaleView,
+body[data-view="smart-device"] #smartDeviceView,
+body[data-view="scenes"] #scenesView {
+  display: block !important;
+}
+
+#homeView,
+#controlView,
+#aupuView,
+#plugView,
+#oppleView,
+#purifierView,
+#waterHeaterView,
+#hoodView,
+#ovenView,
+#tvView,
+#hotataView,
+#dreameDeviceView,
+#ezvizView,
+#xiaomiScaleView,
+#smartDeviceView,
+#scenesView,
+#scheduleView {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch !important;
+  overscroll-behavior-y: contain;
+  padding-bottom: 24px !important;
+  box-sizing: border-box !important;
+  scrollbar-width: none;
+}
+
+#controlView::-webkit-scrollbar,
+#purifierView::-webkit-scrollbar,
+#waterHeaterView::-webkit-scrollbar,
+#hoodView::-webkit-scrollbar,
+#ovenView::-webkit-scrollbar {
+  display: none;
+}
+
+/* Air Conditioner (#controlView): Natural Flex Stack inside Scroll Viewport */
+body[data-view="control"] #controlView {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 12px !important;
+  padding: 2px 0 24px !important;
+}
+
+#controlView .climate-card {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 12px !important;
+  padding: 16px 16px 15px !important;
+  overflow: hidden !important; /* Clips ambient ::before glow only; height is auto so zero content clipping */
+}
+
+#controlView .thermostat {
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  padding: 6px 0 8px !important;
+  min-height: 176px !important;
+}
+
+#controlView .temperature-ring {
+  width: 164px !important;
+  height: 164px !important;
+  flex: 0 0 auto !important;
+}
+
+#controlView .ring-inner strong {
+  font-size: 46px !important;
+}
+
+#controlView .room-temperature {
+  font-size: 11.5px !important;
+  margin-top: 2px !important;
+}
+
+#controlView .temp-button {
+  position: absolute !important;
+  top: 50% !important;
+  bottom: auto !important;
+  transform: translateY(-50%) !important;
+  width: 46px !important;
+  height: 46px !important;
+  z-index: 3;
+}
+
+#controlView #tempDown { left: 6px !important; }
+#controlView #tempUp { right: 6px !important; }
+
+#controlView .mode-strip {
+  flex: 0 0 auto !important;
+}
+
+#controlView .mode-strip button {
+  min-height: 48px !important;
+  padding: 6px 2px !important;
+}
+
+#controlView .control-panel {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  margin-top: 0 !important;
+  padding: 16px !important;
+  overflow: visible !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 12px !important;
+}
+
+#controlView .control-panel .section-title {
+  display: flex !important;
+  margin-bottom: 0 !important;
+}
+
+#controlView .switch-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  margin-top: 0 !important;
+}
+
+/* Preserve full touch sizes & readable hierarchy on compact-height screens (e.g. 375x667 iPhone SE) */
+@media (max-height: 720px) {
+  .app-shell {
+    padding: max(10px, env(safe-area-inset-top)) 14px 0 !important;
+  }
+  .view-nav {
+    margin: 0 -14px 0 !important;
+    padding: 5px 10px max(8px, env(safe-area-inset-bottom)) !important;
+  }
+  .view-nav button {
+    min-height: 44px !important;
+  }
+  #controlView .thermostat {
+    min-height: 162px !important;
+    padding: 4px 0 6px !important;
+  }
+  #controlView .temperature-ring {
+    width: 152px !important;
+    height: 152px !important;
+  }
+  #controlView .ring-inner strong {
+    font-size: 42px !important;
+  }
+  #tvView .tv-app-button {
+    min-height: 58px !important;
+    height: auto !important;
+  }
+  #tvView .remote-key {
+    min-height: 44px !important;
+    height: auto !important;
+  }
+  #tvView .remote-dpad {
+    width: 196px !important;
+    height: 196px !important;
+  }
+}
+
+/* Ensure Schedule panel never clips its task list or submit button */
+body[data-view="schedule"] #scheduleView {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 14px !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 2px 0 24px !important;
+}
+
+#scheduleView .schedule-panel-inner,
+#scheduleView > form,
+#scheduleView > .schedule-list {
+  flex: 0 0 auto;
+}
+
+#scheduleView > form {
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--app-card);
+  border: 0.5px solid var(--app-sep);
+  box-shadow: var(--app-shadow);
+}
+
+#scheduleView > .section-title {
+  padding: 2px 4px;
+  margin-bottom: 0 !important;
+}
+
+
 
 
