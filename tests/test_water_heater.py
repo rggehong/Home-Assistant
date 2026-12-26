@@ -235,3 +235,61 @@ class WaterHeaterTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(updated["preheat"])
             self.assertTrue(updated["command_confirmed"])
 
+    def test_auto_off_minutes_validation(self):
+        cmd = WaterHeaterCommand(preheat=True, auto_off_minutes=5)
+        self.assertTrue(cmd.preheat)
+        self.assertEqual(cmd.auto_off_minutes, 5)
+        for bad in (
+            {"preheat": False, "auto_off_minutes": 5},
+            {"power": True, "auto_off_minutes": 5},
+            {"preheat": True, "auto_off_minutes": 0},
+            {"preheat": True, "auto_off_minutes": 90},
+        ):
+            with self.assertRaises(ValidationError):
+                WaterHeaterCommand.model_validate(bad)
+
+    async def test_preheat_auto_off_arms_countdown_and_cancels_on_manual_off(self):
+        store = self.ctrl._load_store()
+        await self.ctrl._save_authenticated_session(store, _fake_session())
+
+        dev_initial = _fake_device(online=True, power=1, target_temp=43, fault=0)
+        snap = RemoteDiscoverySnapshot(homes=(), devices=(dev_initial,), received_at=datetime.now(timezone.utc))
+        dyn_on = (RemoteDeviceState(dev_id="dev-jsq31", online=True, services={"preheat": RemoteServiceState(sid="preheat", data={"on": 1})}),)
+        dyn_off = (RemoteDeviceState(dev_id="dev-jsq31", online=True, services={"preheat": RemoteServiceState(sid="preheat", data={"on": 0})}),)
+
+        hold = asyncio.Event()
+        async def _hold_auto_off(_deadline):
+            await hold.wait()
+
+        with patch.object(self.ctrl._api, "async_get_snapshot", AsyncMock(return_value=snap)), \
+             patch.object(self.ctrl._api, "async_get_dynamic_states", AsyncMock(side_effect=[dyn_on, dyn_on, dyn_off])), \
+             patch.object(self.ctrl, "_fetch_profile_sync", return_value={}), \
+             patch.object(self.ctrl, "_ensure_mqtt_connected", AsyncMock()), \
+             patch.object(self.ctrl._gateway, "async_send", AsyncMock()), \
+             patch.object(self.ctrl, "_run_auto_off", side_effect=_hold_auto_off), \
+             patch("app.water_heater.asyncio.sleep", AsyncMock()):
+            res_on = await self.ctrl.command(WaterHeaterCommand(preheat=True, auto_off_minutes=5))
+            self.assertTrue(res_on["preheat"])
+            self.assertIsNotNone(res_on["preheat_auto_off_at"])
+            self.assertGreater(res_on["preheat_auto_off_remaining"], 250)
+            self.assertIsNotNone(self.ctrl._auto_off_task)
+
+            res_off = await self.ctrl.command(WaterHeaterCommand(preheat=False))
+            self.assertFalse(res_off["preheat"])
+            self.assertIsNone(res_off["preheat_auto_off_at"])
+            self.assertIsNone(res_off["preheat_auto_off_remaining"])
+            self.assertIsNone(self.ctrl._auto_off_task)
+
+    async def test_preheat_auto_off_executes_turn_off_when_deadline_elapses(self):
+        store = self.ctrl._load_store()
+        await self.ctrl._save_authenticated_session(store, _fake_session())
+
+        self.ctrl._auto_off_deadline = 12345.0
+        with patch.object(self.ctrl, "status", AsyncMock(return_value={"preheat": True})), \
+             patch.object(self.ctrl, "command", AsyncMock(return_value={"preheat": False})) as cmd_mock, \
+             patch("app.water_heater.asyncio.sleep", AsyncMock()):
+            await self.ctrl._run_auto_off(12345.0)
+            cmd_mock.assert_awaited_once()
+            arg = cmd_mock.call_args.args[0]
+            self.assertIs(arg.preheat, False)
+            self.assertIsNone(arg.auto_off_minutes)

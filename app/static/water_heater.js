@@ -409,10 +409,18 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast, onUpdate }) {
       `);
     }
     if (caps.includes("preheat")) {
+      let preSub = device.preheat ? "已开启" : "已关闭";
+      if (device.preheat && device.preheat_auto_off_at) {
+        const remMs = Date.parse(device.preheat_auto_off_at) - Date.now();
+        if (Number.isFinite(remMs) && remMs > 0) {
+          const sec = Math.ceil(remMs / 1000);
+          preSub = `已开启 · 剩 ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+        }
+      }
       quickButtons.push(`
         <button type="button" class="wh-quick-btn ${device.preheat ? "is-on" : ""}" data-wh-preheat ${!device.control_ready || busy ? "disabled" : ""}>
           <span>一键零冷水</span>
-          <small>${busy && pendingField === "preheat" ? "同步中…" : (device.preheat ? "已开启" : "已关闭")}</small>
+          <small>${busy && pendingField === "preheat" ? "同步中…" : preSub}</small>
         </button>
       `);
     }

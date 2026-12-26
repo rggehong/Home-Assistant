@@ -63,6 +63,63 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   let runningSceneId = null;
   let whSeq = 0;
   let whFollowUpTimer = null;
+  let whCountdownTimer = null;
+  let whExpiryRefreshPending = false;
+
+  function formatCountdown(isoAt) {
+    if (!isoAt) return "";
+    const ms = Date.parse(isoAt) - Date.now();
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const totalSec = Math.ceil(ms / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function syncWhCountdownTimer() {
+    const wh = snapshot.waterHeater || model.waterHeater;
+    const active = Boolean(wh && (wh.preheat ?? wh.zero_cold) && wh.preheat_auto_off_at);
+    if (!active) {
+      if (whCountdownTimer) {
+        clearInterval(whCountdownTimer);
+        whCountdownTimer = null;
+      }
+      whExpiryRefreshPending = false;
+      return;
+    }
+    if (whCountdownTimer) return;
+    whCountdownTimer = setInterval(() => {
+      const cur = snapshot.waterHeater || model.waterHeater;
+      const isoAt = cur?.preheat_auto_off_at;
+      if (!cur || !(cur.preheat ?? cur.zero_cold) || !isoAt) {
+        clearInterval(whCountdownTimer);
+        whCountdownTimer = null;
+        whExpiryRefreshPending = false;
+        return;
+      }
+      const remMs = Date.parse(isoAt) - Date.now();
+      if (remMs <= 0) {
+        clearInterval(whCountdownTimer);
+        whCountdownTimer = null;
+        if (!whExpiryRefreshPending) {
+          whExpiryRefreshPending = true;
+          const expSeq = whSeq;
+          setTimeout(async () => {
+            whExpiryRefreshPending = false;
+            if (whSeq !== expSeq) return;
+            const fresh = await safeGet("/api/water-heater?refresh=1");
+            if (fresh && whSeq === expSeq) {
+              snapshot.waterHeater = fresh;
+              model.waterHeater = fresh;
+              if (typeof onWaterHeaterUpdate === "function") onWaterHeaterUpdate(fresh);
+              render();
+            }
+          }, 1800);
+        }
+      }
+      render();
+    }, 1000);
+  }
 
   function svg(name, size = 20) {
     return `<svg class="ln-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.home}</svg>`;
@@ -225,7 +282,10 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const whBurning = Boolean(wh && wh.burning);
     const whCanPreheat = Boolean(wh && whOnline && wh.control_ready);
     const whTemp = wh && wh.target_temperature != null ? `${wh.target_temperature}°C` : "";
-    const whLabel = whBurning ? "燃烧加热中" : (whZeroCold ? "零冷水开启" : (wh?.power === false ? "已待机" : "在线"));
+    const whCountdown = whZeroCold ? formatCountdown(wh?.preheat_auto_off_at) : "";
+    const whLabel = whBurning
+      ? (whCountdown ? `燃烧中 ${whCountdown}` : "燃烧加热中")
+      : (whZeroCold ? (whCountdown ? `零冷水 ${whCountdown}` : "零冷水开启") : (wh?.power === false ? "已待机" : "在线"));
     const whState = wh
       ? (whOnline ? [whLabel, whTemp].filter(Boolean).join(" · ") : (wh.control_ready ? "离线" : "待授权"))
       : "读取中…";
@@ -529,10 +589,11 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
           whFollowUpTimer = null;
         }
         const mySeq = ++whSeq;
+        const cmdBody = nextPre ? { preheat: true, auto_off_minutes: 5 } : { preheat: false };
         const updated = await api("/api/water-heater/command", {
           method: "POST",
           headers: headers(true),
-          body: JSON.stringify({ preheat: nextPre }),
+          body: JSON.stringify(cmdBody),
         });
         if (updated && typeof updated === "object") {
           snapshot.waterHeater = updated;
@@ -541,7 +602,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         }
         const actualOn = Boolean(updated && (updated.preheat ?? updated.zero_cold));
         if (updated?.command_confirmed === false || actualOn !== nextPre) {
-          showToast("零冷水指令已下发，等待热水器同步状态…");
+          showToast(nextPre ? "零冷水已下发（5 分钟后自动关闭），同步状态中…" : "零冷水关闭指令已下发，同步状态中…");
           whFollowUpTimer = setTimeout(async () => {
             whFollowUpTimer = null;
             if (whSeq !== mySeq) return;
@@ -554,7 +615,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
             }
           }, 2200);
         } else {
-          showToast(`燃气热水器一键零冷水${actualOn ? "已开启" : "已关闭"}`);
+          showToast(actualOn ? "已开启一键零冷水（5 分钟后自动关闭）" : "燃气热水器一键零冷水已关闭");
         }
       }
     } catch (err) {
@@ -587,6 +648,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   }
 
   function render() {
+    syncWhCountdownTimer();
     const tiles = buildTiles();
     const summary = computeEnvSummary(tiles);
     updateHeader(summary);

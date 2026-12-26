@@ -91,6 +91,7 @@ class WaterHeaterCommand(BaseModel):
     preheat: StrictBool | None = None
     boost: StrictBool | None = None
     mode: StrictInt | None = Field(default=None, ge=0, le=3)
+    auto_off_minutes: StrictInt | None = Field(default=None, ge=1, le=60)
 
     @model_validator(mode="after")
     def validate_single_field(self) -> "WaterHeaterCommand":
@@ -100,6 +101,8 @@ class WaterHeaterCommand(BaseModel):
         ]
         if len(provided) != 1:
             raise ValueError("每次只允许修改一项燃气热水器设置")
+        if self.auto_off_minutes is not None and self.preheat is not True:
+            raise ValueError("自动关闭时长仅支持在开启一键零冷水时设置")
         return self
 
 
@@ -368,6 +371,74 @@ class WaterHeaterController:
         self._snapshot_at: float = 0.0
         self._state_event: asyncio.Event | None = None
         self._state_loop: asyncio.AbstractEventLoop | None = None
+        self._auto_off_task: asyncio.Task[None] | None = None
+        self._auto_off_deadline: float | None = None
+        self._auto_off_armed_at: float = 0.0
+
+    def cancel_auto_off(self) -> None:
+        task = self._auto_off_task
+        self._auto_off_task = None
+        self._auto_off_deadline = None
+        self._auto_off_armed_at = 0.0
+        if task is not None and not task.done():
+            try:
+                cur = asyncio.current_task()
+            except RuntimeError:
+                cur = None
+            if task is not cur:
+                task.cancel()
+
+    def _schedule_auto_off(self, minutes: int) -> None:
+        self.cancel_auto_off()
+        now_epoch = time.time()
+        deadline = now_epoch + int(minutes) * 60
+        self._auto_off_deadline = deadline
+        self._auto_off_armed_at = now_epoch
+        self._auto_off_task = asyncio.create_task(self._run_auto_off(deadline))
+
+    async def _run_auto_off(self, deadline: float) -> None:
+        try:
+            delay = max(0.0, deadline - time.time())
+            await asyncio.sleep(delay)
+            if self._auto_off_deadline != deadline:
+                return
+            self._auto_off_deadline = None
+            self._auto_off_armed_at = 0.0
+            self._auto_off_task = None
+            try:
+                cur = await self.status(force=True)
+                if cur.get("preheat") is False:
+                    logger.info("water heater auto-off skipped: preheat already off")
+                    return
+                await self.command(WaterHeaterCommand(preheat=False))
+                logger.info("water heater auto-off executed: preheat turned off after countdown")
+            except Exception as exc:
+                logger.warning("water heater auto-off failed: %s", exc)
+        except asyncio.CancelledError:
+            return
+
+    def _with_auto_off_meta(self, payload: dict[str, Any], *, from_live_poll: bool = False) -> dict[str, Any]:
+        deadline = self._auto_off_deadline
+        if deadline is not None:
+            now_epoch = time.time()
+            if from_live_poll and payload.get("preheat") is False and (now_epoch - self._auto_off_armed_at) > 15.0:
+                self.cancel_auto_off()
+                deadline = None
+            elif deadline <= now_epoch:
+                deadline = None
+        if deadline is not None:
+            remaining = max(0, int(round(deadline - time.time())))
+            iso_at = datetime.fromtimestamp(deadline, tz=timezone.utc).isoformat()
+            return {
+                **payload,
+                "preheat_auto_off_at": iso_at,
+                "preheat_auto_off_remaining": remaining,
+            }
+        return {
+            **payload,
+            "preheat_auto_off_at": None,
+            "preheat_auto_off_remaining": None,
+        }
 
     def _handle_mqtt_message(self, _topic: str, payload: bytes) -> None:
         if self._gateway.handle_message(payload):
@@ -547,6 +618,7 @@ class WaterHeaterController:
             self._last_online = False
             self._last_parsed = {}
             self._snapshot_at = 0.0
+            self.cancel_auto_off()
             try:
                 await self._mqtt.async_stop()
             except Exception:
@@ -563,6 +635,7 @@ class WaterHeaterController:
             self._last_device = None
             self._last_services = {}
             self._snapshot_at = 0.0
+            self.cancel_auto_off()
         return await self.status(force=True)
 
     async def _save_authenticated_session(self, store: dict[str, Any], session: AuthSession) -> None:
@@ -657,11 +730,11 @@ class WaterHeaterController:
     async def status(self, *, force: bool = False) -> dict[str, Any]:
         now = time.monotonic()
         if not force and self._cache is not None and now < self._cache_until:
-            return self._cache
+            return self._with_auto_off_meta(self._cache)
         async with self.lock:
             now = time.monotonic()
             if not force and self._cache is not None and now < self._cache_until:
-                return self._cache
+                return self._with_auto_off_meta(self._cache)
             store = self._load_store()
             if not store.get("session"):
                 result = self._base_unconfigured()
@@ -693,6 +766,7 @@ class WaterHeaterController:
                 self._cache = result
                 self._cache_until = now + 10.0
                 return result
+            result = self._with_auto_off_meta(result, from_live_poll=True)
             self._cache = result
             self._cache_until = now + self.CACHE_SECONDS
             return result
@@ -984,6 +1058,14 @@ class WaterHeaterController:
                     detail = "等待华为云端确认超时" if isinstance(exc, TimeoutError) else (str(exc) or type(exc).__name__)
                     raise WaterHeaterError(f"指令发送失败：{detail}") from exc
 
+                if payload.preheat is True:
+                    if payload.auto_off_minutes is not None:
+                        self._schedule_auto_off(int(payload.auto_off_minutes))
+                    else:
+                        self.cancel_auto_off()
+                elif payload.preheat is False or payload.power is False:
+                    self.cancel_auto_off()
+
                 updated = current
                 confirmed = False
                 for delay in self.READBACK_RETRY_DELAYS:
@@ -1011,7 +1093,7 @@ class WaterHeaterController:
                 self._state_event = None
                 self._state_loop = None
 
-            result = {**updated, "command_confirmed": confirmed}
+            result = self._with_auto_off_meta({**updated, "command_confirmed": confirmed})
             if confirmed:
                 self._cache = result
                 self._cache_until = time.monotonic() + self.CACHE_SECONDS

@@ -894,6 +894,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        water_heater.cancel_auto_off()
         await ezviz.stop()
         schedule_task.cancel()
         discovery_task.cancel()
