@@ -1390,6 +1390,7 @@ function renderDevice() {
   const card = el("#climateCard");
   card.className = `climate-card ${!offline && device.power ? "" : "is-off"}${offline ? " is-offline" : ""}`;
   if (card.dataset) card.dataset.acMode = !offline && device.power ? (draft.mode || "auto") : "off";
+  if (document.body.dataset.view === "control") syncAmbientForView("control");
   el("#roomName").textContent = device.room;
   el("#deviceIp").textContent = device.ip;
   document.querySelectorAll("#controlView button, #controlView input, #controlView select").forEach((control) => {
@@ -2072,6 +2073,33 @@ function syncHeaderChrome(view) {
   });
 }
 
+function syncAmbientForView(view) {
+  const tm = typeof window !== "undefined" ? window.smartHomeTheme : globalThis.smartHomeTheme;
+  if (!tm || typeof tm.setAmbient !== "function") return;
+  const v = view || document.body.dataset.view || "home";
+  if (v === "control") {
+    const dev = typeof selectedDevice === "function" ? selectedDevice() : null;
+    if (dev && dev.online !== false && dev.power) {
+      const draft = model.drafts.get(dev.id);
+      const m = String((draft && draft.mode) || dev.mode || "").toLowerCase();
+      if (m === "cool") { tm.setAmbient("ac-cool"); return; }
+      if (m === "heat") { tm.setAmbient("ac-heat"); return; }
+      if (m === "dry") { tm.setAmbient("ac-dry"); return; }
+    }
+    tm.setAmbient("");
+    return;
+  }
+  if (v === "opple") {
+    tm.setAmbient(model.opple && model.opple.online && model.opple.power ? "light-on" : "");
+    return;
+  }
+  if (v === "aupu" || v === "water-heater") {
+    tm.setAmbient("bath-warm");
+    return;
+  }
+  tm.setAmbient("");
+}
+
 async function switchView(view, targetId = null) {
   if (view !== "tv") tvRefresh.suspend();
   if (view === "schedule" && targetId === MIJIA_PLUG_DEVICE_ID) {
@@ -2082,6 +2110,7 @@ async function switchView(view, targetId = null) {
   if (view === "schedule") renderScheduleTargets();
   document.body.dataset.view = view;
   syncHeaderChrome(view);
+  syncAmbientForView(view);
   await loadViewData(view);
   if (document.body.dataset.view !== view) return;
   scheduleRealtimeRefresh(realtimeRefreshIntervals[view] ?? 10_000);

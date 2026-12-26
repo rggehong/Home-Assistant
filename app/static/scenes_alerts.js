@@ -26,14 +26,16 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
   function iconForScene(s) {
     const id = String(s?.id || "").toLowerCase();
     const name = String(s?.name || "");
-    if (id.includes("away") || name.includes("离家")) return { svg: SCENE_ICONS.away, tone: "" };
-    if (id.includes("sleep") || name.includes("睡")) return { svg: SCENE_ICONS.sleep, tone: "" };
-    if (id.includes("home") || name.includes("回家")) return { svg: SCENE_ICONS.home, tone: "" };
-    if (id.includes("cook") || name.includes("烹饪")) return { svg: SCENE_ICONS.cooking, tone: "tone-warm" };
-    if (id.includes("clear") || name.includes("净味") || name.includes("换气")) return { svg: SCENE_ICONS.kitchen_clear, tone: "" };
-    if (id.includes("bath") || name.includes("沐浴") || name.includes("洗澡")) return { svg: SCENE_ICONS.bath, tone: "tone-warm" };
-    if (id.includes("movie") || name.includes("观影")) return { svg: SCENE_ICONS.movie, tone: "" };
-    return { svg: SCENE_ICONS.default, tone: "" };
+    if (id.includes("away") || name.includes("离家")) return { svg: SCENE_ICONS.away, tone: "sage" };
+    if (id.includes("sleep") || name.includes("睡")) return { svg: SCENE_ICONS.sleep, tone: "night" };
+    if (id.includes("cool") || name.includes("清凉")) return { svg: SCENE_ICONS.home, tone: "cool" };
+    if (id.includes("warm") || name.includes("温暖")) return { svg: SCENE_ICONS.home, tone: "warm" };
+    if (id.includes("home") || name.includes("回家")) return { svg: SCENE_ICONS.home, tone: "warm" };
+    if (id.includes("cook") || name.includes("烹饪")) return { svg: SCENE_ICONS.cooking, tone: "warm" };
+    if (id.includes("clear") || name.includes("净味") || name.includes("换气")) return { svg: SCENE_ICONS.kitchen_clear, tone: "sage" };
+    if (id.includes("bath") || name.includes("沐浴") || name.includes("洗澡")) return { svg: SCENE_ICONS.bath, tone: "warm" };
+    if (id.includes("movie") || id.includes("cinema") || name.includes("影院") || name.includes("观影")) return { svg: SCENE_ICONS.movie, tone: "night" };
+    return { svg: SCENE_ICONS.default, tone: "sage" };
   }
 
   function shortSummary(s) {
@@ -191,7 +193,7 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
       const ico = iconForScene(s);
       const isRun = runningSceneId === s.id;
       return `
-        <div class="sa-v2-scene-card ${isRun ? "is-running" : ""}">
+        <div class="sa-v2-scene-card ${isRun ? "is-running" : ""}" data-scene-tone="${esc(ico.tone)}">
           <div class="sa-v2-scene-top">
             <span class="sa-v2-scene-ico ${ico.tone}">${ico.svg}</span>
             <button type="button" class="sa-v2-detail-btn" data-sa-scene-detail="${esc(s.id)}" aria-label="查看${esc(s.name)}详情">详情</button>
