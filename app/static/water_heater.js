@@ -246,9 +246,8 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     if (!dialog.open) dialog.showModal();
   }
 
-  async function sendCommand(payload, confirmText) {
+  async function sendCommand(payload) {
     if (busy || !data?.control_ready) return;
-    if (confirmText && !window.confirm(confirmText)) return;
     busy = true;
     render(data);
     try {

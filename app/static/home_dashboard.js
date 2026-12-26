@@ -523,7 +523,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         showToast(confirmed ? `净水机加热${nextHeat ? "已开启" : "已关闭"}` : "净水机指令已下发，请以设备回读为准");
       } else if (tile.key === "water-heater") {
         const nextPre = !tile.quickOn;
-        if (!window.confirm(nextPre ? "确认开启燃气热水器一键零冷水？" : "确认关闭一键零冷水？")) return;
         const updated = await api("/api/water-heater/command", {
           method: "POST",
           headers: headers(true),
