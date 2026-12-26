@@ -956,3 +956,123 @@ footer { margin-top: 32px; padding: 18px 0 8px !important; border-top: 1px solid
   background: var(--app-warm, #c9853b) !important;
   color: #ffffff !important;
 }
+
+/* ==========================================================================
+   Global Color Consistency & Canonical Design Tokens (/desktop)
+   One Brand · One Color System · One Design Language (#327864)
+   ========================================================================== */
+:root {
+  --color-primary: #327864;
+  --color-primary-soft: #e2efe9;
+  --color-primary-border: rgba(50, 120, 100, 0.26);
+  --color-surface: #f8fbf9;
+  --color-surface-active: #ffffff;
+  --color-surface-inactive: #e9efec;
+  --color-text-primary: #202c26;
+  --color-text-secondary: #65756d;
+  --color-state-active: #327864;
+  --color-state-inactive: #82918a;
+  --color-state-offline: #a5aea9;
+  --color-state-warning: #d08a32;
+  --color-state-error: #d64545;
+  --color-border: rgba(32, 44, 38, 0.08);
+  --color-icon-background: #dceae4;
+  --shadow-card: 0 4px 16px rgba(24, 44, 36, 0.055), 0 1px 2px rgba(24, 44, 36, 0.03);
+  --shadow-button: 0 2px 8px rgba(32, 84, 68, 0.20);
+  --ui-accent: var(--color-primary);
+  --ui-accent-solid: var(--color-primary);
+  --ui-accent-soft: var(--color-primary-soft);
+  --ui-accent-border: var(--color-primary-border);
+  --ui-sage: var(--color-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-primary: #52b89a;
+    --color-primary-soft: rgba(82, 184, 154, 0.18);
+    --color-primary-border: rgba(82, 184, 154, 0.34);
+    --color-surface: #14221f;
+    --color-surface-active: #1a2c28;
+    --color-surface-inactive: #1e312d;
+    --color-text-primary: #edf4f1;
+    --color-text-secondary: #9bb0a8;
+    --color-state-active: #3d9b81;
+    --color-state-inactive: #728780;
+    --color-state-offline: #566962;
+    --color-state-warning: #e09d48;
+    --color-state-error: #e56b65;
+    --color-border: rgba(215, 242, 233, 0.10);
+    --color-icon-background: rgba(82, 184, 154, 0.18);
+    --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.30);
+    --shadow-button: 0 2px 10px rgba(0, 0, 0, 0.34);
+  }
+}
+
+.do-tile {
+  background: var(--color-surface) !important;
+  border-color: var(--color-border) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+.do-tile.is-on,
+.do-tile.is-on.tone-sage,
+.do-tile.is-on.tone-warm {
+  background: var(--color-surface-active) !important;
+  border-color: var(--color-primary-border) !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+.do-tile .do-tile-ico,
+.do-tile.tone-sage .do-tile-ico,
+.do-tile.tone-warm .do-tile-ico {
+  background: var(--color-surface-inactive) !important;
+  color: var(--color-state-inactive) !important;
+}
+
+.do-tile.is-on .do-tile-ico,
+.do-tile.is-on.tone-sage .do-tile-ico,
+.do-tile.is-on.tone-warm .do-tile-ico {
+  background: var(--color-icon-background) !important;
+  color: var(--color-primary) !important;
+}
+
+.do-tile.is-offline .do-tile-ico {
+  color: var(--color-state-offline) !important;
+}
+
+.do-tile-power {
+  background: var(--color-surface-inactive) !important;
+  color: var(--color-state-inactive) !important;
+  border: 0.5px solid var(--color-border) !important;
+  box-shadow: none !important;
+}
+
+.do-tile-power.is-on,
+.do-tile.tone-warm .do-tile-power.is-on,
+.do-tile-power.is-labeled.is-on {
+  background: var(--color-state-active) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: var(--shadow-button) !important;
+}
+
+.do-dot.is-on,
+.do-tile.tone-warm .do-dot.is-on {
+  background: var(--color-state-active) !important;
+}
+
+.do-dot.is-idle {
+  background: var(--color-state-inactive) !important;
+}
+
+.do-dot.is-off {
+  background: var(--color-state-offline) !important;
+}
+
+.wh-quick-btn.is-on,
+.wh-btn:not(.secondary):not(.danger) {
+  background: var(--color-state-active) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+

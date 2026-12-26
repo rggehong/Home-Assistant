@@ -14,14 +14,14 @@
       id: "sage",
       name: "自然轻奢",
       desc: "鼠尾草绿 · 柔和网格光影",
-      themeColor: "#ecf2ee",
+      themeColor: "#edf4f0",
       dark: false,
     },
     glacier: {
       id: "glacier",
       name: "冰川科技",
       desc: "冰川雾霾蓝 · 通透空间质感",
-      themeColor: "#e4eef7",
+      themeColor: "#ddebf7",
       dark: false,
     },
     "warm-home": {
@@ -35,7 +35,7 @@
       id: "midnight",
       name: "静谧夜色",
       desc: "墨绿极光 · 舒适夜间护眼",
-      themeColor: "#0a1211",
+      themeColor: "#0b1413",
       dark: true,
     },
   };
