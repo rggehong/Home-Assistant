@@ -16,7 +16,7 @@
     <link rel="stylesheet" href="/static/h5_polish.css?v=6">
     <link rel="stylesheet" href="/static/h5_devices.css?v=7">
     <link rel="stylesheet" href="/static/h5_v2.css?v=4">
-    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=2">
+    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=3">
     <script>
       (function () {
         try {
@@ -47,19 +47,16 @@
       <div class="bg-ambient"></div>
     </div>
     <main class="app-shell">
-      <header class="mobile-header">
+      <header class="mobile-header app-bar" id="appBar">
         <div class="header-overview">
+          <button id="subpageBackBtn" class="app-bar-back" type="button" aria-label="返回上一页" hidden>
+            <svg class="ln-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
           <div class="home-title-stack">
             <strong>我的家</strong>
             <span id="homeEnvSummary">正在同步家庭状态…</span>
           </div>
-          <div class="subpage-bar">
-            <button id="subpageBackBtn" class="subpage-back-btn" type="button" aria-label="返回首页">
-              <svg class="ln-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
-              <span>返回</span>
-            </button>
-            <strong id="subpageTitle" class="subpage-title"></strong>
-          </div>
+          <strong id="subpageTitle" class="subpage-title"></strong>
           <p id="today">空调控制</p>
           <div class="status-line" id="statusLine"><i></i><span>正在连接本地空调</span></div>
         </div>
@@ -1032,6 +1029,7 @@
     <script src="/static/kitchen_panels.js?v=9" defer></script>
     <script src="/static/home_dashboard.js?v=9" defer></script>
     <script src="/static/theme_manager.js?v=1" defer></script>
-    <script src="/static/h5.js?v=72" defer></script>
+    <script src="/static/app_nav.js?v=2" defer></script>
+    <script src="/static/h5.js?v=73" defer></script>
   </body>
 </html>

@@ -2060,9 +2060,16 @@ const TAB_TITLES = {
   schedule: "定时任务",
 };
 
+let appNav = null;
+
 function syncHeaderChrome(view) {
+  if (appNav && typeof appNav.renderAppBar === "function") {
+    appNav.renderAppBar();
+    return;
+  }
   const isSubpage = Boolean(SUBPAGE_TITLES[view]);
   document.body.dataset.subpage = isSubpage ? "true" : "false";
+  document.body.dataset.hasStatus = view === "control" ? "true" : "false";
   const subTitle = document.querySelector("#subpageTitle");
   if (subTitle) subTitle.textContent = SUBPAGE_TITLES[view] || "";
   const todayEl = document.querySelector("#today");
@@ -2100,7 +2107,7 @@ function syncAmbientForView(view) {
   tm.setAmbient("");
 }
 
-async function switchView(view, targetId = null) {
+async function activateView(view, { targetId = null } = {}) {
   if (view !== "tv") tvRefresh.suspend();
   if (view === "schedule" && targetId === MIJIA_PLUG_DEVICE_ID) {
     // A pending refresh from an earlier visit may predate a plug power change.
@@ -2116,11 +2123,30 @@ async function switchView(view, targetId = null) {
   scheduleRealtimeRefresh(realtimeRefreshIntervals[view] ?? 10_000);
 }
 
+async function switchView(view, targetId = null, navOptions = null) {
+  if (appNav && typeof appNav.navigate === "function") {
+    const source = navOptions && navOptions.source ? navOptions.source : "push";
+    return appNav.navigate(view, { targetId, source, replace: Boolean(navOptions && navOptions.replace) });
+  }
+  return activateView(view, { targetId });
+}
+
+if (typeof createAppNavigation === "function") {
+  appNav = createAppNavigation({ onViewActivate: activateView });
+  if (typeof window !== "undefined") window.smartHomeNav = appNav;
+}
+
 document.querySelectorAll(".view-nav button").forEach((button) => {
-  button.addEventListener("click", () => switchView(button.dataset.view));
+  button.addEventListener("click", () => switchView(button.dataset.view, null, { source: "tab" }));
 });
-document.querySelector("#subpageBackBtn")?.addEventListener("click", () => switchView("home"));
-document.querySelector("#alertBellButton")?.addEventListener("click", () => switchView("scenes"));
+document.querySelector("#subpageBackBtn")?.addEventListener("click", () => {
+  if (appNav && typeof appNav.goBack === "function") {
+    appNav.goBack();
+  } else {
+    switchView("home", null, { source: "tab" });
+  }
+});
+document.querySelector("#alertBellButton")?.addEventListener("click", () => switchView("scenes", null, { source: "push" }));
 
 el("#plugScheduleButton").addEventListener("click", () => {
   switchView("schedule", MIJIA_PLUG_DEVICE_ID);
@@ -2365,8 +2391,10 @@ async function bootstrap() {
       model.authenticated = false;
     }
   }
-  const initialView = document.body.dataset.view || "control";
+  const initialView = appNav ? appNav.getInitialView() : (document.body.dataset.view || "control");
+  document.body.dataset.view = initialView;
   syncHeaderChrome(initialView);
+  syncAmbientForView(initialView);
   await loadAll(true);
   await loadViewData(initialView);
   scheduleRealtimeRefresh();
