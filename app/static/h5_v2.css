@@ -1322,14 +1322,25 @@ body[data-view="home"] #homeView {
 
 /* Labeled quick-action toggle pills on Home device tiles (加热 / 零冷水) */
 .hd-tile-power.is-labeled {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
   width: auto !important;
-  height: 30px !important;
-  padding: 0 9px !important;
+  height: 32px !important;
+  padding: 0 10px !important;
   border-radius: 999px !important;
-  gap: 3px;
-  font-size: 11px;
+  gap: 4px;
+  font-size: 11.5px;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+.hd-tile-power.is-labeled svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 .hd-tile-power.is-labeled.is-on {
   background: var(--app-warm) !important;
