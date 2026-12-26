@@ -361,6 +361,10 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
             <button type="button" class="wh-step-btn" data-wh-temp-step="1" ${!device.control_ready || busy || selectedT >= maxT ? "disabled" : ""} aria-label="升高水温">＋</button>
           </div>` : ""}
         </div>
+        <div class="wh-hero-apply-row" data-wh-hero-apply-row ${selectedT === curTarget ? "hidden" : ""}>
+          <span>待确认水温：<b data-wh-hero-draft>${selectedT}</b>℃（当前 ${curTarget ?? "—"}℃）</span>
+          <button type="button" class="wh-hero-apply-btn" data-wh-hero-apply ${!device.control_ready || busy ? "disabled" : ""}>确认调整</button>
+        </div>
         <div class="wh-hero-sub">
           <div><span>实时进水温度</span><strong>${device.current_temperature != null ? device.current_temperature + "℃" : "—"}</strong></div>
           <div class="${hasAlert ? "is-alert" : ""}"><span>当前运行状态</span><strong>${esc(safeLabel)}</strong></div>
@@ -401,7 +405,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     }
     const quickRowHtml = quickButtons.length ? `<div class="wh-quick-grid">${quickButtons.join("")}</div>` : "";
 
-    const tempRow = caps.includes("target_temperature") ? `
+    const tempRow = (!mobile && caps.includes("target_temperature")) ? `
       <div class="wh-control-row">
         <div><strong>设定水温</strong><small>${minT}℃–${maxT}℃</small></div>
         <div class="wh-control-actions">
@@ -414,8 +418,16 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
     ` : "";
 
     const modes = [[0, "标准模式"], [1, "厨房模式"], [2, "夏季淋浴"], [3, "冬季泡澡"]];
+    const shortModes = [[0, "标准"], [1, "厨房"], [2, "夏季"], [3, "冬季"]];
     const selectedMode = modeDraft ?? device.mode ?? 0;
-    const modeRow = caps.includes("mode") ? `
+    const modeRow = caps.includes("mode") ? (mobile ? `
+      <div class="wh-mode-card">
+        <div class="dev-section-head"><strong>用水模式</strong><span>当前：${esc(device.mode_label || "标准模式")}</span></div>
+        <div class="wh-mode-pills">
+          ${shortModes.map(([mVal, mShort]) => `<button type="button" class="wh-mode-pill${mVal === device.mode ? " is-active" : ""}" data-wh-mode-pill="${mVal}" ${!device.control_ready || busy ? "disabled" : ""}>${mShort}</button>`).join("")}
+        </div>
+      </div>
+    ` : `
       <div class="wh-control-row">
         <div><strong>运行模式</strong><small>当前：${esc(device.mode_label || "标准模式")}</small></div>
         <div class="wh-control-actions">
@@ -425,7 +437,7 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
           <button type="button" class="wh-btn" data-wh-mode-apply ${!device.control_ready || busy || selectedMode === device.mode ? "disabled" : ""}>应用</button>
         </div>
       </div>
-    ` : "";
+    `) : "";
 
     // Unified Time-Range Zero-Cold-Water Schedule card
     const schedListHtml = schedules.length
@@ -531,6 +543,15 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
         sendCommand({ target_temperature: val }, `确认将燃气热水器设定温度调整为 ${val}℃？`);
       });
     }
+    const heroApplyRow = mount.querySelector("[data-wh-hero-apply-row]");
+    const heroDraftEl = mount.querySelector("[data-wh-hero-draft]");
+    const heroApplyBtn = mount.querySelector("[data-wh-hero-apply]");
+    if (heroApplyBtn) {
+      heroApplyBtn.addEventListener("click", () => {
+        const val = Number.isFinite(tempDraft) ? tempDraft : curTarget;
+        if (val != null) sendCommand({ target_temperature: val }, `确认将燃气热水器设定温度调整为 ${val}℃？`);
+      });
+    }
     if (typeof mount.querySelectorAll === "function") {
       mount.querySelectorAll("[data-wh-temp-step]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -540,7 +561,17 @@ function createWaterHeaterPanel({ mobile, api, headers, showToast }) {
           tempDraft = next;
           if (tempSel) tempSel.value = String(next);
           if (heroTemp) heroTemp.textContent = String(next);
+          if (heroDraftEl) heroDraftEl.textContent = String(next);
+          if (heroApplyRow) heroApplyRow.hidden = next === curTarget;
           if (tempApply) tempApply.disabled = !device.control_ready || busy || next === curTarget;
+        });
+      });
+      mount.querySelectorAll("[data-wh-mode-pill]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = Number(btn.dataset.whModePill);
+          if (val === device.mode) return;
+          const label = modes.find(([v]) => v === val)?.[1] || String(val);
+          sendCommand({ mode: val }, `确认将燃气热水器切换为「${label}」？`);
         });
       });
     }

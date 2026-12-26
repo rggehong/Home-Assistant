@@ -530,7 +530,7 @@ function renderSmartDevices() {
     el("#tmallDeviceList").replaceChildren(...tmall.devices.map((device) => {
       const row = document.createElement("div");
       row.className = "tmall-device";
-      row.innerHTML = `<div><strong>${device.name}</strong><span>${device.ip}</span></div><b class="device-presence ${device.online ? "online" : ""}">${device.online ? "在线" : "离线"}</b>`;
+      row.innerHTML = `<div class="tmall-speaker-left"><span class="tmall-speaker-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="3"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/></svg></span><div><strong>${device.name}</strong><span>${device.ip}</span></div></div><b class="device-presence ${device.online ? "online" : ""}">${device.online ? "在线" : "离线"}</b>`;
       return row;
     }));
     const bridge = tmall.voice_bridge || {};
@@ -745,7 +745,8 @@ function renderPlug() {
   }
   const badgeEl = el("#plugLoadBadge");
   if (badgeEl) {
-    badgeEl.textContent = !device.online ? "离线" : (device.on ? `负载 ${loadPct}%` : "已断电");
+    const pctLabel = curW > 0 && loadPct === 0 ? "<1%" : `${loadPct}%`;
+    badgeEl.textContent = !device.online ? "离线" : (device.on ? `负载 ${pctLabel}` : "已断电");
     badgeEl.classList?.toggle("is-online", Boolean(device.online && device.on && loadPct < 65));
     badgeEl.classList?.toggle("is-warm", Boolean(device.online && device.on && loadPct >= 65 && loadPct < 85));
     badgeEl.classList?.toggle("is-danger", Boolean(device.online && device.on && loadPct >= 85));
@@ -980,12 +981,18 @@ function renderXiaomiScaleInsights() {
   const change = el("#xiaomiScaleChange");
   const range = el("#xiaomiScaleRange");
   const period = el("#xiaomiScaleSummaryPeriod");
-  if (average) average.textContent = formatScaleKg(summary.average_kg, displayUnit);
-  if (change) change.textContent = formatScaleKg(summary.change_kg, displayUnit, true);
+  const hasSummary = Number(summary.count || 0) > 0;
+  if (average) average.textContent = hasSummary && summary.average_kg != null ? formatScaleKg(summary.average_kg, displayUnit) : "—";
+  if (change) change.textContent = hasSummary && summary.change_kg != null ? formatScaleKg(summary.change_kg, displayUnit, true) : "—";
   if (range) {
-    range.textContent = Number.isFinite(Number(summary.min_kg)) && Number.isFinite(Number(summary.max_kg))
-      ? `${formatScaleKg(summary.min_kg, displayUnit)} — ${formatScaleKg(summary.max_kg, displayUnit)}`
-      : "—";
+    if (hasSummary && summary.min_kg != null && summary.max_kg != null) {
+      const lo = scaleWeightFromKg(summary.min_kg, displayUnit);
+      const hi = scaleWeightFromKg(summary.max_kg, displayUnit);
+      const u = displayUnit === "kg" ? "kg" : (displayUnit === "lb" ? "lb" : "斤");
+      range.textContent = `${lo.toFixed(1)}–${hi.toFixed(1)}${u}`;
+    } else {
+      range.textContent = "—";
+    }
   }
   if (period) period.textContent = `近 ${summary.days || model.xiaomiScaleDays} 天 · ${summary.count || 0} 条`;
   document.querySelectorAll("[data-scale-days]").forEach((button) => {

@@ -1,7 +1,7 @@
 /* ==========================================================================
-   A.O. Smith AI-LiNK Kitchen Appliances:
-   - Range Hood (CXW-350-Q2CAi/Wi) -> Bespoke Airflow & Suction Console
-   - Steam Oven (KZQ45-M1Wi)       -> Bespoke Culinary Cavity Console
+   A.O. Smith AI-LiNK Kitchen Appliances (Round-2 Elevated Consoles):
+   - Range Hood (CXW-350-Q2CAi/Wi) -> Airflow & Suction Console
+   - Steam Oven (KZQ45-M1Wi)       -> Culinary Cavity Console (aligned with live device_status / temperature / modes)
    ========================================================================== */
 
 function createKitchenPanels({ mobile, api, headers, showToast }) {
@@ -96,47 +96,52 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
     const statusText = d.online
       ? (d.power ? `运行中 · ${esc(d.wind_label)}` : "在线待机")
       : esc(d.error || "当前离线");
+    const delayHint = !d.power
+      ? (d.delay_minutes > 0 ? `已预设 ${d.delay_minutes} 分钟（开机生效）` : "开机后可设")
+      : (d.delay_minutes > 0 ? `将在 ${d.delay_minutes} 分钟后自动关机` : "未设置");
 
     hoodRoot.innerHTML = `
       <article class="purifier-card hood-card ka-card${hoodBusy ? " is-busy" : ""}">
-        <header class="ka-head">
-          <div>
-            <span class="micro-label">A.O. SMITH · ${esc(d.model)}</span>
-            <h2>史密斯油烟机</h2>
-            <p class="ka-sub">${statusText}${d.delay_minutes > 0 ? ` · ${d.delay_minutes}分钟后自动关` : ""}</p>
-          </div>
-          <span class="dev-pill-badge${d.online ? (d.power ? " is-warm" : " is-online") : " is-danger"}">
-            ${d.online ? (d.power ? "运行中" : "在线") : "离线"}
-          </span>
-        </header>
+        <div class="dev-surface-card">
+          <header class="ka-head">
+            <div>
+              <span class="micro-label">A.O. SMITH · ${esc(d.model)}</span>
+              <h2>史密斯油烟机</h2>
+              <p class="ka-sub">${statusText}</p>
+            </div>
+            <span class="dev-pill-badge${d.online ? (d.power ? " is-warm" : " is-online") : " is-danger"}">
+              ${d.online ? (d.power ? "运行中" : "在线") : "离线"}
+            </span>
+          </header>
 
-        <div class="hood-stage${stageCls}">
-          <div class="hood-airflow-bars" aria-hidden="true">
-            <i class="${speed >= 1 ? "lit" : ""}"></i>
-            <i class="${speed >= 2 ? "lit" : ""}"></i>
-            <i class="${speed >= 3 ? "lit" : ""}"></i>
-            <i class="${speed >= 4 ? "lit" : ""}"></i>
+          <div class="hood-stage${stageCls}">
+            <div class="hood-airflow-bars" aria-hidden="true">
+              <i class="${speed >= 1 ? "lit" : ""}"></i>
+              <i class="${speed >= 2 ? "lit" : ""}"></i>
+              <i class="${speed >= 3 ? "lit" : ""}"></i>
+              <i class="${speed >= 4 ? "lit" : ""}"></i>
+            </div>
+            <div class="hood-stage-copy">
+              <span>当前风速吸力</span>
+              <strong>${esc(d.wind_label || (d.power ? "运行中" : "已关闭"))}</strong>
+            </div>
+            <button type="button" class="hood-power-circle${d.power ? " is-on" : ""}" data-hood-power ${disabled ? "disabled" : ""} aria-label="油烟机电源">
+              ${ICON_POWER}
+            </button>
           </div>
-          <div class="hood-stage-copy">
-            <span>当前风速吸力</span>
-            <strong>${esc(d.wind_label || (d.power ? "运行中" : "已关闭"))}</strong>
-          </div>
-          <button type="button" class="hood-power-circle${d.power ? " is-on" : ""}" data-hood-power ${disabled ? "disabled" : ""} aria-label="油烟机电源">
-            ${ICON_POWER}
-          </button>
         </div>
 
-        <div class="ka-block">
+        <div class="ka-block dev-surface-card">
           <div class="ka-block-head"><strong>吸力风速</strong><small>支持 4 档调速与强力爆炒</small></div>
           <div class="hood-speed-grid">
             ${gears.map((g) => `<button type="button" class="ka-pill${speed === g.v ? " active" : ""}" data-hood-wind="${g.v}" ${disabled ? "disabled" : ""}>${g.label}</button>`).join("")}
           </div>
         </div>
 
-        <div class="ka-block">
-          <div class="ka-block-head"><strong>延时关机</strong><small>${!d.power ? "开机后可设置" : (d.delay_minutes > 0 ? `已设 ${d.delay_minutes} 分钟` : "未设置")}</small></div>
-          <div class="ka-pill-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-            ${delays.map((dl) => `<button type="button" class="ka-pill${d.delay_minutes === dl.v ? " active" : ""}" data-hood-delay="${dl.v}" ${needPower ? "disabled" : ""}>${dl.label}</button>`).join("")}
+        <div class="ka-block dev-surface-card">
+          <div class="ka-block-head"><strong>延时关机</strong><small>${esc(delayHint)}</small></div>
+          <div class="ka-pill-row hood-delay-row">
+            ${delays.map((dl) => `<button type="button" class="ka-pill${d.power && d.delay_minutes === dl.v ? " active" : ""}${!d.power && d.delay_minutes === dl.v ? " is-preset" : ""}" data-hood-delay="${dl.v}" ${needPower ? "disabled" : ""}>${dl.label}</button>`).join("")}
           </div>
         </div>
 
@@ -193,72 +198,77 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
       return;
     }
     const disabled = ovenBusy || !d.online;
-    const modes = Array.isArray(d.available_modes) && d.available_modes.length
-      ? d.available_modes
-      : [
-          { id: 4, name: "营养蒸", default_temp: 100, default_minutes: 20, min_temp: 40, max_temp: 100 },
-          { id: 5, name: "高温蒸", default_temp: 120, default_minutes: 20, min_temp: 105, max_temp: 130 },
-          { id: 2, name: "风焙烤", default_temp: 180, default_minutes: 25, min_temp: 40, max_temp: 230 },
-          { id: 6, name: "热风烧烤", default_temp: 190, default_minutes: 20, min_temp: 40, max_temp: 230 },
-          { id: 10, name: "空气炸", default_temp: 200, default_minutes: 18, min_temp: 40, max_temp: 230 },
-          { id: 12, name: "发酵", default_temp: 38, default_minutes: 40, min_temp: 30, max_temp: 50 },
-        ];
+    const rawModes = Array.isArray(d.modes) && d.modes.length
+      ? d.modes
+      : (Array.isArray(d.available_modes) && d.available_modes.length ? d.available_modes : null);
+    const modes = rawModes || [
+      { id: 4, name: "营养蒸", default_temp: 100, default_minutes: 20, min_temp: 40, max_temp: 100 },
+      { id: 5, name: "高温蒸", default_temp: 120, default_minutes: 20, min_temp: 105, max_temp: 130 },
+      { id: 2, name: "风焙烤", default_temp: 180, default_minutes: 25, min_temp: 40, max_temp: 230 },
+      { id: 6, name: "热风烧烤", default_temp: 190, default_minutes: 20, min_temp: 40, max_temp: 230 },
+      { id: 10, name: "空气炸", default_temp: 200, default_minutes: 18, min_temp: 40, max_temp: 230 },
+      { id: 12, name: "发酵", default_temp: 38, default_minutes: 40, min_temp: 30, max_temp: 50 },
+    ];
     const curMode = modes.find((m) => m.id === ovenDraft.work_model) || modes[0];
-    const isWorking = d.work_status === 3 || d.work_status === 4;
-    const isPaused = d.work_status === 5;
+    const devStatus = Number(d.device_status ?? d.work_status ?? 0);
+    const isWorking = devStatus === 1 || devStatus === 3 || devStatus === 4 || String(d.status_label || "").includes("工作");
+    const isPaused = devStatus === 2 || devStatus === 5 || String(d.status_label || "").includes("暂停");
+    const liveTemp = d.temperature > 0 ? d.temperature : (d.current_temp > 0 ? d.current_temp : null);
     const ovenStatusText = d.online
-      ? `${esc(d.status_label)}${d.work_model > 0 ? ` · ${esc(d.work_model_name)}` : ""}`
+      ? `${esc(d.status_label)}${d.work_model > 0 && d.work_model_name && d.work_model_name !== "未选择" ? ` · ${esc(d.work_model_name)}` : ""}`
       : esc(d.error || "当前离线");
 
     ovenRoot.innerHTML = `
       <article class="purifier-card oven-card ka-card${ovenBusy ? " is-busy" : ""}">
-        <header class="ka-head">
-          <div>
-            <span class="micro-label">A.O. SMITH · ${esc(d.model)}</span>
-            <h2>史密斯蒸烤箱</h2>
-            <p class="ka-sub">${ovenStatusText}</p>
-          </div>
-          <button type="button" class="hood-power-circle${d.power ? " is-on" : ""}" data-oven-power ${disabled ? "disabled" : ""} aria-label="蒸烤箱电源">
-            ${ICON_POWER}
-          </button>
-        </header>
+        <div class="dev-surface-card">
+          <header class="ka-head">
+            <div>
+              <span class="micro-label">A.O. SMITH · ${esc(d.model)}</span>
+              <h2>史密斯蒸烤箱</h2>
+              <p class="ka-sub">${ovenStatusText}</p>
+            </div>
+            <button type="button" class="hood-power-circle${d.power ? " is-on" : ""}" data-oven-power ${disabled ? "disabled" : ""} aria-label="蒸烤箱电源">
+              ${ICON_POWER}
+            </button>
+          </header>
 
-        ${d.door_open ? `<div class="ka-warn">炉门处于打开状态，为保障烹饪安全已锁定远程启动</div>` : ""}
-        ${d.descaling_needed ? `<div class="ka-warn">提示：蒸烤箱累计运行已达周期，建议执行除垢保养</div>` : ""}
+          ${d.door_open ? `<div class="ka-warn">炉门处于打开状态，为保障烹饪安全已锁定远程启动</div>` : ""}
+          ${d.descaling_needed ? `<div class="ka-warn">提示：蒸烤箱累计运行已达周期，建议执行除垢保养</div>` : ""}
 
-        <div class="oven-cavity-hero${isWorking ? " is-cooking" : ""}">
-          <div class="oven-hero-cell">
-            <span>腔体实时温度</span>
-            <strong>${d.current_temp != null ? `${d.current_temp}℃` : "—"}</strong>
-          </div>
-          <div class="oven-hero-cell">
-            <span>${isWorking || isPaused ? "剩余烹饪时间" : "设定目标"}</span>
-            <strong>${d.remaining_minutes > 0 ? `${d.remaining_minutes} 分` : (d.target_temp > 0 ? `${d.target_temp}℃` : "待机")}</strong>
-          </div>
-          <div class="oven-safety-strip">
-            <span>安全监测</span>
-            <div class="oven-safety-pills">
-              <span class="dev-pill-badge${d.door_open ? " is-warm" : " is-online"}">炉门：${d.door_open ? "已打开" : "已闭合"}</span>
-              <span class="dev-pill-badge${d.water_tank_open ? " is-warm" : " is-online"}">水箱：${d.water_tank_open ? "已弹出" : "正常"}</span>
+          <div class="oven-cavity-hero${isWorking ? " is-cooking" : ""}">
+            <div class="oven-hero-cell">
+              <span>${isWorking || isPaused ? "烹饪温度" : "腔体温度"}</span>
+              <strong>${liveTemp != null ? `${liveTemp}℃` : "—"}</strong>
+            </div>
+            <div class="oven-hero-cell">
+              <span>${isWorking || isPaused ? "剩余烹饪时间" : "当前模式"}</span>
+              <strong>${d.remaining_minutes > 0 ? `${d.remaining_minutes} 分` : (isWorking ? "运行中" : "待机")}</strong>
+            </div>
+            <div class="oven-safety-strip">
+              <span>安全监测</span>
+              <div class="oven-safety-pills">
+                <span class="dev-pill-badge${d.door_open ? " is-warm" : " is-online"}">炉门：${d.door_open ? "已打开" : "已闭合"}</span>
+                <span class="dev-pill-badge${d.water_tank_open ? " is-warm" : " is-online"}">水箱：${d.water_tank_open ? "已弹出" : "正常"}</span>
+              </div>
             </div>
           </div>
+
+          <div class="ka-toggles">
+            <button type="button" class="ka-toggle-btn${d.light ? " active" : ""}" data-oven-light ${disabled ? "disabled" : ""}>
+              <span>炉内照明</span><b>${d.light ? "已开启" : "已关闭"}</b>
+            </button>
+            ${isWorking
+              ? `<button type="button" class="ka-toggle-btn" data-oven-action="pause" ${disabled ? "disabled" : ""}><span>烹饪控制</span><b>暂停</b></button>`
+              : (isPaused
+                  ? `<button type="button" class="ka-toggle-btn active" data-oven-action="resume" ${disabled || d.door_open ? "disabled" : ""}><span>烹饪控制</span><b>继续</b></button>`
+                  : `<button type="button" class="ka-toggle-btn is-static" disabled><span>当前状态</span><b>${esc(d.status_label || "待机")}</b></button>`)}
+            ${(isWorking || isPaused)
+              ? `<button type="button" class="ka-toggle-btn is-danger" data-oven-action="stop" ${disabled ? "disabled" : ""} style="grid-column:1/-1"><span>结束当前烹饪</span><b>立即停止</b></button>`
+              : ""}
+          </div>
         </div>
 
-        <div class="ka-toggles">
-          <button type="button" class="ka-toggle-btn${d.light ? " active" : ""}" data-oven-light ${disabled ? "disabled" : ""}>
-            <span>炉内照明</span><b>${d.light ? "已开启" : "已关闭"}</b>
-          </button>
-          ${isWorking
-            ? `<button type="button" class="ka-toggle-btn" data-oven-action="pause" ${disabled ? "disabled" : ""}><span>烹饪控制</span><b>暂停</b></button>`
-            : (isPaused
-                ? `<button type="button" class="ka-toggle-btn active" data-oven-action="resume" ${disabled || d.door_open ? "disabled" : ""}><span>烹饪控制</span><b>继续</b></button>`
-                : `<button type="button" class="ka-toggle-btn is-static" disabled><span>当前状态</span><b>${esc(d.status_label || "待机")}</b></button>`)}
-          ${(isWorking || isPaused)
-            ? `<button type="button" class="ka-toggle-btn is-danger" data-oven-action="stop" ${disabled ? "disabled" : ""} style="grid-column:1/-1"><span>结束当前烹饪</span><b>立即停止</b></button>`
-            : ""}
-        </div>
-
-        <div class="ka-block">
+        <div class="ka-block dev-surface-card">
           <div class="ka-block-head"><strong>快捷烹饪启动</strong><small>选定模式后关门确认启动</small></div>
           <div class="ka-pill-row ka-pill-wrap">
             ${modes.map((m) => `<button type="button" class="ka-pill${ovenDraft.work_model === m.id ? " active" : ""}" data-oven-mode="${m.id}">${esc(m.name)}</button>`).join("")}
@@ -286,10 +296,10 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
           </button>
         </div>
 
-        <div class="ka-block">
+        <div class="ka-block dev-surface-card">
           <div class="ka-block-head"><strong>定时烹饪任务</strong><small>到点按上方所选参数自动启动</small></div>
-          <form class="wh-sched-form" data-oven-sched-form>
-            <div class="wh-sched-submit-row">
+          <form class="wh-sched-form oven-sched-form" data-oven-sched-form>
+            <div class="oven-sched-inputs">
               <input class="wh-time-input" type="time" data-oven-sched-time value="${esc(ovenSchedDraft.start_time)}" required>
               <select class="wh-select" data-oven-sched-repeat>
                 <option value="once" ${ovenSchedDraft.repeat === "once" ? "selected" : ""}>仅一次</option>
@@ -297,8 +307,8 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
                 <option value="workdays" ${ovenSchedDraft.repeat === "workdays" ? "selected" : ""}>工作日</option>
                 <option value="weekends" ${ovenSchedDraft.repeat === "weekends" ? "selected" : ""}>周末</option>
               </select>
-              <button type="submit" class="wh-btn primary" ${ovenSchedBusy ? "disabled" : ""}>添加定时</button>
             </div>
+            <button type="submit" class="wh-btn primary oven-sched-submit" ${ovenSchedBusy ? "disabled" : ""}>添加定时烹饪</button>
           </form>
           <div class="wh-sched-list">
             ${ovenSchedules.length ? ovenSchedules.map((r) => {
@@ -347,7 +357,11 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
         const id = Number(btn.dataset.ovenMode);
         const m = modes.find((item) => item.id === id);
         if (m) {
-          ovenDraft = { work_model: m.id, temperature: m.default_temp, minutes: m.default_minutes };
+          ovenDraft = {
+            work_model: m.id,
+            temperature: m.default_temp ?? 100,
+            minutes: m.default_min ?? m.default_minutes ?? 20,
+          };
           renderOven();
         }
       });
