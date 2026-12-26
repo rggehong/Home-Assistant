@@ -219,9 +219,8 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
       return;
     }
     if (setting) {
-      if (!window.confirm(`将${setting.label}设置为${setting.format(target)}？${setting.note}`)) return;
       setting.draft = undefined;
-    } else if (target && !window.confirm("开启净水机加热？此操作只打开加热开关，不出水。")) return;
+    }
 
     // The in-flight GET may describe the state before this command.
     pending = null;

@@ -150,20 +150,15 @@ for (const mobile of [true, false]) {
     assert.equal(calls.filter(c => c.method === 'POST').length, 0);
   });
 
-  test(prefix + ': enabling heating requires confirmation; only one command and real readback', async () => {
-    const { part, read, calls, confirm, confirmations, responses } = await page(mobile);
+  test(prefix + ': enabling heating sends directly without confirm popup; only one command and real readback', async () => {
+    const { part, read, calls, confirmations, responses } = await page(mobile);
     const button = part('Heating');
     await read(ready);
     assert.equal(part('Control').hidden, false);
     assert.equal(button.textContent, '开启加热');
-    confirm(false);
-    await button.clickEvent();
-    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
-    assert.match(confirmations[0], /不出水/);
 
     let finishRead;
     const lateRead = read(new Promise(resolve => { finishRead = resolve; }));
-    confirm(true);
     let finishCommand;
     responses['/api/purifier/command'] = new Promise(resolve => { finishCommand = resolve; });
     const writing = button.clickEvent();
@@ -173,6 +168,7 @@ for (const mobile of [true, false]) {
     assert.deepEqual(calls.filter(c => c.method === 'POST'), [
       { route: '/api/purifier/command', method: 'POST', body: { heating: true } },
     ]);
+    assert.equal(confirmations.length, 0);
     finishCommand({ result: 'confirmed', status: heated });
     await writing;
     finishRead(ready);
@@ -183,7 +179,7 @@ for (const mobile of [true, false]) {
 
     responses['/api/purifier/command'] = { result: 'unconfirmed', status: heated };
     await button.clickEvent();
-    assert.equal(confirmations.length, 2);
+    assert.equal(confirmations.length, 0);
     assert.deepEqual(calls.at(-1).body, { heating: false });
     assert.equal(button.textContent, '关闭加热');
     assert.match(part('HeatingHint').textContent, /待确认/);
@@ -229,8 +225,8 @@ for (const mobile of [true, false]) {
     assert.equal(calls.filter(c => c.method === 'POST').length, 0);
   });
 
-  test(prefix + ': explicit confirmation sends only the selected setting and accepts readback', async () => {
-    const { part, read, calls, confirmations, confirm, responses } = await page(mobile);
+  test(prefix + ': apply button sends only the selected setting directly without confirm popup and accepts readback', async () => {
+    const { part, read, calls, confirmations, responses } = await page(mobile);
     await read(adjustable);
     assert.match(part('WarmState').textContent, /80℃/);
     assert.match(part('RefillHint').textContent, /只更改补水策略/);
@@ -241,19 +237,15 @@ for (const mobile of [true, false]) {
     assert.equal(part('WarmValue').value, '90');
     assert.equal(part('WarmApply').disabled, false);
     assert.equal(calls.filter(c => c.method === 'POST').length, 0);
-    confirm(false);
-    await part('WarmApply').clickEvent();
-    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
     const warm = { ...adjustable, control: {
       ...adjustable.control, keep_warm: { value: 90, can_write: true },
     } };
-    confirm(true);
     responses['/api/purifier/command'] = { result: 'confirmed', status: warm };
     await part('WarmApply').clickEvent();
     assert.match(part('WarmHint').textContent, /设备已确认保温温度：90℃/);
     assert.match(part('WarmState').textContent, /90℃/);
     assert.deepEqual(calls.at(-1).body, { keep_warm: 90 });
-    assert.match(confirmations.at(-1), /90℃.*不出水/);
+    assert.equal(confirmations.length, 0);
     part('RefillValue').value = 'empty_tank';
     part('RefillValue').changeEvent();
     responses['/api/purifier/command'] = { result: 'confirmed', status: { ...warm, control: {
@@ -262,7 +254,7 @@ for (const mobile of [true, false]) {
     await part('RefillApply').clickEvent();
     assert.deepEqual(calls.at(-1).body, { refill: 'empty_tank' });
     assert.match(part('RefillState').textContent, /空胆补水/);
-    assert.match(confirmations.at(-1), /只更改补水策略/);
+    assert.equal(confirmations.length, 0);
   });
 
   test(prefix + ': unresolved setting write locks all controls and does not resend', async () => {

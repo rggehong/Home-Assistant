@@ -510,7 +510,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         showToast(`索尼电视${nextPower ? "已唤醒开机" : "已切至待机"}`);
       } else if (tile.key === "purifier") {
         const nextHeat = !tile.quickOn;
-        if (nextHeat && !window.confirm("开启净水机加热？此操作只打开加热开关，不出水。")) return;
         const reply = await api("/api/purifier/command", {
           method: "POST",
           headers: headers(true),
