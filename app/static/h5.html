@@ -11,6 +11,7 @@
     <link rel="icon" href="/favicon.ico?v=1" sizes="any">
     <link rel="stylesheet" href="/static/h5.css?v=66">
     <link rel="stylesheet" href="/static/scenes_alerts.css?v=1">
+    <link rel="stylesheet" href="/static/automations.css?v=1">
     <link rel="stylesheet" href="/static/purifier.css?v=4">
     <link rel="stylesheet" href="/static/water_heater.css?v=4">
     <link rel="stylesheet" href="/static/h5_polish.css?v=6">
@@ -802,7 +803,14 @@
         <div class="schedule-list" id="scheduleList"></div>
       </section>
 
-      <section id="scenesView" aria-label="场景联动与告警总览"></section>
+      <section id="scenesView" aria-label="场景联动与告警总览">
+        <div class="auto-mode-bar" id="h5ScenesModeBar" role="tablist" aria-label="场景与自动化切换">
+          <button type="button" class="auto-mode-btn is-active" data-scenes-tab="scenes" role="tab" aria-selected="true">快捷场景</button>
+          <button type="button" class="auto-mode-btn" data-scenes-tab="automations" role="tab" aria-selected="false">自动化规则</button>
+        </div>
+        <div id="h5ScenesHost"></div>
+        <div id="h5AutomationsHost" hidden></div>
+      </section>
 
       <nav class="view-nav" aria-label="底部导航">
         <button class="active" type="button" data-view="home">
@@ -1026,10 +1034,11 @@
     <script src="/static/purifier_schedules.js?v=1" defer></script>
     <script src="/static/water_heater.js?v=10" defer></script>
     <script src="/static/scenes_alerts.js?v=4" defer></script>
+    <script src="/static/automations.js?v=1" defer></script>
     <script src="/static/kitchen_panels.js?v=9" defer></script>
     <script src="/static/home_dashboard.js?v=10" defer></script>
     <script src="/static/theme_manager.js?v=2" defer></script>
     <script src="/static/app_nav.js?v=3" defer></script>
-    <script src="/static/h5.js?v=73" defer></script>
+    <script src="/static/h5.js?v=74" defer></script>
   </body>
 </html>

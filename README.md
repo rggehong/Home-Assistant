@@ -132,6 +132,13 @@ node --test tests/*.cjs
 
 ## 迭代记录
 
+### 2026-12-26：自定义智能自动化引擎 V1.0（事件驱动 + SQLite 持久化 + 可视化编辑器）
+
+- **通用自动化规则引擎与数据模型（`app/automation/`）**：新增独立的事件驱动引擎，支持 6 类触发器（`time`、`device_state`、`device_online`、`device_offline`、`sensor_value`、`schedule`）、13 种条件运算符（`AND`/`OR`/`NOT`、`EQ`/`NE`/`GT`/`GTE`/`LT`/`LTE`/`IN`/`NOT_IN`/`BETWEEN`/`STATE_DURATION` 与跨午夜时段 `TIME_RANGE`）及 10 类动作（设备开关/模式/设值、`delay`、`wait_until`、`condition`、`action_group`、`cancel_task`、`execute_scene`）。
+- **SQLite WAL 持久化与重启恢复（`data/automations.db`）**：持久化规则、执行实例、延时任务（支持创建/延长/重置/取消/服务重启自动恢复）、设备归属权与完整执行日志；内置重复状态上报去重、同规则防重入、用户手动覆盖优先与设备离线诚实报错机制。
+- **预置示范规则「夜间浴霸智能热水联动」**：每日 `21:00–06:00` 监测奥普浴霸进入强暖/弱暖，检查热水器零冷水仅在关闭时由自动化开启并创建 `300s` 持久化自动关闭任务（不接管用户已手动开启的零冷水）；强暖↔弱暖切换不误退出；浴霸关闭加热后校验真实状态并立即关闭自动化开启的零冷水、取消未到期延时任务。
+- **H5 与桌面端可视化编辑器（`automations.js`、`automations.css`、`app/routers/automations.py`）**：在「场景」模块新增 `快捷场景 | 自动化规则` 切换，提供无代码 WHEN / IF / THEN / EXIT 可视化编辑器、运行中延时任务实时管理（延长/取消）与可筛选执行日志，复用现有设备通信、认证与安全策略；补充 `tests/test_automation_engine.py` 端到端单测覆盖。
+
 ### 2026-12-26：UI/UX V2.1 沉浸式多主题、统一色彩与全局导航重构
 
 - **沉浸式视觉与多主题系统（V2.1）**：建立独立全屏背景渲染层（`#appBgLayer`）与 4 套内置主题（`自然轻奢`、`冰川科技`、`温暖家居`、`静谧夜色`），支持跟随系统深浅色模式、自定义相册背景（前端自动压缩并按画面亮度自适应遮罩）与本地持久化，并按空调模式/灯光/浴霸叠加克制的局部氛围光（`h5_theme_v21.css`、`theme_manager.js`）。

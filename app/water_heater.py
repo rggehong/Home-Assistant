@@ -484,6 +484,17 @@ class WaterHeaterController:
         rebuilt = self._build_status(device, True, merged, self._last_discovered)
         self._cache = rebuilt
         self._cache_until = time.monotonic() + self.CACHE_SECONDS
+        try:
+            from app.automation.engine import automation_engine
+            loop_ref = self._state_loop
+            if loop_ref is not None and not loop_ref.is_closed():
+                loop_ref.call_soon_threadsafe(
+                    lambda r=rebuilt: asyncio.create_task(
+                        automation_engine.on_device_state_event("water-heater", r, source="mqtt")
+                    )
+                )
+        except Exception:
+            pass
         event = self._state_event
         loop = self._state_loop
         if event is not None and loop is not None and not loop.is_closed():

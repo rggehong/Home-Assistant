@@ -43,6 +43,8 @@ let kitchenPanels;
 let desktopDashboard;
 let hotataDraftDirty = false;
 let scenesAlertsPanel;
+let automationsPanel;
+let desktopScenesSubTab = "scenes";
 let waterHeaterPanel;
 const waterHeaterAuthDialog = document.querySelector("#desktopWaterHeaterAuthDialog");
 const desktopDreameSetupDialog = document.querySelector("#desktopDreameSetupDialog");
@@ -273,7 +275,7 @@ function loadSecondaryData(keys = null) {
       state.opple = value;
       renderOpple();
     })),
-    include("scenes", () => scenesAlertsPanel?.load(false)),
+    include("scenes", () => (desktopScenesSubTab === "automations" ? automationsPanel?.load() : scenesAlertsPanel?.load(false))),
     include("purifier", () => purifierPanel?.refresh()),
     include("purifier-schedules", () => purifierSchedulePanel?.load()),
     include("hood", () => kitchenPanels?.refreshHood(false)),
@@ -1480,8 +1482,31 @@ async function bootstrap() {
       },
     });
   }
+  const deskScenesHost = document.querySelector("#desktopScenesHost") || document.querySelector("#desktopScenesAlerts");
+  const deskAutoHost = document.querySelector("#desktopAutomationsHost");
   if (typeof createScenesAlertsPanel === "function") {
-    scenesAlertsPanel = createScenesAlertsPanel({ container: document.querySelector("#desktopScenesAlerts"), mobile: false, api, headers, showToast });
+    scenesAlertsPanel = createScenesAlertsPanel({ container: deskScenesHost, mobile: false, api, headers, showToast });
+  }
+  if (typeof createAutomationsPanel === "function" && deskAutoHost) {
+    automationsPanel = createAutomationsPanel({ container: deskAutoHost, mobile: false, api, headers, showToast });
+  }
+  const deskScenesModeBar = document.querySelector("#desktopScenesModeBar");
+  if (deskScenesModeBar && deskScenesHost && deskAutoHost) {
+    deskScenesModeBar.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-scenes-tab]");
+      if (!btn) return;
+      const tab = btn.dataset.scenesTab;
+      desktopScenesSubTab = tab === "automations" ? "automations" : "scenes";
+      deskScenesModeBar.querySelectorAll("[data-scenes-tab]").forEach((b) => {
+        const act = b.dataset.scenesTab === desktopScenesSubTab;
+        b.classList.toggle("is-active", act);
+        b.setAttribute("aria-selected", act ? "true" : "false");
+      });
+      deskScenesHost.hidden = desktopScenesSubTab !== "scenes";
+      deskAutoHost.hidden = desktopScenesSubTab !== "automations";
+      if (desktopScenesSubTab === "automations") automationsPanel?.load?.();
+      else scenesAlertsPanel?.load?.(false);
+    });
   }
   if (typeof createPurifierPanel === "function") {
     purifierPanel = createPurifierPanel(state, { mobile: false, api, headers, showToast });

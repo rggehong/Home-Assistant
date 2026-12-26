@@ -1,0 +1,807 @@
+"""SQLite WAL persistence layer for automations, executions, delayed tasks, ownership, and audit logs."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from app.automation.models import (
+    AutomationRuleCreate,
+    AutomationRuleUpdate,
+    build_night_bath_zero_cold_rule,
+    utc_now_iso,
+)
+
+MAX_LOG_ROWS = 2000
+
+
+def _default_db_path() -> Path:
+    data_dir = Path(os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir / "automations.db"
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS automation_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automations (
+    automation_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    trigger_type TEXT NOT NULL,
+    triggers_json TEXT NOT NULL,
+    conditions_json TEXT,
+    actions_json TEXT NOT NULL,
+    exit_conditions_json TEXT,
+    execution_policy_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    last_triggered_at TEXT,
+    last_status TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automation_executions (
+    execution_id TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL,
+    execution_version INTEGER NOT NULL,
+    trigger_device TEXT,
+    trigger_state_json TEXT,
+    trigger_reason TEXT,
+    status TEXT NOT NULL,
+    owned_resources_json TEXT NOT NULL DEFAULT '[]',
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    error_message TEXT,
+    FOREIGN KEY (automation_id) REFERENCES automations(automation_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_exec_auto_time
+    ON automation_executions(automation_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS automation_delayed_tasks (
+    task_id TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL,
+    execution_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    resource_key TEXT,
+    action_json TEXT NOT NULL,
+    scheduled_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    cancel_reason TEXT,
+    execution_version INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (automation_id) REFERENCES automations(automation_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_delay_status_sched
+    ON automation_delayed_tasks(status, scheduled_at);
+
+CREATE INDEX IF NOT EXISTS idx_delay_auto_status
+    ON automation_delayed_tasks(automation_id, status);
+
+CREATE TABLE IF NOT EXISTS automation_device_ownership (
+    resource_key TEXT PRIMARY KEY,
+    owner_type TEXT NOT NULL,
+    automation_id TEXT,
+    execution_id TEXT,
+    execution_version INTEGER,
+    owned_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automation_logs (
+    log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    execution_id TEXT,
+    automation_id TEXT NOT NULL,
+    automation_name TEXT NOT NULL,
+    device_id TEXT,
+    phase TEXT NOT NULL,
+    status TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    detail_json TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_logs_time ON automation_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logs_auto ON automation_logs(automation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logs_device ON automation_logs(device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logs_status ON automation_logs(status, created_at DESC);
+"""
+
+
+def _dumps(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def _loads(raw: str | None, default: Any = None) -> Any:
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return default
+
+
+class AutomationStore:
+    """Thread-safe SQLite WAL repository for the automation engine."""
+
+    def __init__(self, db_path: Path | None = None) -> None:
+        self._explicit_path = db_path
+        self._lock = threading.RLock()
+        self._initialized_path: Path | None = None
+
+    @property
+    def db_path(self) -> Path:
+        return self._explicit_path or _default_db_path()
+
+    @contextmanager
+    def _connect(self):
+        path = self.db_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), timeout=10.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+            if self._initialized_path != path:
+                conn.executescript(SCHEMA_SQL)
+                conn.commit()
+                self._initialized_path = path
+                self._seed_defaults_if_needed(conn)
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _seed_defaults_if_needed(self, conn: sqlite3.Connection) -> None:
+        row = conn.execute("SELECT value FROM automation_meta WHERE key = 'seeded_v1'").fetchone()
+        if row is not None:
+            return
+        rule = build_night_bath_zero_cold_rule()
+        now = utc_now_iso()
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO automations (
+                automation_id, name, description, enabled, sort_order, trigger_type,
+                triggers_json, conditions_json, actions_json, exit_conditions_json,
+                execution_policy_json, version, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """,
+            (
+                rule.automation_id,
+                rule.name,
+                rule.description,
+                1 if rule.enabled else 0,
+                rule.sort_order,
+                rule.trigger_type,
+                _dumps([t.model_dump() for t in rule.triggers]),
+                _dumps(rule.conditions.model_dump()) if rule.conditions else None,
+                _dumps([a.model_dump() for a in rule.actions]),
+                _dumps(rule.exit_conditions.model_dump()) if rule.exit_conditions else None,
+                _dumps(rule.execution_policy.model_dump()),
+                now,
+                now,
+            ),
+        )
+        conn.execute("INSERT OR REPLACE INTO automation_meta (key, value) VALUES ('seeded_v1', ?)", (now,))
+        conn.commit()
+
+    def _row_to_rule(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "automationId": row["automation_id"],
+            "automation_id": row["automation_id"],
+            "name": row["name"],
+            "description": row["description"],
+            "enabled": bool(row["enabled"]),
+            "sort_order": row["sort_order"],
+            "triggerType": row["trigger_type"],
+            "trigger_type": row["trigger_type"],
+            "triggers": _loads(row["triggers_json"], []),
+            "conditions": _loads(row["conditions_json"], None),
+            "actions": _loads(row["actions_json"], []),
+            "exitConditions": _loads(row["exit_conditions_json"], None),
+            "exit_conditions": _loads(row["exit_conditions_json"], None),
+            "executionPolicy": _loads(row["execution_policy_json"], {}),
+            "execution_policy": _loads(row["execution_policy_json"], {}),
+            "version": row["version"],
+            "last_triggered_at": row["last_triggered_at"],
+            "last_status": row["last_status"],
+            "createdAt": row["created_at"],
+            "updatedAt": row["updated_at"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    # --- Rules CRUD ---
+
+    def list_rules(self, *, enabled_only: bool = False) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                sql = "SELECT * FROM automations"
+                if enabled_only:
+                    sql += " WHERE enabled = 1"
+                sql += " ORDER BY sort_order ASC, created_at ASC"
+                rows = conn.execute(sql).fetchall()
+                return [self._row_to_rule(r) for r in rows]
+
+    def get_rule(self, automation_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM automations WHERE automation_id = ?", (automation_id,)
+                ).fetchone()
+                return self._row_to_rule(row) if row else None
+
+    def create_rule(self, payload: AutomationRuleCreate) -> dict[str, Any]:
+        with self._lock:
+            with self._connect() as conn:
+                aid = (payload.automation_id or "").strip() or f"auto_{uuid.uuid4().hex[:12]}"
+                now = utc_now_iso()
+                max_order = conn.execute("SELECT COALESCE(MAX(sort_order), -1) FROM automations").fetchone()[0]
+                order = payload.sort_order if payload.sort_order > 0 else int(max_order) + 1
+                conn.execute(
+                    """
+                    INSERT INTO automations (
+                        automation_id, name, description, enabled, sort_order, trigger_type,
+                        triggers_json, conditions_json, actions_json, exit_conditions_json,
+                        execution_policy_json, version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        aid,
+                        payload.name.strip(),
+                        payload.description.strip(),
+                        1 if payload.enabled else 0,
+                        order,
+                        payload.trigger_type,
+                        _dumps([t.model_dump() for t in payload.triggers]),
+                        _dumps(payload.conditions.model_dump()) if payload.conditions else None,
+                        _dumps([a.model_dump() for a in payload.actions]),
+                        _dumps(payload.exit_conditions.model_dump()) if payload.exit_conditions else None,
+                        _dumps(payload.execution_policy.model_dump()),
+                        now,
+                        now,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (aid,)).fetchone()
+                return self._row_to_rule(row)
+
+    def update_rule(self, automation_id: str, payload: AutomationRuleUpdate) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                existing = conn.execute(
+                    "SELECT * FROM automations WHERE automation_id = ?", (automation_id,)
+                ).fetchone()
+                if not existing:
+                    return None
+                now = utc_now_iso()
+                bump_version = any(
+                    v is not None
+                    for v in (
+                        payload.triggers,
+                        payload.conditions,
+                        payload.actions,
+                        payload.exit_conditions,
+                        payload.execution_policy,
+                    )
+                )
+                next_ver = int(existing["version"]) + (1 if bump_version else 0)
+                fields = {
+                    "name": payload.name.strip() if payload.name is not None else existing["name"],
+                    "description": payload.description.strip() if payload.description is not None else existing["description"],
+                    "enabled": (1 if payload.enabled else 0) if payload.enabled is not None else existing["enabled"],
+                    "sort_order": payload.sort_order if payload.sort_order is not None else existing["sort_order"],
+                    "trigger_type": payload.trigger_type if payload.trigger_type is not None else existing["trigger_type"],
+                    "triggers_json": _dumps([t.model_dump() for t in payload.triggers]) if payload.triggers is not None else existing["triggers_json"],
+                    "conditions_json": _dumps(payload.conditions.model_dump()) if payload.conditions is not None else existing["conditions_json"],
+                    "actions_json": _dumps([a.model_dump() for a in payload.actions]) if payload.actions is not None else existing["actions_json"],
+                    "exit_conditions_json": _dumps(payload.exit_conditions.model_dump()) if payload.exit_conditions is not None else existing["exit_conditions_json"],
+                    "execution_policy_json": _dumps(payload.execution_policy.model_dump()) if payload.execution_policy is not None else existing["execution_policy_json"],
+                    "version": next_ver,
+                    "updated_at": now,
+                }
+                conn.execute(
+                    """
+                    UPDATE automations SET
+                        name = ?, description = ?, enabled = ?, sort_order = ?, trigger_type = ?,
+                        triggers_json = ?, conditions_json = ?, actions_json = ?,
+                        exit_conditions_json = ?, execution_policy_json = ?,
+                        version = ?, updated_at = ?
+                    WHERE automation_id = ?
+                    """,
+                    (
+                        fields["name"],
+                        fields["description"],
+                        fields["enabled"],
+                        fields["sort_order"],
+                        fields["trigger_type"],
+                        fields["triggers_json"],
+                        fields["conditions_json"],
+                        fields["actions_json"],
+                        fields["exit_conditions_json"],
+                        fields["execution_policy_json"],
+                        fields["version"],
+                        fields["updated_at"],
+                        automation_id,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (automation_id,)).fetchone()
+                return self._row_to_rule(row)
+
+    def delete_rule(self, automation_id: str) -> bool:
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute("DELETE FROM automations WHERE automation_id = ?", (automation_id,))
+                conn.execute(
+                    "DELETE FROM automation_device_ownership WHERE automation_id = ?",
+                    (automation_id,),
+                )
+                conn.commit()
+                return cur.rowcount > 0
+
+    def reorder_rules(self, ordered_ids: list[str]) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                now = utc_now_iso()
+                for idx, aid in enumerate(ordered_ids):
+                    conn.execute(
+                        "UPDATE automations SET sort_order = ?, updated_at = ? WHERE automation_id = ?",
+                        (idx, now, aid),
+                    )
+                conn.commit()
+        return self.list_rules()
+
+    def record_rule_run(self, automation_id: str, status: str, *, triggered_at: str | None = None) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE automations SET last_triggered_at = ?, last_status = ? WHERE automation_id = ?",
+                    (triggered_at or utc_now_iso(), status, automation_id),
+                )
+                conn.commit()
+
+    # --- Executions ---
+
+    def create_execution(
+        self,
+        *,
+        automation_id: str,
+        execution_version: int,
+        trigger_device: str | None,
+        trigger_state: dict[str, Any] | None,
+        trigger_reason: str,
+    ) -> str:
+        eid = f"exec_{uuid.uuid4().hex[:12]}"
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO automation_executions (
+                        execution_id, automation_id, execution_version,
+                        trigger_device, trigger_state_json, trigger_reason,
+                        status, owned_resources_json, started_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'running', '[]', ?)
+                    """,
+                    (
+                        eid,
+                        automation_id,
+                        execution_version,
+                        trigger_device,
+                        _dumps(trigger_state or {}),
+                        trigger_reason,
+                        utc_now_iso(),
+                    ),
+                )
+                conn.commit()
+        return eid
+
+    def finish_execution(
+        self,
+        execution_id: str,
+        status: str,
+        *,
+        owned_resources: list[str] | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                if owned_resources is not None:
+                    conn.execute(
+                        """
+                        UPDATE automation_executions
+                        SET status = ?, owned_resources_json = ?, finished_at = ?, error_message = ?
+                        WHERE execution_id = ?
+                        """,
+                        (status, _dumps(owned_resources), utc_now_iso(), error_message, execution_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE automation_executions
+                        SET status = ?, finished_at = ?, error_message = ?
+                        WHERE execution_id = ?
+                        """,
+                        (status, utc_now_iso(), error_message, execution_id),
+                    )
+                conn.commit()
+
+    # --- Delayed Tasks ---
+
+    def _row_to_task(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "taskId": row["task_id"],
+            "task_id": row["task_id"],
+            "automationId": row["automation_id"],
+            "automation_id": row["automation_id"],
+            "executionId": row["execution_id"],
+            "execution_id": row["execution_id"],
+            "deviceId": row["device_id"],
+            "device_id": row["device_id"],
+            "resource_key": row["resource_key"],
+            "action": _loads(row["action_json"], {}),
+            "scheduledAt": row["scheduled_at"],
+            "scheduled_at": row["scheduled_at"],
+            "status": row["status"],
+            "cancelReason": row["cancel_reason"],
+            "cancel_reason": row["cancel_reason"],
+            "executionVersion": row["execution_version"],
+            "execution_version": row["execution_version"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def create_delayed_task(
+        self,
+        *,
+        automation_id: str,
+        execution_id: str,
+        device_id: str,
+        resource_key: str | None,
+        action: dict[str, Any],
+        delay_seconds: int,
+        execution_version: int,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        base = now or datetime.now(timezone.utc)
+        scheduled_at = (base + timedelta(seconds=int(delay_seconds))).isoformat()
+        tid = f"task_{uuid.uuid4().hex[:12]}"
+        now_iso = base.isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO automation_delayed_tasks (
+                        task_id, automation_id, execution_id, device_id, resource_key,
+                        action_json, scheduled_at, status, execution_version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+                    """,
+                    (
+                        tid,
+                        automation_id,
+                        execution_id,
+                        device_id,
+                        resource_key,
+                        _dumps(action),
+                        scheduled_at,
+                        execution_version,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM automation_delayed_tasks WHERE task_id = ?", (tid,)).fetchone()
+                return self._row_to_task(row)
+
+    def get_delayed_task(self, task_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute("SELECT * FROM automation_delayed_tasks WHERE task_id = ?", (task_id,)).fetchone()
+                return self._row_to_task(row) if row else None
+
+    def list_delayed_tasks(
+        self,
+        *,
+        automation_id: str | None = None,
+        status: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                clauses, params = [], []
+                if automation_id:
+                    clauses.append("automation_id = ?")
+                    params.append(automation_id)
+                if status:
+                    clauses.append("status = ?")
+                    params.append(status)
+                where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+                rows = conn.execute(
+                    f"SELECT * FROM automation_delayed_tasks{where} ORDER BY scheduled_at ASC LIMIT ?",
+                    (*params, limit),
+                ).fetchall()
+                return [self._row_to_task(r) for r in rows]
+
+    def extend_delayed_task(self, task_id: str, extend_seconds: int) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM automation_delayed_tasks WHERE task_id = ? AND status = 'pending'",
+                    (task_id,),
+                ).fetchone()
+                if not row:
+                    return None
+                cur_dt = datetime.fromisoformat(row["scheduled_at"])
+                new_dt = max(cur_dt, datetime.now(timezone.utc)) + timedelta(seconds=int(extend_seconds))
+                conn.execute(
+                    "UPDATE automation_delayed_tasks SET scheduled_at = ?, updated_at = ? WHERE task_id = ?",
+                    (new_dt.isoformat(), utc_now_iso(), task_id),
+                )
+                conn.commit()
+                updated = conn.execute("SELECT * FROM automation_delayed_tasks WHERE task_id = ?", (task_id,)).fetchone()
+                return self._row_to_task(updated)
+
+    def reset_delayed_task(self, task_id: str, delay_seconds: int) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM automation_delayed_tasks WHERE task_id = ? AND status = 'pending'",
+                    (task_id,),
+                ).fetchone()
+                if not row:
+                    return None
+                new_dt = datetime.now(timezone.utc) + timedelta(seconds=int(delay_seconds))
+                conn.execute(
+                    "UPDATE automation_delayed_tasks SET scheduled_at = ?, updated_at = ? WHERE task_id = ?",
+                    (new_dt.isoformat(), utc_now_iso(), task_id),
+                )
+                conn.commit()
+                updated = conn.execute("SELECT * FROM automation_delayed_tasks WHERE task_id = ?", (task_id,)).fetchone()
+                return self._row_to_task(updated)
+
+    def cancel_delayed_task(self, task_id: str, reason: str) -> bool:
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE automation_delayed_tasks
+                    SET status = 'cancelled', cancel_reason = ?, updated_at = ?
+                    WHERE task_id = ? AND status = 'pending'
+                    """,
+                    (reason, utc_now_iso(), task_id),
+                )
+                conn.commit()
+                return cur.rowcount > 0
+
+    def cancel_tasks_for_automation(self, automation_id: str, reason: str) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM automation_delayed_tasks WHERE automation_id = ? AND status = 'pending'",
+                    (automation_id,),
+                ).fetchall()
+                if not rows:
+                    return []
+                now_iso = utc_now_iso()
+                conn.execute(
+                    """
+                    UPDATE automation_delayed_tasks
+                    SET status = 'cancelled', cancel_reason = ?, updated_at = ?
+                    WHERE automation_id = ? AND status = 'pending'
+                    """,
+                    (reason, now_iso, automation_id),
+                )
+                conn.commit()
+                return [self._row_to_task(r) for r in rows]
+
+    def mark_task_status(self, task_id: str, status: str, *, cancel_reason: str | None = None) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    UPDATE automation_delayed_tasks
+                    SET status = ?, cancel_reason = COALESCE(?, cancel_reason), updated_at = ?
+                    WHERE task_id = ?
+                    """,
+                    (status, cancel_reason, utc_now_iso(), task_id),
+                )
+                conn.commit()
+
+    def claim_pending_task_for_run(self, task_id: str) -> bool:
+        """Atomic idempotent claim: only one worker can transition pending -> running."""
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "UPDATE automation_delayed_tasks SET status = 'running', updated_at = ? WHERE task_id = ? AND status = 'pending'",
+                    (utc_now_iso(), task_id),
+                )
+                conn.commit()
+                return cur.rowcount == 1
+
+    # --- Ownership & Manual Override ---
+
+    def claim_ownership(
+        self,
+        resource_key: str,
+        *,
+        automation_id: str,
+        execution_id: str,
+        execution_version: int,
+    ) -> None:
+        now_iso = utc_now_iso()
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO automation_device_ownership (
+                        resource_key, owner_type, automation_id, execution_id,
+                        execution_version, owned_at, updated_at
+                    ) VALUES (?, 'automation', ?, ?, ?, ?, ?)
+                    """,
+                    (resource_key, automation_id, execution_id, execution_version, now_iso, now_iso),
+                )
+                conn.commit()
+
+    def mark_manual_override(self, resource_key: str) -> dict[str, Any] | None:
+        """Mark a device resource as manually controlled; returns previous automation owner if any."""
+        now_iso = utc_now_iso()
+        with self._lock:
+            with self._connect() as conn:
+                prev = conn.execute(
+                    "SELECT * FROM automation_device_ownership WHERE resource_key = ?",
+                    (resource_key,),
+                ).fetchone()
+                prev_dict = dict(prev) if prev else None
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO automation_device_ownership (
+                        resource_key, owner_type, automation_id, execution_id,
+                        execution_version, owned_at, updated_at
+                    ) VALUES (?, 'manual', NULL, NULL, NULL, ?, ?)
+                    """,
+                    (resource_key, now_iso, now_iso),
+                )
+                conn.commit()
+                return prev_dict
+
+    def get_ownership(self, resource_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM automation_device_ownership WHERE resource_key = ?",
+                    (resource_key,),
+                ).fetchone()
+                return dict(row) if row else None
+
+    def release_ownership(self, resource_key: str, *, automation_id: str | None = None) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                if automation_id:
+                    conn.execute(
+                        "DELETE FROM automation_device_ownership WHERE resource_key = ? AND owner_type = 'automation' AND automation_id = ?",
+                        (resource_key, automation_id),
+                    )
+                else:
+                    conn.execute(
+                        "DELETE FROM automation_device_ownership WHERE resource_key = ?",
+                        (resource_key,),
+                    )
+                conn.commit()
+
+    def list_ownership(self) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute("SELECT * FROM automation_device_ownership ORDER BY updated_at DESC").fetchall()
+                return [dict(r) for r in rows]
+
+    # --- Audit Logs ---
+
+    def add_log(
+        self,
+        *,
+        automation_id: str,
+        automation_name: str,
+        phase: str,
+        status: str,
+        summary: str,
+        execution_id: str | None = None,
+        device_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> int:
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO automation_logs (
+                        execution_id, automation_id, automation_name, device_id,
+                        phase, status, summary, detail_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        execution_id,
+                        automation_id,
+                        automation_name,
+                        device_id,
+                        phase,
+                        status,
+                        summary,
+                        _dumps(detail) if detail is not None else None,
+                        utc_now_iso(),
+                    ),
+                )
+                # Keep table bounded
+                conn.execute(
+                    """
+                    DELETE FROM automation_logs
+                    WHERE log_id NOT IN (
+                        SELECT log_id FROM automation_logs ORDER BY log_id DESC LIMIT ?
+                    )
+                    """,
+                    (MAX_LOG_ROWS,),
+                )
+                conn.commit()
+                return int(cur.lastrowid or 0)
+
+    def query_logs(
+        self,
+        *,
+        automation_id: str | None = None,
+        device_id: str | None = None,
+        status: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        limit: int = 80,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                clauses, params = [], []
+                if automation_id:
+                    clauses.append("automation_id = ?")
+                    params.append(automation_id)
+                if device_id:
+                    clauses.append("device_id = ?")
+                    params.append(device_id)
+                if status:
+                    clauses.append("status = ?")
+                    params.append(status)
+                if since:
+                    clauses.append("created_at >= ?")
+                    params.append(since)
+                if until:
+                    clauses.append("created_at <= ?")
+                    params.append(until)
+                where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+                rows = conn.execute(
+                    f"SELECT * FROM automation_logs{where} ORDER BY log_id DESC LIMIT ?",
+                    (*params, min(max(1, limit), 300)),
+                ).fetchall()
+                return [
+                    {
+                        "log_id": r["log_id"],
+                        "execution_id": r["execution_id"],
+                        "automation_id": r["automation_id"],
+                        "automation_name": r["automation_name"],
+                        "device_id": r["device_id"],
+                        "phase": r["phase"],
+                        "status": r["status"],
+                        "summary": r["summary"],
+                        "detail": _loads(r["detail_json"], None),
+                        "created_at": r["created_at"],
+                    }
+                    for r in rows
+                ]

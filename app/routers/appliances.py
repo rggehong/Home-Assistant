@@ -82,7 +82,12 @@ async def _change_aupu(payload: main.AupuCommand, *, timed: bool = False) -> dic
 @router.post("/api/aupu/command", dependencies=[Depends(main.require_token)])
 async def aupu_command(payload: main.AupuCommand) -> dict[str, Any]:
     try:
-        return await _change_aupu(payload)
+        res = await _change_aupu(payload)
+        try:
+            main.automation_engine.on_manual_control("aupu", payload.model_dump(exclude_none=True))
+        except Exception:
+            pass
+        return res
     except main.AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -132,7 +137,12 @@ async def plug_status() -> dict[str, Any]:
 @router.post("/api/plug/command", dependencies=[Depends(main.require_token)])
 async def plug_command(payload: main.PlugCommand) -> dict[str, Any]:
     try:
-        return await main.plug.command(payload)
+        res = await main.plug.command(payload)
+        try:
+            main.automation_engine.on_manual_control("plug", payload.model_dump(exclude_none=True))
+        except Exception:
+            pass
+        return res
     except main.AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -145,7 +155,12 @@ async def opple_status() -> dict[str, Any]:
 @router.post("/api/opple/command", dependencies=[Depends(main.require_token)])
 async def opple_command(payload: main.OppleCommand) -> dict[str, Any]:
     try:
-        return await main.opple_light.command(payload)
+        res = await main.opple_light.command(payload)
+        try:
+            main.automation_engine.on_manual_control("opple", payload.model_dump(exclude_none=True))
+        except Exception:
+            pass
+        return res
     except main.OppleError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -242,7 +257,12 @@ async def purifier_command(payload: main.PurifierCommand, request: Request, resp
         raise HTTPException(status_code=403, detail="此操作只接受本站请求")
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await main.purifier.set_control(payload)
+        res = await main.purifier.set_control(payload)
+        try:
+            main.automation_engine.on_manual_control("purifier", payload.model_dump(exclude_none=True))
+        except Exception:
+            pass
+        return res
     except main.PurifierControlError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -385,6 +405,9 @@ async def water_heater_command(payload: WaterHeaterCommand, request: Request, re
         raise HTTPException(status_code=403, detail="此操作只接受本站请求")
     response.headers["Cache-Control"] = "no-store"
     try:
+        changed = [k for k in ('power', 'preheat', 'boost', 'target_temperature', 'mode') if getattr(payload, k, None) is not None]
+        if changed:
+            main.automation_engine.on_manual_control('water-heater', changed)
         return await main.water_heater.command(payload)
     except WaterHeaterError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

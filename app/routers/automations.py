@@ -1,0 +1,211 @@
+"""REST API routes for the Custom Smart Home Automation Engine V1.0."""
+from __future__ import annotations
+
+import os
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+
+from app import main
+from app.automation.device_hub import list_capabilities
+from app.automation.engine import automation_engine
+from app.automation.models import (
+    AutomationReorderRequest,
+    AutomationRuleCreate,
+    AutomationRuleUpdate,
+    DelayedTaskExtendRequest,
+)
+
+router = APIRouter()
+
+
+def _check_same_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    site = request.headers.get("sec-fetch-site")
+    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
+    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
+    trusted_origins = {same_origin}
+    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
+        trusted_origins.add(f"https://{public_url.netloc}")
+    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+
+
+@router.get("/api/automations/capabilities", dependencies=[Depends(main.require_token)])
+async def get_automation_capabilities() -> dict[str, Any]:
+    return {
+        "devices": list_capabilities(main),
+        "scenes": main.scene_manager.list_scenes(),
+        "operators": [
+            {"id": "EQ", "label": "等于"},
+            {"id": "NE", "label": "不等于"},
+            {"id": "GT", "label": "大于"},
+            {"id": "GTE", "label": "大于等于"},
+            {"id": "LT", "label": "小于"},
+            {"id": "LTE", "label": "小于等于"},
+            {"id": "IN", "label": "属于任一"},
+            {"id": "NOT_IN", "label": "不属于"},
+            {"id": "BETWEEN", "label": "区间内"},
+            {"id": "STATE_DURATION", "label": "状态持续"},
+            {"id": "TIME_RANGE", "label": "时间段内"},
+        ],
+    }
+
+
+@router.get("/api/automations/status/summary", dependencies=[Depends(main.require_token)])
+async def get_automation_summary() -> dict[str, Any]:
+    rules = automation_engine.store.list_rules()
+    pending_tasks = automation_engine.store.list_delayed_tasks(status="pending", limit=50)
+    ownership = automation_engine.store.list_ownership()
+    return {
+        "total_rules": len(rules),
+        "enabled_rules": sum(1 for r in rules if r.get("enabled")),
+        "pending_tasks": pending_tasks,
+        "ownership": ownership,
+    }
+
+
+@router.get("/api/automations/tasks/list", dependencies=[Depends(main.require_token)])
+async def list_delayed_tasks(
+    automation_id: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    return automation_engine.store.list_delayed_tasks(
+        automation_id=automation_id, status=status, limit=limit
+    )
+
+
+@router.post("/api/automations/tasks/{task_id}/cancel", dependencies=[Depends(main.require_token)])
+async def cancel_delayed_task(task_id: str, request: Request, response: Response) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    ok = automation_engine.cancel_delayed_task(task_id, reason="用户手动取消延时任务")
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到待执行的延时任务")
+    return {"ok": True, "task_id": task_id, "status": "cancelled"}
+
+
+@router.post("/api/automations/tasks/{task_id}/extend", dependencies=[Depends(main.require_token)])
+async def extend_delayed_task(
+    task_id: str,
+    payload: DelayedTaskExtendRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    updated = automation_engine.extend_delayed_task(task_id, payload.extend_seconds)
+    if not updated:
+        raise HTTPException(status_code=404, detail="未找到待执行的延时任务")
+    return updated
+
+
+@router.get("/api/automations/logs/list", dependencies=[Depends(main.require_token)])
+async def query_automation_logs(
+    automation_id: str | None = None,
+    device_id: str | None = None,
+    status: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int = Query(default=80, ge=1, le=300),
+) -> list[dict[str, Any]]:
+    return automation_engine.store.query_logs(
+        automation_id=automation_id,
+        device_id=device_id,
+        status=status,
+        since=since,
+        until=until,
+        limit=limit,
+    )
+
+
+@router.get("/api/automations", dependencies=[Depends(main.require_token)])
+async def list_automations() -> list[dict[str, Any]]:
+    rules = automation_engine.store.list_rules()
+    pending = automation_engine.store.list_delayed_tasks(status="pending", limit=100)
+    by_auto: dict[str, list[dict[str, Any]]] = {}
+    for t in pending:
+        by_auto.setdefault(t["automation_id"], []).append(t)
+    for r in rules:
+        r["pending_tasks"] = by_auto.get(r["automation_id"], [])
+    return rules
+
+
+@router.post("/api/automations", dependencies=[Depends(main.require_token)])
+async def create_automation(
+    payload: AutomationRuleCreate,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    return automation_engine.store.create_rule(payload)
+
+
+@router.post("/api/automations/reorder", dependencies=[Depends(main.require_token)])
+async def reorder_automations(
+    payload: AutomationReorderRequest,
+    request: Request,
+    response: Response,
+) -> list[dict[str, Any]]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    return automation_engine.store.reorder_rules(payload.ordered_ids)
+
+
+@router.get("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
+async def get_automation(automation_id: str) -> dict[str, Any]:
+    rule = automation_engine.store.get_rule(automation_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    rule["pending_tasks"] = automation_engine.store.list_delayed_tasks(
+        automation_id=automation_id, status="pending"
+    )
+    return rule
+
+
+@router.put("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
+async def update_automation(
+    automation_id: str,
+    payload: AutomationRuleUpdate,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    updated = automation_engine.store.update_rule(automation_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    if payload.enabled is False:
+        automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已暂停")
+    return updated
+
+
+@router.delete("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
+async def delete_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已删除")
+    ok = automation_engine.store.delete_rule(automation_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    return {"ok": True, "automation_id": automation_id}
+
+
+@router.post("/api/automations/{automation_id}/run", dependencies=[Depends(main.require_token)])
+async def run_automation_now(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    rule = automation_engine.store.get_rule(automation_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    automation_engine.bind_main(main)
+    return await automation_engine.trigger_rule(
+        rule,
+        trigger_device="manual",
+        trigger_state={},
+        trigger_reason="用户手动试运行",
+        bypass_conditions=True,
+    )

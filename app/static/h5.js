@@ -74,6 +74,8 @@ let purifierSchedulePanel;
 let homeDashboard;
 let kitchenPanels;
 let scenesAlertsPanel;
+let automationsPanel;
+let h5ScenesSubTab = "scenes";
 let waterHeaterPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
 const dreameSetupDialog = el("#dreameSetupDialog");
@@ -321,7 +323,8 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
       if (view === "home") {
         if (homeDashboard) await homeDashboard.load(force && !realtime);
       } else if (view === "scenes") {
-        if (scenesAlertsPanel) await scenesAlertsPanel.load(force && !realtime);
+        if (h5ScenesSubTab === "automations" && automationsPanel) await automationsPanel.load();
+        else if (scenesAlertsPanel) await scenesAlertsPanel.load(force && !realtime);
       } else if (view === "tv") {
         if (document.hidden || tvRefresh.writing) return;
         const version = tvRefresh.version;
@@ -2342,8 +2345,31 @@ async function bootstrap() {
       },
     });
   }
+  const h5ScenesHost = el("#h5ScenesHost") || el("#scenesView");
+  const h5AutoHost = el("#h5AutomationsHost");
   if (typeof createScenesAlertsPanel === "function") {
-    scenesAlertsPanel = createScenesAlertsPanel({ container: el("#scenesView"), mobile: true, api, headers: requestHeaders, showToast });
+    scenesAlertsPanel = createScenesAlertsPanel({ container: h5ScenesHost, mobile: true, api, headers: requestHeaders, showToast });
+  }
+  if (typeof createAutomationsPanel === "function" && h5AutoHost) {
+    automationsPanel = createAutomationsPanel({ container: h5AutoHost, mobile: true, api, headers: requestHeaders, showToast });
+  }
+  const h5ScenesModeBar = el("#h5ScenesModeBar");
+  if (h5ScenesModeBar && h5ScenesHost && h5AutoHost) {
+    h5ScenesModeBar.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-scenes-tab]");
+      if (!btn) return;
+      const tab = btn.dataset.scenesTab;
+      h5ScenesSubTab = tab === "automations" ? "automations" : "scenes";
+      h5ScenesModeBar.querySelectorAll("[data-scenes-tab]").forEach((b) => {
+        const act = b.dataset.scenesTab === h5ScenesSubTab;
+        b.classList.toggle("is-active", act);
+        b.setAttribute("aria-selected", act ? "true" : "false");
+      });
+      h5ScenesHost.hidden = h5ScenesSubTab !== "scenes";
+      h5AutoHost.hidden = h5ScenesSubTab !== "automations";
+      if (h5ScenesSubTab === "automations") automationsPanel?.load?.();
+      else scenesAlertsPanel?.load?.(false);
+    });
   }
   if (typeof createPurifierPanel === "function") {
     purifierPanel = createPurifierPanel(model, { mobile: true, api, headers: requestHeaders, showToast });
