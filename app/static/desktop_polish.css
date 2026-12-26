@@ -929,3 +929,19 @@ footer { margin-top: 32px; padding: 18px 0 8px !important; border-top: 1px solid
   .do-tile-grid, .do-scene-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desktop-kitchen-row, .desktop-cloud-row, .device-grid { grid-template-columns: 1fr; }
 }
+
+/* Labeled quick-action toggle pills on Desktop Overview tiles (加热 / 零冷水) */
+.do-tile-power.is-labeled {
+  width: auto !important;
+  height: 30px !important;
+  padding: 0 9px !important;
+  border-radius: 999px !important;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.do-tile-power.is-labeled.is-on {
+  background: var(--app-warm, #c9853b) !important;
+  color: #ffffff !important;
+}

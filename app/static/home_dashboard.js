@@ -121,12 +121,13 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       const online = dev.online !== false;
       const on = online && Boolean(dev.power);
       const modeText = AC_MODE_CN[dev.mode] || "";
-      const target = dev.target_temperature != null ? `${dev.target_temperature}°C` : "";
-      const roomTemp = dev.ambient_temperature != null ? `室温 ${dev.ambient_temperature}°C` : "";
+      const target = dev.target_temperature != null ? `${dev.target_temperature}°` : "";
+      const rawRoom = dev.current_temperature ?? dev.ambient_temperature;
+      const roomTemp = rawRoom != null ? `室温 ${rawRoom}°` : "";
       let stateText = "离线";
       if (online) {
         stateText = on
-          ? [modeText, target].filter(Boolean).join(" ") || "运行中"
+          ? ([[modeText, target].filter(Boolean).join(" ") || "运行中", roomTemp].filter(Boolean).join(" · "))
           : (roomTemp ? `已关闭 · ${roomTemp}` : "已关闭");
       }
       tiles.push({
@@ -193,6 +194,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const pf = snapshot.purifier || model.purifier;
     const pfOnline = Boolean(pf && pf.online);
     const pfHeating = pfOnline && Boolean(pf.control?.heating ?? pf.heating);
+    const pfCanHeat = Boolean(pfOnline && pf?.control?.writable !== false);
     const tdsMetric = pf && Array.isArray(pf.metrics) ? pf.metrics.find((m) => m.key === "clean_tds") : null;
     const tdsText = tdsMetric && tdsMetric.value != null ? `TDS ${tdsMetric.value}` : "";
     const pfState = pf
@@ -207,8 +209,10 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: pfHeating ? "warm" : (pfOnline ? "sage" : "neutral"),
       online: pf ? pfOnline : true,
       on: pfHeating,
+      quickOn: pfHeating,
+      quickLabel: "加热",
       stateText: pfState,
-      canQuickToggle: false,
+      canQuickToggle: pfCanHeat,
       actionView: "purifier",
     });
 
@@ -217,6 +221,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const whOnline = Boolean(wh && (wh.online || wh.reachable));
     const whZeroCold = Boolean(wh && (wh.preheat ?? wh.zero_cold));
     const whBurning = Boolean(wh && wh.burning);
+    const whCanPreheat = Boolean(wh && whOnline && wh.control_ready);
     const whTemp = wh && wh.target_temperature != null ? `${wh.target_temperature}°C` : "";
     const whLabel = whBurning ? "燃烧加热中" : (whZeroCold ? "零冷水开启" : (wh?.power === false ? "已待机" : "在线"));
     const whState = wh
@@ -231,8 +236,10 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: (whZeroCold || whBurning) ? "warm" : (whOnline ? "sage" : "neutral"),
       online: wh ? whOnline : true,
       on: whZeroCold || whBurning,
+      quickOn: whZeroCold,
+      quickLabel: "零冷水",
       stateText: whState,
-      canQuickToggle: false,
+      canQuickToggle: whCanPreheat,
       actionView: "water-heater",
     });
 
@@ -413,7 +420,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   function computeEnvSummary(tiles) {
     const acs = Array.isArray(model.devices) ? model.devices : [];
     const temps = acs
-      .map((d) => Number(d.ambient_temperature))
+      .map((d) => Number(d.current_temperature ?? d.ambient_temperature))
       .filter((v) => Number.isFinite(v) && v > -20 && v < 60);
     const avgTemp = temps.length ? `${(temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)}°C` : "—";
     const onlineCount = tiles.filter((t) => t.online).length;
@@ -499,6 +506,34 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
           model.tv = updated;
         }
         showToast(`索尼电视${nextPower ? "已唤醒开机" : "已切至待机"}`);
+      } else if (tile.key === "purifier") {
+        const nextHeat = !tile.quickOn;
+        if (nextHeat && !window.confirm("开启净水机加热？此操作只打开加热开关，不出水。")) return;
+        const reply = await api("/api/purifier/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ heating: nextHeat }),
+        });
+        const status = reply?.status || reply;
+        if (status && typeof status === "object") {
+          snapshot.purifier = status;
+          model.purifier = status;
+        }
+        const confirmed = reply?.result === "confirmed" || Boolean(status?.control?.heating) === nextHeat;
+        showToast(confirmed ? `净水机加热${nextHeat ? "已开启" : "已关闭"}` : "净水机指令已下发，请以设备回读为准");
+      } else if (tile.key === "water-heater") {
+        const nextPre = !tile.quickOn;
+        if (!window.confirm(nextPre ? "确认开启燃气热水器一键零冷水？" : "确认关闭一键零冷水？")) return;
+        const updated = await api("/api/water-heater/command", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ preheat: nextPre }),
+        });
+        if (updated && typeof updated === "object") {
+          snapshot.waterHeater = updated;
+          model.waterHeater = updated;
+        }
+        showToast(`燃气热水器一键零冷水${nextPre ? "已开启" : "已关闭"}`);
       }
     } catch (err) {
       showToast(err?.message || `${tile.name}操作失败`);
@@ -570,8 +605,11 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
             isBusy ? "is-busy" : "",
             `tone-${t.tone}`,
           ].filter(Boolean).join(" ");
+          const qOn = typeof t.quickOn === "boolean" ? t.quickOn : t.on;
           const rightControl = t.canQuickToggle
-            ? `<button type="button" class="hd-tile-power${t.on ? " is-on" : ""}" data-hd-toggle="${esc(t.key)}" aria-label="${t.on ? "关闭" : "开启"}${esc(t.name)}" ${isBusy ? "disabled" : ""}>${svg("power", 16)}</button>`
+            ? (t.quickLabel
+                ? `<button type="button" class="hd-tile-power is-labeled${qOn ? " is-on" : ""}" data-hd-toggle="${esc(t.key)}" aria-label="${qOn ? "关闭" : "开启"}${esc(t.name)}${esc(t.quickLabel)}" ${isBusy ? "disabled" : ""}>${svg("power", 13)}<span>${esc(t.quickLabel)}</span></button>`
+                : `<button type="button" class="hd-tile-power${qOn ? " is-on" : ""}" data-hd-toggle="${esc(t.key)}" aria-label="${qOn ? "关闭" : "开启"}${esc(t.name)}" ${isBusy ? "disabled" : ""}>${svg("power", 16)}</button>`)
             : `<span class="hd-tile-arrow" aria-hidden="true">${svg("chevron", 15)}</span>`;
           return `
             <article class="${classes}" data-hd-open="${esc(t.key)}" tabindex="0" role="button" aria-label="打开${esc(t.name)}">

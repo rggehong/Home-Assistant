@@ -1319,3 +1319,20 @@ body[data-view="home"] #homeView {
   min-height: 44px !important;
 }
 
+
+/* Labeled quick-action toggle pills on Home device tiles (加热 / 零冷水) */
+.hd-tile-power.is-labeled {
+  width: auto !important;
+  height: 30px !important;
+  padding: 0 9px !important;
+  border-radius: 999px !important;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hd-tile-power.is-labeled.is-on {
+  background: var(--app-warm) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(201, 133, 59, 0.28);
+}
