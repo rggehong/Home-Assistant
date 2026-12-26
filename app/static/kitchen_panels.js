@@ -147,15 +147,15 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
 
         <div class="hood-feature-grid">
           <button type="button" class="hood-feature-tile${d.light ? " active" : ""}" data-hood-toggle="light" ${disabled ? "disabled" : ""}>
-            <div class="hf-top"><span class="hf-ico">${ICON_LIGHT}</span><b>${d.light ? "已开启" : "已关闭"}</b></div>
-            <strong>灶台照明</strong>
+            <div class="hf-top"><span class="hf-ico">${ICON_LIGHT}</span><strong>灶台照明</strong></div>
+            <b>${d.light ? "已开启" : "已关闭"}</b>
           </button>
           <button type="button" class="hood-feature-tile${d.linkage ? " active" : ""}" data-hood-toggle="linkage" ${needPower ? "disabled" : ""}>
-            <div class="hf-top"><span class="hf-ico">${ICON_LINK}</span><b>${!d.power ? "开机可调" : (d.linkage ? "已开启" : "已关闭")}</b></div>
-            <strong>烟灶联动</strong>
+            <div class="hf-top"><span class="hf-ico">${ICON_LINK}</span><strong>烟灶联动</strong></div>
+            <b>${!d.power ? "开机可调" : (d.linkage ? "已开启" : "已关闭")}</b>
           </button>
           <button type="button" class="hood-feature-tile is-full${d.cleaning_lock ? " active" : ""}" data-hood-toggle="cleaning_lock" ${needPower ? "disabled" : ""}>
-            <div class="hf-top"><span class="hf-ico">${ICON_LOCK}</span><strong>清洁锁屏防误触</strong></div>
+            <div class="hf-top"><span class="hf-ico">${ICON_LOCK}</span><strong>清洁锁屏</strong></div>
             <b>${!d.power ? "开机可用" : (d.cleaning_lock ? "已锁屏" : "未锁屏")}</b>
           </button>
         </div>
@@ -296,6 +296,46 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
           </button>
         </div>
 
+        ${mobile ? `
+        <details class="dev-fold">
+          <summary><span><strong>定时烹饪任务（${ovenSchedules.length}）</strong><small>到点按上方所选参数自动启动</small></span><i aria-hidden="true">›</i></summary>
+          <div class="dev-fold-body">
+            <form class="wh-sched-form oven-sched-form" data-oven-sched-form>
+              <div class="oven-sched-inputs">
+                <input class="wh-time-input" type="time" data-oven-sched-time value="${esc(ovenSchedDraft.start_time)}" required>
+                <select class="wh-select" data-oven-sched-repeat>
+                  <option value="once" ${ovenSchedDraft.repeat === "once" ? "selected" : ""}>仅一次</option>
+                  <option value="daily" ${ovenSchedDraft.repeat === "daily" ? "selected" : ""}>每天</option>
+                  <option value="workdays" ${ovenSchedDraft.repeat === "workdays" ? "selected" : ""}>工作日</option>
+                  <option value="weekends" ${ovenSchedDraft.repeat === "weekends" ? "selected" : ""}>周末</option>
+                </select>
+              </div>
+              <button type="submit" class="wh-btn primary oven-sched-submit" ${ovenSchedBusy ? "disabled" : ""}>添加定时烹饪</button>
+            </form>
+            <div class="wh-sched-list">
+              ${ovenSchedules.length ? ovenSchedules.map((r) => {
+                const note = r.last_status === "ok"
+                  ? `上次成功 ${r.last_run_at || ""}`
+                  : (r.last_status === "error" ? `上次失败：${r.last_error || "请检查炉门"}` : "等待触发");
+                return `
+                  <div class="wh-sched-item${r.enabled ? "" : " is-off"}">
+                    <div class="wh-sched-info">
+                      <div class="wh-sched-time">
+                        <span>${esc(r.start_time)} · ${esc(r.work_model_name)} ${r.temperature}℃/${r.minutes}分</span>
+                        <span class="wh-sched-tag">${esc(r.repeat_label || r.repeat)}</span>
+                      </div>
+                      <div class="wh-sched-sub">${esc(note)}</div>
+                    </div>
+                    <div class="wh-sched-actions">
+                      <button type="button" class="wh-btn" data-oven-sched-toggle="${esc(r.id)}" ${ovenSchedBusy ? "disabled" : ""}>${r.enabled ? "暂停" : "启用"}</button>
+                      <button type="button" class="wh-btn danger" data-oven-sched-del="${esc(r.id)}" ${ovenSchedBusy ? "disabled" : ""}>删除</button>
+                    </div>
+                  </div>
+                `;
+              }).join("") : `<div class="wh-sched-empty">暂无定时任务，将沿用上方选定的模式、温度与时长</div>`}
+            </div>
+          </div>
+        </details>` : `
         <div class="ka-block dev-surface-card">
           <div class="ka-block-head"><strong>定时烹饪任务</strong><small>到点按上方所选参数自动启动</small></div>
           <form class="wh-sched-form oven-sched-form" data-oven-sched-form>
@@ -332,7 +372,7 @@ function createKitchenPanels({ mobile, api, headers, showToast }) {
               `;
             }).join("") : `<div class="wh-sched-empty">暂无定时任务，将沿用上方选定的模式、温度与时长</div>`}
           </div>
-        </div>
+        </div>`}
 
         ${d.reported_at ? `<p class="ka-foot">上次上报：${esc(d.reported_at)}</p>` : ""}
       </article>

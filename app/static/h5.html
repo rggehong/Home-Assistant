@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="/static/water_heater.css?v=4">
     <link rel="stylesheet" href="/static/h5_polish.css?v=6">
     <link rel="stylesheet" href="/static/h5_devices.css?v=7">
+    <link rel="stylesheet" href="/static/h5_v2.css?v=2">
   </head>
   <body data-view="home">
     <main class="app-shell">
@@ -102,7 +103,7 @@
 
           <div class="select-grid">
             <label>
-              <span>风速</span>
+              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.7 7.7A2.5 2.5 0 1 1 19 12H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>风速</span>
               <select id="fanSelect">
                 <option value="auto">自动风</option>
                 <option value="low">低风</option>
@@ -113,46 +114,46 @@
               </select>
             </label>
             <label>
-              <span>上下风向</span>
+              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/></svg>上下扫风</span>
               <select id="verticalSelect"></select>
             </label>
             <label id="horizontalField">
-              <span>左右风向</span>
+              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>左右扫风</span>
               <select id="horizontalSelect"></select>
             </label>
           </div>
 
           <div class="switch-grid">
             <label class="switch-card" id="sleepCard">
-              <span><strong>睡眠模式</strong><small>夜间柔和运行</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg><strong>睡眠</strong><small>夜间柔和运行</small></span>
               <input type="checkbox" id="sleepSwitch"><i></i>
             </label>
             <label class="switch-card" id="lightCard">
-              <span><strong>面板灯</strong><small>空调显示灯光</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z"/></svg><strong>屏显</strong><small>空调显示灯光</small></span>
               <input type="checkbox" id="lightSwitch"><i></i>
             </label>
             <label class="switch-card" id="quietCard">
-              <span><strong>静音</strong><small>降低运行噪声</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg><strong>静音</strong><small>降低运行噪声</small></span>
               <input type="checkbox" id="quietSwitch"><i></i>
             </label>
             <label class="switch-card" id="lowerOutletCard" hidden>
-              <span><strong>下出风</strong><small>独立下部出风口</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v14"/><path d="m7 13 5 5 5-5"/><path d="M5 20h14"/></svg><strong>下出风</strong><small>独立下部出风口</small></span>
               <input type="checkbox" id="lowerOutletSwitch"><i></i>
             </label>
             <label class="switch-card" id="antiDirectCard" hidden>
-              <span><strong>防直吹</strong><small>风口向上避人</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15c3-5 8-7 16-7"/><path d="m15 4 5 4-4 5"/><path d="M4 19h7"/></svg><strong>防直吹</strong><small>风口向上避人</small></span>
               <input type="checkbox" id="antiDirectSwitch"><i></i>
             </label>
             <label class="switch-card" id="turboCard" hidden>
-              <span><strong>强劲风</strong><small>快速强力送风</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><strong>强劲</strong><small>快速强力送风</small></span>
               <input type="checkbox" id="turboSwitch"><i></i>
             </label>
             <label class="switch-card" id="healthCard" hidden>
-              <span><strong>健康</strong><small>开启健康净化</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg><strong>健康</strong><small>开启健康净化</small></span>
               <input type="checkbox" id="healthSwitch"><i></i>
             </label>
             <label class="switch-card" id="auxiliaryHeatCard" hidden>
-              <span><strong>辅热</strong><small>电辅热增强制热</small></span>
+              <span><svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c2 3 5 5.2 5 9a5 5 0 0 1-10 0c0-2.4 1.3-4.6 3-6 .2 1.8 1.2 2.7 2 3 .3-2 .8-4 0-6Z"/></svg><strong>辅热</strong><small>电辅热增强制热</small></span>
               <input type="checkbox" id="auxiliaryHeatSwitch"><i></i>
             </label>
           </div>
@@ -238,19 +239,19 @@
           <div class="dev-section-head"><strong>安全保护与指示灯</strong><span>即时生效</span></div>
           <div class="plug-toggles">
             <label class="switch-card" id="plugLockCard">
-              <span><strong>按键童锁</strong><small>防误触</small></span>
+              <span><svg class="plug-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><strong>童锁</strong><small>防误触</small></span>
               <input type="checkbox" id="plugLock"><i></i>
             </label>
             <label class="switch-card" id="plugIndicatorCard">
-              <span><strong>状态灯</strong><small>面板指示</small></span>
+              <span><svg class="plug-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg><strong>状态灯</strong><small>面板指示</small></span>
               <input type="checkbox" id="plugIndicator"><i></i>
             </label>
             <label class="switch-card" id="plugChargingCard">
-              <span><strong>充电保护</strong><small>低载断电</small></span>
+              <span><svg class="plug-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><path d="M11 9.5 8.5 12h3l-1 2.5"/></svg><strong>充电保护</strong><small>低载断电</small></span>
               <input type="checkbox" id="plugCharging"><i></i>
             </label>
             <label class="switch-card" id="plugMaxPowerCard">
-              <span><strong>过载保护</strong><small>超限断电</small></span>
+              <span><svg class="plug-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg><strong>过载保护</strong><small>超限断电</small></span>
               <input type="checkbox" id="plugMaxPowerEnabled"><i></i>
             </label>
           </div>
@@ -496,8 +497,9 @@
             </div>
             </div>
           </details>
-          <div class="dreame-section">
-            <div class="dreame-section-title"><strong>耗材寿命与水箱</strong><span id="dreameTankStatus">状态读取中</span></div>
+          <details class="dev-fold">
+            <summary><span><strong>耗材寿命与水箱</strong><small id="dreameTankStatus">状态读取中</small></span><i aria-hidden="true">›</i></summary>
+            <div class="dev-fold-body">
             <div class="dreame-consumables">
               <div class="dreame-life-item dreame-capability" data-dreame-capability="main_brush_left"><div class="dreame-life-row"><span>主刷剩余寿命</span><b><span id="dreameMainBrush">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameMainBrushBar"></i></div></div>
               <div class="dreame-life-item dreame-capability" data-dreame-capability="side_brush_left"><div class="dreame-life-row"><span>边刷剩余寿命</span><b><span id="dreameSideBrush">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameSideBrushBar"></i></div></div>
@@ -505,7 +507,8 @@
               <div class="dreame-life-item dreame-capability" data-dreame-capability="sensor_dirty_left"><div class="dreame-life-row"><span>传感器清洁度</span><b><span id="dreameSensor">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameSensorBar"></i></div></div>
               <div class="dreame-life-item dreame-capability" data-dreame-capability="silver_ion_left"><div class="dreame-life-row"><span>银离子除菌模块</span><b><span id="dreameSilverIon">—</span>%</b></div><div class="dreame-life-bar"><i id="dreameSilverIonBar"></i></div></div>
             </div>
-          </div>
+            </div>
+          </details>
           <button class="aupu-setup-button" id="dreameSetupButton" type="button">连接 Dreamehome</button>
           <p class="smart-device-note">X30 云端状态与控制；实时摄像画面仍由 Dreamehome 的加密视频通道提供。</p>
         </article>
@@ -920,8 +923,8 @@
     <script src="/static/purifier.js?v=4" defer></script>
     <script src="/static/purifier_schedules.js?v=1" defer></script>
     <script src="/static/water_heater.js?v=7" defer></script>
-    <script src="/static/scenes_alerts.js?v=1" defer></script>
-    <script src="/static/kitchen_panels.js?v=7" defer></script>
+    <script src="/static/scenes_alerts.js?v=2" defer></script>
+    <script src="/static/kitchen_panels.js?v=9" defer></script>
     <script src="/static/home_dashboard.js?v=3" defer></script>
     <script src="/static/h5.js?v=70" defer></script>
   </body>

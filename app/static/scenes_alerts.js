@@ -1,4 +1,4 @@
-// Shared Whole-Home Scenes, Overview & Feishu Alerts panel for H5 and Desktop.
+// Shared Whole-Home Scenes, Overview & Feishu Alerts panel for H5 (V2.0 Action-First) and Desktop.
 function createScenesAlertsPanel({ container, mobile, api, headers, showToast }) {
   if (!container) return { load: async () => {} };
 
@@ -10,6 +10,38 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
   let savingConfig = false;
   let testingPush = false;
   let configExpanded = !mobile;
+  let activeSheet = null; // null | { type: 'overview' } | { type: 'scene', id } | { type: 'result' }
+
+  const SCENE_ICONS = {
+    away: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+    sleep: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>`,
+    home: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>`,
+    cooking: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c2 3 5 5.2 5 9a5 5 0 0 1-10 0c0-2.4 1.3-4.6 3-6 .2 1.8 1.2 2.7 2 3 .3-2 .8-4 0-6Z"/><path d="M5 20h14"/></svg>`,
+    kitchen_clear: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.7 7.7A2.5 2.5 0 1 1 19 12H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>`,
+    bath: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7l5.6 7.5a7 7 0 1 1-11.2 0L12 2.7Z"/></svg>`,
+    movie: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>`,
+    default: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.4L20 10.5l-5.8 2.1L12 18l-2.2-5.4L4 10.5l5.8-2.1L12 3Z"/></svg>`,
+  };
+
+  function iconForScene(s) {
+    const id = String(s?.id || "").toLowerCase();
+    const name = String(s?.name || "");
+    if (id.includes("away") || name.includes("离家")) return { svg: SCENE_ICONS.away, tone: "" };
+    if (id.includes("sleep") || name.includes("睡")) return { svg: SCENE_ICONS.sleep, tone: "" };
+    if (id.includes("home") || name.includes("回家")) return { svg: SCENE_ICONS.home, tone: "" };
+    if (id.includes("cook") || name.includes("烹饪")) return { svg: SCENE_ICONS.cooking, tone: "tone-warm" };
+    if (id.includes("clear") || name.includes("净味") || name.includes("换气")) return { svg: SCENE_ICONS.kitchen_clear, tone: "" };
+    if (id.includes("bath") || name.includes("沐浴") || name.includes("洗澡")) return { svg: SCENE_ICONS.bath, tone: "tone-warm" };
+    if (id.includes("movie") || name.includes("观影")) return { svg: SCENE_ICONS.movie, tone: "" };
+    return { svg: SCENE_ICONS.default, tone: "" };
+  }
+
+  function shortSummary(s) {
+    const raw = String(s?.description || s?.note || "").replace(/。$/, "");
+    if (raw.length <= 24) return raw;
+    const firstClause = raw.split(/[，；。]/)[0];
+    return firstClause.length <= 24 ? firstClause : firstClause.slice(0, 22) + "…";
+  }
 
   function esc(value) {
     return String(value ?? "")
@@ -26,7 +58,216 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
     return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
-  function render() {
+  function renderFeishuForm(cfg) {
+    return `
+      <form class="sa-form" data-sa-cfg-form>
+        <div class="sa-toggle-row">
+          <label><input type="checkbox" name="enabled" ${cfg.enabled !== false ? "checked" : ""}> 启用飞书推送</label>
+          <label><input type="checkbox" name="notify_offline" ${cfg.notify_offline !== false ? "checked" : ""}> 空调离线告警</label>
+          <label><input type="checkbox" name="notify_recovery" ${cfg.notify_recovery !== false ? "checked" : ""}> 恢复通知</label>
+        </div>
+        <div class="sa-form-grid">
+          <label class="sa-field">
+            <span>飞书机器人 Webhook（留空保持现有）</span>
+            <input type="text" name="webhook_url" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autocomplete="off">
+          </label>
+          <label class="sa-field">
+            <span>签名密钥 Secret（可选，留空保持现有）</span>
+            <input type="password" name="webhook_secret" placeholder="若飞书开启签名校验请填写" autocomplete="new-password">
+          </label>
+          <label class="sa-field">
+            <span>空调久开提醒（小时）</span>
+            <input type="number" name="ac_max_hours" min="1" max="72" step="0.5" value="${esc(cfg.ac_max_hours ?? 8)}">
+          </label>
+          <label class="sa-field">
+            <span>浴霸久开提醒（分钟）</span>
+            <input type="number" name="aupu_max_minutes" min="10" max="240" step="5" value="${esc(cfg.aupu_max_minutes ?? 45)}">
+          </label>
+          <label class="sa-field">
+            <span>净水机滤芯提醒阈值（%）</span>
+            <input type="number" name="purifier_filter_min_pct" min="1" max="50" step="1" value="${esc(cfg.purifier_filter_min_pct ?? 10)}">
+          </label>
+          <label class="sa-field">
+            <span>同告警冷却时间（分钟）</span>
+            <input type="number" name="cooldown_minutes" min="5" max="1440" step="5" value="${esc(cfg.cooldown_minutes ?? 60)}">
+          </label>
+        </div>
+        <div class="sa-actions">
+          <button type="submit" class="sa-btn-primary" ${savingConfig ? "disabled" : ""}>${savingConfig ? "保存中…" : "保存告警配置"}</button>
+          <button type="button" class="sa-btn-ghost" data-sa-test-push ${testingPush || !cfg.webhook_configured ? "disabled" : ""}>${testingPush ? "发送中…" : "发送测试推送"}</button>
+        </div>
+      </form>
+    `;
+  }
+
+  function renderMobileSheet() {
+    if (!activeSheet) return "";
+    if (activeSheet.type === "overview") {
+      const devices = overview?.devices || [];
+      return `
+        <div class="sa-v2-sheet-backdrop" data-sa-sheet-close>
+          <div class="sa-v2-sheet" role="dialog" aria-modal="true" aria-label="全屋设备状态详情">
+            <div class="sa-v2-sheet-handle"></div>
+            <div class="sa-v2-sheet-head">
+              <h4>全屋设备状态</h4>
+              <button type="button" class="sa-v2-sheet-close" data-sa-sheet-close aria-label="关闭">×</button>
+            </div>
+            <p class="sa-v2-sheet-desc">${overview?.checked_at ? `最近同步：${esc(formatTime(overview.checked_at))}` : "等待同步"}</p>
+            <div class="sa-v2-sheet-list">
+              ${devices.map((d) => `
+                <div class="sa-v2-sheet-row ${d.online ? "" : "is-off"}">
+                  <strong>${esc(d.name)}</strong>
+                  <span>${esc(d.detail)}</span>
+                </div>
+              `).join("") || `<div class="sa-v2-sheet-row"><span>暂无设备状态数据</span></div>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (activeSheet.type === "scene") {
+      const s = scenes.find((item) => item.id === activeSheet.id);
+      if (!s) return "";
+      return `
+        <div class="sa-v2-sheet-backdrop" data-sa-sheet-close>
+          <div class="sa-v2-sheet" role="dialog" aria-modal="true" aria-label="${esc(s.name)}规则详情">
+            <div class="sa-v2-sheet-handle"></div>
+            <div class="sa-v2-sheet-head">
+              <h4>${esc(s.name)}</h4>
+              <button type="button" class="sa-v2-sheet-close" data-sa-sheet-close aria-label="关闭">×</button>
+            </div>
+            <p class="sa-v2-sheet-desc">${esc(s.description)}</p>
+            ${s.note ? `<p class="sa-v2-sheet-desc">${esc(s.note)}</p>` : ""}
+            <div class="sa-v2-sheet-row">
+              <span>上次执行</span>
+              <span>${s.last_run_at ? `${esc(formatTime(s.last_run_at))} · ${esc(s.last_summary || "")}` : "尚未执行"}</span>
+            </div>
+            <button type="button" class="sa-v2-sheet-cta" data-run-scene="${esc(s.id)}" ${runningSceneId ? "disabled" : ""}>
+              ${runningSceneId === s.id ? "执行中…" : `立即执行「${esc(s.name)}」`}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+    if (activeSheet.type === "result" && lastExecution) {
+      return `
+        <div class="sa-v2-sheet-backdrop" data-sa-sheet-close>
+          <div class="sa-v2-sheet" role="dialog" aria-modal="true" aria-label="场景执行回读结果">
+            <div class="sa-v2-sheet-handle"></div>
+            <div class="sa-v2-sheet-head">
+              <h4>${esc(lastExecution.name)} · 执行回读</h4>
+              <button type="button" class="sa-v2-sheet-close" data-sa-sheet-close aria-label="关闭">×</button>
+            </div>
+            <p class="sa-v2-sheet-desc">${esc(lastExecution.summary)}</p>
+            <div class="sa-v2-sheet-list">
+              ${(lastExecution.results || []).map((r) => `
+                <div class="sa-v2-sheet-row">
+                  <span>${esc(r.target)}（${esc(r.action)}）</span>
+                  <span class="sa-status-${esc(r.status)}">${esc(r.detail)}</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    return "";
+  }
+
+  function renderMobile() {
+    const summary = overview?.summary || { ac_online: 0, ac_total: 0, active_count: 0, alert_count: 0 };
+    const alerts = overview?.alerts || [];
+    const activeDevices = overview?.active_devices || [];
+    const cfg = alertConfig || {};
+    const feishuStatus = cfg.webhook_configured
+      ? `${cfg.enabled ? "已启用" : "已暂停"} · ${esc(cfg.webhook_preview)}`
+      : "未配置 Webhook";
+
+    const alertsHtml = alerts.length
+      ? `<div class="sa-v2-alert-banner">${alerts.map((a) => `<div><strong>${esc(a.title)}</strong>：${esc(a.detail)}</div>`).join("")}</div>`
+      : "";
+
+    const scenesHtml = scenes.map((s) => {
+      const ico = iconForScene(s);
+      const isRun = runningSceneId === s.id;
+      return `
+        <div class="sa-v2-scene-card ${isRun ? "is-running" : ""}">
+          <div class="sa-v2-scene-top">
+            <span class="sa-v2-scene-ico ${ico.tone}">${ico.svg}</span>
+            <button type="button" class="sa-v2-detail-btn" data-sa-scene-detail="${esc(s.id)}" aria-label="查看${esc(s.name)}详情">详情</button>
+          </div>
+          <div class="sa-v2-scene-body">
+            <div class="sa-v2-scene-name">${esc(s.name)}</div>
+            <div class="sa-v2-scene-sum">${esc(shortSummary(s))}</div>
+          </div>
+          <button type="button" class="sa-v2-run-btn" data-run-scene="${esc(s.id)}" ${runningSceneId ? "disabled" : ""}>
+            ${isRun ? "执行中…" : "执行"}
+          </button>
+        </div>
+      `;
+    }).join("");
+
+    const execBarHtml = lastExecution ? `
+      <div class="sa-v2-exec-bar">
+        <span><strong>${esc(lastExecution.name)}</strong> · ${esc(lastExecution.summary)}</span>
+        <button type="button" class="sa-v2-status-btn" data-sa-open-result>回读详情</button>
+      </div>
+    ` : "";
+
+    const runningHtml = activeDevices.length ? `
+      <div class="sa-v2-sec-head">
+        <h3>运行中设备</h3>
+        <span>${activeDevices.length} 台</span>
+      </div>
+      <div class="sa-v2-running-card">
+        ${activeDevices.map((x) => `
+          <div class="sa-v2-run-row">
+            <span class="sa-v2-run-left"><i class="sa-v2-run-dot"></i>${esc(x.device)}</span>
+            <span class="sa-v2-run-state">${esc(x.detail || "运行中")}</span>
+          </div>
+        `).join("")}
+      </div>
+    ` : "";
+
+    container.innerHTML = `
+      <div class="sa-v2-wrap">
+        <div class="sa-v2-status-card">
+          <div class="sa-v2-kpis">
+            <div class="sa-v2-kpi"><strong>${summary.ac_online}/${summary.ac_total}</strong><span>空调在线</span></div>
+            <div class="sa-v2-kpi"><strong>${summary.active_count}</strong><span>运行中</span></div>
+            <div class="sa-v2-kpi ${summary.alert_count ? "has-alert" : ""}"><strong>${summary.alert_count}</strong><span>告警</span></div>
+          </div>
+          <button type="button" class="sa-v2-status-btn" data-sa-open-overview>设备状态 ›</button>
+        </div>
+
+        ${alertsHtml}
+
+        <div class="sa-v2-sec-head">
+          <h3>常用智能场景</h3>
+          <span>逐台回读确认</span>
+        </div>
+        <div class="sa-v2-scene-grid">${scenesHtml}</div>
+        ${execBarHtml}
+
+        ${runningHtml}
+
+        <div class="sa-v2-feishu-card">
+          <div class="sa-v2-feishu-head">
+            <div>
+              <strong>飞书异常告警</strong>
+              <small>${feishuStatus}</small>
+            </div>
+            <button type="button" class="sa-v2-status-btn" data-sa-toggle-cfg>${configExpanded ? "收起" : "配置"}</button>
+          </div>
+          ${configExpanded ? renderFeishuForm(cfg) : ""}
+        </div>
+      </div>
+      ${renderMobileSheet()}
+    `;
+    bindEvents();
+  }
+
+  function renderDesktop() {
     const summary = overview?.summary || { ac_online: 0, ac_total: 0, active_count: 0, alert_count: 0 };
     const alerts = overview?.alerts || [];
     const activeDevices = overview?.active_devices || [];
@@ -107,70 +348,56 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
             </div>
             <button type="button" class="sa-btn-ghost" data-sa-toggle-cfg>${configExpanded ? "收起设置" : "配置飞书"}</button>
           </div>
-          ${configExpanded ? `
-          <form class="sa-form" data-sa-cfg-form>
-            <div class="sa-toggle-row">
-              <label><input type="checkbox" name="enabled" ${cfg.enabled !== false ? "checked" : ""}> 启用飞书推送</label>
-              <label><input type="checkbox" name="notify_offline" ${cfg.notify_offline !== false ? "checked" : ""}> 空调离线告警</label>
-              <label><input type="checkbox" name="notify_recovery" ${cfg.notify_recovery !== false ? "checked" : ""}> 恢复通知</label>
-            </div>
-            <div class="sa-form-grid">
-              <label class="sa-field">
-                <span>飞书机器人 Webhook（留空保持现有）</span>
-                <input type="text" name="webhook_url" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." autocomplete="off">
-              </label>
-              <label class="sa-field">
-                <span>签名密钥 Secret（可选，留空保持现有）</span>
-                <input type="password" name="webhook_secret" placeholder="若飞书开启签名校验请填写" autocomplete="new-password">
-              </label>
-              <label class="sa-field">
-                <span>空调久开提醒（小时）</span>
-                <input type="number" name="ac_max_hours" min="1" max="72" step="0.5" value="${esc(cfg.ac_max_hours ?? 8)}">
-              </label>
-              <label class="sa-field">
-                <span>浴霸久开提醒（分钟）</span>
-                <input type="number" name="aupu_max_minutes" min="10" max="240" step="5" value="${esc(cfg.aupu_max_minutes ?? 45)}">
-              </label>
-              <label class="sa-field">
-                <span>净水机滤芯提醒阈值（%）</span>
-                <input type="number" name="purifier_filter_min_pct" min="1" max="50" step="1" value="${esc(cfg.purifier_filter_min_pct ?? 10)}">
-              </label>
-              <label class="sa-field">
-                <span>同告警冷却时间（分钟）</span>
-                <input type="number" name="cooldown_minutes" min="5" max="1440" step="5" value="${esc(cfg.cooldown_minutes ?? 60)}">
-              </label>
-            </div>
-            <div class="sa-actions">
-              <button type="submit" class="sa-btn-primary" ${savingConfig ? "disabled" : ""}>${savingConfig ? "保存中…" : "保存告警配置"}</button>
-              <button type="button" class="sa-btn-ghost" data-sa-test-push ${testingPush || !cfg.webhook_configured ? "disabled" : ""}>${testingPush ? "发送中…" : "发送测试推送"}</button>
-            </div>
-          </form>
-          ` : ""}
+          ${configExpanded ? renderFeishuForm(cfg) : ""}
         </article>
       </div>
     `;
-
     bindEvents();
   }
 
+  function render() {
+    if (mobile) renderMobile();
+    else renderDesktop();
+  }
+
   function bindEvents() {
-    const refreshBtn = container.querySelector("[data-sa-refresh]");
-    if (refreshBtn) {
-      refreshBtn.addEventListener("click", () => load(true));
-    }
-    const toggleBtn = container.querySelector("[data-sa-toggle-cfg]");
-    if (toggleBtn) {
-      toggleBtn.addEventListener("click", () => {
-        configExpanded = !configExpanded;
+    if (typeof container.querySelectorAll !== "function") return;
+
+    container.querySelector("[data-sa-refresh]")?.addEventListener("click", () => load(true));
+    container.querySelector("[data-sa-toggle-cfg]")?.addEventListener("click", () => {
+      configExpanded = !configExpanded;
+      render();
+    });
+    container.querySelector("[data-sa-open-overview]")?.addEventListener("click", () => {
+      activeSheet = { type: "overview" };
+      render();
+    });
+    container.querySelector("[data-sa-open-result]")?.addEventListener("click", () => {
+      activeSheet = { type: "result" };
+      render();
+    });
+    container.querySelectorAll("[data-sa-scene-detail]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeSheet = { type: "scene", id: btn.getAttribute("data-sa-scene-detail") };
         render();
       });
-    }
+    });
+    container.querySelectorAll("[data-sa-sheet-close]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target === el) {
+          activeSheet = null;
+          render();
+        }
+      });
+    });
+
     container.querySelectorAll("[data-run-scene]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const sceneId = btn.getAttribute("data-run-scene");
         const scene = scenes.find((item) => item.id === sceneId);
         if (!scene || runningSceneId) return;
         if (!window.confirm(scene.confirm || `确认执行「${scene.name}」？`)) return;
+        activeSheet = null;
         runningSceneId = sceneId;
         render();
         try {
@@ -265,3 +492,4 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
 
   return { load };
 }
+
