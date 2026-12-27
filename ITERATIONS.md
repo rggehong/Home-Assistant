@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 智能家居自动化规则系统全面优化（Automation System V2.0）
+- **引擎可靠性与安全增强（`app/automation/engine.py`、`evaluator.py`、`models.py`、`store.py`、`validator.py`）**：统一使用 `Asia/Shanghai` 时区；未知/离线设备状态严禁默认视为关闭或条件成立；`TIME_RANGE` 新增 `date_start` / `date_end` 日期范围支持；新增 `parallel`（有界 4 并发 + 同设备冲突拦截）与 `notify`（复用 `app/alerts.py` 飞书通知）动作类型；新增静态规则完整性、互斥条件、并行冲突与跨规则循环触发检测器 `validator.py` 与运行时循环深度保护；新增只读模拟执行 `simulate_rule()`（仅读取真实设备状态并推演触发/条件/预期动作，绝不发送写指令）；SQLite 自动增量迁移 `category` 与 `priority` 字段（兼容旧库），并支持规则复制与执行成功率统计。
+- **REST API 扩展（`app/routers/automations.py`）**：新增 `POST /api/automations/validate`、`POST /api/automations/{automation_id}/duplicate`、`POST /api/automations/{automation_id}/simulate` 三个接口（共 129 条路由，写接口统一 `require_same_origin`），`GET /api/automations` 自动附带每条规则的 `stats` 与 `conflicts`。
+- **H5 & Web 自动化规则编辑器全面重构（`app/static/automations.js?v=2`、`automations.css?v=3`）**：采用中文自然语言结构（当发生 / 同时满足 / 执行操作 / 完成后 / 高级设置折叠），实时生成自然语言规则预览；彻底移除手填底层协议枚举值（如 `"1,2"`），升级为业务名称多选胶囊（如 `✓ 弱暖风`、`✓ 强暖风`）、布尔分段按钮与区间双输入；列表页支持搜索、分类筛选、成功率徽章、冲突告警、只读模拟推演、复制与滚动位置保持。
+- **验证**：新增 `tests/test_automation_v2.py` 完整覆盖场景 A（夜间浴霸零冷水联动）、场景 B（退出暖风自动恢复并取消延时）、场景 C（强弱暖切换与重复上报防重触发）、场景 D（离线未知保护、只读模拟、冲突/循环检测、并行与通知）；**215/215 Python 单测 + 全量 Node 安全/UI 回归**全通；无头 Chrome 5 档移动端视口（`360×800`–`430×932`）全部 `0` 横向溢出、`0` 控制台报错、服务 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — 跨设备联动定时任务及可视化工作流编排（WF-1 ~ WF-3）
 - **统一工作流编排引擎（`app/timer_workflow.py`、`app/timers.py`、`app/routers/timers.py`）**：在定时任务中心 V2.0 基础上增量扩展 8 类标准节点：`device_action`（设备控制）、`scene`（智能场景，含循环引用防护）、`delay`（秒/分/小时延时，SQLite `timer_workflow_checkpoints` 断点持久化支持服务重启续跑）、`wait_state`（真实设备状态轮询确认与超时策略）、`condition`（AND/OR 条件判断）、`branch`（IF/ELSE 条件分支）、`parallel`（有界并发执行并拦截同设备冲突动作）及 `notify`（复用 `app/alerts.py` `send_notice()` 飞书通知）。
 - **触发器与安全边界增强（`app/automation/capabilities.py`、`app/alerts.py`）**：支持生效日期范围（`date_start` / `date_end`）与触发前置条件（`entry_condition`）；未知或离线设备状态严格禁止默认视为关闭或条件成立；`GET /api/timers/catalog` 新增 `condition_devices`（全部可读状态属性）与 4 套基于真实家庭设备的一键联动模板；新增 `GET /api/timers/checkpoints` 与 `DELETE /api/timers/checkpoints/{checkpoint_id}`（共 126 条路由）。

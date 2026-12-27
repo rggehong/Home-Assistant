@@ -145,6 +145,13 @@ def evaluate_condition(
         st = node.get("start_time") or "00:00"
         et = node.get("end_time") or "23:59"
         wd = node.get("weekdays")
+        ds = node.get("date_start")
+        de = node.get("date_end")
+        cur_d = now_local.strftime("%Y-%m-%d")
+        if ds and cur_d < ds:
+            return False, f"日期({cur_d})<{ds}"
+        if de and cur_d > de:
+            return False, f"日期({cur_d})>{de}"
         ok = is_in_time_range(st, et, now_local, wd)
         return ok, f"时间[{st}-{et}]"
 
@@ -152,7 +159,11 @@ def evaluate_condition(
     prop = node.get("property") or ""
     expected = node.get("value")
     dev_state = states.get(dev_id) or {}
+    if dev_state.get("online") is False:
+        return False, f"{dev_id}离线(未知/离线)"
     actual = dev_state.get(prop)
+    if actual is None:
+        return False, f"{dev_id}.{prop}=未知/离线"
 
     if op == "STATE_DURATION":
         req_sec = int(node.get("duration_seconds") or 0)

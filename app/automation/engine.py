@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+from zoneinfo import ZoneInfo
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +17,7 @@ from app.automation.device_hub import (
 )
 from app.automation.evaluator import evaluate_condition, trigger_matches
 from app.automation.store import AutomationStore
+from app.automation.validator import validate_rule_integrity
 
 logger = logging.getLogger("gree_home.automation.engine")
 
@@ -35,6 +38,8 @@ class AutomationEngine:
         self._delay_handles: dict[str, asyncio.Task[None]] = {}
         self._last_minute_tick: str = ""
         self._running = False
+        self._chain_depth: int = 0
+        self._max_chain_depth: int = 3
 
     def bind_main(self, main_module: Any) -> None:
         self._main = main_module
@@ -48,9 +53,10 @@ class AutomationEngine:
 
     @staticmethod
     def _local_now(now: datetime | None = None) -> datetime:
+        tz = ZoneInfo(os.getenv("GREE_TIMEZONE", "Asia/Shanghai"))
         if now is not None:
-            return now
-        return datetime.now().astimezone()
+            return now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=tz)
+        return datetime.now(tz)
 
     # --- Manual Override Priority ---
 
@@ -338,6 +344,70 @@ class AutomationEngine:
 
         for act in actions:
             atype = act.get("type")
+
+            if atype == "parallel":
+                sub_acts = act.get("actions") or []
+                seen_devs: set[str] = set()
+                valid_subs: list[dict[str, Any]] = []
+                for sa in sub_acts[:4]:
+                    sd = str(sa.get("device_id") or "")
+                    if sd and sd in seen_devs:
+                        self.store.add_log(
+                            automation_id=aid,
+                            automation_name=name,
+                            execution_id=exec_id,
+                            device_id=sd,
+                            phase="action",
+                            status="skipped",
+                            summary=f"并行组内跳过同设备冲突动作：{sd}",
+                        )
+                        continue
+                    if sd:
+                        seen_devs.add(sd)
+                    valid_subs.append(sa)
+                sem = asyncio.Semaphore(4)
+
+                async def _run_par(one: dict[str, Any]) -> None:
+                    async with sem:
+                        await self._run_action_list([one], ctx)
+
+                await asyncio.gather(*(_run_par(sa) for sa in valid_subs), return_exceptions=True)
+                continue
+
+            if atype == "notify":
+                ev_filter = str(act.get("notify_event") or "always")
+                cur_failed = bool(ctx.get("had_failure"))
+                should_send = (
+                    ev_filter == "always"
+                    or (ev_filter == "on_success" and not cur_failed)
+                    or (ev_filter == "on_failure" and cur_failed)
+                    or (ev_filter == "on_partial" and cur_failed)
+                )
+                alert_mon = getattr(self._main, "alert_monitor", None) if self._main else None
+                if should_send and alert_mon and hasattr(alert_mon, "send_notice"):
+                    title = str(act.get("title") or f"自动化通知 · {name}")
+                    msg = str(act.get("message") or f"规则「{name}」已执行")
+                    lines = [f"**规则**：{name}", f"**说明**：{msg}"]
+                    try:
+                        nres = await alert_mon.send_notice(title, lines, level="red" if cur_failed else "green")
+                        self.store.add_log(
+                            automation_id=aid,
+                            automation_name=name,
+                            execution_id=exec_id,
+                            phase="notify",
+                            status="ok" if nres.get("sent") else "skipped",
+                            summary="飞书通知已发送" if nres.get("sent") else str(nres.get("detail") or "未配置飞书通知"),
+                        )
+                    except Exception as exc:
+                        self.store.add_log(
+                            automation_id=aid,
+                            automation_name=name,
+                            execution_id=exec_id,
+                            phase="notify",
+                            status="failed",
+                            summary=f"飞书通知发送失败：{exc}",
+                        )
+                continue
 
             if atype == "action_group":
                 await self._run_action_list(act.get("actions") or [], ctx)
@@ -874,6 +944,142 @@ class AutomationEngine:
                     h.cancel()
             self._delay_handles.clear()
             raise
+
+
+    # --- Strictly Read-Only Dry-Run Simulation (Never sends write commands) ---
+
+    async def simulate_rule(
+        self,
+        rule: dict[str, Any],
+        *,
+        now_local: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate triggers, conditions, and planned actions against real states WITHOUT writing to any device."""
+        local_dt = self._local_now(now_local)
+        mono = time.monotonic()
+
+        # Collect all referenced device IDs from triggers, conditions, and actions
+        dev_ids: set[str] = set()
+        for t in rule.get("triggers") or []:
+            if t.get("device_id"):
+                dev_ids.add(str(t["device_id"]))
+
+        def _walk_cond(node: dict[str, Any] | None) -> None:
+            if not isinstance(node, dict):
+                return
+            if node.get("device_id"):
+                dev_ids.add(str(node["device_id"]))
+            for ch in node.get("children") or []:
+                _walk_cond(ch)
+
+        def _walk_acts(acts: list[dict[str, Any]] | None) -> None:
+            for a in acts or []:
+                if a.get("device_id"):
+                    dev_ids.add(str(a["device_id"]))
+                _walk_cond(a.get("condition"))
+                _walk_acts(a.get("then_actions"))
+                _walk_acts(a.get("else_actions"))
+                _walk_acts(a.get("actions"))
+
+        _walk_cond(rule.get("conditions"))
+        _walk_acts(rule.get("actions"))
+
+        snapshots: dict[str, dict[str, Any]] = {}
+        for did in sorted(dev_ids):
+            if self._main is not None:
+                try:
+                    st = await read_device_state(did, self._main, force=True)
+                    snapshots[did] = st if isinstance(st, dict) else {"online": False}
+                    continue
+                except Exception:
+                    pass
+            snapshots[did] = dict(self._device_states.get(did) or {"online": False})
+
+        # Evaluate triggers against current real state
+        trigger_evals: list[dict[str, Any]] = []
+        any_trig = False
+        for t in rule.get("triggers") or []:
+            ttype = t.get("type")
+            if ttype in ("time", "schedule"):
+                at_t = t.get("at_time") or ""
+                now_hm = local_dt.strftime("%H:%M")
+                wd = t.get("weekdays")
+                ok = (at_t == now_hm) and (not wd or local_dt.isoweekday() in wd)
+                trigger_evals.append({"type": ttype, "matched": ok, "detail": f"计划时间 {at_t}，当前 {now_hm}"})
+                if ok:
+                    any_trig = True
+            else:
+                did = str(t.get("device_id") or "")
+                st = snapshots.get(did) or {"online": False}
+                ok = bool(st.get("online")) and trigger_matches(t, st)
+                trigger_evals.append({
+                    "type": ttype,
+                    "device_id": did,
+                    "matched": ok,
+                    "detail": f"{did}.{t.get('property')} 当前={st.get(t.get('property') or '')}，在线={'是' if st.get('online') else '否'}",
+                })
+                if ok:
+                    any_trig = True
+
+        # Evaluate additional conditions
+        cond_ok, cond_trace = evaluate_condition(
+            rule.get("conditions"),
+            states=snapshots,
+            now_local=local_dt,
+            state_since=self._state_since,
+            now_mono=mono,
+        )
+
+        # Build dry-run planned actions preview (never sends commands!)
+        planned_steps: list[dict[str, Any]] = []
+
+        def _plan_acts(acts: list[dict[str, Any]] | None) -> None:
+            for a in acts or []:
+                at = a.get("type")
+                if at == "condition":
+                    bok, btr = evaluate_condition(a.get("condition"), states=snapshots, now_local=local_dt, now_mono=mono)
+                    planned_steps.append({"type": "condition", "summary": f"条件分支 {'成立(IF)' if bok else '不成立(ELSE)'}：{btr}"})
+                    _plan_acts(a.get("then_actions") if bok else a.get("else_actions"))
+                elif at == "delay":
+                    planned_steps.append({"type": "delay", "summary": f"延时等待 {a.get('delay_seconds')} 秒后执行后续动作（服务端持久化）"})
+                    _plan_acts(a.get("then_actions"))
+                elif at == "parallel":
+                    sub_names = [f"{s.get('device_id')}.{s.get('property') or s.get('type')}" for s in (a.get("actions") or [])]
+                    planned_steps.append({"type": "parallel", "summary": f"并行执行：{', '.join(sub_names)}"})
+                elif at == "notify":
+                    planned_steps.append({"type": "notify", "summary": f"发送飞书通知：{a.get('title') or rule.get('name')}"})
+                elif at == "execute_scene":
+                    planned_steps.append({"type": "execute_scene", "summary": f"执行智能场景：{a.get('scene_id')}"})
+                else:
+                    did = a.get("device_id")
+                    st = snapshots.get(str(did)) or {}
+                    offline_note = "（当前离线，实际执行将按离线策略处理）" if st.get("online") is False else ""
+                    planned_steps.append({
+                        "type": at,
+                        "device_id": did,
+                        "summary": f"拟执行 {did}.{a.get('property') or at} -> {a.get('value')}{offline_note}",
+                    })
+
+        _plan_acts(rule.get("actions"))
+        validation = validate_rule_integrity(rule, existing_rules=self.store.list_rules())
+
+        return {
+            "simulated": True,
+            "dry_run": True,
+            "automation_id": rule.get("automation_id"),
+            "name": rule.get("name"),
+            "evaluated_at": local_dt.isoformat(),
+            "timezone": os.getenv("GREE_TIMEZONE", "Asia/Shanghai"),
+            "triggers_matched": any_trig,
+            "trigger_details": trigger_evals,
+            "conditions_matched": cond_ok,
+            "condition_trace": cond_trace,
+            "would_execute": bool(any_trig and cond_ok),
+            "planned_steps": planned_steps,
+            "device_snapshots": snapshots,
+            "validation": validation,
+            "note": "模拟执行仅读取实时设备状态并推演结果，未向任何设备发送控制指令。",
+        }
 
 
 automation_engine = AutomationEngine()

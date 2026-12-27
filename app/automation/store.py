@@ -161,6 +161,12 @@ class AutomationStore:
                 conn.executescript(SCHEMA_SQL)
                 conn.commit()
                 self._initialized_path = path
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(automations)").fetchall()}
+                if "category" not in cols:
+                    conn.execute("ALTER TABLE automations ADD COLUMN category TEXT NOT NULL DEFAULT '通用'")
+                if "priority" not in cols:
+                    conn.execute("ALTER TABLE automations ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+                conn.commit()
                 self._seed_defaults_if_needed(conn)
             with conn:
                 yield conn
@@ -206,6 +212,8 @@ class AutomationStore:
             "automation_id": row["automation_id"],
             "name": row["name"],
             "description": row["description"],
+            "category": row["category"] if "category" in row.keys() else "通用",
+            "priority": int(row["priority"]) if "priority" in row.keys() else 50,
             "enabled": bool(row["enabled"]),
             "sort_order": row["sort_order"],
             "triggerType": row["trigger_type"],
@@ -234,7 +242,7 @@ class AutomationStore:
                 sql = "SELECT * FROM automations"
                 if enabled_only:
                     sql += " WHERE enabled = 1"
-                sql += " ORDER BY sort_order ASC, created_at ASC"
+                sql += " ORDER BY priority DESC, sort_order ASC, created_at ASC"
                 rows = conn.execute(sql).fetchall()
                 return [self._row_to_rule(r) for r in rows]
 
@@ -256,15 +264,17 @@ class AutomationStore:
                 conn.execute(
                     """
                     INSERT INTO automations (
-                        automation_id, name, description, enabled, sort_order, trigger_type,
+                        automation_id, name, description, category, priority, enabled, sort_order, trigger_type,
                         triggers_json, conditions_json, actions_json, exit_conditions_json,
                         execution_policy_json, version, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                     """,
                     (
                         aid,
                         payload.name.strip(),
                         payload.description.strip(),
+                        (payload.category or "通用").strip(),
+                        int(payload.priority),
                         1 if payload.enabled else 0,
                         order,
                         payload.trigger_type,
@@ -304,6 +314,8 @@ class AutomationStore:
                 fields = {
                     "name": payload.name.strip() if payload.name is not None else existing["name"],
                     "description": payload.description.strip() if payload.description is not None else existing["description"],
+                    "category": (payload.category.strip() or "通用") if payload.category is not None else (existing["category"] if "category" in existing.keys() else "通用"),
+                    "priority": int(payload.priority) if payload.priority is not None else (int(existing["priority"]) if "priority" in existing.keys() else 50),
                     "enabled": (1 if payload.enabled else 0) if payload.enabled is not None else existing["enabled"],
                     "sort_order": payload.sort_order if payload.sort_order is not None else existing["sort_order"],
                     "trigger_type": payload.trigger_type if payload.trigger_type is not None else existing["trigger_type"],
@@ -318,7 +330,7 @@ class AutomationStore:
                 conn.execute(
                     """
                     UPDATE automations SET
-                        name = ?, description = ?, enabled = ?, sort_order = ?, trigger_type = ?,
+                        name = ?, description = ?, category = ?, priority = ?, enabled = ?, sort_order = ?, trigger_type = ?,
                         triggers_json = ?, conditions_json = ?, actions_json = ?,
                         exit_conditions_json = ?, execution_policy_json = ?,
                         version = ?, updated_at = ?
@@ -327,6 +339,8 @@ class AutomationStore:
                     (
                         fields["name"],
                         fields["description"],
+                        fields["category"],
+                        fields["priority"],
                         fields["enabled"],
                         fields["sort_order"],
                         fields["trigger_type"],
@@ -343,6 +357,75 @@ class AutomationStore:
                 conn.commit()
                 row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (automation_id,)).fetchone()
                 return self._row_to_rule(row)
+
+    def duplicate_rule(self, automation_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                existing = conn.execute(
+                    "SELECT * FROM automations WHERE automation_id = ?", (automation_id,)
+                ).fetchone()
+                if not existing:
+                    return None
+                new_id = f"auto_{uuid.uuid4().hex[:12]}"
+                now = utc_now_iso()
+                max_order = conn.execute("SELECT COALESCE(MAX(sort_order), -1) FROM automations").fetchone()[0]
+                copy_name = f"{existing['name'][:72]}（副本）"
+                cat = existing["category"] if "category" in existing.keys() else "通用"
+                prio = int(existing["priority"]) if "priority" in existing.keys() else 50
+                conn.execute(
+                    """
+                    INSERT INTO automations (
+                        automation_id, name, description, category, priority, enabled, sort_order, trigger_type,
+                        triggers_json, conditions_json, actions_json, exit_conditions_json,
+                        execution_policy_json, version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        new_id,
+                        copy_name,
+                        existing["description"],
+                        cat,
+                        prio,
+                        int(max_order) + 1,
+                        existing["trigger_type"],
+                        existing["triggers_json"],
+                        existing["conditions_json"],
+                        existing["actions_json"],
+                        existing["exit_conditions_json"],
+                        existing["execution_policy_json"],
+                        now,
+                        now,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (new_id,)).fetchone()
+                return self._row_to_rule(row)
+
+    def rule_execution_stats(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT automation_id,
+                           COUNT(*) AS total,
+                           SUM(CASE WHEN status IN ('success', 'ok', 'completed') THEN 1 ELSE 0 END) AS ok_cnt,
+                           SUM(CASE WHEN status IN ('failed', 'error', 'partial_success') THEN 1 ELSE 0 END) AS fail_cnt
+                    FROM automation_executions
+                    GROUP BY automation_id
+                    """
+                ).fetchall()
+                out: dict[str, dict[str, Any]] = {}
+                for r in rows:
+                    tot = int(r["total"] or 0)
+                    ok = int(r["ok_cnt"] or 0)
+                    fail = int(r["fail_cnt"] or 0)
+                    out[r["automation_id"]] = {
+                        "run_count": tot,
+                        "success_count": ok,
+                        "failed_count": fail,
+                        "success_rate": round((ok / tot) * 100, 1) if tot > 0 else None,
+                    }
+                return out
 
     def delete_rule(self, automation_id: str) -> bool:
         with self._lock:

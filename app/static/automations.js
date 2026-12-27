@@ -1,32 +1,66 @@
-// Smart Home Custom Automation Engine V1.0 — Visual IF/THEN/ELSE Editor & Monitor
-// Works seamlessly on both H5 mobile and Desktop, reusing unified Design Tokens.
+/* ==========================================================================
+   Smart Home Automation System V2.0 (H5 & Desktop)
+   Natural-language Chinese editor · Business-name multi-select · Dry-run simulation
+   ========================================================================== */
+(function (global) {
+  "use strict";
 
-function createAutomationsPanel({ container, mobile, api, headers, showToast }) {
-  if (!container) return { load: async () => {}, render: () => {} };
+  const CATEGORIES = ["全部", "卫浴", "温控", "照明", "影音", "安防", "通用"];
+  const RULE_CATEGORIES = ["卫浴", "温控", "照明", "影音", "安防", "通用"];
+  const WEEKDAYS_SHORT = ["一", "二", "三", "四", "五", "六", "日"];
 
-  let mode = "list"; // 'list' | 'editor' | 'logs'
-  let rules = [];
-  let capabilities = { devices: [], scenes: [], operators: [] };
-  let summary = { total_rules: 0, enabled_rules: 0, pending_tasks: [], ownership: [] };
-  let logs = [];
-  let logFilter = { automation_id: "", status: "" };
-  let draft = null;
-  let editingId = null;
-  let busy = false;
+  const STATUS_META = {
+    success: { label: "成功", cls: "is-ok" },
+    ok: { label: "成功", cls: "is-ok" },
+    completed: { label: "成功", cls: "is-ok" },
+    partial_success: { label: "部分成功", cls: "is-warn" },
+    failed: { label: "失败", cls: "is-err" },
+    error: { label: "失败", cls: "is-err" },
+    skipped: { label: "已跳过", cls: "" },
+    cancelled: { label: "已取消", cls: "" },
+    running: { label: "执行中", cls: "is-brand" },
+    pending: { label: "等待执行", cls: "is-brand" },
+  };
 
-  const esc = (v) =>
-    String(v ?? "")
+  const PHASE_LABELS = {
+    trigger: "触发事件",
+    condition: "条件判断",
+    action: "下发动作",
+    readback: "状态回读",
+    delay: "延时任务",
+    exit: "退出联动",
+    manual_override: "手动优先",
+    notify: "通知推送",
+  };
+
+  const OP_LABELS = {
+    EQ: "等于",
+    NE: "不等于",
+    GT: "大于",
+    GTE: "大于等于",
+    LT: "小于",
+    LTE: "小于等于",
+    IN: "属于任一",
+    NOT_IN: "不属于",
+    BETWEEN: "位于区间",
+    STATE_DURATION: "持续满足",
+  };
+
+  function esc(v) {
+    return String(v == null ? "" : v)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
 
   function fmtTime(iso) {
     if (!iso) return "—";
     try {
       const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
       const p = (n) => String(n).padStart(2, "0");
-      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
     } catch {
       return String(iso);
     }
@@ -36,967 +70,1374 @@ function createAutomationsPanel({ container, mobile, api, headers, showToast }) 
     if (!iso) return "";
     const sec = Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 1000));
     if (!Number.isFinite(sec)) return "";
-    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    return `${Math.floor(sec / 60)}分${String(sec % 60).padStart(2, "0")}秒`;
   }
 
-  function deviceName(did) {
-    const found = (capabilities.devices || []).find((d) => d.device_id === did);
-    return found ? found.name : (did === "clock" ? "定时时钟" : did || "设备");
-  }
+  function createAutomationsPanel({ container, mobile, api, headers, showToast }) {
+    if (!container) return { load: async () => {}, render: () => {} };
 
-  function deviceObj(did) {
-    return (capabilities.devices || []).find((d) => d.device_id === did) || null;
-  }
+    let mode = "list"; // 'list' | 'editor' | 'logs'
+    let rules = [];
+    let capabilities = { devices: [], scenes: [], operators: [] };
+    let summary = { total_rules: 0, enabled_rules: 0, pending_tasks: [], ownership: [] };
+    let logs = [];
+    let searchQuery = "";
+    let filterCategory = "全部";
+    let logFilter = { automation_id: "", status: "" };
+    let simResults = {}; // automation_id -> simulation response
+    let draft = null;
+    let editingId = null;
+    let validationFeedback = null;
+    let busy = false;
 
-  function propOptionsFor(did) {
-    const d = deviceObj(did);
-    return d && Array.isArray(d.properties) ? d.properties : [];
-  }
-
-  function parseInputVal(raw, propDef, op) {
-    if (op === "IN" || op === "NOT_IN" || op === "BETWEEN") {
-      return String(raw)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => {
-          if (s === "true") return true;
-          if (s === "false") return false;
-          const n = Number(s);
-          return Number.isFinite(n) && s !== "" ? n : s;
-        });
+    function deviceObj(did) {
+      return (capabilities.devices || []).find((d) => d.device_id === did) || null;
     }
-    if (propDef?.type === "bool") return raw === "true" || raw === true;
-    if (propDef?.type === "number" || propDef?.type === "enum") {
-      const n = Number(raw);
-      return Number.isFinite(n) && String(raw).trim() !== "" ? n : raw;
+
+    function deviceName(did) {
+      if (did === "clock") return "定时时钟";
+      if (did === "manual") return "手动触发";
+      const d = deviceObj(did);
+      return d ? d.name : did || "设备";
     }
-    return raw;
-  }
 
-  function formatValForInput(val) {
-    if (Array.isArray(val)) return val.join(",");
-    if (val === undefined || val === null) return "";
-    return String(val);
-  }
+    function propsFor(did, writableOnly = false) {
+      const d = deviceObj(did);
+      if (!d || !Array.isArray(d.properties)) return [];
+      return writableOnly ? d.properties.filter((p) => p.writable !== false) : d.properties;
+    }
 
-  function makeEmptyDraft() {
-    const firstDev = capabilities.devices?.[0]?.device_id || "aupu";
-    const firstProp = propOptionsFor(firstDev)[0]?.key || "mode";
-    return {
-      name: "",
-      description: "",
-      enabled: true,
-      trigger_type: "device_state",
-      triggers: [{ type: "device_state", device_id: firstDev, property: firstProp, operator: "EQ", value: 1, on_enter_only: true }],
-      conditionLogic: "AND",
-      useTimeRange: false,
-      startTime: "21:00",
-      endTime: "06:00",
-      extraConditions: [],
-      actions: [
-        { type: "device_set_value", device_id: "water-heater", property: "preheat", value: true, skip_if_already_active: true, claim_ownership: true },
-      ],
-      delayEnabled: false,
-      delaySeconds: 300,
-      delayDeviceId: "water-heater",
-      delayProperty: "preheat",
-      delayValue: false,
-      exitEnabled: false,
-      exitDeviceId: firstDev,
-      exitProperty: firstProp,
-      exitOperator: "NOT_IN",
-      exitValue: [1, 2],
-      exitCancelDelayed: true,
-      exitActionDeviceId: "water-heater",
-      exitActionProperty: "preheat",
-      exitActionValue: false,
-      cooldownSeconds: 5,
-      respectManualOverride: true,
-    };
-  }
+    function propDefFor(did, key) {
+      return propsFor(did, false).find((p) => p.key === key) || null;
+    }
 
-  function ruleToDraft(rule) {
-    const conds = rule.conditions || { operator: "AND", children: [] };
-    const children = Array.isArray(conds.children) ? conds.children : [];
-    const timeCond = children.find((c) => c.operator === "TIME_RANGE");
-    const extraConds = children.filter((c) => c.operator !== "TIME_RANGE");
+    function sceneName(sid) {
+      const s = (capabilities.scenes || []).find((x) => x.id === sid);
+      return s ? s.name : sid || "场景";
+    }
 
-    // Flatten top-level or IF-wrapped actions for approachable visual editing
-    const flatActions = [];
-    let delayAct = null;
-    const walkActs = (list) => {
-      for (const a of list || []) {
-        if (a.type === "condition" && Array.isArray(a.then_actions)) {
-          walkActs(a.then_actions);
-        } else if (a.type === "delay") {
-          delayAct = a;
-        } else {
-          flatActions.push({ ...a });
+    function formatValueHuman(did, propKey, val) {
+      const pdef = propDefFor(did, propKey);
+      if (Array.isArray(val)) {
+        return val.map((v) => formatValueHuman(did, propKey, v)).join("、");
+      }
+      if (pdef && pdef.type === "bool") return val ? "开启" : "关闭";
+      if (pdef && Array.isArray(pdef.options)) {
+        const hit = pdef.options.find((o) => String(o.value) === String(val));
+        if (hit) return hit.label;
+      }
+      if (pdef && pdef.unit && val !== "" && val != null) return `${val}${pdef.unit}`;
+      return String(val == null ? "" : val);
+    }
+
+    function defaultValForProp(pdef, op) {
+      if (!pdef) return op === "IN" || op === "NOT_IN" ? [] : "";
+      if (op === "IN" || op === "NOT_IN") {
+        if (Array.isArray(pdef.options) && pdef.options.length) return [pdef.options[0].value];
+        return [];
+      }
+      if (op === "BETWEEN") {
+        const lo = pdef.min != null ? Number(pdef.min) : 18;
+        const hi = pdef.max != null ? Math.min(Number(pdef.max), lo + 8) : 26;
+        return [lo, hi];
+      }
+      if (pdef.type === "bool") return true;
+      if (Array.isArray(pdef.options) && pdef.options.length) return pdef.options[0].value;
+      if (pdef.type === "number" || pdef.type === "int" || pdef.type === "float") {
+        return pdef.min != null ? Number(pdef.min) : 20;
+      }
+      return "";
+    }
+
+    function operatorsForProp(pdef) {
+      if (!pdef) return ["EQ", "NE"];
+      if (pdef.type === "bool") return ["EQ", "NE"];
+      if (Array.isArray(pdef.options) && pdef.options.length) return ["EQ", "NE", "IN", "NOT_IN"];
+      if (pdef.type === "number" || pdef.type === "int" || pdef.type === "float") {
+        return ["LT", "LTE", "GT", "GTE", "EQ", "BETWEEN"];
+      }
+      return ["EQ", "NE"];
+    }
+
+    /* ---------------- Natural Language Summary Builder ---------------- */
+    function describeRuleNatural(ruleOrDraft, isDraft = false) {
+      const trigs = isDraft ? ruleOrDraft.triggers : ruleOrDraft.triggers || [];
+      const trigStrs = trigs.map((t) => {
+        if (t.type === "time" || t.type === "schedule") {
+          const wds = Array.isArray(t.weekdays) && t.weekdays.length && t.weekdays.length < 7
+            ? `每周${t.weekdays.map((d) => WEEKDAYS_SHORT[d - 1] || "").join("")}`
+            : "每天";
+          return `${wds} ${t.at_time || "07:00"}`;
+        }
+        if (t.type === "device_online") return `${deviceName(t.device_id)}上线`;
+        if (t.type === "device_offline") return `${deviceName(t.device_id)}离线`;
+        const pdef = propDefFor(t.device_id, t.property);
+        const plabel = pdef ? pdef.label : t.property || "状态";
+        const vlabel = formatValueHuman(t.device_id, t.property, t.value);
+        const op = t.operator || "EQ";
+        const prefix = t.on_enter_only === false ? "处于" : "进入";
+        if (op === "IN") return `${deviceName(t.device_id)}${prefix}${vlabel}`;
+        if (op === "NOT_IN") return `${deviceName(t.device_id)}离开${vlabel}`;
+        if (op === "BETWEEN" && Array.isArray(t.value)) return `${deviceName(t.device_id)}${plabel}在${t.value[0]}~${t.value[1]}`;
+        return `${deviceName(t.device_id)}${plabel}${OP_LABELS[op] || op}${vlabel}`;
+      });
+
+      const condParts = [];
+      if (isDraft) {
+        if (ruleOrDraft.useTimeRange) {
+          const cross = ruleOrDraft.startTime > ruleOrDraft.endTime ? "次日" : "";
+          condParts.push(`时间在 ${ruleOrDraft.startTime} 至 ${cross}${ruleOrDraft.endTime}`);
+        }
+        for (const c of ruleOrDraft.extraConditions || []) {
+          const pdef = propDefFor(c.device_id, c.property);
+          condParts.push(`${deviceName(c.device_id)}${pdef ? pdef.label : c.property}${OP_LABELS[c.operator] || c.operator}${formatValueHuman(c.device_id, c.property, c.value)}`);
+        }
+      } else if (ruleOrDraft.conditions) {
+        const walkC = (n) => {
+          if (!n) return;
+          if (n.operator === "AND" || n.operator === "OR") {
+            (n.children || []).forEach(walkC);
+            return;
+          }
+          if (n.operator === "TIME_RANGE") {
+            const cross = (n.start_time || "") > (n.end_time || "") ? "次日" : "";
+            condParts.push(`时间 ${n.start_time}–${cross}${n.end_time}`);
+            return;
+          }
+          const pdef = propDefFor(n.device_id, n.property);
+          condParts.push(`${deviceName(n.device_id)}${pdef ? pdef.label : n.property}${OP_LABELS[n.operator] || n.operator}${formatValueHuman(n.device_id, n.property, n.value)}`);
+        };
+        walkC(ruleOrDraft.conditions);
+      }
+
+      const actParts = [];
+      const walkA = (arr) => {
+        for (const a of arr || []) {
+          if (a.type === "condition") {
+            walkA(a.then_actions);
+          } else if (a.type === "delay") {
+            const mins = Math.round(Number(a.delay_seconds || 0) / 60);
+            const tStr = Number(a.delay_seconds || 0) >= 60 && Number(a.delay_seconds) % 60 === 0 ? `${mins}分钟` : `${a.delay_seconds}秒`;
+            const sub = (a.then_actions || []).map((sa) => `${deviceName(sa.device_id)}${formatValueHuman(sa.device_id, sa.property, sa.value)}`).join("、");
+            actParts.push(`${tStr}后${sub || "执行后续动作"}`);
+          } else if (a.type === "parallel") {
+            const subs = (a.actions || []).map((sa) => `${deviceName(sa.device_id)}${sa.type === "device_off" ? "关闭" : sa.type === "device_on" ? "开启" : formatValueHuman(sa.device_id, sa.property, sa.value)}`);
+            actParts.push(`并行[${subs.join(" + ")}]`);
+          } else if (a.type === "execute_scene") {
+            actParts.push(`执行场景「${sceneName(a.scene_id)}」`);
+          } else if (a.type === "notify") {
+            actParts.push(`飞书通知「${a.title || "自动化通知"}」`);
+          } else if (a.type === "device_on") {
+            actParts.push(`开启${deviceName(a.device_id)}`);
+          } else if (a.type === "device_off") {
+            actParts.push(`关闭${deviceName(a.device_id)}`);
+          } else {
+            const pdef = propDefFor(a.device_id, a.property);
+            actParts.push(`${deviceName(a.device_id)}${pdef ? pdef.label : a.property}设为${formatValueHuman(a.device_id, a.property, a.value)}`);
+          }
+        }
+      };
+      walkA(ruleOrDraft.actions || []);
+      if (isDraft && ruleOrDraft.delayEnabled) {
+        const sec = Number(ruleOrDraft.delaySeconds || 300);
+        const tStr = sec >= 60 && sec % 60 === 0 ? `${sec / 60}分钟` : `${sec}秒`;
+        actParts.push(`${tStr}后${deviceName(ruleOrDraft.delayDeviceId)}${formatValueHuman(ruleOrDraft.delayDeviceId, ruleOrDraft.delayProperty, ruleOrDraft.delayValue)}`);
+      }
+
+      const logicWord = (isDraft ? ruleOrDraft.conditionLogic : (ruleOrDraft.conditions && ruleOrDraft.conditions.operator)) === "OR" ? " 或 " : " 且 ";
+      let text = `当${trigStrs.join(" 或 ") || "条件触发"}`;
+      if (condParts.length) text += `，同时满足${condParts.join(logicWord)}`;
+      text += `时，${actParts.join(" → ") || "执行设定动作"}`;
+      const hasExit = isDraft ? ruleOrDraft.exitEnabled : Boolean(ruleOrDraft.exit_conditions && ruleOrDraft.exit_conditions.enabled);
+      if (hasExit) text += "；退出触发状态时自动恢复并取消延时";
+      return text + "。";
+    }
+
+    function collectInvolvedDevices(rule) {
+      const set = new Set();
+      (rule.triggers || []).forEach((t) => t.device_id && set.add(t.device_id));
+      const walkA = (arr) => {
+        for (const a of arr || []) {
+          if (a.device_id) set.add(a.device_id);
+          walkA(a.then_actions);
+          walkA(a.else_actions);
+          walkA(a.actions);
+        }
+      };
+      walkA(rule.actions);
+      return Array.from(set).map(deviceName);
+    }
+
+    /* ---------------- Draft Conversion ---------------- */
+    function makeEmptyDraft() {
+      const firstDev = capabilities.devices?.[0]?.device_id || "aupu";
+      const firstProp = propsFor(firstDev, false)[0];
+      return {
+        name: "",
+        description: "",
+        category: "通用",
+        priority: 50,
+        enabled: true,
+        triggers: [{
+          type: "device_state",
+          device_id: firstDev,
+          property: firstProp ? firstProp.key : "mode",
+          operator: firstProp && Array.isArray(firstProp.options) ? "IN" : "EQ",
+          value: defaultValForProp(firstProp, firstProp && Array.isArray(firstProp.options) ? "IN" : "EQ"),
+          on_enter_only: true,
+          at_time: "21:00",
+          weekdays: [1, 2, 3, 4, 5, 6, 7],
+        }],
+        conditionLogic: "AND",
+        useTimeRange: false,
+        startTime: "21:00",
+        endTime: "01:00",
+        dateStart: "",
+        dateEnd: "",
+        extraConditions: [],
+        actions: [{
+          type: "device_set_value",
+          device_id: "water-heater",
+          property: "preheat",
+          value: true,
+          skip_if_already_active: true,
+          claim_ownership: true,
+        }],
+        delayEnabled: false,
+        delaySeconds: 300,
+        delayDeviceId: "water-heater",
+        delayProperty: "preheat",
+        delayValue: false,
+        exitEnabled: false,
+        exitDeviceId: firstDev,
+        exitProperty: firstProp ? firstProp.key : "mode",
+        exitOperator: "NOT_IN",
+        exitValue: [1, 2],
+        exitCancelDelayed: true,
+        exitActionDeviceId: "water-heater",
+        exitActionProperty: "preheat",
+        exitActionValue: false,
+        cooldownSeconds: 5,
+        timeoutSeconds: 15,
+        maxRetries: 1,
+        overlapPolicy: "ignore",
+        respectManual: true,
+        ownershipTracking: true,
+      };
+    }
+
+    function ruleToDraft(rule) {
+      const d = makeEmptyDraft();
+      d.name = rule.name || "";
+      d.description = rule.description || "";
+      d.category = rule.category || "通用";
+      d.priority = Number(rule.priority ?? 50);
+      d.enabled = Boolean(rule.enabled);
+      d.triggers = (rule.triggers || []).map((t) => ({
+        type: t.type || "device_state",
+        device_id: t.device_id || "aupu",
+        property: t.property || "mode",
+        operator: t.operator || "EQ",
+        value: t.value !== undefined ? t.value : "",
+        on_enter_only: t.on_enter_only !== false,
+        at_time: t.at_time || "21:00",
+        weekdays: Array.isArray(t.weekdays) && t.weekdays.length ? [...t.weekdays] : [1, 2, 3, 4, 5, 6, 7],
+      }));
+      if (rule.conditions) {
+        d.conditionLogic = rule.conditions.operator === "OR" ? "OR" : "AND";
+        const children = rule.conditions.children && rule.conditions.children.length ? rule.conditions.children : [rule.conditions];
+        d.extraConditions = [];
+        for (const ch of children) {
+          if (ch.operator === "TIME_RANGE") {
+            d.useTimeRange = true;
+            d.startTime = ch.start_time || "21:00";
+            d.endTime = ch.end_time || "06:00";
+            d.dateStart = ch.date_start || "";
+            d.dateEnd = ch.date_end || "";
+          } else if (ch.device_id) {
+            d.extraConditions.push({
+              device_id: ch.device_id,
+              property: ch.property || "power",
+              operator: ch.operator || "EQ",
+              value: ch.value,
+            });
+          }
         }
       }
-    };
-    walkActs(rule.actions);
+      // Flatten top-level or branch-wrapped primary actions + delay
+      const flat = [];
+      const extract = (arr) => {
+        for (const a of arr || []) {
+          if (a.type === "condition" && Array.isArray(a.then_actions)) {
+            extract(a.then_actions);
+          } else if (a.type === "delay") {
+            d.delayEnabled = true;
+            d.delaySeconds = Number(a.delay_seconds || 300);
+            const firstThen = (a.then_actions || [])[0];
+            if (firstThen) {
+              d.delayDeviceId = firstThen.device_id || a.device_id || "water-heater";
+              d.delayProperty = firstThen.property || a.property || "preheat";
+              d.delayValue = firstThen.value !== undefined ? firstThen.value : false;
+            }
+          } else {
+            flat.push(JSON.parse(JSON.stringify(a)));
+          }
+        }
+      };
+      extract(rule.actions || []);
+      if (flat.length) d.actions = flat;
 
-    const ec = rule.exit_conditions || {};
-    const ecTrig = (ec.triggers || [])[0] || {};
-    const ecAct = (ec.actions || [])[0] || {};
-    const delayFollow = (delayAct?.then_actions || [])[0] || {};
-
-    return {
-      name: rule.name || "",
-      description: rule.description || "",
-      enabled: Boolean(rule.enabled),
-      trigger_type: rule.trigger_type || "device_state",
-      triggers: (rule.triggers || []).map((t) => ({ ...t })),
-      conditionLogic: conds.operator === "OR" ? "OR" : "AND",
-      useTimeRange: Boolean(timeCond),
-      startTime: timeCond?.start_time || "21:00",
-      endTime: timeCond?.end_time || "06:00",
-      extraConditions: extraConds.map((c) => ({ ...c })),
-      actions: flatActions.length ? flatActions : [{ type: "device_on", device_id: "opple", property: "power", value: true }],
-      delayEnabled: Boolean(delayAct),
-      delaySeconds: delayAct?.delay_seconds || 300,
-      delayDeviceId: delayFollow.device_id || delayAct?.device_id || "water-heater",
-      delayProperty: delayFollow.property || delayAct?.property || "preheat",
-      delayValue: delayFollow.value ?? false,
-      exitEnabled: Boolean(ec.enabled),
-      exitDeviceId: ecTrig.device_id || rule.triggers?.[0]?.device_id || "aupu",
-      exitProperty: ecTrig.property || rule.triggers?.[0]?.property || "mode",
-      exitOperator: ecTrig.operator || "NOT_IN",
-      exitValue: ecTrig.value ?? [1, 2],
-      exitCancelDelayed: ec.cancel_delayed_tasks !== false,
-      exitActionDeviceId: ecAct.device_id || delayFollow.device_id || "water-heater",
-      exitActionProperty: ecAct.property || delayFollow.property || "preheat",
-      exitActionValue: ecAct.value ?? false,
-      cooldownSeconds: rule.execution_policy?.cooldown_seconds ?? 5,
-      respectManualOverride: rule.execution_policy?.respect_manual_override !== false,
-    };
-  }
-
-  function draftToPayload(d) {
-    const condChildren = [];
-    if (d.useTimeRange) {
-      condChildren.push({ operator: "TIME_RANGE", start_time: d.startTime || "21:00", end_time: d.endTime || "06:00" });
+      const ex = rule.exit_conditions;
+      if (ex && ex.enabled) {
+        d.exitEnabled = true;
+        d.exitCancelDelayed = ex.cancel_delayed_tasks !== false;
+        const et = (ex.triggers || [])[0];
+        if (et) {
+          d.exitDeviceId = et.device_id || d.exitDeviceId;
+          d.exitProperty = et.property || d.exitProperty;
+          d.exitOperator = et.operator || "NOT_IN";
+          d.exitValue = et.value !== undefined ? et.value : [1, 2];
+        }
+        const ea = (ex.actions || [])[0];
+        if (ea) {
+          d.exitActionDeviceId = ea.device_id || d.exitActionDeviceId;
+          d.exitActionProperty = ea.property || d.exitActionProperty;
+          d.exitActionValue = ea.value !== undefined ? ea.value : false;
+        }
+      }
+      const p = rule.execution_policy || {};
+      d.cooldownSeconds = Number(p.cooldown_seconds ?? 5);
+      d.timeoutSeconds = Number(p.timeout_seconds ?? 15);
+      d.maxRetries = Number(p.max_retries ?? 1);
+      d.overlapPolicy = p.overlap_policy || "ignore";
+      d.respectManual = p.respect_manual_override !== false;
+      d.ownershipTracking = p.ownership_tracking !== false;
+      return d;
     }
-    for (const c of d.extraConditions || []) {
-      condChildren.push({
-        operator: c.operator || "EQ",
-        device_id: c.device_id,
-        property: c.property,
-        value: c.value,
-        ...(c.operator === "STATE_DURATION" ? { duration_seconds: Number(c.duration_seconds) || 30 } : {}),
+
+    function draftToPayload(d) {
+      const triggers = d.triggers.map((t) => {
+        if (t.type === "time" || t.type === "schedule") {
+          return { type: "time", at_time: t.at_time || "07:00", weekdays: t.weekdays && t.weekdays.length ? t.weekdays : [1, 2, 3, 4, 5, 6, 7] };
+        }
+        if (t.type === "device_online" || t.type === "device_offline") {
+          return { type: t.type, device_id: t.device_id, on_enter_only: true };
+        }
+        return {
+          type: "device_state",
+          device_id: t.device_id,
+          property: t.property,
+          operator: t.operator || "EQ",
+          value: t.value,
+          on_enter_only: Boolean(t.on_enter_only),
+        };
       });
-    }
 
-    const actions = (d.actions || []).map((a) => ({
-      type: a.type,
-      device_id: a.device_id || null,
-      property: a.property || null,
-      value: a.value,
-      scene_id: a.scene_id || null,
-      skip_if_already_active: Boolean(a.skip_if_already_active),
-      claim_ownership: Boolean(a.claim_ownership || d.delayEnabled || d.exitEnabled),
-      require_ownership: Boolean(a.require_ownership),
-    }));
+      const condChildren = [];
+      if (d.useTimeRange) {
+        const tr = { operator: "TIME_RANGE", start_time: d.startTime || "21:00", end_time: d.endTime || "01:00" };
+        if (d.dateStart) tr.date_start = d.dateStart;
+        if (d.dateEnd) tr.date_end = d.dateEnd;
+        condChildren.push(tr);
+      }
+      for (const c of d.extraConditions || []) {
+        condChildren.push({ operator: c.operator || "EQ", device_id: c.device_id, property: c.property, value: c.value });
+      }
+      const conditions = condChildren.length ? { operator: d.conditionLogic || "AND", children: condChildren } : null;
 
-    if (d.delayEnabled) {
-      actions.push({
-        type: "delay",
-        device_id: d.delayDeviceId,
-        property: d.delayProperty,
-        delay_seconds: Math.max(10, Number(d.delaySeconds) || 300),
-        then_actions: [
-          {
+      const actions = d.actions.map((a) => {
+        if (a.type === "execute_scene") return { type: "execute_scene", scene_id: a.scene_id };
+        if (a.type === "notify") return { type: "notify", title: a.title || d.name || "自动化通知", message: a.message || "", notify_event: a.notify_event || "always" };
+        if (a.type === "parallel") {
+          return {
+            type: "parallel",
+            actions: (a.actions || []).map((sa) => ({
+              type: sa.type || "device_off",
+              device_id: sa.device_id,
+              property: sa.type === "device_on" || sa.type === "device_off" ? null : sa.property,
+              value: sa.type === "device_on" || sa.type === "device_off" ? null : sa.value,
+            })),
+          };
+        }
+        if (a.type === "device_on" || a.type === "device_off") {
+          return { type: a.type, device_id: a.device_id, skip_if_already_active: Boolean(a.skip_if_already_active), claim_ownership: Boolean(a.claim_ownership) };
+        }
+        return {
+          type: "device_set_value",
+          device_id: a.device_id,
+          property: a.property,
+          value: a.value,
+          skip_if_already_active: Boolean(a.skip_if_already_active),
+          claim_ownership: Boolean(a.claim_ownership),
+        };
+      });
+
+      if (d.delayEnabled && Number(d.delaySeconds) >= 1) {
+        actions.push({
+          type: "delay",
+          device_id: d.delayDeviceId,
+          property: d.delayProperty,
+          delay_seconds: Number(d.delaySeconds),
+          then_actions: [{
             type: "device_set_value",
             device_id: d.delayDeviceId,
             property: d.delayProperty,
             value: d.delayValue,
-            require_ownership: Boolean(d.respectManualOverride),
-          },
-        ],
-      });
-    }
+            require_ownership: Boolean(d.ownershipTracking),
+          }],
+        });
+      }
 
-    const exit_conditions = d.exitEnabled
-      ? {
-          enabled: true,
-          triggers: [
-            {
+      const exit_conditions = d.exitEnabled
+        ? {
+            enabled: true,
+            triggers: [{
               type: "device_state",
               device_id: d.exitDeviceId,
               property: d.exitProperty,
               operator: d.exitOperator || "NOT_IN",
               value: d.exitValue,
               on_enter_only: true,
+            }],
+            conditions: {
+              operator: d.exitOperator || "NOT_IN",
+              device_id: d.exitDeviceId,
+              property: d.exitProperty,
+              value: d.exitValue,
             },
-          ],
-          conditions: {
-            operator: d.exitOperator || "NOT_IN",
-            device_id: d.exitDeviceId,
-            property: d.exitProperty,
-            value: d.exitValue,
-          },
-          verify_real_state: true,
-          cancel_delayed_tasks: Boolean(d.exitCancelDelayed),
-          actions: [
-            {
+            verify_real_state: true,
+            cancel_delayed_tasks: Boolean(d.exitCancelDelayed),
+            actions: [{
               type: "device_set_value",
               device_id: d.exitActionDeviceId,
               property: d.exitActionProperty,
               value: d.exitActionValue,
-              require_ownership: Boolean(d.respectManualOverride),
-            },
-          ],
+              require_ownership: Boolean(d.ownershipTracking),
+            }],
+          }
+        : { enabled: false, triggers: [], actions: [] };
+
+      return {
+        name: (d.name || "").trim() || describeRuleNatural(d, true).slice(0, 32),
+        description: (d.description || "").trim() || describeRuleNatural(d, true),
+        category: d.category || "通用",
+        priority: Number(d.priority ?? 50),
+        enabled: Boolean(d.enabled),
+        trigger_type: triggers[0]?.type || "device_state",
+        triggers,
+        conditions,
+        actions,
+        exit_conditions,
+        execution_policy: {
+          cooldown_seconds: Number(d.cooldownSeconds ?? 5),
+          timeout_seconds: Number(d.timeoutSeconds ?? 15),
+          max_retries: Number(d.maxRetries ?? 1),
+          overlap_policy: d.overlapPolicy || "ignore",
+          respect_manual_override: Boolean(d.respectManual),
+          ownership_tracking: Boolean(d.ownershipTracking),
+        },
+      };
+    }
+
+    /* ---------------- Smart Parameter Value Controls (Zero Raw Protocol Values) ---------------- */
+    function renderSmartValueControl(path, devId, propKey, op, curVal) {
+      const pdef = propDefFor(devId, propKey);
+      if ((op === "IN" || op === "NOT_IN") && pdef && Array.isArray(pdef.options) && pdef.options.length) {
+        const selected = Array.isArray(curVal) ? curVal.map(String) : (curVal !== "" && curVal != null ? [String(curVal)] : []);
+        return `
+          <div class="auto-enum-pills" aria-label="多选业务选项">
+            ${pdef.options
+              .map((o) => {
+                const active = selected.includes(String(o.value));
+                return `<button type="button" class="auto-enum-pill${active ? " is-active" : ""}" data-auto-multi="${esc(path)}::${esc(o.value)}">${active ? "✓ " : ""}${esc(o.label)}</button>`;
+              })
+              .join("")}
+          </div>
+        `;
+      }
+      if (op === "BETWEEN") {
+        const arr = Array.isArray(curVal) ? curVal : [18, 26];
+        const unit = pdef && pdef.unit ? ` (${pdef.unit})` : "";
+        return `
+          <div class="auto-row-2">
+            <input type="number" step="${pdef?.step || 1}" class="auto-input" data-auto-between="${esc(path)}:0" value="${esc(arr[0] ?? "")}" placeholder="最小值${unit}">
+            <input type="number" step="${pdef?.step || 1}" class="auto-input" data-auto-between="${esc(path)}:1" value="${esc(arr[1] ?? "")}" placeholder="最大值${unit}">
+          </div>
+        `;
+      }
+      if (pdef && pdef.type === "bool") {
+        const isTrue = curVal === true || curVal === "true";
+        return `
+          <div class="auto-row-2">
+            <button type="button" class="auto-enum-pill${isTrue ? " is-active" : ""}" data-auto-bool="${esc(path)}:1">开启</button>
+            <button type="button" class="auto-enum-pill${!isTrue ? " is-active" : ""}" data-auto-bool="${esc(path)}:0">关闭</button>
+          </div>
+        `;
+      }
+      if (pdef && Array.isArray(pdef.options) && pdef.options.length) {
+        return `
+          <select class="auto-select" data-auto-val="${esc(path)}">
+            ${pdef.options.map((o) => `<option value="${esc(o.value)}"${String(o.value) === String(curVal) ? " selected" : ""}>${esc(o.label)}</option>`).join("")}
+          </select>
+        `;
+      }
+      if (pdef && (pdef.type === "number" || pdef.type === "int" || pdef.type === "float")) {
+        return `
+          <div style="display:flex;align-items:center;gap:6px">
+            <input type="number" class="auto-input" data-auto-val="${esc(path)}" min="${pdef.min ?? ""}" max="${pdef.max ?? ""}" step="${pdef.step || 1}" value="${esc(curVal ?? "")}">
+            ${pdef.unit ? `<span class="auto-hint" style="white-space:nowrap;font-weight:700">${esc(pdef.unit)}</span>` : ""}
+          </div>
+        `;
+      }
+      return `<input type="text" class="auto-input" data-auto-val="${esc(path)}" value="${esc(Array.isArray(curVal) ? curVal.join(",") : (curVal ?? ""))}" placeholder="参数值">`;
+    }
+
+    function deviceSelectHtml(dataAttr, selectedId, writableOnly = false) {
+      const devs = (capabilities.devices || []).filter((d) => !writableOnly || (d.properties || []).some((p) => p.writable !== false));
+      return `<select class="auto-select" ${dataAttr}>${devs.map((d) => `<option value="${esc(d.device_id)}"${d.device_id === selectedId ? " selected" : ""}>${esc(d.name)}</option>`).join("")}</select>`;
+    }
+
+    function propSelectHtml(dataAttr, devId, selectedKey, writableOnly = false) {
+      const props = propsFor(devId, writableOnly);
+      return `<select class="auto-select" ${dataAttr}>${props.map((p) => `<option value="${esc(p.key)}"${p.key === selectedKey ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select>`;
+    }
+
+    /* ---------------- Views ---------------- */
+    function renderListView() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = rules.filter((r) => {
+        if (filterCategory !== "全部" && (r.category || "通用") !== filterCategory) return false;
+        if (q) {
+          const hay = `${r.name} ${r.description} ${collectInvolvedDevices(r).join(" ")}`.toLowerCase();
+          if (!hay.includes(q)) return false;
         }
-      : { enabled: false, triggers: [], actions: [] };
+        return true;
+      });
+      const pendingTasks = summary.pending_tasks || [];
 
-    const primaryType = d.triggers?.[0]?.type || "device_state";
-    return {
-      name: (d.name || "").trim(),
-      description: (d.description || "").trim(),
-      enabled: Boolean(d.enabled),
-      trigger_type: primaryType,
-      triggers: d.triggers,
-      conditions: condChildren.length ? { operator: d.conditionLogic || "AND", children: condChildren } : null,
-      actions,
-      exit_conditions,
-      execution_policy: {
-        cooldown_seconds: Math.max(0, Number(d.cooldownSeconds) || 5),
-        timeout_seconds: 15,
-        max_retries: 1,
-        overlap_policy: "ignore",
-        respect_manual_override: Boolean(d.respectManualOverride),
-        ownership_tracking: true,
-      },
-    };
-  }
-
-  function renderValueControl(nameAttr, devId, propKey, op, curVal) {
-    const pDef = propOptionsFor(devId).find((p) => p.key === propKey);
-    if (op === "IN" || op === "NOT_IN" || op === "BETWEEN") {
-      const hint = pDef?.options ? pDef.options.map((o) => `${o.value}=${o.label}`).join(" ") : "逗号分隔";
-      return `<input class="auto-input" ${nameAttr} value="${esc(formatValForInput(curVal))}" placeholder="${esc(hint)}">`;
-    }
-    if (pDef?.type === "bool") {
-      const b = curVal === true || curVal === "true";
-      return `<select class="auto-select" ${nameAttr}><option value="true" ${b ? "selected" : ""}>开启 (true)</option><option value="false" ${!b ? "selected" : ""}>关闭 (false)</option></select>`;
-    }
-    if (pDef?.type === "enum" && Array.isArray(pDef.options)) {
-      return `<select class="auto-select" ${nameAttr}>${pDef.options
-        .map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(curVal) ? "selected" : ""}>${esc(o.label)} (${esc(o.value)})</option>`)
-        .join("")}</select>`;
-    }
-    return `<input class="auto-input" ${nameAttr} value="${esc(formatValForInput(curVal))}" placeholder="目标值">`;
-  }
-
-  function renderListView() {
-    const pending = summary.pending_tasks || [];
-    const tasksHtml = pending.length
-      ? `
-        <div class="auto-tasks-card">
-          <div class="auto-tasks-head">
-            <span>运行中延时任务 (${pending.length})</span>
-            <span>服务端持久化</span>
-          </div>
-          ${pending
-            .map(
-              (t) => `
-              <div class="auto-task-row">
-                <div class="auto-task-info">
-                  <strong>${esc(deviceName(t.device_id))} · 剩余 ${esc(fmtRemaining(t.scheduled_at))}</strong>
-                  <small>计划于 ${esc(fmtTime(t.scheduled_at))} 执行</small>
-                </div>
-                <div class="auto-rule-btns">
-                  <button type="button" class="auto-btn sm is-soft" data-auto-extend="${esc(t.task_id)}">+5分</button>
-                  <button type="button" class="auto-btn sm is-danger" data-auto-cancel-task="${esc(t.task_id)}">取消</button>
-                </div>
-              </div>`
-            )
-            .join("")}
-        </div>`
-      : "";
-
-    const rulesHtml = rules.length
-      ? `<div class="auto-rule-list">${rules
-          .map((r, idx) => {
-            const t0 = (r.triggers || [])[0];
-            const trigBadge = t0
-              ? (t0.type === "time" || t0.type === "schedule"
-                  ? `定时 ${t0.at_time || ""}`
-                  : `${deviceName(t0.device_id)} · ${t0.property || t0.type}`)
-              : r.trigger_type;
-            const hasExit = Boolean(r.exit_conditions?.enabled);
-            const pendingCount = (r.pending_tasks || []).length;
-            return `
-              <article class="auto-rule-card${r.enabled ? "" : " is-disabled"}">
-                <div class="auto-rule-head">
-                  <div class="auto-rule-title-wrap">
-                    <strong>${esc(r.name)}</strong>
-                    ${r.description ? `<p>${esc(r.description)}</p>` : ""}
-                  </div>
-                  <label class="theme-toggle" aria-label="启停${esc(r.name)}">
-                    <input type="checkbox" data-auto-toggle="${esc(r.automation_id)}" ${r.enabled ? "checked" : ""}>
-                    <span class="theme-toggle-track"></span>
-                  </label>
-                </div>
-                <div class="auto-rule-chips">
-                  <span class="auto-chip is-primary">触发：${esc(trigBadge)}</span>
-                  ${hasExit ? `<span class="auto-chip">含退出条件</span>` : ""}
-                  ${pendingCount ? `<span class="auto-chip is-primary">倒计时任务 ${pendingCount}</span>` : ""}
-                  ${r.last_status === "failed" ? `<span class="auto-chip is-error">上次失败</span>` : ""}
-                </div>
-                <div class="auto-rule-foot">
-                  <span class="auto-rule-meta">${r.last_triggered_at ? `最近运行：${esc(fmtTime(r.last_triggered_at))}` : "尚未触发"}</span>
-                  <div class="auto-rule-btns">
-                    ${idx > 0 ? `<button type="button" class="auto-btn sm" data-auto-move="${esc(r.automation_id)}" data-dir="-1">上移</button>` : ""}
-                    <button type="button" class="auto-btn sm is-soft" data-auto-edit="${esc(r.automation_id)}">编辑</button>
-                    <button type="button" class="auto-btn sm" data-auto-run="${esc(r.automation_id)}">试运行</button>
-                    <button type="button" class="auto-btn sm is-danger" data-auto-del="${esc(r.automation_id)}">删除</button>
-                  </div>
-                </div>
-              </article>`;
-          })
-          .join("")}</div>`
-      : `<div class="auto-empty">尚未创建自动化规则，点击右上角「新建规则」开始配置。</div>`;
-
-    return `
-      <div class="auto-wrap">
-        <div class="auto-top-strip">
-          <div class="auto-top-stats">
-            <span class="auto-top-stat"><strong>${summary.enabled_rules}/${summary.total_rules}</strong><span>已启用</span></span>
-            <span class="auto-top-stat"><strong>${pending.length}</strong><span>延时中</span></span>
-          </div>
-          <div class="auto-top-actions">
-            <button type="button" class="auto-btn" data-auto-nav="logs">执行日志</button>
-            <button type="button" class="auto-btn is-primary" data-auto-new>+ 新建规则</button>
-          </div>
+      let html = `
+        <div class="auto-stats-strip">
+          <div class="auto-stat"><strong>${summary.total_rules || rules.length}</strong><span>全部规则</span></div>
+          <div class="auto-stat"><strong class="is-brand">${summary.enabled_rules ?? rules.filter((r) => r.enabled).length}</strong><span>已启用</span></div>
+          <div class="auto-stat"><strong>${pendingTasks.length}</strong><span>运行中延时</span></div>
         </div>
-        ${tasksHtml}
-        ${rulesHtml}
-      </div>`;
-  }
 
-  function renderEditorView() {
-    const d = draft;
-    const devOpts = (selected) =>
-      (capabilities.devices || [])
-        .map((dev) => `<option value="${esc(dev.device_id)}" ${dev.device_id === selected ? "selected" : ""}>${esc(dev.name)}</option>`)
-        .join("");
-    const propOpts = (did, selected) =>
-      propOptionsFor(did)
-        .map((p) => `<option value="${esc(p.key)}" ${p.key === selected ? "selected" : ""}>${esc(p.label)}</option>`)
-        .join("");
-    const opOpts = (selected) =>
-      ["EQ", "NE", "IN", "NOT_IN", "GT", "GTE", "LT", "LTE", "BETWEEN"]
-        .map((o) => {
-          const lbl = (capabilities.operators || []).find((x) => x.id === o)?.label || o;
-          return `<option value="${o}" ${o === selected ? "selected" : ""}>${esc(lbl)}</option>`;
-        })
-        .join("");
-    const sceneOpts = (selected) =>
-      (capabilities.scenes || [])
-        .map((s) => `<option value="${esc(s.id)}" ${s.id === selected ? "selected" : ""}>${esc(s.name)}</option>`)
-        .join("");
+        <div class="auto-search-row">
+          <input type="search" class="auto-input" data-auto-search value="${esc(searchQuery)}" placeholder="搜索规则名称或设备...">
+          <button type="button" class="auto-btn-ghost" data-auto-act="refresh" style="min-height:40px">刷新</button>
+        </div>
 
-    const triggersHtml = (d.triggers || [])
-      .map(
-        (t, i) => `
-        <div class="auto-sub-item">
-          <div class="auto-sub-bar">
-            <span>触发器 #${i + 1}</span>
-            ${d.triggers.length > 1 ? `<button type="button" class="auto-btn sm is-danger" data-ed-rm-trig="${i}">移除</button>` : ""}
-          </div>
-          <div class="auto-field-row">
-            <div class="auto-field">
-              <label>触发类型</label>
-              <select class="auto-select" data-ed-trig-type="${i}">
-                <option value="device_state" ${t.type === "device_state" ? "selected" : ""}>设备状态变化</option>
-                <option value="time" ${t.type === "time" || t.type === "schedule" ? "selected" : ""}>定时时刻</option>
-                <option value="device_online" ${t.type === "device_online" ? "selected" : ""}>设备上线</option>
-                <option value="device_offline" ${t.type === "device_offline" ? "selected" : ""}>设备离线</option>
-              </select>
+        <div class="auto-cat-strip">
+          ${CATEGORIES.map((c) => `<button type="button" class="auto-cat-pill${filterCategory === c ? " is-active" : ""}" data-auto-cat="${esc(c)}">${esc(c)}</button>`).join("")}
+        </div>
+      `;
+
+      if (pendingTasks.length > 0) {
+        html += `
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title"><span class="auto-step-tag is-delay">延时中</span>待执行延时任务 (${pendingTasks.length})</span>
             </div>
-            ${
-              t.type === "time" || t.type === "schedule"
-                ? `<div class="auto-field"><label>执行时刻</label><input class="auto-input" type="time" data-ed-trig-time="${i}" value="${esc(t.at_time || "21:00")}"></div>`
-                : `
-                  <div class="auto-field"><label>设备</label><select class="auto-select" data-ed-trig-dev="${i}">${devOpts(t.device_id)}</select></div>
-                  ${
-                    t.type === "device_state"
-                      ? `
-                        <div class="auto-field"><label>属性</label><select class="auto-select" data-ed-trig-prop="${i}">${propOpts(t.device_id, t.property)}</select></div>
-                        <div class="auto-field"><label>条件</label><select class="auto-select" data-ed-trig-op="${i}">${opOpts(t.operator)}</select></div>
-                        <div class="auto-field"><label>目标值</label>${renderValueControl(`data-ed-trig-val="${i}"`, t.device_id, t.property, t.operator, t.value)}</div>`
-                      : ""
-                  }`
-            }
-          </div>
-        </div>`
-      )
-      .join("");
-
-    const extraCondHtml = (d.extraConditions || [])
-      .map(
-        (c, i) => `
-        <div class="auto-sub-item">
-          <div class="auto-sub-bar">
-            <span>附加条件 #${i + 1}</span>
-            <button type="button" class="auto-btn sm is-danger" data-ed-rm-cond="${i}">移除</button>
-          </div>
-          <div class="auto-field-row">
-            <div class="auto-field"><label>设备</label><select class="auto-select" data-ed-cond-dev="${i}">${devOpts(c.device_id)}</select></div>
-            <div class="auto-field"><label>属性</label><select class="auto-select" data-ed-cond-prop="${i}">${propOpts(c.device_id, c.property)}</select></div>
-            <div class="auto-field"><label>运算符</label><select class="auto-select" data-ed-cond-op="${i}">${opOpts(c.operator)}</select></div>
-            <div class="auto-field"><label>值</label>${renderValueControl(`data-ed-cond-val="${i}"`, c.device_id, c.property, c.operator, c.value)}</div>
-          </div>
-        </div>`
-      )
-      .join("");
-
-    const actionsHtml = (d.actions || [])
-      .map(
-        (a, i) => `
-        <div class="auto-sub-item">
-          <div class="auto-sub-bar">
-            <span>动作 #${i + 1}</span>
-            ${d.actions.length > 1 ? `<button type="button" class="auto-btn sm is-danger" data-ed-rm-act="${i}">移除</button>` : ""}
-          </div>
-          <div class="auto-field-row">
-            <div class="auto-field">
-              <label>动作类型</label>
-              <select class="auto-select" data-ed-act-type="${i}">
-                <option value="device_set_value" ${a.type === "device_set_value" ? "selected" : ""}>设置设备属性</option>
-                <option value="device_on" ${a.type === "device_on" ? "selected" : ""}>开启设备</option>
-                <option value="device_off" ${a.type === "device_off" ? "selected" : ""}>关闭设备</option>
-                <option value="device_set_mode" ${a.type === "device_set_mode" ? "selected" : ""}>切换运行模式</option>
-                <option value="execute_scene" ${a.type === "execute_scene" ? "selected" : ""}>执行联动场景</option>
-              </select>
-            </div>
-            ${
-              a.type === "execute_scene"
-                ? `<div class="auto-field"><label>选择场景</label><select class="auto-select" data-ed-act-scene="${i}">${sceneOpts(a.scene_id)}</select></div>`
-                : `
-                  <div class="auto-field"><label>目标设备</label><select class="auto-select" data-ed-act-dev="${i}">${devOpts(a.device_id)}</select></div>
-                  ${
-                    a.type === "device_set_value" || a.type === "device_set_mode"
-                      ? `
-                        <div class="auto-field"><label>控制属性</label><select class="auto-select" data-ed-act-prop="${i}">${propOpts(a.device_id, a.property)}</select></div>
-                        <div class="auto-field"><label>目标值</label>${renderValueControl(`data-ed-act-val="${i}"`, a.device_id, a.property, "EQ", a.value)}</div>`
-                      : ""
-                  }`
-            }
-          </div>
-          ${
-            a.type !== "execute_scene"
-              ? `<label class="auto-check-row"><input type="checkbox" data-ed-act-skip="${i}" ${a.skip_if_already_active ? "checked" : ""}>若设备已处于目标状态则跳过（不接管用户手动操作）</label>`
-              : ""
-          }
-        </div>`
-      )
-      .join("");
-
-    return `
-      <div class="auto-editor">
-        <div class="auto-ed-card">
-          <div class="auto-ed-head">
-            <h4>${editingId ? "编辑自动化规则" : "新建自动化规则"}</h4>
-            <button type="button" class="auto-btn sm" data-auto-nav="list">返回列表</button>
-          </div>
-          <div class="auto-field">
-            <label>规则名称</label>
-            <input class="auto-input" data-ed-name value="${esc(d.name)}" placeholder="例如：夜间浴霸智能热水联动">
-          </div>
-          <div class="auto-field">
-            <label>规则说明</label>
-            <input class="auto-input" data-ed-desc value="${esc(d.description)}" placeholder="简短描述触发与联动逻辑">
-          </div>
-        </div>
-
-        <div class="auto-ed-card">
-          <div class="auto-ed-head">
-            <h4><span class="auto-ed-badge">WHEN</span> 触发条件</h4>
-            <button type="button" class="auto-btn sm is-soft" data-ed-add-trig>+ 添加触发</button>
-          </div>
-          ${triggersHtml}
-        </div>
-
-        <div class="auto-ed-card">
-          <div class="auto-ed-head">
-            <h4><span class="auto-ed-badge">IF</span> 附加条件与时间范围</h4>
-            <button type="button" class="auto-btn sm is-soft" data-ed-add-cond>+ 添加条件</button>
-          </div>
-          <div class="auto-field-row">
-            <div class="auto-field">
-              <label>多条件组合逻辑</label>
-              <select class="auto-select" data-ed-cond-logic>
-                <option value="AND" ${d.conditionLogic === "AND" ? "selected" : ""}>全部满足 (AND)</option>
-                <option value="OR" ${d.conditionLogic === "OR" ? "selected" : ""}>任一满足 (OR)</option>
-              </select>
-            </div>
-          </div>
-          <label class="auto-check-row"><input type="checkbox" data-ed-use-time ${d.useTimeRange ? "checked" : ""}>限定生效时间段（支持跨午夜，如 21:00 至次日 06:00）</label>
-          ${
-            d.useTimeRange
-              ? `<div class="auto-field-row">
-                  <div class="auto-field"><label>开始时间</label><input class="auto-input" type="time" data-ed-start-time value="${esc(d.startTime)}"></div>
-                  <div class="auto-field"><label>结束时间</label><input class="auto-input" type="time" data-ed-end-time value="${esc(d.endTime)}"></div>
-                </div>`
-              : ""
-          }
-          ${extraCondHtml}
-        </div>
-
-        <div class="auto-ed-card">
-          <div class="auto-ed-head">
-            <h4><span class="auto-ed-badge">THEN</span> 执行动作与延时关闭</h4>
-            <button type="button" class="auto-btn sm is-soft" data-ed-add-act>+ 添加动作</button>
-          </div>
-          ${actionsHtml}
-          <label class="auto-check-row"><input type="checkbox" data-ed-delay-en ${d.delayEnabled ? "checked" : ""}>开启后持久化延时自动关闭（服务端执行，重启可恢复）</label>
-          ${
-            d.delayEnabled
-              ? `<div class="auto-sub-item">
-                  <div class="auto-field-row">
-                    <div class="auto-field"><label>延时时长(秒)</label><input class="auto-input" type="number" min="10" max="86400" data-ed-delay-sec value="${esc(d.delaySeconds)}"></div>
-                    <div class="auto-field"><label>延时目标设备</label><select class="auto-select" data-ed-delay-dev>${devOpts(d.delayDeviceId)}</select></div>
-                    <div class="auto-field"><label>关闭属性</label><select class="auto-select" data-ed-delay-prop>${propOpts(d.delayDeviceId, d.delayProperty)}</select></div>
+            ${pendingTasks
+              .map(
+                (t) => `
+                <div class="auto-subcard">
+                  <div class="auto-card-head">
+                    <div>
+                      <strong style="font-size:13px">${esc(deviceName(t.device_id))}</strong>
+                      <div class="auto-hint">剩余 ${esc(fmtRemaining(t.scheduled_at))} · 计划 ${esc(fmtTime(t.scheduled_at))}</div>
+                    </div>
+                    <div style="display:flex;gap:5px">
+                      <button type="button" class="auto-btn-ghost" data-auto-act="extend-task" data-id="${esc(t.task_id)}">+5分</button>
+                      <button type="button" class="auto-btn-ghost is-danger" data-auto-act="cancel-task" data-id="${esc(t.task_id)}">取消</button>
+                    </div>
                   </div>
-                </div>`
-              : ""
-          }
-        </div>
-
-        <div class="auto-ed-card">
-          <div class="auto-ed-head">
-            <h4><span class="auto-ed-badge">EXIT</span> 退出条件与手动优先保护</h4>
+                </div>
+              `
+              )
+              .join("")}
           </div>
-          <label class="auto-check-row"><input type="checkbox" data-ed-manual-prio ${d.respectManualOverride ? "checked" : ""}>用户手动操作优先（不关闭用户手动开启或中途接管的设备）</label>
-          <label class="auto-check-row"><input type="checkbox" data-ed-exit-en ${d.exitEnabled ? "checked" : ""}>启用退出条件（状态恢复时立即关闭并取消未执行的延时任务）</label>
-          ${
-            d.exitEnabled
-              ? `<div class="auto-sub-item">
-                  <div class="auto-field-row">
-                    <div class="auto-field"><label>监听退出设备</label><select class="auto-select" data-ed-exit-dev>${devOpts(d.exitDeviceId)}</select></div>
-                    <div class="auto-field"><label>属性</label><select class="auto-select" data-ed-exit-prop>${propOpts(d.exitDeviceId, d.exitProperty)}</select></div>
-                    <div class="auto-field"><label>退出条件</label><select class="auto-select" data-ed-exit-op>${opOpts(d.exitOperator)}</select></div>
-                    <div class="auto-field"><label>退出值</label>${renderValueControl("data-ed-exit-val", d.exitDeviceId, d.exitProperty, d.exitOperator, d.exitValue)}</div>
-                  </div>
-                  <div class="auto-field-row">
-                    <div class="auto-field"><label>退出关闭设备</label><select class="auto-select" data-ed-exit-adev>${devOpts(d.exitActionDeviceId)}</select></div>
-                    <div class="auto-field"><label>退出关闭属性</label><select class="auto-select" data-ed-exit-aprop>${propOpts(d.exitActionDeviceId, d.exitActionProperty)}</select></div>
-                  </div>
-                  <label class="auto-check-row"><input type="checkbox" data-ed-exit-cancel ${d.exitCancelDelayed ? "checked" : ""}>退出时自动取消未执行的延时任务</label>
-                </div>`
-              : ""
-          }
-        </div>
+        `;
+      }
 
-        <div class="auto-ed-footer">
-          <button type="button" class="auto-btn" data-auto-nav="list">取消</button>
-          <button type="button" class="auto-btn is-primary" data-ed-save ${busy ? "disabled" : ""}>${busy ? "保存中…" : "保存规则"}</button>
-        </div>
-      </div>`;
-  }
+      if (!filtered.length) {
+        html += `
+          <div class="auto-empty">
+            <strong style="font-size:15px">${rules.length ? "未找到匹配的自动化规则" : "还没有自动化规则"}</strong>
+            <span class="auto-hint">支持设备状态联动、跨午夜时间条件、并行执行、延时关闭与只读模拟推演</span>
+            <button type="button" class="auto-btn-primary" data-auto-act="new-rule">+ 新建第一条规则</button>
+          </div>
+        `;
+        return html;
+      }
 
-  function renderLogsView() {
-    const ruleOpts = rules
-      .map((r) => `<option value="${esc(r.automation_id)}" ${logFilter.automation_id === r.automation_id ? "selected" : ""}>${esc(r.name)}</option>`)
-      .join("");
-    const rowsHtml = logs.length
-      ? `<div class="auto-log-list">${logs
-          .map(
-            (l) => `
-            <div class="auto-log-row">
-              <div class="auto-log-top">
-                <strong>${esc(l.automation_name)} · <span class="auto-chip ${l.status === "failed" ? "is-error" : (l.status === "ok" ? "is-primary" : "")}">${esc(l.phase)} / ${esc(l.status)}</span></strong>
-                <time>${esc(fmtTime(l.created_at))}</time>
+      html += `<div class="auto-list">${filtered
+        .map((r) => {
+          const aid = r.automation_id;
+          const st = STATUS_META[r.last_status] || null;
+          const stats = r.stats || {};
+          const devs = collectInvolvedDevices(r);
+          const conflicts = r.conflicts || [];
+          const sim = simResults[aid];
+          return `
+            <article class="auto-card${r.enabled ? "" : " is-disabled"}">
+              <div class="auto-card-head">
+                <div style="min-width:0;display:flex;flex-direction:column;gap:4px">
+                  <h4 class="auto-card-title">${esc(r.name)}</h4>
+                  <div class="auto-badges">
+                    <span class="auto-badge is-brand">${esc(r.category || "通用")}</span>
+                    ${Number(r.priority ?? 50) !== 50 ? `<span class="auto-badge">优先级 ${r.priority}</span>` : ""}
+                    ${st ? `<span class="auto-badge ${st.cls}">上次${esc(st.label)}</span>` : ""}
+                    ${stats.run_count > 0 ? `<span class="auto-badge">成功率 ${stats.success_rate}% (${stats.run_count}次)</span>` : ""}
+                  </div>
+                </div>
+                <button type="button" class="auto-switch${r.enabled ? " is-on" : ""}" data-auto-act="toggle" data-id="${esc(aid)}" aria-label="启用或停用规则"></button>
               </div>
-              <div class="auto-log-msg">${esc(l.summary)}</div>
-            </div>`
-          )
-          .join("")}</div>`
-      : `<div class="auto-empty">暂无符合条件的自动化执行日志。</div>`;
 
-    return `
-      <div class="auto-wrap">
-        <div class="auto-top-strip">
-          <strong>自动化执行日志</strong>
-          <div class="auto-top-actions">
-            <button type="button" class="auto-btn sm" data-auto-reload-logs>刷新</button>
-            <button type="button" class="auto-btn sm is-soft" data-auto-nav="list">返回规则</button>
+              <div class="auto-nl-summary">${esc(describeRuleNatural(r, false))}</div>
+
+              ${devs.length ? `<div class="auto-badges">${devs.map((dn) => `<span class="auto-badge">${esc(dn)}</span>`).join("")}</div>` : ""}
+
+              ${conflicts.length ? `<div class="auto-conflict-box">⚠ ${esc(conflicts[0])}</div>` : ""}
+
+              <div class="auto-meta-row">
+                <span>最近执行：${esc(fmtTime(r.last_triggered_at))}</span>
+                ${(r.pending_tasks || []).length ? `<span class="auto-badge is-warn">延时待执行 ${(r.pending_tasks || []).length}</span>` : ""}
+              </div>
+
+              ${
+                sim
+                  ? `<div class="auto-sim-box">
+                      <div style="display:flex;justify-content:space-between;align-items:center">
+                        <strong>模拟执行推演（只读·未控设备）</strong>
+                        <button type="button" class="auto-btn-ghost" data-auto-act="close-sim" data-id="${esc(aid)}" style="min-height:26px;padding:0 7px">收起</button>
+                      </div>
+                      <div>触发判断：<span class="auto-badge ${sim.triggers_matched ? "is-ok" : ""}">${sim.triggers_matched ? "当前满足" : "当前未触发"}</span> · 附加条件：<span class="auto-badge ${sim.conditions_matched ? "is-ok" : "is-warn"}">${sim.conditions_matched ? "满足" : "未满足"}</span>（${esc(sim.condition_trace || "无")}）</div>
+                      <div>预期动作：${(sim.planned_steps || []).map((s) => esc(s.summary)).join(" → ") || "无"}</div>
+                      <span class="auto-hint">${esc(sim.note || "")}</span>
+                    </div>`
+                  : ""
+              }
+
+              <div class="auto-card-actions">
+                <button type="button" class="auto-btn-ghost is-brand" data-auto-act="simulate" data-id="${esc(aid)}">模拟执行</button>
+                <button type="button" class="auto-btn-ghost" data-auto-act="run" data-id="${esc(aid)}">试运行</button>
+                <button type="button" class="auto-btn-ghost" data-auto-act="edit" data-id="${esc(aid)}">编辑</button>
+                <button type="button" class="auto-btn-ghost" data-auto-act="duplicate" data-id="${esc(aid)}">复制</button>
+                <button type="button" class="auto-btn-ghost" data-auto-act="logs" data-id="${esc(aid)}">日志</button>
+                <button type="button" class="auto-btn-ghost is-danger" data-auto-act="delete" data-id="${esc(aid)}">删除</button>
+              </div>
+            </article>
+          `;
+        })
+        .join("")}</div>`;
+
+      return html;
+    }
+
+    function renderEditorView() {
+      const d = draft;
+      const crossMidnight = d.useTimeRange && d.startTime > d.endTime;
+
+      let valBox = "";
+      if (validationFeedback) {
+        const errs = validationFeedback.errors || [];
+        const warns = validationFeedback.warnings || [];
+        if (errs.length) {
+          valBox += `<div class="auto-error-box"><strong>请先修正以下问题：</strong><br>${errs.map((e) => `• ${esc(e.message)}`).join("<br>")}</div>`;
+        }
+        if (warns.length) {
+          valBox += `<div class="auto-conflict-box"><strong>规则提醒：</strong><br>${warns.map((w) => `• ${esc(w.message)}`).join("<br>")}</div>`;
+        }
+      }
+
+      return `
+        <div class="auto-editor">
+          <div class="auto-preview-banner">
+            <div style="font-size:11px;opacity:0.8;margin-bottom:3px">规则自然语言预览（实时更新）</div>
+            ${esc(describeRuleNatural(d, true))}
+          </div>
+
+          ${valBox}
+
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title">基本信息</span>
+            </div>
+            <input type="text" class="auto-input" data-ed-field="name" value="${esc(d.name)}" placeholder="规则名称（留空自动生成）" maxlength="80">
+            <div class="auto-row-2">
+              <select class="auto-select" data-ed-field="category">
+                ${RULE_CATEGORIES.map((c) => `<option value="${esc(c)}"${d.category === c ? " selected" : ""}>分类：${esc(c)}</option>`).join("")}
+              </select>
+              <select class="auto-select" data-ed-field="priority">
+                <option value="90"${Number(d.priority) >= 80 ? " selected" : ""}>优先级：高 (90)</option>
+                <option value="50"${Number(d.priority) >= 30 && Number(d.priority) < 80 ? " selected" : ""}>优先级：普通 (50)</option>
+                <option value="10"${Number(d.priority) < 30 ? " selected" : ""}>优先级：低 (10)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 1. 当发生 -->
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title"><span class="auto-step-tag">当发生</span>触发事件</span>
+              <button type="button" class="auto-btn-ghost" data-ed-act="add-trig">+ 添加触发</button>
+            </div>
+            ${d.triggers
+              .map((t, idx) => {
+                const pdef = propDefFor(t.device_id, t.property);
+                const ops = operatorsForProp(pdef);
+                return `
+                  <div class="auto-subcard">
+                    <div class="auto-card-head">
+                      <select class="auto-select" data-trig-field="${idx}:type" style="flex:1">
+                        <option value="device_state"${t.type === "device_state" ? " selected" : ""}>设备状态变化</option>
+                        <option value="time"${t.type === "time" || t.type === "schedule" ? " selected" : ""}>指定时间触发</option>
+                        <option value="device_online"${t.type === "device_online" ? " selected" : ""}>设备上线</option>
+                        <option value="device_offline"${t.type === "device_offline" ? " selected" : ""}>设备离线</option>
+                      </select>
+                      ${d.triggers.length > 1 ? `<button type="button" class="auto-btn-ghost is-danger" data-ed-act="del-trig" data-idx="${idx}">删除</button>` : ""}
+                    </div>
+                    ${
+                      t.type === "time" || t.type === "schedule"
+                        ? `<input type="time" class="auto-input" data-trig-field="${idx}:at_time" value="${esc(t.at_time || "21:00")}">
+                           <div class="auto-enum-pills">
+                             ${WEEKDAYS_SHORT.map((lbl, wi) => {
+                               const iso = wi + 1;
+                               const on = (t.weekdays || []).includes(iso);
+                               return `<button type="button" class="auto-enum-pill${on ? " is-active" : ""}" data-trig-wd="${idx}:${iso}">周${lbl}</button>`;
+                             }).join("")}
+                           </div>`
+                        : t.type === "device_online" || t.type === "device_offline"
+                        ? deviceSelectHtml(`data-trig-field="${idx}:device_id"`, t.device_id, false)
+                        : `<div class="auto-row-2">
+                             ${deviceSelectHtml(`data-trig-field="${idx}:device_id"`, t.device_id, false)}
+                             ${propSelectHtml(`data-trig-field="${idx}:property"`, t.device_id, t.property, false)}
+                           </div>
+                           <div class="auto-row-2">
+                             <select class="auto-select" data-trig-field="${idx}:operator">
+                               ${ops.map((op) => `<option value="${op}"${t.operator === op ? " selected" : ""}>${OP_LABELS[op] || op}</option>`).join("")}
+                             </select>
+                             <select class="auto-select" data-trig-field="${idx}:on_enter_only">
+                               <option value="true"${t.on_enter_only !== false ? " selected" : ""}>仅状态进入时触发</option>
+                               <option value="false"${t.on_enter_only === false ? " selected" : ""}>每次满足均触发</option>
+                             </select>
+                           </div>
+                           ${renderSmartValueControl(`trig.${idx}`, t.device_id, t.property, t.operator, t.value)}`
+                    }
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+
+          <!-- 2. 同时满足 -->
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title"><span class="auto-step-tag is-cond">同时满足</span>附加条件（可选）</span>
+              <div style="display:flex;gap:5px">
+                <button type="button" class="auto-enum-pill${d.conditionLogic === "AND" ? " is-active" : ""}" data-ed-logic="AND" style="min-height:30px;padding:0 8px">全部(AND)</button>
+                <button type="button" class="auto-enum-pill${d.conditionLogic === "OR" ? " is-active" : ""}" data-ed-logic="OR" style="min-height:30px;padding:0 8px">任一(OR)</button>
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
+              <span>限制生效时间段（Asia/Shanghai）</span>
+              <input type="checkbox" data-ed-check="useTimeRange"${d.useTimeRange ? " checked" : ""} style="width:19px;height:19px;accent-color:var(--ds-brand-fill,#0066cc)">
+            </label>
+            ${
+              d.useTimeRange
+                ? `<div class="auto-subcard">
+                     <div class="auto-row-2">
+                       <input type="time" class="auto-input" data-ed-field="startTime" value="${esc(d.startTime)}">
+                       <input type="time" class="auto-input" data-ed-field="endTime" value="${esc(d.endTime)}">
+                     </div>
+                     ${crossMidnight ? `<span class="auto-hint">跨午夜时间段（${esc(d.startTime)} 至次日 ${esc(d.endTime)}），系统自动按开始时间归属当天星期。</span>` : ""}
+                     <div class="auto-row-2">
+                       <input type="date" class="auto-input" data-ed-field="dateStart" value="${esc(d.dateStart)}" aria-label="生效开始日期">
+                       <input type="date" class="auto-input" data-ed-field="dateEnd" value="${esc(d.dateEnd)}" aria-label="生效结束日期">
+                     </div>
+                   </div>`
+                : ""
+            }
+            ${(d.extraConditions || [])
+              .map((c, cidx) => {
+                const pdef = propDefFor(c.device_id, c.property);
+                const ops = operatorsForProp(pdef);
+                return `
+                  <div class="auto-subcard">
+                    <div class="auto-row-2">
+                      ${deviceSelectHtml(`data-cond-field="${cidx}:device_id"`, c.device_id, false)}
+                      ${propSelectHtml(`data-cond-field="${cidx}:property"`, c.device_id, c.property, false)}
+                    </div>
+                    <div class="auto-card-head">
+                      <select class="auto-select" data-cond-field="${cidx}:operator" style="flex:1">
+                        ${ops.map((op) => `<option value="${op}"${c.operator === op ? " selected" : ""}>${OP_LABELS[op] || op}</option>`).join("")}
+                      </select>
+                      <button type="button" class="auto-btn-ghost is-danger" data-ed-act="del-cond" data-idx="${cidx}">删除</button>
+                    </div>
+                    ${renderSmartValueControl(`cond.${cidx}`, c.device_id, c.property, c.operator, c.value)}
+                  </div>
+                `;
+              })
+              .join("")}
+            <button type="button" class="auto-btn-ghost" data-ed-act="add-cond">+ 添加设备状态条件</button>
+          </div>
+
+          <!-- 3. 执行操作 -->
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title"><span class="auto-step-tag">执行操作</span>设备联动动作</span>
+              <button type="button" class="auto-btn-ghost" data-ed-act="add-act">+ 添加动作</button>
+            </div>
+            ${d.actions
+              .map((a, aidx) => {
+                const isScene = a.type === "execute_scene";
+                const isNotify = a.type === "notify";
+                const isPar = a.type === "parallel";
+                const isSimplePow = a.type === "device_on" || a.type === "device_off";
+                return `
+                  <div class="auto-subcard">
+                    <div class="auto-card-head">
+                      <select class="auto-select" data-act-field="${aidx}:type" style="flex:1">
+                        <option value="device_set_value"${a.type === "device_set_value" || a.type === "device_set_mode" ? " selected" : ""}>设置设备参数</option>
+                        <option value="device_on"${a.type === "device_on" ? " selected" : ""}>开启设备</option>
+                        <option value="device_off"${a.type === "device_off" ? " selected" : ""}>关闭设备</option>
+                        <option value="parallel"${isPar ? " selected" : ""}>并行控制多设备</option>
+                        <option value="execute_scene"${isScene ? " selected" : ""}>执行智能场景</option>
+                        <option value="notify"${isNotify ? " selected" : ""}>发送飞书通知</option>
+                      </select>
+                      ${aidx > 0 ? `<button type="button" class="auto-btn-ghost" data-ed-act="move-act" data-idx="${aidx}:-1">↑</button>` : ""}
+                      ${d.actions.length > 1 ? `<button type="button" class="auto-btn-ghost is-danger" data-ed-act="del-act" data-idx="${aidx}">删</button>` : ""}
+                    </div>
+                    ${
+                      isScene
+                        ? `<select class="auto-select" data-act-field="${aidx}:scene_id">${(capabilities.scenes || []).map((s) => `<option value="${esc(s.id)}"${s.id === a.scene_id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
+                        : isNotify
+                        ? `<input type="text" class="auto-input" data-act-field="${aidx}:title" value="${esc(a.title || "")}" placeholder="通知标题">
+                           <input type="text" class="auto-input" data-act-field="${aidx}:message" value="${esc(a.message || "")}" placeholder="通知正文内容">`
+                        : isPar
+                        ? `${(a.actions || []).map((sa, sidx) => `<div class="auto-row-2">${deviceSelectHtml(`data-par-field="${aidx}:${sidx}:device_id"`, sa.device_id, true)}<select class="auto-select" data-par-field="${aidx}:${sidx}:type"><option value="device_off"${sa.type === "device_off" ? " selected" : ""}>关闭</option><option value="device_on"${sa.type === "device_on" ? " selected" : ""}>开启</option></select></div>`).join("")}
+                           <button type="button" class="auto-btn-ghost" data-ed-act="add-par-sub" data-idx="${aidx}">+ 添加并行设备</button>`
+                        : isSimplePow
+                        ? deviceSelectHtml(`data-act-field="${aidx}:device_id"`, a.device_id, true)
+                        : `<div class="auto-row-2">
+                             ${deviceSelectHtml(`data-act-field="${aidx}:device_id"`, a.device_id, true)}
+                             ${propSelectHtml(`data-act-field="${aidx}:property"`, a.device_id, a.property, true)}
+                           </div>
+                           ${renderSmartValueControl(`act.${aidx}`, a.device_id, a.property, "EQ", a.value)}`
+                    }
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+
+          <!-- 4. 完成后 -->
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title"><span class="auto-step-tag is-delay">完成后</span>延时恢复与退出联动（可选）</span>
+            </div>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
+              <span>执行后自动延时关闭/恢复</span>
+              <input type="checkbox" data-ed-check="delayEnabled"${d.delayEnabled ? " checked" : ""} style="width:19px;height:19px;accent-color:var(--ds-brand-fill,#0066cc)">
+            </label>
+            ${
+              d.delayEnabled
+                ? `<div class="auto-subcard">
+                     <div class="auto-enum-pills">
+                       ${[60, 300, 600, 1800].map((s) => `<button type="button" class="auto-enum-pill${Number(d.delaySeconds) === s ? " is-active" : ""}" data-ed-delay-sec="${s}">${s / 60}分钟</button>`).join("")}
+                     </div>
+                     <input type="number" min="5" max="86400" class="auto-input" data-ed-field="delaySeconds" value="${esc(d.delaySeconds)}" placeholder="延时秒数">
+                     <div class="auto-row-2">
+                       ${deviceSelectHtml('data-ed-field="delayDeviceId"', d.delayDeviceId, true)}
+                       ${propSelectHtml('data-ed-field="delayProperty"', d.delayDeviceId, d.delayProperty, true)}
+                     </div>
+                     ${renderSmartValueControl("delay", d.delayDeviceId, d.delayProperty, "EQ", d.delayValue)}
+                   </div>`
+                : ""
+            }
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
+              <span>触发状态退出时立即恢复并取消延时</span>
+              <input type="checkbox" data-ed-check="exitEnabled"${d.exitEnabled ? " checked" : ""} style="width:19px;height:19px;accent-color:var(--ds-brand-fill,#0066cc)">
+            </label>
+            ${
+              d.exitEnabled
+                ? `<div class="auto-subcard">
+                     <span class="auto-hint">当退出条件成立（如浴霸退出弱暖/强暖）且控制权归属本规则时，自动恢复目标设备并取消未执行的延时任务。</span>
+                     <div class="auto-row-2">
+                       ${deviceSelectHtml('data-ed-field="exitDeviceId"', d.exitDeviceId, false)}
+                       ${propSelectHtml('data-ed-field="exitProperty"', d.exitDeviceId, d.exitProperty, false)}
+                     </div>
+                     ${renderSmartValueControl("exit", d.exitDeviceId, d.exitProperty, d.exitOperator || "NOT_IN", d.exitValue)}
+                   </div>`
+                : ""
+            }
+          </div>
+
+          <!-- 5. 高级设置（折叠） -->
+          <details class="auto-details">
+            <summary>高级设置（防抖冷却 / 重试 / 手动优先）</summary>
+            <div class="auto-details-body">
+              <div class="auto-row-2">
+                <label class="auto-hint">冷却防抖（秒）<input type="number" min="0" max="3600" class="auto-input" data-ed-field="cooldownSeconds" value="${esc(d.cooldownSeconds)}"></label>
+                <label class="auto-hint">失败重试次数<input type="number" min="0" max="3" class="auto-input" data-ed-field="maxRetries" value="${esc(d.maxRetries)}"></label>
+              </div>
+              <label style="display:flex;align-items:center;justify-content:space-between;font-size:13px">
+                <span>尊重用户手动控制优先（推荐）</span>
+                <input type="checkbox" data-ed-check="respectManual"${d.respectManual ? " checked" : ""}>
+              </label>
+            </div>
+          </details>
+
+          <div class="auto-editor-bar">
+            <button type="button" class="auto-btn-ghost" data-ed-act="cancel">取消</button>
+            <button type="button" class="auto-btn-primary" data-ed-act="save"${busy ? " disabled" : ""}>${busy ? "保存中…" : "保存规则"}</button>
           </div>
         </div>
-        <div class="auto-log-filters">
-          <select class="auto-select" data-log-filter-auto>
+      `;
+    }
+
+    function renderLogsView() {
+      const filtered = logs.filter((l) => {
+        if (logFilter.automation_id && l.automation_id !== logFilter.automation_id) return false;
+        if (logFilter.status && l.status !== logFilter.status) return false;
+        return true;
+      });
+      return `
+        <div class="auto-row-2">
+          <select class="auto-select" data-log-filter="automation_id">
             <option value="">全部规则</option>
-            ${ruleOpts}
+            ${rules.map((r) => `<option value="${esc(r.automation_id)}"${logFilter.automation_id === r.automation_id ? " selected" : ""}>${esc(r.name)}</option>`).join("")}
           </select>
-          <select class="auto-select" data-log-filter-status>
-            <option value="" ${!logFilter.status ? "selected" : ""}>全部状态</option>
-            <option value="ok" ${logFilter.status === "ok" ? "selected" : ""}>成功 (ok)</option>
-            <option value="pending" ${logFilter.status === "pending" ? "selected" : ""}>等待中 (pending)</option>
-            <option value="skipped" ${logFilter.status === "skipped" ? "selected" : ""}>已跳过 (skipped)</option>
-            <option value="cancelled" ${logFilter.status === "cancelled" ? "selected" : ""}>已取消 (cancelled)</option>
-            <option value="failed" ${logFilter.status === "failed" ? "selected" : ""}>失败 (failed)</option>
+          <select class="auto-select" data-log-filter="status">
+            <option value="">全部状态</option>
+            <option value="ok"${logFilter.status === "ok" ? " selected" : ""}>成功</option>
+            <option value="failed"${logFilter.status === "failed" ? " selected" : ""}>失败</option>
+            <option value="skipped"${logFilter.status === "skipped" ? " selected" : ""}>已跳过</option>
+            <option value="cancelled"${logFilter.status === "cancelled" ? " selected" : ""}>已取消</option>
           </select>
         </div>
-        ${rowsHtml}
-      </div>`;
-  }
-
-  function render() {
-    if (mode === "editor" && draft) {
-      container.innerHTML = renderEditorView();
-      bindEditorEvents();
-    } else if (mode === "logs") {
-      container.innerHTML = renderLogsView();
-      bindLogEvents();
-    } else {
-      container.innerHTML = renderListView();
-      bindListEvents();
+        ${
+          filtered.length
+            ? `<div class="auto-list">${filtered
+                .map((l) => {
+                  const st = STATUS_META[l.status] || { label: l.status || "记录", cls: "" };
+                  return `
+                    <article class="auto-card" style="padding:11px 13px;gap:5px">
+                      <div class="auto-card-head">
+                        <strong style="font-size:13px">${esc(l.automation_name || l.automation_id)}</strong>
+                        <span class="auto-badge ${st.cls}">${esc(st.label)}</span>
+                      </div>
+                      <div class="auto-badges">
+                        <span class="auto-badge">${esc(PHASE_LABELS[l.phase] || l.phase)}</span>
+                        ${l.device_id ? `<span class="auto-badge">${esc(deviceName(l.device_id))}</span>` : ""}
+                        <span class="auto-hint">${esc(fmtTime(l.created_at))}</span>
+                      </div>
+                      <div class="auto-nl-summary" style="font-size:12px">${esc(l.summary)}</div>
+                    </article>
+                  `;
+                })
+                .join("")}</div>`
+            : `<div class="auto-empty"><strong>暂无执行日志</strong><span class="auto-hint">规则触发、条件跳过、手动优先移交与设备回读都会完整记录</span></div>`
+        }
+      `;
     }
-  }
 
-  function bindListEvents() {
-    container.querySelector("[data-auto-new]")?.addEventListener("click", () => {
-      editingId = null;
-      draft = makeEmptyDraft();
-      mode = "editor";
-      render();
-    });
-    container.querySelectorAll("[data-auto-nav]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        mode = btn.dataset.autoNav;
+    function render() {
+      const prevScrollY = typeof global.scrollY === "number" ? global.scrollY : 0;
+      const prevDetails = Array.from(container.querySelectorAll("details.auto-details")).map((x) => x.open);
+      container.innerHTML = `
+        <div class="auto-panel">
+          <div class="auto-topbar">
+            <div class="auto-subtabs" role="tablist">
+              <button type="button" class="auto-subtab${mode !== "logs" ? " is-active" : ""}" data-auto-mode="list">规则列表</button>
+              <button type="button" class="auto-subtab${mode === "logs" ? " is-active" : ""}" data-auto-mode="logs">执行日志</button>
+            </div>
+            ${mode === "editor" ? `<button type="button" class="auto-btn-ghost" data-ed-act="cancel">返回列表</button>` : `<button type="button" class="auto-btn-primary" data-auto-act="new-rule">+ 新建规则</button>`}
+          </div>
+          ${mode === "editor" ? renderEditorView() : mode === "logs" ? renderLogsView() : renderListView()}
+        </div>
+      `;
+      const nextDetails = container.querySelectorAll("details.auto-details");
+      prevDetails.forEach((wasOpen, i) => {
+        if (nextDetails[i] && wasOpen) nextDetails[i].open = true;
+      });
+      if (mode === "editor" && prevScrollY > 0 && typeof global.scrollTo === "function") {
+        global.scrollTo(0, prevScrollY);
+      }
+    }
+
+    /* ---------------- Event Delegation (Bound Once) ---------------- */
+    function resolvePathTarget(path) {
+      if (!draft) return null;
+      const [kind, idxStr] = path.split(".");
+      const idx = Number(idxStr);
+      if (kind === "trig") return { obj: draft.triggers[idx], key: "value", devId: draft.triggers[idx]?.device_id, propKey: draft.triggers[idx]?.property };
+      if (kind === "cond") return { obj: draft.extraConditions[idx], key: "value", devId: draft.extraConditions[idx]?.device_id, propKey: draft.extraConditions[idx]?.property };
+      if (kind === "act") return { obj: draft.actions[idx], key: "value", devId: draft.actions[idx]?.device_id, propKey: draft.actions[idx]?.property };
+      if (kind === "delay") return { obj: draft, key: "delayValue", devId: draft.delayDeviceId, propKey: draft.delayProperty };
+      if (kind === "exit") return { obj: draft, key: "exitValue", devId: draft.exitDeviceId, propKey: draft.exitProperty };
+      return null;
+    }
+
+    function coerceVal(raw, pdef) {
+      if (pdef && pdef.type === "bool") return raw === true || raw === "true" || raw === "1";
+      if (pdef && (pdef.type === "number" || pdef.type === "int" || pdef.type === "float" || pdef.type === "enum")) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && String(raw).trim() !== "") return n;
+      }
+      return raw;
+    }
+
+    container.addEventListener("click", async (ev) => {
+      const modeBtn = ev.target.closest("[data-auto-mode]");
+      if (modeBtn) {
+        mode = modeBtn.dataset.autoMode;
         if (mode === "logs") await loadLogs();
         render();
-      });
-    });
-    container.querySelectorAll("[data-auto-toggle]").forEach((chk) => {
-      chk.addEventListener("change", async () => {
-        const id = chk.dataset.autoToggle;
-        try {
-          await api(`/api/automations/${encodeURIComponent(id)}`, {
-            method: "PUT",
-            headers: headers(true),
-            body: JSON.stringify({ enabled: chk.checked }),
-          });
-          showToast(chk.checked ? "自动化规则已启用" : "自动化规则已暂停");
-          await load();
-        } catch (err) {
-          showToast(err?.message || "更新失败");
-          await load();
-        }
-      });
-    });
-    container.querySelectorAll("[data-auto-edit]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const r = rules.find((x) => x.automation_id === btn.dataset.autoEdit);
-        if (!r) return;
-        editingId = r.automation_id;
-        draft = ruleToDraft(r);
-        mode = "editor";
-        render();
-      });
-    });
-    container.querySelectorAll("[data-auto-run]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.autoRun;
-        try {
-          const res = await api(`/api/automations/${encodeURIComponent(id)}/run`, {
-            method: "POST",
-            headers: headers(true),
-          });
-          showToast(`试运行结果：${res.status || "已执行"}`);
-          await load();
-        } catch (err) {
-          showToast(err?.message || "试运行失败");
-        }
-      });
-    });
-    container.querySelectorAll("[data-auto-del]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.autoDel;
-        if (!window.confirm("确认删除这条自动化规则？关联的待执行延时任务也会被取消。")) return;
-        try {
-          await api(`/api/automations/${encodeURIComponent(id)}`, { method: "DELETE", headers: headers() });
-          showToast("自动化规则已删除");
-          await load();
-        } catch (err) {
-          showToast(err?.message || "删除失败");
-        }
-      });
-    });
-    container.querySelectorAll("[data-auto-move]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.autoMove;
-        const idx = rules.findIndex((r) => r.automation_id === id);
-        if (idx <= 0) return;
-        const ids = rules.map((r) => r.automation_id);
-        [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
-        await api("/api/automations/reorder", {
-          method: "POST",
-          headers: headers(true),
-          body: JSON.stringify({ ordered_ids: ids }),
-        });
-        await load();
-      });
-    });
-    container.querySelectorAll("[data-auto-cancel-task]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          await api(`/api/automations/tasks/${encodeURIComponent(btn.dataset.autoCancelTask)}/cancel`, {
-            method: "POST",
-            headers: headers(true),
-          });
-          showToast("延时任务已取消");
-          await load();
-        } catch (err) {
-          showToast(err?.message || "取消失败");
-        }
-      });
-    });
-    container.querySelectorAll("[data-auto-extend]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          await api(`/api/automations/tasks/${encodeURIComponent(btn.dataset.autoExtend)}/extend`, {
-            method: "POST",
-            headers: headers(true),
-            body: JSON.stringify({ extend_seconds: 300 }),
-          });
-          showToast("延时任务已延长 5 分钟");
-          await load();
-        } catch (err) {
-          showToast(err?.message || "延长失败");
-        }
-      });
-    });
-  }
-
-  function bindEditorEvents() {
-    container.querySelectorAll("[data-auto-nav]").forEach((b) => {
-      b.addEventListener("click", () => { mode = b.dataset.autoNav; render(); });
-    });
-    container.querySelector("[data-ed-name]")?.addEventListener("input", (e) => { draft.name = e.target.value; });
-    container.querySelector("[data-ed-desc]")?.addEventListener("input", (e) => { draft.description = e.target.value; });
-
-    // Triggers
-    container.querySelector("[data-ed-add-trig]")?.addEventListener("click", () => {
-      const dev = capabilities.devices?.[0]?.device_id || "aupu";
-      draft.triggers.push({ type: "device_state", device_id: dev, property: propOptionsFor(dev)[0]?.key || "mode", operator: "EQ", value: 1, on_enter_only: true });
-      render();
-    });
-    container.querySelectorAll("[data-ed-rm-trig]").forEach((b) => {
-      b.addEventListener("click", () => { draft.triggers.splice(Number(b.dataset.edRmTrig), 1); render(); });
-    });
-    container.querySelectorAll("[data-ed-trig-type]").forEach((el) => {
-      el.addEventListener("change", () => { draft.triggers[Number(el.dataset.edTrigType)].type = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-trig-time]").forEach((el) => {
-      el.addEventListener("change", () => { draft.triggers[Number(el.dataset.edTrigTime)].at_time = el.value; });
-    });
-    container.querySelectorAll("[data-ed-trig-dev]").forEach((el) => {
-      el.addEventListener("change", () => {
-        const t = draft.triggers[Number(el.dataset.edTrigDev)];
-        t.device_id = el.value;
-        t.property = propOptionsFor(el.value)[0]?.key || "power";
-        render();
-      });
-    });
-    container.querySelectorAll("[data-ed-trig-prop]").forEach((el) => {
-      el.addEventListener("change", () => { draft.triggers[Number(el.dataset.edTrigProp)].property = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-trig-op]").forEach((el) => {
-      el.addEventListener("change", () => { draft.triggers[Number(el.dataset.edTrigOp)].operator = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-trig-val]").forEach((el) => {
-      el.addEventListener("change", () => {
-        const t = draft.triggers[Number(el.dataset.edTrigVal)];
-        const pDef = propOptionsFor(t.device_id).find((p) => p.key === t.property);
-        t.value = parseInputVal(el.value, pDef, t.operator);
-      });
-    });
-
-    // Conditions
-    container.querySelector("[data-ed-cond-logic]")?.addEventListener("change", (e) => { draft.conditionLogic = e.target.value; });
-    container.querySelector("[data-ed-use-time]")?.addEventListener("change", (e) => { draft.useTimeRange = e.target.checked; render(); });
-    container.querySelector("[data-ed-start-time]")?.addEventListener("change", (e) => { draft.startTime = e.target.value; });
-    container.querySelector("[data-ed-end-time]")?.addEventListener("change", (e) => { draft.endTime = e.target.value; });
-    container.querySelector("[data-ed-add-cond]")?.addEventListener("click", () => {
-      const dev = capabilities.devices?.[0]?.device_id || "aupu";
-      draft.extraConditions.push({ operator: "EQ", device_id: dev, property: propOptionsFor(dev)[0]?.key || "mode", value: 1 });
-      render();
-    });
-    container.querySelectorAll("[data-ed-rm-cond]").forEach((b) => {
-      b.addEventListener("click", () => { draft.extraConditions.splice(Number(b.dataset.edRmCond), 1); render(); });
-    });
-    container.querySelectorAll("[data-ed-cond-dev]").forEach((el) => {
-      el.addEventListener("change", () => {
-        const c = draft.extraConditions[Number(el.dataset.edCondDev)];
-        c.device_id = el.value;
-        c.property = propOptionsFor(el.value)[0]?.key || "power";
-        render();
-      });
-    });
-    container.querySelectorAll("[data-ed-cond-prop]").forEach((el) => {
-      el.addEventListener("change", () => { draft.extraConditions[Number(el.dataset.edCondProp)].property = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-cond-op]").forEach((el) => {
-      el.addEventListener("change", () => { draft.extraConditions[Number(el.dataset.edCondOp)].operator = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-cond-val]").forEach((el) => {
-      el.addEventListener("change", () => {
-        const c = draft.extraConditions[Number(el.dataset.edCondVal)];
-        const pDef = propOptionsFor(c.device_id).find((p) => p.key === c.property);
-        c.value = parseInputVal(el.value, pDef, c.operator);
-      });
-    });
-
-    // Actions
-    container.querySelector("[data-ed-add-act]")?.addEventListener("click", () => {
-      draft.actions.push({ type: "device_set_value", device_id: "water-heater", property: "preheat", value: true, skip_if_already_active: true, claim_ownership: true });
-      render();
-    });
-    container.querySelectorAll("[data-ed-rm-act]").forEach((b) => {
-      b.addEventListener("click", () => { draft.actions.splice(Number(b.dataset.edRmAct), 1); render(); });
-    });
-    container.querySelectorAll("[data-ed-act-type]").forEach((el) => {
-      el.addEventListener("change", () => { draft.actions[Number(el.dataset.edActType)].type = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-act-scene]").forEach((el) => {
-      el.addEventListener("change", () => { draft.actions[Number(el.dataset.edActScene)].scene_id = el.value; });
-    });
-    container.querySelectorAll("[data-ed-act-dev]").forEach((el) => {
-      el.addEventListener("change", () => {
-        const a = draft.actions[Number(el.dataset.edActDev)];
-        a.device_id = el.value;
-        a.property = propOptionsFor(el.value)[0]?.key || "power";
-        render();
-      });
-    });
-    container.querySelectorAll("[data-ed-act-prop]").forEach((el) => {
-      el.addEventListener("change", () => { draft.actions[Number(el.dataset.edActProp)].property = el.value; render(); });
-    });
-    container.querySelectorAll("[data-ed-act-val]").forEach((el) => {
-      el.addEventListener("change", () => {
-        const a = draft.actions[Number(el.dataset.edActVal)];
-        const pDef = propOptionsFor(a.device_id).find((p) => p.key === a.property);
-        a.value = parseInputVal(el.value, pDef, "EQ");
-      });
-    });
-    container.querySelectorAll("[data-ed-act-skip]").forEach((el) => {
-      el.addEventListener("change", () => { draft.actions[Number(el.dataset.edActSkip)].skip_if_already_active = el.checked; });
-    });
-
-    // Delay & Exit
-    container.querySelector("[data-ed-delay-en]")?.addEventListener("change", (e) => { draft.delayEnabled = e.target.checked; render(); });
-    container.querySelector("[data-ed-delay-sec]")?.addEventListener("change", (e) => { draft.delaySeconds = Number(e.target.value) || 300; });
-    container.querySelector("[data-ed-delay-dev]")?.addEventListener("change", (e) => {
-      draft.delayDeviceId = e.target.value;
-      draft.delayProperty = propOptionsFor(e.target.value)[0]?.key || "power";
-      render();
-    });
-    container.querySelector("[data-ed-delay-prop]")?.addEventListener("change", (e) => { draft.delayProperty = e.target.value; });
-
-    container.querySelector("[data-ed-manual-prio]")?.addEventListener("change", (e) => { draft.respectManualOverride = e.target.checked; });
-    container.querySelector("[data-ed-exit-en]")?.addEventListener("change", (e) => { draft.exitEnabled = e.target.checked; render(); });
-    container.querySelector("[data-ed-exit-dev]")?.addEventListener("change", (e) => {
-      draft.exitDeviceId = e.target.value;
-      draft.exitProperty = propOptionsFor(e.target.value)[0]?.key || "mode";
-      render();
-    });
-    container.querySelector("[data-ed-exit-prop]")?.addEventListener("change", (e) => { draft.exitProperty = e.target.value; render(); });
-    container.querySelector("[data-ed-exit-op]")?.addEventListener("change", (e) => { draft.exitOperator = e.target.value; render(); });
-    container.querySelector("[data-ed-exit-val]")?.addEventListener("change", (e) => {
-      const pDef = propOptionsFor(draft.exitDeviceId).find((p) => p.key === draft.exitProperty);
-      draft.exitValue = parseInputVal(e.target.value, pDef, draft.exitOperator);
-    });
-    container.querySelector("[data-ed-exit-adev]")?.addEventListener("change", (e) => {
-      draft.exitActionDeviceId = e.target.value;
-      draft.exitActionProperty = propOptionsFor(e.target.value)[0]?.key || "power";
-      render();
-    });
-    container.querySelector("[data-ed-exit-aprop]")?.addEventListener("change", (e) => { draft.exitActionProperty = e.target.value; });
-    container.querySelector("[data-ed-exit-cancel]")?.addEventListener("change", (e) => { draft.exitCancelDelayed = e.target.checked; });
-
-    // Save
-    container.querySelector("[data-ed-save]")?.addEventListener("click", async () => {
-      const payload = draftToPayload(draft);
-      if (!payload.name) {
-        showToast("请填写自动化规则名称");
         return;
       }
+      const catBtn = ev.target.closest("[data-auto-cat]");
+      if (catBtn) { filterCategory = catBtn.dataset.autoCat; render(); return; }
+
+      const actBtn = ev.target.closest("[data-auto-act]");
+      if (actBtn) {
+        const act = actBtn.dataset.autoAct;
+        const id = actBtn.dataset.id || "";
+        if (act === "new-rule") {
+          editingId = null;
+          validationFeedback = null;
+          draft = makeEmptyDraft();
+          mode = "editor";
+          render();
+        } else if (act === "refresh") {
+          await load();
+          if (showToast) showToast("已刷新自动化规则");
+        } else if (act === "edit") {
+          const r = rules.find((x) => x.automation_id === id);
+          if (r) { editingId = id; validationFeedback = null; draft = ruleToDraft(r); mode = "editor"; render(); }
+        } else if (act === "logs") {
+          logFilter.automation_id = id;
+          mode = "logs";
+          await loadLogs();
+          render();
+        } else if (act === "close-sim") {
+          delete simResults[id];
+          render();
+        } else if (act === "simulate") {
+          try {
+            const res = await api(`/api/automations/${encodeURIComponent(id)}/simulate`, { method: "POST", headers: headers ? headers() : {} });
+            simResults[id] = res;
+            render();
+          } catch (e) {
+            if (showToast) showToast(e?.message || "模拟执行失败");
+          }
+        } else if (act === "run") {
+          try {
+            await api(`/api/automations/${encodeURIComponent(id)}/run`, { method: "POST", headers: headers ? headers() : {} });
+            if (showToast) showToast("已触发试运行");
+            await load();
+          } catch (e) {
+            if (showToast) showToast(e?.message || "试运行失败");
+          }
+        } else if (act === "toggle") {
+          const r = rules.find((x) => x.automation_id === id);
+          if (!r) return;
+          try {
+            await api(`/api/automations/${encodeURIComponent(id)}`, { method: "PUT", headers: headers ? headers() : {}, body: JSON.stringify({ enabled: !r.enabled }) });
+            await load();
+            if (showToast) showToast(!r.enabled ? "规则已启用" : "规则已停用");
+          } catch (e) {
+            if (showToast) showToast(e?.message || "切换失败");
+          }
+        } else if (act === "duplicate") {
+          try {
+            await api(`/api/automations/${encodeURIComponent(id)}/duplicate`, { method: "POST", headers: headers ? headers() : {} });
+            await load();
+            if (showToast) showToast("已复制规则（默认停用）");
+          } catch (e) {
+            if (showToast) showToast(e?.message || "复制失败");
+          }
+        } else if (act === "delete") {
+          const r = rules.find((x) => x.automation_id === id);
+          if (typeof global.confirm === "function" && !global.confirm(`确认删除自动化规则「${r ? r.name : ""}」？`)) return;
+          try {
+            await api(`/api/automations/${encodeURIComponent(id)}`, { method: "DELETE", headers: headers ? headers() : {} });
+            await load();
+            if (showToast) showToast("规则已删除");
+          } catch (e) {
+            if (showToast) showToast(e?.message || "删除失败");
+          }
+        } else if (act === "cancel-task") {
+          await api(`/api/automations/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST", headers: headers ? headers() : {} });
+          await load();
+          if (showToast) showToast("已取消延时任务");
+        } else if (act === "extend-task") {
+          await api(`/api/automations/tasks/${encodeURIComponent(id)}/extend`, { method: "POST", headers: headers ? headers() : {}, body: JSON.stringify({ extend_seconds: 300 }) });
+          await load();
+          if (showToast) showToast("延时任务已延长 5 分钟");
+        }
+        return;
+      }
+
+      if (!draft) return;
+
+      // Editor button actions
+      const logicBtn = ev.target.closest("[data-ed-logic]");
+      if (logicBtn) { draft.conditionLogic = logicBtn.dataset.edLogic; render(); return; }
+
+      const delayPreset = ev.target.closest("[data-ed-delay-sec]");
+      if (delayPreset) { draft.delaySeconds = Number(delayPreset.dataset.edDelaySec); render(); return; }
+
+      const wdBtn = ev.target.closest("[data-trig-wd]");
+      if (wdBtn) {
+        const [idxStr, isoStr] = wdBtn.dataset.trigWd.split(":");
+        const trig = draft.triggers[Number(idxStr)];
+        const iso = Number(isoStr);
+        trig.weekdays = trig.weekdays || [];
+        if (trig.weekdays.includes(iso)) {
+          if (trig.weekdays.length > 1) trig.weekdays = trig.weekdays.filter((x) => x !== iso);
+        } else trig.weekdays.push(iso);
+        render();
+        return;
+      }
+
+      const multiBtn = ev.target.closest("[data-auto-multi]");
+      if (multiBtn) {
+        const [path, rawVal] = multiBtn.dataset.autoMulti.split("::");
+        const target = resolvePathTarget(path);
+        if (target && target.obj) {
+          const pdef = propDefFor(target.devId, target.propKey);
+          const v = coerceVal(rawVal, pdef);
+          const cur = Array.isArray(target.obj[target.key]) ? [...target.obj[target.key]] : [];
+          const existsIdx = cur.findIndex((x) => String(x) === String(v));
+          if (existsIdx >= 0) cur.splice(existsIdx, 1);
+          else cur.push(v);
+          target.obj[target.key] = cur;
+          render();
+        }
+        return;
+      }
+
+      const boolBtn = ev.target.closest("[data-auto-bool]");
+      if (boolBtn) {
+        const [path, vStr] = boolBtn.dataset.autoBool.split(":");
+        const target = resolvePathTarget(path);
+        if (target && target.obj) { target.obj[target.key] = vStr === "1"; render(); }
+        return;
+      }
+
+      const edAct = ev.target.closest("[data-ed-act]");
+      if (edAct) {
+        const a = edAct.dataset.edAct;
+        const idx = Number(edAct.dataset.idx);
+        if (a === "cancel") { mode = "list"; draft = null; editingId = null; validationFeedback = null; render(); }
+        else if (a === "add-trig") {
+          const d0 = capabilities.devices?.[0]?.device_id || "aupu";
+          const p0 = propsFor(d0, false)[0];
+          draft.triggers.push({ type: "device_state", device_id: d0, property: p0 ? p0.key : "mode", operator: "EQ", value: defaultValForProp(p0, "EQ"), on_enter_only: true, at_time: "21:00", weekdays: [1, 2, 3, 4, 5, 6, 7] });
+          render();
+        } else if (a === "del-trig") { draft.triggers.splice(idx, 1); render(); }
+        else if (a === "add-cond") {
+          const d0 = capabilities.devices?.[0]?.device_id || "aupu";
+          const p0 = propsFor(d0, false)[0];
+          draft.extraConditions.push({ device_id: d0, property: p0 ? p0.key : "mode", operator: "EQ", value: defaultValForProp(p0, "EQ") });
+          render();
+        } else if (a === "del-cond") { draft.extraConditions.splice(idx, 1); render(); }
+        else if (a === "add-act") {
+          draft.actions.push({ type: "device_off", device_id: "opple", property: "power", value: false });
+          render();
+        } else if (a === "del-act") { draft.actions.splice(idx, 1); render(); }
+        else if (a === "move-act") {
+          const [iStr, dirStr] = edAct.dataset.idx.split(":");
+          const i = Number(iStr), t = i + Number(dirStr);
+          if (t >= 0 && t < draft.actions.length) {
+            const tmp = draft.actions[i]; draft.actions[i] = draft.actions[t]; draft.actions[t] = tmp; render();
+          }
+        } else if (a === "add-par-sub") {
+          const actObj = draft.actions[idx];
+          if (actObj) {
+            actObj.actions = actObj.actions || [];
+            if (actObj.actions.length < 4) actObj.actions.push({ type: "device_off", device_id: "plug" });
+            render();
+          }
+        } else if (a === "save") {
+          await saveDraft();
+        }
+      }
+    });
+
+    container.addEventListener("change", (ev) => {
+      const t = ev.target;
+      if (t.matches("[data-log-filter]")) {
+        logFilter[t.dataset.logFilter] = t.value;
+        render();
+        return;
+      }
+      if (!draft) return;
+
+      if (t.matches("[data-ed-check]")) { draft[t.dataset.edCheck] = Boolean(t.checked); render(); return; }
+      if (t.matches("[data-ed-field]")) {
+        const f = t.dataset.edField;
+        draft[f] = ["priority", "delaySeconds", "cooldownSeconds", "maxRetries"].includes(f) ? Number(t.value) : t.value;
+        if (f === "delayDeviceId") {
+          const p0 = propsFor(draft.delayDeviceId, true)[0];
+          draft.delayProperty = p0 ? p0.key : "power";
+          draft.delayValue = defaultValForProp(p0, "EQ");
+        } else if (f === "exitDeviceId") {
+          const p0 = propsFor(draft.exitDeviceId, false)[0];
+          draft.exitProperty = p0 ? p0.key : "mode";
+          draft.exitValue = defaultValForProp(p0, draft.exitOperator);
+        }
+        render();
+        return;
+      }
+      if (t.matches("[data-trig-field]")) {
+        const [idxStr, f] = t.dataset.trigField.split(":");
+        const trig = draft.triggers[Number(idxStr)];
+        if (!trig) return;
+        trig[f] = f === "on_enter_only" ? t.value === "true" : t.value;
+        if (f === "device_id") {
+          const p0 = propsFor(trig.device_id, false)[0];
+          trig.property = p0 ? p0.key : "mode";
+          trig.operator = p0 && Array.isArray(p0.options) ? "IN" : "EQ";
+          trig.value = defaultValForProp(p0, trig.operator);
+        } else if (f === "property" || f === "operator") {
+          const pdef = propDefFor(trig.device_id, trig.property);
+          trig.value = defaultValForProp(pdef, trig.operator);
+        }
+        render();
+        return;
+      }
+      if (t.matches("[data-cond-field]")) {
+        const [idxStr, f] = t.dataset.condField.split(":");
+        const c = draft.extraConditions[Number(idxStr)];
+        if (!c) return;
+        c[f] = t.value;
+        if (f === "device_id") {
+          const p0 = propsFor(c.device_id, false)[0];
+          c.property = p0 ? p0.key : "power";
+          c.value = defaultValForProp(p0, c.operator);
+        } else if (f === "property" || f === "operator") {
+          c.value = defaultValForProp(propDefFor(c.device_id, c.property), c.operator);
+        }
+        render();
+        return;
+      }
+      if (t.matches("[data-act-field]")) {
+        const [idxStr, f] = t.dataset.actField.split(":");
+        const a = draft.actions[Number(idxStr)];
+        if (!a) return;
+        a[f] = t.value;
+        if (f === "type" && t.value === "parallel" && (!a.actions || a.actions.length < 2)) {
+          a.actions = [{ type: "device_off", device_id: "opple" }, { type: "device_off", device_id: "plug" }];
+        } else if (f === "type" && t.value === "execute_scene") {
+          a.scene_id = capabilities.scenes?.[0]?.id || "";
+        } else if (f === "device_id") {
+          const p0 = propsFor(a.device_id, true)[0];
+          a.property = p0 ? p0.key : "power";
+          a.value = defaultValForProp(p0, "EQ");
+        } else if (f === "property") {
+          a.value = defaultValForProp(propDefFor(a.device_id, a.property), "EQ");
+        }
+        render();
+        return;
+      }
+      if (t.matches("[data-par-field]")) {
+        const [aStr, sStr, f] = t.dataset.parField.split(":");
+        const sub = draft.actions[Number(aStr)]?.actions?.[Number(sStr)];
+        if (sub) { sub[f] = t.value; render(); }
+        return;
+      }
+      if (t.matches("[data-auto-val]")) {
+        const target = resolvePathTarget(t.dataset.autoVal);
+        if (target && target.obj) {
+          target.obj[target.key] = coerceVal(t.value, propDefFor(target.devId, target.propKey));
+          render();
+        }
+        return;
+      }
+      if (t.matches("[data-auto-between]")) {
+        const [path, slotStr] = t.dataset.autoBetween.split(":");
+        const target = resolvePathTarget(path);
+        if (target && target.obj) {
+          const arr = Array.isArray(target.obj[target.key]) ? [...target.obj[target.key]] : [0, 0];
+          arr[Number(slotStr)] = Number(t.value);
+          target.obj[target.key] = arr;
+          render();
+        }
+      }
+    });
+
+    container.addEventListener("input", (ev) => {
+      const t = ev.target;
+      if (t.matches("[data-auto-search]")) { searchQuery = t.value; render(); return; }
+      if (draft && t.matches("[data-ed-field='name']")) { draft.name = t.value; }
+    });
+
+    async function saveDraft() {
+      if (busy || !draft) return;
+      const payload = draftToPayload(draft);
+      if (editingId) payload.automation_id = editingId;
       busy = true;
       render();
       try {
-        if (editingId) {
-          await api(`/api/automations/${encodeURIComponent(editingId)}`, {
-            method: "PUT",
-            headers: headers(true),
-            body: JSON.stringify(payload),
-          });
-          showToast("自动化规则已更新");
-        } else {
-          await api("/api/automations", {
-            method: "POST",
-            headers: headers(true),
-            body: JSON.stringify(payload),
-          });
-          showToast("自动化规则已创建");
+        const valRes = await api("/api/automations/validate", {
+          method: "POST",
+          headers: headers ? headers() : {},
+          body: JSON.stringify(payload),
+        });
+        validationFeedback = valRes;
+        if (valRes && valRes.valid === false) {
+          busy = false;
+          render();
+          if (showToast) showToast("规则存在冲突或必填项缺失，请查看红色提示");
+          return;
         }
+        const url = editingId ? `/api/automations/${encodeURIComponent(editingId)}` : "/api/automations";
+        const method = editingId ? "PUT" : "POST";
+        await api(url, { method, headers: headers ? headers() : {}, body: JSON.stringify(payload) });
         mode = "list";
         draft = null;
         editingId = null;
+        validationFeedback = null;
+        if (showToast) showToast("自动化规则已保存");
         await load();
-      } catch (err) {
-        showToast(err?.message || "保存失败");
+      } catch (e) {
+        if (showToast) showToast(e?.message || "保存规则失败");
       } finally {
         busy = false;
         render();
       }
-    });
+    }
+
+    async function loadLogs() {
+      try {
+        logs = await api("/api/automations/logs/list?limit=100", { headers: headers ? headers() : {} });
+      } catch {
+        logs = [];
+      }
+    }
+
+    async function load() {
+      try {
+        const reqOpts = { headers: headers ? headers() : {} };
+        const [caps, ruleList, sum] = await Promise.all([
+          capabilities.devices.length ? Promise.resolve(capabilities) : api("/api/automations/capabilities", reqOpts).catch(() => capabilities),
+          api("/api/automations", reqOpts).catch(() => []),
+          api("/api/automations/status/summary", reqOpts).catch(() => summary),
+        ]);
+        capabilities = caps || capabilities;
+        rules = Array.isArray(ruleList) ? ruleList : [];
+        summary = sum || summary;
+        if (mode === "logs") await loadLogs();
+      } finally {
+        render();
+      }
+    }
+
+    return { load, render };
   }
 
-  function bindLogEvents() {
-    container.querySelectorAll("[data-auto-nav]").forEach((b) => {
-      b.addEventListener("click", () => { mode = b.dataset.autoNav; render(); });
-    });
-    container.querySelector("[data-auto-reload-logs]")?.addEventListener("click", async () => {
-      await loadLogs();
-      render();
-    });
-    container.querySelector("[data-log-filter-auto]")?.addEventListener("change", async (e) => {
-      logFilter.automation_id = e.target.value;
-      await loadLogs();
-      render();
-    });
-    container.querySelector("[data-log-filter-status]")?.addEventListener("change", async (e) => {
-      logFilter.status = e.target.value;
-      await loadLogs();
-      render();
-    });
-  }
-
-  async function loadLogs() {
-    const qs = new URLSearchParams();
-    if (logFilter.automation_id) qs.set("automation_id", logFilter.automation_id);
-    if (logFilter.status) qs.set("status", logFilter.status);
-    qs.set("limit", "100");
-    logs = await api(`/api/automations/logs/list?${qs.toString()}`, { headers: headers() });
-  }
-
-  async function load() {
-    const [rulesRes, capsRes, sumRes] = await Promise.all([
-      api("/api/automations", { headers: headers() }),
-      api("/api/automations/capabilities", { headers: headers() }),
-      api("/api/automations/status/summary", { headers: headers() }),
-    ]);
-    rules = Array.isArray(rulesRes) ? rulesRes : [];
-    capabilities = capsRes || capabilities;
-    summary = sumRes || summary;
-    if (mode === "logs") await loadLogs();
-    render();
-  }
-
-  return { load, render };
-}
+  global.createAutomationsPanel = createAutomationsPanel;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -11,6 +11,7 @@ from app import main
 from app.automation.capabilities import REGISTRY_VERSION, build_capability_registry
 from app.automation.device_hub import get_capability_registry, list_capabilities
 from app.automation.engine import automation_engine
+from app.automation.validator import detect_all_rule_conflicts, validate_rule_integrity
 from app.automation.models import (
     AutomationReorderRequest,
     AutomationRuleCreate,
@@ -134,11 +135,16 @@ async def query_automation_logs(
 async def list_automations() -> list[dict[str, Any]]:
     rules = automation_engine.store.list_rules()
     pending = automation_engine.store.list_delayed_tasks(status="pending", limit=100)
+    stats = automation_engine.store.rule_execution_stats()
+    conflicts = detect_all_rule_conflicts(rules)
     by_auto: dict[str, list[dict[str, Any]]] = {}
     for t in pending:
         by_auto.setdefault(t["automation_id"], []).append(t)
     for r in rules:
-        r["pending_tasks"] = by_auto.get(r["automation_id"], [])
+        aid = r["automation_id"]
+        r["pending_tasks"] = by_auto.get(aid, [])
+        r["stats"] = stats.get(aid, {"run_count": 0, "success_count": 0, "failed_count": 0, "success_rate": None})
+        r["conflicts"] = conflicts.get(aid, [])
     return rules
 
 
@@ -213,3 +219,29 @@ async def run_automation_now(automation_id: str, request: Request, response: Res
         trigger_reason="用户手动试运行",
         bypass_conditions=True,
     )
+
+@router.post("/api/automations/validate", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def validate_automation_rule(payload: dict[str, Any], request: Request, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    existing = automation_engine.store.list_rules()
+    return validate_rule_integrity(payload, existing_rules=existing)
+
+
+@router.post("/api/automations/{automation_id}/duplicate", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def duplicate_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    copied = automation_engine.store.duplicate_rule(automation_id)
+    if not copied:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    return copied
+
+
+@router.post("/api/automations/{automation_id}/simulate", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def simulate_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    rule = automation_engine.store.get_rule(automation_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    automation_engine.bind_main(main)
+    return await automation_engine.simulate_rule(rule)
+

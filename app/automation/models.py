@@ -44,6 +44,8 @@ ActionType = Literal[
     "action_group",
     "cancel_task",
     "execute_scene",
+    "parallel",
+    "notify",
 ]
 
 
@@ -76,6 +78,8 @@ class ConditionNode(BaseModel):
     start_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     end_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     weekdays: list[int] | None = None
+    date_start: str | None = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
+    date_end: str | None = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
     # STATE_DURATION seconds
     duration_seconds: int | None = Field(default=None, ge=1, le=86400)
 
@@ -110,6 +114,10 @@ class ActionSpec(BaseModel):
     # Cancel task target
     target_automation_id: str | None = None
     cancel_reason: str | None = None
+    # Notification action
+    title: str | None = Field(default=None, max_length=80)
+    message: str | None = Field(default=None, max_length=300)
+    notify_event: Literal["always", "on_success", "on_failure", "on_partial"] = "always"
 
 
 ActionSpec.model_rebuild()
@@ -138,6 +146,8 @@ class AutomationRuleCreate(BaseModel):
     automation_id: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=300)
+    category: str = Field(default="通用", max_length=24)
+    priority: int = Field(default=50, ge=0, le=100)
     enabled: bool = True
     sort_order: int = 0
     trigger_type: TriggerType = "device_state"
@@ -159,6 +169,8 @@ class AutomationRuleCreate(BaseModel):
 class AutomationRuleUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=300)
+    category: str | None = Field(default=None, max_length=24)
+    priority: int | None = Field(default=None, ge=0, le=100)
     enabled: bool | None = None
     sort_order: int | None = None
     trigger_type: TriggerType | None = None
