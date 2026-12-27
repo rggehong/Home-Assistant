@@ -99,3 +99,23 @@
 - **Phase R1–R3** 已于 2026-12-27 全部实施完成并通过 `sudo ./deploy/verify-and-restart.sh`（**166/166 Python 单测 + 全量 Node 测试 + `SERVICE_HEALTHY`**）。
 - 复核额外发现并同步修复 `app/automation/device_hub.py` 中 `opple` → `opple_light`（BUG-1）与 `temperature` → `target_temperature`（BUG-2）两处真实运行时缺陷。
 - 暂缓项保持不动：`ais-light` 前端接入（CAP-4）、格力空调独立电辅热（`auxiliary_heat`）。
+
+---
+
+## 六、A6-AC 客厅格力空调专项只读审计（AC-0 / AC-1 / AC-2）
+
+- **审计对象**：客厅 `KFR-72LW`（`model_id=110007e000019`，`firmware=362001065701+U-WB04MAV1.70.bin`），与主卧/次卧 `KFR-35GW`（`U-WB04EMAV1.16.bin`）严格隔离。
+- **核心发现（当前实现缺陷）**：
+  1. **模式约束全面缺失**：后端 `_desired_properties()`、前端 `h5.js` 与自动化 `device_hub.py` 均未执行说明书规定的模式限制（自动模式禁调温/睡眠/静音/强劲；除湿模式强制低风且禁睡眠/静音/强劲；送风模式禁睡眠/静音/强劲）。
+  2. **静音/强劲互斥未收口**：协议中 `Quiet`(0/2)、`Tur`(0/1)、`WdSpd`(0-5) 为独立字段，但说明书将静音/强劲纳入风速循环且限定制冷/制热模式；前后端目前允许同时勾选静音与强劲，切换模式时未按回执即时清理受限草稿状态。
+  3. **`xfan`（`Blo`）能力标志未序列化**：`_serialize()` 已输出 `xfan` 当前值，但未在 `capabilities` 对象内输出 `xfan` 布尔能力位，导致 H5 与能力注册表无法自动感知。
+  4. **已查询但未暴露字段**：`StHt`（8℃保温）与 `SvSt`（节能）随 `greeclimate.Props` 每次都会回包，但尚未序列化或只读核验。
+- **未知/未确认协议结论（严格保守，零猜测写入）**：
+  - **电辅热（三态：自动/开/关）**：`StHt` 已确认语义为 8℃保温而非电辅热；`AssHeat`/`ELHeat` 均未在 `KFR-72LW` 固件上获可靠证实。继续保留 HTTP `422` 拦截与前端隐藏。
+  - **8℃保温（`StHt`）**：待用户在制热模式下用物理遥控开启后，通过只读 `raw_properties["StHt"]` 验证回显，再评估只读/写入接入。
+  - **自动清洁（`CL`）、化霜状态（`Defrost`）、设备故障代码**：均不在 `greeclimate.Props` 内，社区字段未在 `U-WB04MAV1.70.bin` 验证，暂不发猜测性 UDP 写指令。
+- **下一步实施建议（待人工确认后进入 AC-3）**：
+  - **AC-3（推荐 Medium）**：在 `app/automation/capabilities.py` 与 `app/main.py` 建立**设备级运行模式约束校验**（仅依据已确认的客厅说明书规则，校验后端 API 与自动化引擎），补齐 `capabilities.xfan` 输出与 `StHt` 只读诊断字段。
+  - **AC-4（推荐 Medium）**：H5 客厅空调页按模式动态禁用受限控件并显示原因文案；静音/强劲与风速状态保持语义同步；保留单屏无滚动布局。
+  - **AC-5（推荐 Medium）**：自动化引擎复用统一模式约束，拦截如“除湿+高风”、“送风+睡眠”等非法规则。
+  - **AC-6（推荐 Medium）**：单测回归 + 实机只读/受控验证 + 文档收口。
