@@ -1257,17 +1257,51 @@ async function sendAupuCommand(payload, timed = false) {
   }
 }
 
+let tvPowerPending = false;
+
 function renderTV() {
   const tv = model.tv;
   if (!tv) return;
+  const online = Boolean(tv.online);
+  const powerOn = online && Boolean(tv.power);
+  const offline = tv.configured !== false && !online;
   el("#tvName").textContent = `${tv.brand} ${tv.model}`;
-  el("#tvStatus").textContent = tv.online
-    ? `${tv.ip} · ${tv.power ? "播放中" : "待机"}${tv.input_title ? ` · ${tv.input_title}` : ""}`
-    : `${tv.ip} · ${tv.error || "离线"}`;
-  el("#tvPowerButton").classList.toggle("is-on", Boolean(tv.power));
-  el("#tvPowerButton").disabled = !tv.configured;
-  el("#tvScreenButton").disabled = !tv.configured || !tv.online;
-  el("#tvScreenNowPlaying").textContent = tv.power
+  el("#tvStatus").textContent = online
+    ? `${tv.ip} · ${powerOn ? "播放中" : "待机"}${tv.input_title ? ` · ${tv.input_title}` : ""}`
+    : `${tv.ip} · ${tv.error || "离线（可尝试唤醒）"}`;
+
+  const powerBtn = el("#tvPowerButton");
+  if (powerBtn) {
+    powerBtn.classList.toggle("is-on", powerOn && !tvPowerPending);
+    powerBtn.classList.toggle("is-off", online && !powerOn && !tvPowerPending);
+    powerBtn.classList.toggle("is-offline", offline && !tvPowerPending);
+    powerBtn.classList.toggle("is-pending", tvPowerPending);
+    if (typeof powerBtn.setAttribute === "function") {
+      powerBtn.setAttribute("aria-pressed", String(powerOn));
+      powerBtn.setAttribute(
+        "aria-label",
+        tvPowerPending ? "正在执行电视电源指令" : (powerOn ? "关闭电视" : "开启电视"),
+      );
+    }
+    powerBtn.disabled = !tv.configured || tvPowerPending;
+  }
+
+  const muteBtn = el("#tvMuteButton");
+  if (muteBtn) {
+    const isMuted = powerOn && tv.mute === true;
+    if (muteBtn.classList) muteBtn.classList.toggle("is-active", isMuted);
+    if (typeof muteBtn.setAttribute === "function") {
+      muteBtn.setAttribute("aria-pressed", String(isMuted));
+    }
+  }
+
+  const volLabel = el("#tvVolLabel");
+  if (volLabel) {
+    volLabel.textContent = (powerOn && tv.volume != null) ? `VOL ${tv.volume}` : "VOL";
+  }
+
+  el("#tvScreenButton").disabled = !tv.configured || !online;
+  el("#tvScreenNowPlaying").textContent = powerOn
     ? `正在播放：${tv.input_title || "当前电视内容"}`
     : "电视当前处于待机状态";
   const inputSelect = el("#tvInputSelect");
@@ -1278,14 +1312,23 @@ function renderTV() {
     option.selected = input.uri === tv.input_uri;
     return option;
   }));
-  inputSelect.disabled = !tv.configured || !tv.online;
+  inputSelect.disabled = !tv.configured || !online;
   document.querySelectorAll("[data-tv-remote]").forEach((button) => {
-    button.disabled = !tv.configured || !tv.online;
+    button.disabled = !tv.configured || !online;
   });
   renderTVApps();
+  if (homeDashboard && typeof homeDashboard.render === "function") {
+    homeDashboard.render();
+  }
 }
 
 async function sendTVCommand(payload) {
+  const isPowerCmd = payload && Object.prototype.hasOwnProperty.call(payload, "power");
+  if (isPowerCmd) {
+    if (tvPowerPending) return;
+    tvPowerPending = true;
+    renderTV();
+  }
   try {
     const tv = await tvRefresh.command(() => api("/api/tv/command", {
       method: "POST",
@@ -1295,6 +1338,11 @@ async function sendTVCommand(payload) {
     if (tv) showToast("电视设置已生效");
   } catch (error) {
     showToast(error.message);
+  } finally {
+    if (isPowerCmd) {
+      tvPowerPending = false;
+      renderTV();
+    }
   }
 }
 

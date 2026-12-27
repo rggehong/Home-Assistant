@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 索尼电视遥控器 UI/UX 布局及状态反馈专项优化（TV-UI-0 ~ TV-UI-3）
+- **根因修复（电源按钮无状态变色）**：定位 `#tvPowerButton` 虽然已被 `renderTV()` 正确切换 `is-on`，但 `h5_devices.css` 的 `#tvView .remote-key` 选择器权重 `(1,1,0)` 覆盖了 `h5.css` 的 `.remote-power.is-on` `(0,2,0)`。在 `h5_theme_v21.css` 建立 `#tvView #tvPowerButton.remote-power` 全状态样式（`is-on` 品牌蓝 `#0066CC` + 白色图标、`is-off` 中性灰、`is-pending` 浅蓝等待态、`is-offline` 离线弱化态），与首页电视卡片视觉语义完全一致。
+- **状态同步与防连点（`app/static/h5.js`）**：`renderTV()` 同步维护 `is-on`/`is-off`/`is-offline`/`is-pending`、真实 `mute===true` 高亮、真实 `volume` 数值展示（无值仅显示 `VOL`）并联动刷新首页电视卡片；`sendTVCommand()` 对电源指令增加 `tvPowerPending` 防重复点击与失败自动回滚。
+- **空间重构与去重边框（`app/static/h5.html`、`h5_theme_v21.css`）**：去除外层 `.tv-card` 重复矩形边框仅保留单层圆角 `.tv-remote`；方向键由 `168px` 自适应收敛至 `148px`（小屏 `128px`）；释放空间分配至下半部分三列控制区（返回/静音/主页/菜单统一线性图标+文字、`44px` 触控区、`10px` 纵向间距，音量条 `98px` 等高对齐并去除厚重阴影）；新增轻量分隔线独立「一键清理后台应用」辅助区；重构信号源选择器为双层无黑框样式（`当前信号源` + 信号源名称 + 下拉箭头）；底部增加 `safe-area-inset-bottom` 留白。
+- **验证**：静态资源递增为 `h5_theme_v21.css?v=11` / `h5.js?v=80`；**199/199 Python 单测 + 全量 Node 测试（含 `test_tv_refresh` 11/11）**全通；无头 Chrome 实测 `360×800` / `390×844` / `393×852` / `430×932` 四档视口全部单屏无滚动、`0` 横向溢出、电源键实测 `rgb(0, 102, 204)` + `rgb(255, 255, 255)`（本地提交，未推送远端）。
+
 ## 2026-12-27 — 首页设备卡片关键运行参数专项优化（统一摘要引擎 + 全设备指标）
 - **统一设备卡片状态摘要（`app/static/home_dashboard.js`、`h5_theme_v21.css`、`h5.html`）**：抽取纯函数 `buildDeviceTelemetrySummary(kind, data, ctx)`，按「故障异常 > 离线/待授权 > 运行状态 > 核心实时参数 > 次要参数」优先级动态生成单行 `·` 分隔摘要，统一单位（`℃` / `W` / `%` / `K` / `min`）并支持语义化红色异常状态，零新增接口请求与零新增轮询。
 - **史密斯净水机**：直接复用 `/api/purifier` `metrics[key="hot_water_temperature"]` 真实水温，升级为 **`加热中 · 100℃ · TDS 22`**（停热仍显示实际水温；缺实际水温时仅以 `设定XX℃` 显式回退，绝不冒充实际水温）。

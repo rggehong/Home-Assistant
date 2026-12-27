@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="/static/h5_polish.css?v=7">
     <link rel="stylesheet" href="/static/h5_devices.css?v=8">
     <link rel="stylesheet" href="/static/h5_v2.css?v=6">
-    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=10">
+    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=11">
     <script>
       (function () {
         try {
@@ -759,27 +759,48 @@
             <div class="remote-lower-controls">
               <div class="remote-control-cluster">
                 <div class="remote-control-column">
-                  <button class="remote-key" data-tv-remote="back" aria-label="返回"><b>返回</b></button>
-                  <button class="remote-key" data-tv-remote="mute"><b>静音</b></button>
+                  <button class="remote-key remote-action-key" data-tv-remote="back" aria-label="返回">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                    <b>返回</b>
+                  </button>
+                  <button class="remote-key remote-action-key" id="tvMuteButton" data-tv-remote="mute" aria-label="静音">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+                    <b>静音</b>
+                  </button>
                 </div>
                 <div class="remote-volume-rocker" aria-label="电视音量">
                   <button data-tv-remote="volume_up" aria-label="提高电视音量">＋</button>
-                  <span>VOL</span>
+                  <span id="tvVolLabel">VOL</span>
                   <button data-tv-remote="volume_down" aria-label="降低电视音量">−</button>
                 </div>
                 <div class="remote-control-column">
-                  <button class="remote-key" data-tv-remote="home" aria-label="主页"><b>主页</b></button>
-                  <button class="remote-key remote-icon" data-tv-remote="menu" aria-label="菜单">☰</button>
+                  <button class="remote-key remote-action-key" data-tv-remote="home" aria-label="主页">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9.5"/></svg>
+                    <b>主页</b>
+                  </button>
+                  <button class="remote-key remote-action-key" data-tv-remote="menu" aria-label="菜单">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+                    <b>菜单</b>
+                  </button>
                 </div>
               </div>
+
+              <div class="tv-aux-divider" aria-hidden="true"></div>
+
               <div class="tv-cleanup-row">
-                <button class="tv-cleanup-button" type="button" data-tv-cleanup>一键清理</button>
+                <button class="tv-cleanup-button" type="button" data-tv-cleanup>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"/></svg>
+                  <span>一键清理后台应用</span>
+                </button>
               </div>
             </div>
 
-            <label class="tv-input-field">
-              <span>直接切换信号源</span>
-              <select id="tvInputSelect"></select>
+            <label class="tv-input-field" for="tvInputSelect">
+              <div class="tv-input-meta">
+                <span>当前信号源</span>
+                <select id="tvInputSelect" aria-label="切换电视信号源"></select>
+              </div>
+              <svg class="tv-input-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </label>
           </div>
         </article>
@@ -1090,6 +1111,6 @@
     <script src="/static/home_dashboard.js?v=11" defer></script>
     <script src="/static/theme_manager.js?v=3" defer></script>
     <script src="/static/app_nav.js?v=3" defer></script>
-    <script src="/static/h5.js?v=79" defer></script>
+    <script src="/static/h5.js?v=80" defer></script>
   </body>
 </html>

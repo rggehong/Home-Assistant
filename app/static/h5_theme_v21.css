@@ -1894,3 +1894,303 @@ dialog#acInfoDialog::backdrop {
 .hd-dot.is-alert {
   background: var(--ds-state-error, #DC2626) !important;
 }
+
+/* ==========================================================================
+   TV-UI-1 & TV-UI-2: Sony TV Remote State Feedback & Ergonomic Layout Polish
+   ========================================================================== */
+#tvView {
+  padding-bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+}
+
+/* Eliminate double border (outer .tv-card transparent; single rounded .tv-remote card) */
+#tvView .tv-card {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+#tvView .tv-remote {
+  padding: 12px 14px 14px !important;
+  gap: 8px !important;
+  border-radius: 22px !important;
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: var(--ds-shadow-card) !important;
+}
+
+/* Power Button Dynamic State (matches Home TV tile tokens) */
+#tvView #tvPowerButton.remote-power {
+  width: 44px !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  border-radius: 50% !important;
+  background: var(--ds-state-off-bg, #F1F5F9) !important;
+  color: var(--ds-state-off-fg, #475569) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease !important;
+}
+
+#tvView #tvPowerButton.remote-power.is-on {
+  background: var(--ds-brand-fill, #0068CC) !important;
+  color: #FFFFFF !important;
+  border-color: transparent !important;
+  box-shadow: 0 3px 10px rgba(0, 104, 204, 0.24) !important;
+}
+
+#tvView #tvPowerButton.remote-power.is-pending {
+  background: var(--ds-brand-soft, #E8F1FF) !important;
+  color: var(--ds-brand-text, #0068CC) !important;
+  border-color: var(--ds-brand-border) !important;
+  cursor: wait !important;
+}
+
+#tvView #tvPowerButton.remote-power.is-offline {
+  background: var(--ds-state-offline-bg, #E5E7EB) !important;
+  color: var(--ds-state-offline-text, #9CA3AF) !important;
+  border-color: var(--ds-border) !important;
+}
+
+#tvView #tvPowerButton.remote-power::before {
+  width: 16px;
+  height: 16px;
+  border-color: currentColor;
+  border-top-color: transparent;
+}
+
+#tvView #tvPowerButton.remote-power::after {
+  top: 9px;
+  height: 11px;
+  background: currentColor;
+}
+
+/* Compact upper sections to reallocate vertical space downward */
+#tvView .remote-header {
+  padding-bottom: 2px !important;
+}
+
+#tvView .tv-status-row {
+  padding: 6px 10px !important;
+  border-radius: 12px !important;
+}
+
+#tvView .tv-app-section {
+  padding: 7px 9px !important;
+  border-radius: 14px !important;
+}
+
+#tvView .tv-app-heading {
+  margin-bottom: 5px !important;
+}
+
+#tvView .tv-app-button {
+  min-height: 46px !important;
+  padding: 5px 3px !important;
+  gap: 2px !important;
+  border-radius: 11px !important;
+}
+
+#tvView .remote-row-sides {
+  margin: 0 !important;
+}
+
+#tvView .remote-row-sides .remote-key {
+  min-height: 40px !important;
+  height: 40px !important;
+  min-width: 68px !important;
+  border-radius: 13px !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+  color: var(--ds-text-primary) !important;
+}
+
+/* Adaptive D-Pad diameter (~13% smaller for balanced vertical rhythm) */
+#tvView .remote-dpad {
+  width: clamp(134px, 18.5dvh, 148px) !important;
+  height: clamp(134px, 18.5dvh, 148px) !important;
+  margin: 2px auto !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+
+#tvView .remote-ok {
+  width: 54px !important;
+  height: 54px !important;
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08) !important;
+  color: var(--ds-text-primary) !important;
+}
+
+/* Lower Controls: Balanced 3-Column Alignment & Zero Heavy Shadow */
+#tvView .remote-lower-controls {
+  gap: 10px !important;
+  margin-top: 2px !important;
+}
+
+#tvView .remote-control-cluster {
+  grid-template-columns: 1fr 58px 1fr !important;
+  gap: 12px !important;
+  align-items: stretch !important;
+}
+
+#tvView .remote-control-column {
+  gap: 10px !important;
+  justify-items: stretch !important;
+}
+
+#tvView .remote-action-key {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  border-radius: 14px !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+  color: var(--ds-text-primary) !important;
+}
+
+#tvView .remote-action-key svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--ds-text-secondary);
+}
+
+#tvView .remote-action-key b {
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: inherit !important;
+}
+
+#tvView .remote-action-key.is-active {
+  background: var(--ds-brand-soft) !important;
+  border-color: var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+
+#tvView .remote-action-key.is-active svg {
+  color: var(--ds-brand-text) !important;
+}
+
+#tvView .remote-volume-rocker {
+  width: 58px !important;
+  height: 98px !important;
+  grid-template-rows: 40px 18px 40px !important;
+  border-radius: 20px !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+}
+
+#tvView .remote-volume-rocker button {
+  color: var(--ds-text-primary) !important;
+  font-size: 19px !important;
+  line-height: 1 !important;
+}
+
+#tvView .remote-volume-rocker span {
+  display: grid;
+  place-items: center;
+  font-size: 9.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+/* Distinct Auxiliary Cleanup Zone */
+#tvView .tv-aux-divider {
+  height: 1px;
+  background: var(--ds-border);
+  opacity: 0.65;
+  margin: 2px 4px 0;
+}
+
+#tvView .tv-cleanup-row {
+  margin-top: 0 !important;
+}
+
+#tvView .tv-cleanup-button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+  min-height: 38px !important;
+  padding: 0 14px !important;
+  border-radius: 12px !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-secondary) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+}
+
+/* Two-Tier Borderless Signal Source Picker */
+#tvView .tv-input-field {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding: 9px 12px !important;
+  border-radius: 14px !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+}
+
+#tvView .tv-input-field:focus-within {
+  border-color: var(--ds-brand-border) !important;
+  box-shadow: 0 0 0 2px var(--ds-brand-soft) !important;
+}
+
+#tvView .tv-input-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+#tvView .tv-input-meta > span {
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: var(--ds-text-secondary) !important;
+  line-height: 1.2 !important;
+}
+
+#tvView .tv-input-field select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  border: 0 !important;
+  outline: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  width: 100% !important;
+  min-height: 22px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--ds-text-primary) !important;
+  text-overflow: ellipsis !important;
+}
+
+#tvView .tv-input-chevron {
+  flex-shrink: 0;
+  color: var(--ds-text-secondary);
+  pointer-events: none;
+}
+
+@media (max-height: 760px) {
+  #tvView .tv-remote { padding: 10px 12px 12px !important; gap: 6px !important; }
+  #tvView .remote-dpad { width: 128px !important; height: 128px !important; }
+  #tvView .remote-ok { width: 48px !important; height: 48px !important; }
+  #tvView .tv-app-button { min-height: 42px !important; }
+}
