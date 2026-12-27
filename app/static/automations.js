@@ -92,6 +92,15 @@
     let validationFeedback = null;
     let busy = false;
 
+    const jsonHeaders = () => ({ ...(headers ? headers(true) : {}), "Content-Type": "application/json" });
+
+    function errMsg(e, fallback) {
+      if (!e) return fallback;
+      if (typeof e.message === "string" && e.message && e.message !== "[object Object]") return e.message;
+      if (Array.isArray(e.detail)) return e.detail.map((x) => x.msg || String(x)).join("；");
+      return fallback;
+    }
+
     function deviceObj(did) {
       return (capabilities.devices || []).find((d) => d.device_id === did) || null;
     }
@@ -1365,11 +1374,11 @@
           const r = rules.find((x) => x.automation_id === id);
           if (!r) return;
           try {
-            await api(`/api/automations/${encodeURIComponent(id)}`, { method: "PUT", headers: headers ? headers() : {}, body: JSON.stringify({ enabled: !r.enabled }) });
+            await api(`/api/automations/${encodeURIComponent(id)}`, { method: "PUT", headers: jsonHeaders(), body: JSON.stringify({ enabled: !r.enabled }) });
             await load();
             if (showToast) showToast(!r.enabled ? "规则已启用" : "规则已停用");
           } catch (e) {
-            if (showToast) showToast(e?.message || "切换失败");
+            if (showToast) showToast(errMsg(e, "切换失败"));
           }
         } else if (act === "duplicate") {
           try {
@@ -1394,7 +1403,7 @@
           await load();
           if (showToast) showToast("已取消延时任务");
         } else if (act === "extend-task") {
-          await api(`/api/automations/tasks/${encodeURIComponent(id)}/extend`, { method: "POST", headers: headers ? headers() : {}, body: JSON.stringify({ extend_seconds: 300 }) });
+          await api(`/api/automations/tasks/${encodeURIComponent(id)}/extend`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify({ extend_seconds: 300 }) });
           await load();
           if (showToast) showToast("延时任务已延长 5 分钟");
         } else if (act === "preview-merge") {
@@ -1403,13 +1412,13 @@
             try {
               const pv = await api("/api/automations/merge/preview", {
                 method: "POST",
-                headers: headers ? headers() : {},
+                headers: jsonHeaders(),
                 body: JSON.stringify({ rule_ids: ids }),
               });
               mergePreview = { rule_ids: ids, preview: pv, customName: pv?.merged_rule?.name || "" };
               render();
             } catch (e) {
-              if (showToast) showToast(e?.message || "生成合并预览失败");
+              if (showToast) showToast(errMsg(e, "生成合并预览失败"));
             }
           }
         } else if (act === "close-merge") {
@@ -1420,14 +1429,14 @@
           try {
             await api("/api/automations/merge/apply", {
               method: "POST",
-              headers: headers ? headers() : {},
+              headers: jsonHeaders(),
               body: JSON.stringify({ rule_ids: mergePreview.rule_ids, name: mergePreview.customName || undefined }),
             });
             mergePreview = null;
             if (showToast) showToast("已合并为多时段规则，原规则已保留历史并可随时撤销");
             await load();
           } catch (e) {
-            if (showToast) showToast(e?.message || "合并失败");
+            if (showToast) showToast(errMsg(e, "合并失败"));
           }
         } else if (act === "revert-merge") {
           if (typeof global.confirm === "function" && !global.confirm("确认撤销本次合并并恢复原规则？")) return;
@@ -1725,7 +1734,7 @@
       try {
         const valRes = await api("/api/automations/validate", {
           method: "POST",
-          headers: headers ? headers() : {},
+          headers: jsonHeaders(),
           body: JSON.stringify(payload),
         });
         validationFeedback = valRes;
@@ -1737,7 +1746,7 @@
         }
         const url = editingId ? `/api/automations/${encodeURIComponent(editingId)}` : "/api/automations";
         const method = editingId ? "PUT" : "POST";
-        await api(url, { method, headers: headers ? headers() : {}, body: JSON.stringify(payload) });
+        await api(url, { method, headers: jsonHeaders(), body: JSON.stringify(payload) });
         mode = "list";
         draft = null;
         editingId = null;
@@ -1745,7 +1754,7 @@
         if (showToast) showToast("自动化规则已保存");
         await load();
       } catch (e) {
-        if (showToast) showToast(e?.message || "保存规则失败");
+        if (showToast) showToast(errMsg(e, "保存规则失败"));
       } finally {
         busy = false;
         render();

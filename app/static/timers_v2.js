@@ -152,6 +152,8 @@
       editor: null,
     };
 
+    const jsonHeaders = () => ({ ...(headers ? headers(true) : {}), "Content-Type": "application/json" });
+
     function getDeviceSpec(deviceId) {
       return (state.catalog.devices || []).find((d) => d.device_id === deviceId) || null;
     }
@@ -1377,7 +1379,7 @@
       try {
         const method = ed.id ? "PUT" : "POST";
         const url = ed.id ? `/api/timers/${encodeURIComponent(ed.id)}` : "/api/timers";
-        await api(url, { method, headers: headers ? headers() : {}, body: JSON.stringify(payload) });
+        await api(url, { method, headers: jsonHeaders(), body: JSON.stringify(payload) });
         closeEditor();
         if (showToast) showToast(ed.id ? "定时任务已更新" : "定时任务已创建");
         await load(true);
@@ -1420,7 +1422,7 @@
         const t = state.timers.find((x) => x.id === id);
         if (!t) return;
         try {
-          await api(`/api/timers/${encodeURIComponent(id)}/toggle`, { method: "POST", headers: headers ? headers() : {}, body: JSON.stringify({ enabled: !t.enabled }) });
+          await api(`/api/timers/${encodeURIComponent(id)}/toggle`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify({ enabled: !t.enabled }) });
           await load(true);
           if (showToast) showToast(!t.enabled ? "已启用定时任务" : "已暂停定时任务");
         } catch (err) {
