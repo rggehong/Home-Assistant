@@ -17,15 +17,17 @@
     <link rel="stylesheet" href="/static/water_heater.css?v=5">
     <link rel="stylesheet" href="/static/h5_polish.css?v=7">
     <link rel="stylesheet" href="/static/h5_devices.css?v=8">
-    <link rel="stylesheet" href="/static/h5_v2.css?v=5">
-    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=6">
+    <link rel="stylesheet" href="/static/h5_v2.css?v=6">
+    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=7">
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem("smartHomeThemeV21");
+          var raw = localStorage.getItem("smartHomeThemeV3");
           var p = raw ? JSON.parse(raw) : null;
           var darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-          var t = (p && p.followSystem) ? (darkOs ? "midnight" : (p.lightTheme || "sage")) : ((p && p.theme) || "sage");
+          var lt = (p && p.lightTheme && p.lightTheme !== "sage") ? p.lightTheme : "neutral";
+          var th = (p && p.theme && p.theme !== "sage") ? p.theme : "neutral";
+          var t = (p && p.followSystem) ? (darkOs ? "midnight" : lt) : th;
           document.documentElement.dataset.theme = t;
           if (p && p.hasCustomBg) {
             var bg = localStorage.getItem("smartHomeCustomBgV21");
@@ -36,7 +38,7 @@
             }
           }
         } catch (e) {
-          document.documentElement.dataset.theme = "sage";
+          document.documentElement.dataset.theme = "neutral";
         }
       })();
     </script>
@@ -64,17 +66,17 @@
         </div>
         <div class="header-actions">
           <button id="themeButton" class="theme-trigger-btn" type="button" aria-label="外观与主题设置">
-            <svg class="ln-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9.5" cy="9.5" r="1" fill="currentColor"/><circle cx="14.5" cy="9" r="1" fill="currentColor"/><circle cx="16" cy="13.5" r="1" fill="currentColor"/><path d="M12 21a3 3 0 0 0 2.5-4.6c-.4-.7.1-1.4.9-1.4H17"/></svg>
+            <svg class="ln-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9.5" cy="9.5" r="1" fill="currentColor"/><circle cx="14.5" cy="9" r="1" fill="currentColor"/><circle cx="16" cy="13.5" r="1" fill="currentColor"/><path d="M12 21a3 3 0 0 0 2.5-4.6c-.4-.7.1-1.4.9-1.4H17"/></svg>
           </button>
           <button id="alertBellButton" class="header-bell-button" type="button" aria-label="消息与告警">
             <svg class="ln-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 15.5h11l-1.3-2.2V10a4.2 4.2 0 1 0-8.4 0v3.3l-1.3 2.2Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
             <span id="alertBellBadge" class="bell-badge" hidden></span>
           </button>
           <button id="syncButton" class="round-button" type="button" aria-label="刷新">
-            <svg class="ln-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+            <svg class="ln-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
           </button>
           <button id="authButton" class="avatar-button" type="button" aria-label="家庭账户">
-            <svg class="ln-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19.5a6.5 6.5 0 0 1 13 0"/></svg>
+            <svg class="ln-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19.5a6.5 6.5 0 0 1 13 0"/></svg>
           </button>
         </div>
       </header>
@@ -86,9 +88,10 @@
       <section id="controlView">
         <article class="climate-card" id="climateCard">
           <div class="card-topline">
-            <div>
-              <span class="micro-label">当前房间</span>
+            <div class="ac-identity">
+              <span class="micro-label">当前设备</span>
               <h2 id="roomName">—</h2>
+              <span class="ac-status-pill" id="acStatusBadge">已关闭</span>
             </div>
             <button id="powerButton" class="power-button" aria-label="开关空调"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>
           </div>
@@ -128,7 +131,10 @@
         <section class="control-panel">
           <div class="section-title">
             <div><span class="micro-label">精细调节</span><h3>风向与舒适模式</h3></div>
-            <span id="deviceIp">—</span>
+            <button type="button" class="ac-info-btn" id="acInfoButton" aria-label="查看设备技术信息">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+              <span>设备信息</span>
+            </button>
           </div>
 
           <div class="select-grid">
@@ -144,11 +150,11 @@
               </select>
             </label>
             <label>
-              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/></svg>上下扫风</span>
+              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/></svg>上下风向</span>
               <select id="verticalSelect"></select>
             </label>
             <label id="horizontalField">
-              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>左右扫风</span>
+              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/></svg>左右风向</span>
               <select id="horizontalSelect"></select>
             </label>
           </div>
@@ -962,6 +968,27 @@
       </form>
     </dialog>
 
+    <dialog id="acInfoDialog" aria-label="空调设备技术信息">
+      <div class="ac-info-sheet">
+        <div class="ac-info-head">
+          <div>
+            <h3 id="acInfoTitle">空调设备信息</h3>
+            <p>本地局域网直连诊断参数</p>
+          </div>
+          <button type="button" class="theme-sheet-close" id="closeAcInfoDialog" aria-label="关闭">×</button>
+        </div>
+        <dl class="ac-info-list">
+          <div><dt>所属房间</dt><dd id="acInfoRoom">—</dd></div>
+          <div><dt>设备型号</dt><dd id="acInfoModel">—</dd></div>
+          <div><dt>连接状态</dt><dd id="acInfoOnline">—</dd></div>
+          <div><dt>局域网 IP</dt><dd id="deviceIp">—</dd></div>
+          <div><dt>设备编号</dt><dd id="acInfoId">—</dd></div>
+          <div><dt>通信协议</dt><dd id="acInfoProto">—</dd></div>
+          <div><dt>固件版本</dt><dd id="acInfoFirmware">—</dd></div>
+        </dl>
+      </div>
+    </dialog>
+
     <dialog id="themeDialog" aria-label="外观与主题设置">
       <div class="theme-sheet">
         <div class="theme-sheet-head">
@@ -1040,6 +1067,6 @@
     <script src="/static/home_dashboard.js?v=10" defer></script>
     <script src="/static/theme_manager.js?v=3" defer></script>
     <script src="/static/app_nav.js?v=3" defer></script>
-    <script src="/static/h5.js?v=75" defer></script>
+    <script src="/static/h5.js?v=76" defer></script>
   </body>
 </html>

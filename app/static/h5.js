@@ -126,7 +126,7 @@ const horizontalToApi = {
 };
 
 const verticalLabels = {
-  full: "上下扫风",
+  full: "自动扫风",
   upper: "上方定格",
   upper_middle: "偏上定格",
   middle: "中间定格",
@@ -134,7 +134,7 @@ const verticalLabels = {
   lower: "下方定格",
 };
 const horizontalLabels = {
-  full: "左右扫风",
+  full: "自动扫风",
   left: "左侧定格",
   left_center: "偏左定格",
   center: "中间定格",
@@ -1375,8 +1375,17 @@ function renderTabs() {
   tabs.replaceChildren(...model.devices.map((device) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = device.room;
-    button.className = device.id === model.selectedId ? "active" : "";
+    const isSel = device.id === model.selectedId;
+    const isOffline = device.online === false;
+    const stateCls = isOffline ? "is-offline" : (device.power ? "is-on" : "is-off");
+    button.className = `${isSel ? "active " : ""}${stateCls}`.trim();
+    button.setAttribute("aria-selected", String(isSel));
+    const dot = document.createElement("i");
+    dot.className = "room-tab-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = device.room;
+    button.replaceChildren(dot, label);
     button.addEventListener("click", () => {
       model.selectedId = device.id;
       render();
@@ -1391,11 +1400,31 @@ function renderDevice() {
   const offline = device.online === false;
   const draft = ensureDraft(device);
   const card = el("#climateCard");
+  const modeKey = draft.mode || "auto";
+  const modeLabels = { auto: "自动", cool: "制冷", dry: "除湿", fan: "送风", heat: "制热" };
   card.className = `climate-card ${!offline && device.power ? "" : "is-off"}${offline ? " is-offline" : ""}`;
-  if (card.dataset) card.dataset.acMode = !offline && device.power ? (draft.mode || "auto") : "off";
+  if (card.dataset) {
+    card.dataset.acMode = offline ? "offline" : (device.power ? modeKey : "off");
+    card.dataset.selectedMode = modeKey;
+  }
   if (document.body.dataset.view === "control") syncAmbientForView("control");
-  el("#roomName").textContent = device.room;
-  el("#deviceIp").textContent = device.ip;
+  const modelTag = device.model_name
+    ? `${String(device.model_name).includes("LW") ? "格力柜机" : "格力挂机"} · ${device.model_name}`
+    : device.room;
+  el("#roomName").textContent = modelTag;
+  const badge = el("#acStatusBadge");
+  if (badge) {
+    badge.className = `ac-status-pill ${offline ? "is-offline" : (device.power ? `is-on mode-${modeKey}` : "is-off")}`;
+    badge.textContent = offline ? "离线" : (device.power ? `运行中 · ${modeLabels[modeKey] || "运行"}` : "已关闭");
+  }
+  el("#deviceIp").textContent = device.ip || "—";
+  if (el("#acInfoTitle")) el("#acInfoTitle").textContent = `${device.room}空调 · 技术信息`;
+  if (el("#acInfoRoom")) el("#acInfoRoom").textContent = device.room || "—";
+  if (el("#acInfoModel")) el("#acInfoModel").textContent = device.model_name || device.model || "格力空调";
+  if (el("#acInfoOnline")) el("#acInfoOnline").textContent = offline ? "离线（状态待确认）" : "本地局域网在线";
+  if (el("#acInfoId")) el("#acInfoId").textContent = device.mac || device.id || "—";
+  if (el("#acInfoProto")) el("#acInfoProto").textContent = device.protocol_version ? `Gree LAN UDP v${device.protocol_version}` : "Gree LAN UDP (Port 7000)";
+  if (el("#acInfoFirmware")) el("#acInfoFirmware").textContent = device.firmware || "—";
   document.querySelectorAll("#controlView button, #controlView input, #controlView select").forEach((control) => {
     control.disabled = offline;
   });
@@ -1474,8 +1503,8 @@ function updateTemperatureDisplay(value) {
 
   el("#targetTemperature").textContent = formatTemperature(temperature);
   ring.style.setProperty("--dial-fill", `${progress * 270}deg`);
-  handle.style.left = `${50 + Math.cos(angle) * 42}%`;
-  handle.style.top = `${50 + Math.sin(angle) * 42}%`;
+  handle.style.left = `${50 + Math.cos(angle) * 46.5}%`;
+  handle.style.top = `${50 + Math.sin(angle) * 46.5}%`;
   ring.setAttribute("aria-valuenow", String(temperature));
   ring.setAttribute("aria-valuetext", `${formatTemperature(temperature)} 摄氏度`);
 }
@@ -1603,6 +1632,19 @@ function queueCommand(payload, delay = 0) {
   const device = controllableDevice();
   if (device) climateCommands.schedule(device.id, payload, delay);
 }
+
+
+el("#acInfoButton")?.addEventListener("click", () => {
+  const dlg = el("#acInfoDialog");
+  if (dlg && !dlg.open && typeof dlg.showModal === "function") dlg.showModal();
+});
+el("#closeAcInfoDialog")?.addEventListener("click", () => {
+  const dlg = el("#acInfoDialog");
+  if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+});
+el("#acInfoDialog")?.addEventListener("click", (event) => {
+  if (event.target === el("#acInfoDialog") && typeof event.target.close === "function") event.target.close();
+});
 
 el("#powerButton").addEventListener("click", () => {
   const device = controllableDevice();

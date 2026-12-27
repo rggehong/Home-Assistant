@@ -65,12 +65,9 @@ body {
   transition: opacity 0.3s ease;
 }
 
-body[data-ambient="ac-cool"] .app-bg-layer .bg-ambient {
-  opacity: 1;
-  background: radial-gradient(ellipse 80% 32% at 50% 0%, rgba(2, 132, 199, 0.07) 0%, transparent 70%);
-}
+body[data-ambient="ac-cool"] .app-bg-layer .bg-ambient { opacity: 0; }
 
-body[data-ambient="ac-heat"] .app-bg-layer .bg-ambient,
+body[data-ambient="ac-heat"] .app-bg-layer .bg-ambient { opacity: 0; }
 body[data-ambient="bath-warm"] .app-bg-layer .bg-ambient {
   opacity: 1;
   background: radial-gradient(ellipse 80% 32% at 50% 0%, rgba(234, 88, 12, 0.07) 0%, transparent 70%);
@@ -1224,4 +1221,512 @@ dialog#themeDialog::backdrop {
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on span,
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on small {
   color: var(--sem-thermal-text) !important;
+}
+
+/* ==========================================================================
+   9. Air Conditioner Control Page (#controlView) — Precision Audit Fixes
+   ========================================================================== */
+
+/* 9a. Seamless Top Bar & Unified Icon Geometry (no status-bar/header banding) */
+body[data-view="control"] .app-bg-layer .bg-ambient,
+#controlView .climate-card::before {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+.mobile-header.app-bar {
+  align-items: center !important;
+  min-height: 44px !important;
+  padding: 2px 0 6px !important;
+}
+
+.header-bell-button,
+.round-button,
+.avatar-button,
+.theme-trigger-btn {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+}
+
+/* 9b. Room Selector Tabs — Clean Neutral Surface + Live Status Dot */
+body[data-view="control"] .room-tabs {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  padding: 3px !important;
+  margin: 0 0 10px !important;
+  border-radius: 13px !important;
+}
+
+body[data-view="control"] .room-tabs button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  min-height: 36px !important;
+  border-radius: 10px !important;
+  color: var(--ds-text-secondary) !important;
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+body[data-view="control"] .room-tabs button:active {
+  transform: scale(0.97);
+}
+
+body[data-view="control"] .room-tabs button.active {
+  background: var(--ds-surface-card) !important;
+  color: var(--ds-text-primary) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--ds-shadow-seg) !important;
+}
+
+body[data-view="control"] .room-tabs button.is-offline {
+  opacity: 0.65;
+}
+
+.room-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ds-state-offline);
+}
+
+.room-tabs button.is-on .room-tab-dot {
+  background: var(--ds-state-running);
+}
+
+.room-tabs button.is-off .room-tab-dot {
+  background: var(--ds-border-strong);
+}
+
+/* 9c. Climate Card Identity Header & Non-Redundant Status Pill */
+#controlView {
+  gap: 10px !important;
+  padding: 0 0 12px !important;
+}
+
+#controlView .climate-card {
+  padding: 14px 16px 14px !important;
+  gap: 10px !important;
+  border-radius: 18px !important;
+}
+
+#controlView .ac-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+#controlView .card-topline h2 {
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  color: var(--ds-text-primary) !important;
+  margin: 0 !important;
+}
+
+.ac-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-secondary);
+}
+
+.ac-status-pill.is-on.mode-auto { background: #f1f5f9; color: #334155; }
+.ac-status-pill.is-on.mode-cool { background: var(--sem-cool-soft); color: var(--sem-cool-text); }
+.ac-status-pill.is-on.mode-dry  { background: var(--sem-water-soft); color: var(--sem-water-text); }
+.ac-status-pill.is-on.mode-fan  { background: #f0fdfa; color: #0f766e; }
+.ac-status-pill.is-on.mode-heat { background: var(--sem-heat-soft); color: var(--sem-heat-text); }
+.ac-status-pill.is-offline      { background: var(--ds-state-offline-soft); color: var(--ds-state-offline-text); }
+
+html[data-theme="midnight"] .ac-status-pill.is-on.mode-auto { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+html[data-theme="midnight"] .ac-status-pill.is-on.mode-fan  { background: rgba(20, 184, 166, 0.16); color: #5eead4; }
+
+/* Power button expresses ON/OFF only — never changes color by cool/heat mode */
+#controlView .climate-card:not(.is-off) .power-button,
+#controlView .climate-card[data-ac-mode="cool"]:not(.is-off) .power-button,
+#controlView .climate-card[data-ac-mode="heat"]:not(.is-off) .power-button {
+  background: var(--ds-brand-fill) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: var(--ds-shadow-button) !important;
+}
+
+#controlView .climate-card.is-off .power-button {
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+}
+
+/* 9d. Thermostat Dial Precision — 7% Track (46.5% centerline), Optical Centering, No Overlap */
+#controlView .thermostat {
+  min-height: 162px !important;
+  padding: 4px 0 4px !important;
+}
+
+#controlView .temperature-ring {
+  width: clamp(148px, 19.5vh, 166px) !important;
+  height: clamp(148px, 19.5vh, 166px) !important;
+  padding: 11px !important;
+  box-sizing: border-box !important;
+  box-shadow: none !important;
+  background: conic-gradient(
+    from 225deg,
+    var(--ac-dial-start, var(--ds-brand)) 0deg,
+    var(--ac-dial-end, var(--ds-brand)) var(--dial-fill),
+    var(--ds-surface-inset) var(--dial-fill) 270deg,
+    transparent 270deg 360deg
+  ) !important;
+  transition: opacity 0.2s ease;
+}
+
+#controlView .ring-inner {
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+  background: var(--ds-surface-card) !important;
+  box-shadow: inset 0 0 0 1px var(--ds-border-subtle) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  padding: 12px 10px 14px !important;
+  box-sizing: border-box !important;
+}
+
+#controlView .ring-inner .micro-label {
+  display: none !important;
+}
+
+#controlView .ring-inner > div {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: baseline !important;
+  justify-content: center !important;
+  margin: 0 !important;
+}
+
+#controlView .ring-inner strong {
+  font-family: var(--font-rounded) !important;
+  font-size: clamp(40px, 5.4vh, 46px) !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  letter-spacing: -0.03em !important;
+  font-variant-numeric: tabular-nums !important;
+  color: var(--ds-text-primary) !important;
+}
+
+#controlView .ring-inner sup {
+  position: absolute !important;
+  left: calc(100% + 2px) !important;
+  top: 4px !important;
+  margin: 0 !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+#controlView .room-temperature {
+  margin: 2px 0 0 !important;
+  font-size: 11px !important;
+  line-height: 1.25 !important;
+  color: var(--ds-text-secondary) !important;
+  white-space: nowrap !important;
+  max-width: 92%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#controlView .dial-handle {
+  width: 18px !important;
+  height: 18px !important;
+  border: 3px solid var(--ds-surface-card) !important;
+  background: var(--ac-dial-end, var(--ds-brand)) !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22) !important;
+  transition: left 0.16s cubic-bezier(0.22, 1, 0.36, 1), top 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease !important;
+}
+
+#controlView .temperature-ring.is-dragging .dial-handle {
+  transition: none !important;
+  transform: translate(-50%, -50%) scale(1.12);
+}
+
+#controlView .temp-button {
+  width: 44px !important;
+  height: 44px !important;
+  background: var(--ds-surface-inset) !important;
+  color: var(--ds-text-primary) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  line-height: 1 !important;
+  transition: transform 0.12s ease, background-color 0.16s ease;
+}
+
+#controlView .temp-button:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.94) !important;
+  background: var(--ds-surface-hover) !important;
+}
+
+#controlView #tempDown { left: 8px !important; }
+#controlView #tempUp   { right: 8px !important; }
+
+/* 9e. All 5 AC Mode Semantic Colors (Applied ONLY to dial arc/handle & active mode button) */
+#controlView .climate-card[data-ac-mode="auto"] {
+  --ac-dial-start: #64748b;
+  --ac-dial-end: #475569;
+}
+#controlView .climate-card[data-ac-mode="cool"] {
+  --ac-dial-start: #38bdf8;
+  --ac-dial-end: var(--sem-cool);
+}
+#controlView .climate-card[data-ac-mode="dry"] {
+  --ac-dial-start: #22d3ee;
+  --ac-dial-end: var(--sem-water);
+}
+#controlView .climate-card[data-ac-mode="fan"] {
+  --ac-dial-start: #2dd4bf;
+  --ac-dial-end: #0d9488;
+}
+#controlView .climate-card[data-ac-mode="heat"] {
+  --ac-dial-start: #fb923c;
+  --ac-dial-end: var(--sem-heat);
+}
+#controlView .climate-card.is-off,
+#controlView .climate-card.is-offline {
+  --ac-dial-start: #cbd5e1;
+  --ac-dial-end: #94a3b8;
+  filter: none !important;
+}
+html[data-theme="midnight"] #controlView .climate-card.is-off,
+html[data-theme="midnight"] #controlView .climate-card.is-offline {
+  --ac-dial-start: #475569;
+  --ac-dial-end: #64748b;
+}
+
+#controlView .climate-card.is-off .ring-inner strong,
+#controlView .climate-card.is-offline .ring-inner strong {
+  color: var(--ds-text-secondary) !important;
+}
+
+#controlView .mode-strip {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+}
+
+#controlView .mode-strip button {
+  color: var(--ds-text-secondary) !important;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+#controlView .mode-strip button.active {
+  background: var(--ds-surface-card) !important;
+  box-shadow: var(--ds-shadow-seg) !important;
+  font-weight: 600 !important;
+}
+
+/* Mode-specific semantic accent when ON */
+#controlView .climate-card:not(.is-off) .mode-strip button[data-mode="auto"].active { color: #334155 !important; }
+#controlView .climate-card:not(.is-off) .mode-strip button[data-mode="cool"].active { color: var(--sem-cool-text) !important; }
+#controlView .climate-card:not(.is-off) .mode-strip button[data-mode="dry"].active  { color: var(--sem-water-text) !important; }
+#controlView .climate-card:not(.is-off) .mode-strip button[data-mode="fan"].active  { color: #0f766e !important; }
+#controlView .climate-card:not(.is-off) .mode-strip button[data-mode="heat"].active { color: var(--sem-heat-text) !important; }
+
+html[data-theme="midnight"] #controlView .climate-card:not(.is-off) .mode-strip button[data-mode="auto"].active { color: #e2e8f0 !important; }
+html[data-theme="midnight"] #controlView .climate-card:not(.is-off) .mode-strip button[data-mode="fan"].active  { color: #5eead4 !important; }
+
+/* When AC is OFF, preset mode stays calm neutral so Heat never looks icy blue */
+#controlView .climate-card.is-off .mode-strip button.active {
+  color: var(--ds-text-primary) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+}
+
+/* 9f. Control Panel: Device Info Trigger, Clean Selectors & Symmetrical 3x2 Matrix */
+#controlView .control-panel {
+  padding: 14px !important;
+  gap: 10px !important;
+  border-radius: 18px !important;
+}
+
+.ac-info-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ac-info-btn:active {
+  background: var(--ds-surface-hover);
+}
+
+#controlView .select-grid label {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  padding: 8px 10px 7px !important;
+}
+
+#controlView .select-grid label > span svg {
+  color: var(--ds-brand) !important;
+}
+
+#controlView .select-grid select {
+  color: var(--ds-text-primary) !important;
+}
+
+/* CRITICAL FIX: Respect [hidden] on unsupported AC capability cards + 3x2 symmetrical matrix */
+#controlView .switch-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+
+#controlView .switch-grid .switch-card[hidden] {
+  display: none !important;
+}
+
+#controlView .switch-grid .switch-card {
+  position: relative !important;
+  min-height: 62px !important;
+  padding: 10px 6px !important;
+  border-radius: 13px !important;
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+}
+
+#controlView .switch-grid .switch-card .ac-m-ico {
+  width: 20px !important;
+  height: 20px !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+#controlView .switch-grid .switch-card strong {
+  font-size: 12px !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+/* Non-color-only active indicator dot + clear brand border/fill */
+#controlView .switch-grid .switch-card:has(input:checked) {
+  background: var(--ds-brand-soft) !important;
+  border: 1.5px solid var(--ds-brand-border) !important;
+}
+
+#controlView .switch-grid .switch-card:has(input:checked)::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ds-brand);
+}
+
+#controlView .switch-grid .switch-card:has(input:checked) .ac-m-ico,
+#controlView .switch-grid .switch-card:has(input:checked) strong {
+  color: var(--ds-brand-text) !important;
+  font-weight: 600 !important;
+}
+
+/* Visually distinct disabled/offline state (dashed hairline + lower opacity) */
+#controlView .switch-grid .switch-card:has(input:disabled) {
+  background: var(--ds-state-offline-soft) !important;
+  border: 1px dashed var(--ds-border-strong) !important;
+  opacity: 0.52 !important;
+  cursor: not-allowed !important;
+}
+
+/* 9g. Technical Diagnostics Dialog (#acInfoDialog) */
+dialog#acInfoDialog {
+  width: min(100vw - 24px, 390px);
+  margin: auto auto max(14px, env(safe-area-inset-bottom)) auto;
+  padding: 0;
+  border-radius: 20px;
+  overflow: hidden;
+}
+
+dialog#acInfoDialog::backdrop {
+  background: rgba(15, 23, 42, 0.42);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.ac-info-sheet {
+  display: flex;
+  flex-direction: column;
+}
+
+.ac-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 16px 12px;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.ac-info-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.ac-info-head p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--ds-text-secondary);
+}
+
+.ac-info-list {
+  margin: 0;
+  padding: 10px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ac-info-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--ds-surface-inset);
+}
+
+.ac-info-list dt {
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+  flex-shrink: 0;
+}
+
+.ac-info-list dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  text-align: right;
+  word-break: break-all;
 }
