@@ -7,6 +7,8 @@ Passwords are never written to disk or returned by any API.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+import hashlib
 import json
 import logging
 import os
@@ -353,6 +355,11 @@ class WaterHeaterController:
     SNAPSHOT_TTL_SECONDS = 300.0
     READBACK_RETRY_DELAYS = (0.6, 0.9, 1.2, 1.5, 1.8)
     LOGIN_TTL_SECONDS = 600.0
+    DEDUP_MAX_SIZE = 512
+    DEDUP_TTL_SECONDS = 300.0
+    DEDUP_FINGERPRINT_TTL_SECONDS = 2.0
+    TS_RESET_BACK_SECONDS = 3600.0
+    SEQ_RESET_DROP_THRESHOLD = 1000
 
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
@@ -360,13 +367,30 @@ class WaterHeaterController:
         self._mqtt = HuaweiMqttClient(connect_timeout=20.0)
         self._gateway = HuaweiCommandGateway(self._mqtt, timeout=12.0)
         self._mqtt.set_message_handler(self._handle_mqtt_message)
+        self._mqtt.set_message_meta_handler(self._handle_mqtt_message_meta)
         self._pending_logins: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, Any] | None = None
         self._cache_until = 0.0
         self._last_device: RemoteDeviceDescriptor | None = None
         self._last_discovered: list[dict[str, Any]] = []
         self._last_services: dict[str, dict[str, Any]] = {}
-        self._last_mqtt_ts: dict[str, float] = {}
+        self._last_mqtt_ts: dict[tuple[str, str], float] = {}
+        self._last_mqtt_seq: dict[tuple[str, str], int] = {}
+        self._live_state_seen: set[tuple[str, str]] = set()
+        self._last_sid_fingerprint: dict[tuple[str, str], tuple[str, float]] = {}
+        self._dedup_cache: OrderedDict[str, float] = OrderedDict()
+        self._mqtt_stats: dict[str, Any] = {
+            "duplicate_count": 0,
+            "out_of_order_count": 0,
+            "retained_ignored_count": 0,
+            "restart_reset_count": 0,
+            "command_ack_count": 0,
+            "last_message_at": None,
+            "last_state_update_at": None,
+            "last_command_confirmed_at": None,
+            "last_event_kind": None,
+            "last_command_phase": None,
+        }
         self._last_online: bool = False
         self._last_parsed: dict[str, Any] = {}
         self._snapshot_at: float = 0.0
@@ -434,21 +458,129 @@ class WaterHeaterController:
                 **payload,
                 "preheat_auto_off_at": iso_at,
                 "preheat_auto_off_remaining": remaining,
+                "mqtt_diagnostics": self.mqtt_diagnostics(),
             }
         return {
             **payload,
             "preheat_auto_off_at": None,
             "preheat_auto_off_remaining": None,
+            "mqtt_diagnostics": self.mqtt_diagnostics(),
         }
 
-    def _handle_mqtt_message(self, _topic: str, payload: bytes) -> None:
-        if self._gateway.handle_message(payload):
-            return
-        device = self._last_device
-        if device is None:
-            return
+    def mqtt_diagnostics(self) -> dict[str, Any]:
+        """Return sanitized Huawei MQTT connection and reliability diagnostics."""
+
+        base = self._mqtt.diagnostics()
+        return {
+            **base,
+            "last_message_at": self._mqtt_stats["last_message_at"] or base.get("last_message_at"),
+            "last_state_update_at": self._mqtt_stats["last_state_update_at"],
+            "last_command_confirmed_at": self._mqtt_stats["last_command_confirmed_at"],
+            "last_event_kind": self._mqtt_stats["last_event_kind"],
+            "last_command_phase": self._mqtt_stats["last_command_phase"],
+            "command_ack_count": self._mqtt_stats["command_ack_count"],
+            "duplicate_count": self._mqtt_stats["duplicate_count"],
+            "out_of_order_count": self._mqtt_stats["out_of_order_count"],
+            "retained_ignored_count": self._mqtt_stats["retained_ignored_count"],
+            "restart_reset_count": self._mqtt_stats["restart_reset_count"],
+            "dedup_cache_size": len(self._dedup_cache),
+            "tracked_services": len(self._live_state_seen),
+        }
+
+    def _prune_dedup_cache(self, now_mono: float) -> None:
+        expired = [k for k, exp in self._dedup_cache.items() if exp <= now_mono]
+        for k in expired:
+            self._dedup_cache.pop(k, None)
+        while len(self._dedup_cache) >= self.DEDUP_MAX_SIZE:
+            self._dedup_cache.popitem(last=False)
+
+    def _check_and_record_dedup(
+        self,
+        dev_id: str,
+        msg: Any,
+        updates: dict[str, dict[str, Any]],
+        now_mono: float,
+    ) -> bool:
+        """Return True when message is a duplicate and should be skipped."""
+
+        self._prune_dedup_cache(now_mono)
+        explicit_key: str | None = None
+        ttl = self.DEDUP_TTL_SECONDS
+        if msg.message_id:
+            explicit_key = f"mid:{dev_id}:{msg.message_id}"
+        elif msg.request_id and msg.notify_type:
+            explicit_key = f"req:{dev_id}:{msg.notify_type}:{msg.request_id}"
+        elif msg.timestamp_seconds is not None or msg.sequence is not None:
+            raw = json.dumps(
+                {
+                    "dev": dev_id,
+                    "nt": msg.notify_type,
+                    "ts": msg.timestamp_seconds,
+                    "seq": msg.sequence,
+                    "updates": updates,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+            explicit_key = f"fp:{dev_id}:{hashlib.sha256(raw).hexdigest()[:24]}"
+
+        if explicit_key is not None:
+            exp = self._dedup_cache.get(explicit_key)
+            if exp is not None and exp > now_mono:
+                self._dedup_cache.move_to_end(explicit_key)
+                return True
+            self._dedup_cache[explicit_key] = now_mono + ttl
+            self._dedup_cache.move_to_end(explicit_key)
+            return False
+
+        # No messageId/requestId/timestamp/seq: suppress only consecutive identical
+        # bursts per (dev_id, sid) within a short window so on->off->on is preserved.
+        all_dup = True
+        for sid, data in updates.items():
+            key = (dev_id, sid)
+            digest = hashlib.sha256(
+                json.dumps(data, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+            ).hexdigest()[:16]
+            prev = self._last_sid_fingerprint.get(key)
+            if prev is not None and prev[0] == digest and (now_mono - prev[1]) <= self.DEDUP_FINGERPRINT_TTL_SECONDS:
+                continue
+            all_dup = False
+            self._last_sid_fingerprint[key] = (digest, now_mono)
+        return all_dup
+
+    def _handle_mqtt_message_meta(
+        self,
+        topic: str,
+        payload: bytes,
+        retained: bool = False,
+    ) -> None:
+        self._handle_mqtt_message(topic, payload, retained=retained)
+
+    def _handle_mqtt_message(
+        self,
+        _topic: str,
+        payload: bytes,
+        *,
+        retained: bool = False,
+    ) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        now_mono = time.monotonic()
+        self._mqtt_stats["last_message_at"] = now_iso
+
         msg = decode_message(payload)
         if msg is None:
+            return
+        self._mqtt_stats["last_event_kind"] = msg.event_kind
+
+        if msg.event_kind == "command_ack":
+            if self._gateway.handle_message(payload):
+                self._mqtt_stats["command_ack_count"] += 1
+                self._mqtt_stats["last_command_phase"] = "gateway_acked"
+            return
+
+        device = self._last_device
+        if device is None:
             return
         updates: dict[str, dict[str, Any]] = {}
         src = msg.header.get("from")
@@ -475,24 +607,65 @@ class WaterHeaterController:
                         updates[sid] = dict(data)
         if not updates:
             return
-        raw_ts = msg.header.get("timestamp") or msg.header.get("msgTime") or msg.body.get("timestamp")
-        msg_ts = None
-        if raw_ts is not None:
-            try:
-                msg_ts = float(raw_ts)
-            except (TypeError, ValueError):
-                msg_ts = None
-        if msg_ts is not None:
-            fresh_updates: dict[str, dict[str, Any]] = {}
-            for sid, data in updates.items():
-                prev_ts = self._last_mqtt_ts.get(sid)
-                if prev_ts is not None and msg_ts < prev_ts:
+
+        if self._check_and_record_dedup(device.dev_id, msg, updates, now_mono):
+            self._mqtt_stats["duplicate_count"] += 1
+            return
+
+        msg_ts = msg.timestamp_seconds
+        msg_seq = msg.sequence
+        fresh_updates: dict[str, dict[str, Any]] = {}
+        for sid, data in updates.items():
+            key = (device.dev_id, sid)
+            prev_ts = self._last_mqtt_ts.get(key)
+            prev_seq = self._last_mqtt_seq.get(key)
+
+            # Retain guard: broker-retained snapshots may initialize cold state,
+            # but must not overwrite newer live state already observed.
+            if retained and key in self._live_state_seen:
+                if not (msg_ts is not None and prev_ts is not None and msg_ts > prev_ts):
+                    self._mqtt_stats["retained_ignored_count"] += 1
                     continue
-                self._last_mqtt_ts[sid] = msg_ts
-                fresh_updates[sid] = data
-            updates = fresh_updates
-            if not updates:
-                return
+
+            restarted = False
+            if msg_seq is not None and prev_seq is not None:
+                if msg_seq < prev_seq:
+                    if (prev_seq - msg_seq) >= self.SEQ_RESET_DROP_THRESHOLD:
+                        restarted = True
+                        self._mqtt_stats["restart_reset_count"] += 1
+                    else:
+                        self._mqtt_stats["out_of_order_count"] += 1
+                        continue
+                elif msg_seq == prev_seq and (
+                    msg_ts is None or (prev_ts is not None and msg_ts <= prev_ts)
+                ):
+                    self._mqtt_stats["duplicate_count"] += 1
+                    continue
+
+            if not restarted and msg_ts is not None and prev_ts is not None and msg_ts < prev_ts:
+                if (prev_ts - msg_ts) >= self.TS_RESET_BACK_SECONDS and (
+                    msg_seq is None or prev_seq is None or msg_seq <= 5
+                ):
+                    restarted = True
+                    self._mqtt_stats["restart_reset_count"] += 1
+                else:
+                    self._mqtt_stats["out_of_order_count"] += 1
+                    continue
+
+            if msg_seq is not None:
+                self._last_mqtt_seq[key] = msg_seq
+            if msg_ts is not None:
+                self._last_mqtt_ts[key] = msg_ts
+            elif restarted:
+                self._last_mqtt_ts.pop(key, None)
+            if not retained:
+                self._live_state_seen.add(key)
+            fresh_updates[sid] = data
+
+        if not fresh_updates:
+            return
+        updates = fresh_updates
+
         merged = {sid: dict(vals) for sid, vals in self._last_services.items()}
         for sid, data in updates.items():
             cur = dict(merged.get(sid) or {})
@@ -500,6 +673,7 @@ class WaterHeaterController:
             merged[sid] = cur
         self._last_services = merged
         self._last_online = True
+        self._mqtt_stats["last_state_update_at"] = now_iso
         rebuilt = self._build_status(device, True, merged, self._last_discovered)
         self._cache = rebuilt
         self._cache_until = time.monotonic() + self.CACHE_SECONDS
@@ -951,6 +1125,7 @@ class WaterHeaterController:
                 "boost": parsed["boost"],
                 "mode": parsed["mode"],
             },
+            "mqtt_diagnostics": self.mqtt_diagnostics(),
         }
 
     async def _poll_dynamic_locked(
@@ -1073,14 +1248,18 @@ class WaterHeaterController:
             try:
                 try:
                     await self._ensure_mqtt_connected(session)
+                    self._mqtt_stats["last_command_phase"] = "published"
                     await self._gateway.async_send(
                         device_id=self._last_device.dev_id,
                         sid=sid,
                         body=body,
                     )
+                    self._mqtt_stats["last_command_phase"] = "gateway_acked"
                 except HuaweiCommandRejectedError as exc:
+                    self._mqtt_stats["last_command_phase"] = "rejected"
                     raise WaterHeaterError(f"华为云端拒绝指令：{exc}") from exc
                 except Exception as exc:
+                    self._mqtt_stats["last_command_phase"] = "failed"
                     try:
                         await self._mqtt.async_stop()
                     except Exception:
@@ -1123,6 +1302,11 @@ class WaterHeaterController:
                 self._state_event = None
                 self._state_loop = None
 
+            if confirmed:
+                self._mqtt_stats["last_command_confirmed_at"] = datetime.now(timezone.utc).isoformat()
+                self._mqtt_stats["last_command_phase"] = "state_confirmed"
+            else:
+                self._mqtt_stats["last_command_phase"] = "unconfirmed"
             result = self._with_auto_off_meta({**updated, "command_confirmed": confirmed})
             if confirmed:
                 self._cache = result

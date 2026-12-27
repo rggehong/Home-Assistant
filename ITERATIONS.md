@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-2：华为 MQTT 状态可靠性优化（去重、乱序/重启/Retain 保护与脱敏诊断）
+- **协议解析增强（`app/huawei_cloud/mqtt/protocol.py`）**：新增 `parse_protocol_timestamp`（兼容秒/毫秒时间戳、`YYYYmmddTHHMMSSZ` 与 ISO 8601），并在 `HuaweiMqttMessage` 上新增 `message_id`、`request_id`、`timestamp_seconds`、`sequence`（忽略 `-1` 占位符）及 `event_kind`（区分 `command_ack` / `state_report` / `event`）。
+- **MQTT 连接与脱敏诊断（`app/huawei_cloud/mqtt_client.py`）**：支持 `set_message_meta_handler(topic, payload, retained)` 透传 Broker `retain` 标记并保持 2 参数回调兼容；追踪 `connection_state`、`connected`、`subscribed`、`subscription_filters`、`subscription_qos`、`generation`、`last_connected_at`、`last_disconnected_at`、`last_disconnect_reason`（脱敏且同步脱敏错误日志）、`reconnect_count` 与 `last_message_at`，严禁暴露凭据或原始报文。
+- **去重、保序、Retain 与重启容错（`app/water_heater.py`）**：新增有界过期去重缓存（上限 `512` / TTL `300s`，无标识报文按 `(dev_id, sid)` `2s` 连续重复指纹抑抖且不误丢 `on->off->on`）；按 `(dev_id, sid)` 维护序号与时间戳水位，兼容设备重启/序号归零（`seq` 回落 `≥1000`）与时钟回跳（`ts` 回跳 `≥3600s`），不盲目丢弃缺失排序字段的报文；`retain` 快照仅在冷启动或时间戳更新时采纳，不覆盖已观察到的实时状态；严格区分 `published` / `gateway_acked` / `state_confirmed` / `unconfirmed` / `rejected` / `failed` 阶段并在 `status()` 中返回脱敏 `mqtt_diagnostics`。
+- **验证**：新增 `tests/test_mqtt_reliability_a6_2.py`（11 项模拟用例），全量 **185/185 Python 单测 + 全量 Node 安全/导航回归**全通，服务健康检查 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — A6-1：API 安全加固（严格同源校验 + 可信代理 + AliGenie 高权限脱敏）
 - **严格同源与可信代理校验（`app/main.py`）**：将 `require_same_origin` 升级为标准化 `(scheme, host, port)` 三元组精确比对，拒绝子串伪造、userinfo、错端口/错协议与 `Sec-Fetch-Site: cross-site`；仅在直连对端为回环或 `GREE_TRUSTED_PROXIES` 时信任 `X-Forwarded-Proto`；为显式携带合法 `X-API-Token` / `Bearer` 的非浏览器客户端放行。
 - **全写接口统一覆盖**：将 `POST /api/auth/logout` 与 `app/routers/automations.py` 全部写路由统一挂载为 `Depends(main.require_same_origin)`，消除全部重复包装函数。

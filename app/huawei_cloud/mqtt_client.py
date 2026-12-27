@@ -32,8 +32,9 @@ class MqttProtocolError(HuaweiSmartHomeError):
 
 
 MqttStateListener = Callable[[ConnectionState], Awaitable[None] | None]
-MqttConnectionLostHandler = Callable[[], None]
+MqttConnectionLostHandler = Callable[..., None]
 MqttMessageHandler = Callable[[str, bytes], None]
+MqttMessageMetaHandler = Callable[[str, bytes, bool], None]
 
 
 class AsyncMqttTransport(Protocol):
@@ -83,6 +84,7 @@ class HuaweiMqttClient:
         )
         self._on_state_changed = on_state_changed
         self._on_message = on_message
+        self._on_message_meta: MqttMessageMetaHandler | None = None
         self._state = ConnectionState.STOPPED
         self._generation = 0
         self._settings: MqttConnectionSettings | None = None
@@ -90,6 +92,15 @@ class HuaweiMqttClient:
         self._operation_lock = asyncio.Lock()
         self._stopping = False
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._has_connected_once = False
+        self._last_connected_at: str | None = None
+        self._last_disconnected_at: str | None = None
+        self._last_disconnect_reason: str | None = None
+        self._reconnect_count = 0
+        self._last_message_at: str | None = None
+        self._subscribed = False
+        self._subscription_filters: tuple[str, ...] = ()
+        self._subscription_qos: int | None = None
 
     @property
     def state(self) -> ConnectionState:
@@ -110,10 +121,67 @@ class HuaweiMqttClient:
         return self._settings
 
     def set_message_handler(self, handler: MqttMessageHandler | None) -> None:
-        """Set the application message callback."""
+        """Set the application message callback (2-arg backwards-compatible)."""
 
         self._on_message = handler
-        self._transport.set_message_handler(handler)
+        self._apply_transport_message_handlers()
+
+    def set_message_meta_handler(
+        self,
+        handler: MqttMessageMetaHandler | None,
+    ) -> None:
+        """Set a metadata-aware message callback ``(topic, payload, retained)``."""
+
+        self._on_message_meta = handler
+        self._apply_transport_message_handlers()
+
+    def _apply_transport_message_handlers(self) -> None:
+        setter_meta = getattr(self._transport, "set_message_meta_handler", None)
+        if callable(setter_meta):
+            if self._on_message_meta is not None or self._on_message is not None:
+                setter_meta(self._dispatch_message_meta)
+            else:
+                setter_meta(None)
+        if self._on_message is not None or self._on_message_meta is not None:
+            self._transport.set_message_handler(self._dispatch_message)
+        else:
+            self._transport.set_message_handler(None)
+
+    def _dispatch_message(self, topic: str, payload: bytes) -> None:
+        self._last_message_at = _utc_now_iso()
+        if self._on_message_meta is not None:
+            self._on_message_meta(topic, payload, False)
+        elif self._on_message is not None:
+            self._on_message(topic, payload)
+
+    def _dispatch_message_meta(
+        self,
+        topic: str,
+        payload: bytes,
+        retained: bool,
+    ) -> None:
+        self._last_message_at = _utc_now_iso()
+        if self._on_message_meta is not None:
+            self._on_message_meta(topic, payload, bool(retained))
+        elif self._on_message is not None:
+            self._on_message(topic, payload)
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Return sanitized MQTT connection diagnostics without credentials."""
+
+        return {
+            "connection_state": self._state.value,
+            "connected": self._state is ConnectionState.RUNNING,
+            "subscribed": self._subscribed,
+            "subscription_filters": list(self._subscription_filters),
+            "subscription_qos": self._subscription_qos,
+            "generation": self._generation,
+            "last_connected_at": self._last_connected_at,
+            "last_disconnected_at": self._last_disconnected_at,
+            "last_disconnect_reason": self._last_disconnect_reason,
+            "reconnect_count": self._reconnect_count,
+            "last_message_at": self._last_message_at,
+        }
 
     async def async_publish(
         self,
@@ -203,7 +271,7 @@ class HuaweiMqttClient:
             self._transport.set_connection_lost_handler(
                 self._mark_connection_lost
             )
-            self.set_message_handler(self._on_message)
+            self._apply_transport_message_handlers()
             await self._set_state(ConnectionState.MQTT_CONNECTING)
             stage = "transport.connect"
             try:
@@ -215,10 +283,17 @@ class HuaweiMqttClient:
                     settings.subscription_qos,
                 )
             except Exception as error:
+                safe_summary = _sanitize_reason(_exception_summary(error), settings) or "error"
                 _LOGGER.error(
                     "Huawei SmartHome MQTT startup failed: stage=%s error=%s",
                     stage,
-                    _exception_summary(error),
+                    safe_summary,
+                )
+                self._subscribed = False
+                self._last_disconnected_at = _utc_now_iso()
+                self._last_disconnect_reason = _sanitize_reason(
+                    f"{stage}: {safe_summary}",
+                    settings,
                 )
                 try:
                     await self._transport.disconnect()
@@ -229,6 +304,13 @@ class HuaweiMqttClient:
                     "Huawei SmartHome MQTT session failed to start"
                 ) from error
 
+            if self._has_connected_once:
+                self._reconnect_count += 1
+            self._has_connected_once = True
+            self._subscribed = True
+            self._subscription_filters = tuple(settings.subscription_filters)
+            self._subscription_qos = settings.subscription_qos
+            self._last_connected_at = _utc_now_iso()
             await self._set_state(ConnectionState.RUNNING)
 
     async def async_wait_connection_lost(self) -> None:
@@ -243,28 +325,43 @@ class HuaweiMqttClient:
             await self._stop_unlocked()
 
     async def _stop_unlocked(self) -> None:
+        was_active = self._state in {
+            ConnectionState.RUNNING,
+            ConnectionState.MQTT_CONNECTING,
+            ConnectionState.MQTT_SUBSCRIBING,
+        }
         self._stopping = True
         try:
             await self._transport.disconnect()
         finally:
+            self._subscribed = False
+            if was_active:
+                self._last_disconnected_at = _utc_now_iso()
+                self._last_disconnect_reason = "client_stopped"
             self._connection_lost.set()
             self._settings = None
             self._loop = None
             await self._set_state(ConnectionState.STOPPED)
 
-    def _mark_connection_lost(self) -> None:
-        """Bridge a transport callback to the Home Assistant loop."""
+    def _mark_connection_lost(self, reason: str | None = None) -> None:
+        """Bridge a transport callback to the active event loop."""
 
         loop = self._loop
         if loop is None or loop.is_closed() or self._stopping:
             return
-        loop.call_soon_threadsafe(self._handle_connection_lost)
+        loop.call_soon_threadsafe(self._handle_connection_lost, reason)
 
-    def _handle_connection_lost(self) -> None:
+    def _handle_connection_lost(self, reason: str | None = None) -> None:
         """Mark the active generation as degraded."""
 
         if self._stopping or self._state is ConnectionState.STOPPED:
             return
+        self._subscribed = False
+        self._last_disconnected_at = _utc_now_iso()
+        self._last_disconnect_reason = _sanitize_reason(
+            reason or "connection_lost",
+            self._settings,
+        )
         self._connection_lost.set()
         asyncio.create_task(self._set_state(ConnectionState.DEGRADED))
 
@@ -290,6 +387,7 @@ class PahoMqttTransport:
         self._connect_error: BaseException | None = None
         self._connection_lost_handler: MqttConnectionLostHandler | None = None
         self._message_handler: MqttMessageHandler | None = None
+        self._message_meta_handler: MqttMessageMetaHandler | None = None
         self._pending_subscriptions: dict[int, asyncio.Future[None]] = {}
         self._subscription_results: dict[int, BaseException | None] = {}
 
@@ -481,19 +579,31 @@ class PahoMqttTransport:
         if self._loop is not None and self._connected is not None:
             self._loop.call_soon_threadsafe(self._connected.set)
 
+    def set_message_meta_handler(
+        self,
+        handler: MqttMessageMetaHandler | None,
+    ) -> None:
+        """Set a metadata-aware message callback ``(topic, payload, retained)``."""
+
+        self._message_meta_handler = handler
+
     def _on_disconnect(
         self,
         client: Any,
         _userdata: Any,
         _disconnect_flags: Any,
-        _reason_code: Any,
+        reason_code: Any,
         _properties: Any,
     ) -> None:
         if (
             self._client is client
             and self._connection_lost_handler is not None
         ):
-            self._connection_lost_handler()
+            reason_text = _reason_code_text(reason_code)
+            try:
+                self._connection_lost_handler(reason_text)
+            except TypeError:
+                self._connection_lost_handler()
 
     def _on_message(
         self,
@@ -503,14 +613,26 @@ class PahoMqttTransport:
     ) -> None:
         topic = getattr(message, "topic", "")
         payload = getattr(message, "payload", b"")
+        retained = bool(getattr(message, "retain", False))
         _LOGGER.debug(
-            "Huawei SmartHome MQTT broker message received: topic=%s payload=%r",
+            "Huawei SmartHome MQTT broker message received: topic=%s retained=%s size=%d",
             topic,
-            payload,
+            retained,
+            len(payload) if isinstance(payload, (bytes, bytearray)) else 0,
         )
-        if self._loop is None or self._message_handler is None:
+        if self._loop is None:
             return
         if not isinstance(topic, str) or not isinstance(payload, bytes):
+            return
+        if self._message_meta_handler is not None:
+            self._loop.call_soon_threadsafe(
+                self._message_meta_handler,
+                topic,
+                payload,
+                retained,
+            )
+            return
+        if self._message_handler is None:
             return
         self._loop.call_soon_threadsafe(
             self._message_handler,
@@ -563,6 +685,24 @@ def _reason_ok(value: Any) -> bool:
         return int(value) == 0
     except (TypeError, ValueError):
         return str(value).lower() == "success"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _sanitize_reason(
+    reason: str | None,
+    settings: MqttConnectionSettings | None = None,
+) -> str | None:
+    if not reason:
+        return None
+    text = str(reason).replace("\n", " ").strip()
+    if settings is not None:
+        for secret in (settings.password, settings.username):
+            if secret and len(secret) >= 4:
+                text = text.replace(secret, "***")
+    return text[:160] or None
 
 
 def _reason_code_text(value: Any) -> str:
