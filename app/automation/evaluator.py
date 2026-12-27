@@ -41,6 +41,51 @@ def is_in_time_range(
     return False
 
 
+
+def evaluate_time_windows(
+    node: dict[str, Any],
+    now_local: datetime,
+) -> tuple[bool, str]:
+    """Evaluate single or multi-window TIME_RANGE node with [start, end) + cross-midnight + OR logic."""
+    raw_windows = node.get("time_windows")
+    if isinstance(raw_windows, list) and len(raw_windows) > 0:
+        enabled_windows = [w for w in raw_windows if isinstance(w, dict) and w.get("enabled", True)]
+        if not enabled_windows:
+            return False, "所有生效时段均已停用"
+        cur_d = now_local.strftime("%Y-%m-%d")
+        labels: list[str] = []
+        for w in enabled_windows:
+            st = str(w.get("start_time") or "00:00")
+            et = str(w.get("end_time") or "23:59")
+            wd = w.get("weekdays")
+            ds = w.get("date_start")
+            de = w.get("date_end")
+            wname = str(w.get("name") or "").strip()
+            tag = f"{wname}({st}-{et})" if wname else f"{st}-{et}"
+            labels.append(tag)
+            if ds and cur_d < ds:
+                continue
+            if de and cur_d > de:
+                continue
+            if is_in_time_range(st, et, now_local, wd):
+                return True, f"命中时段[{tag}]"
+        return False, f"未在生效时段内({ ' / '.join(labels[:3]) })"
+
+    # Legacy single TIME_RANGE compatibility
+    st = node.get("start_time") or "00:00"
+    et = node.get("end_time") or "23:59"
+    wd = node.get("weekdays")
+    ds = node.get("date_start")
+    de = node.get("date_end")
+    cur_d = now_local.strftime("%Y-%m-%d")
+    if ds and cur_d < ds:
+        return False, f"日期({cur_d})<{ds}"
+    if de and cur_d > de:
+        return False, f"日期({cur_d})>{de}"
+    ok = is_in_time_range(st, et, now_local, wd)
+    return ok, f"时间[{st}-{et}]"
+
+
 def _to_number(val: Any) -> float | None:
     if isinstance(val, bool) or val is None:
         return None
@@ -142,18 +187,7 @@ def evaluate_condition(
         return (not ok), f"NOT({tr})"
 
     if op == "TIME_RANGE":
-        st = node.get("start_time") or "00:00"
-        et = node.get("end_time") or "23:59"
-        wd = node.get("weekdays")
-        ds = node.get("date_start")
-        de = node.get("date_end")
-        cur_d = now_local.strftime("%Y-%m-%d")
-        if ds and cur_d < ds:
-            return False, f"日期({cur_d})<{ds}"
-        if de and cur_d > de:
-            return False, f"日期({cur_d})>{de}"
-        ok = is_in_time_range(st, et, now_local, wd)
-        return ok, f"时间[{st}-{et}]"
+        return evaluate_time_windows(node, now_local)
 
     dev_id = node.get("device_id") or ""
     prop = node.get("property") or ""

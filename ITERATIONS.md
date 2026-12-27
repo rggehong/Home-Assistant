@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 自动化规则多时段支持、5 级冲突检测与智能安全合并（MTW-1 ~ MTW-4）
+- **多时段模型与跨午夜区间评估（`app/automation/models.py`、`evaluator.py`）**：`ConditionNode` 新增 `time_windows: list[TimeWindowSpec]`（支持自定义时段名称、独立启停、开始/结束时间、每天/工作日/周末/自定义星期、跨午夜星期归属与全天 24 小时），采用 `[start, end)` 半开区间与多时段 `OR` 逻辑；严格区分「未设时间限制」与「所有时段均已停用」；100% 向下兼容旧版单时段规则。
+- **5 级关系分类与智能合并/撤销（`app/automation/validator.py`、`store.py`、`routers/automations.py`）**：引入周分钟区间投影与延时跨时段溢出检测，将规则关系细化为 `互不干扰`（低干扰普通信息提示，不再误报黄色警告）、`建议合并`、`重复规则`、`潜在冲突`、`明确冲突`；新增 `automation_merges` 表与 4 个接口（`GET /api/automations/merges`、`POST /api/automations/merge/preview`、`POST /api/automations/merge/apply`、`POST /api/automations/merge/{merge_id}/revert`），仅允许 10 维逻辑完全等价的规则合并，合并前展示对比、经人工确认后才执行，保留原规则及历史执行日志并支持一键撤销；绝不未经确认修改实机规则。
+- **H5 & Web 多时段卡片与 24h 时间轴（`app/static/automations.js?v=3`、`automations.css?v=4`）**：升级为多时段卡片组件（新增/复制/删除/独立启停/自动标注次日与重叠告警）、可视化 24 小时生效时间轴、5 级关系样式区分与合并前后对比/一键撤销面板。
+- **验证**：新增 `tests/test_multi_time_window.py`（全覆盖多时段 OR、跨午夜边界、全停用区分、重叠单次触发、延时跨时段存活、5 级分类与安全合并/撤销）；**218/218 Python 单测 + 全量 Node 测试**通过；无头 Chrome 5 档移动端视口（`360×800`–`430×932`）零溢出验收通过、服务 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — 智能家居自动化规则系统全面优化（Automation System V2.0）
 - **引擎可靠性与安全增强（`app/automation/engine.py`、`evaluator.py`、`models.py`、`store.py`、`validator.py`）**：统一使用 `Asia/Shanghai` 时区；未知/离线设备状态严禁默认视为关闭或条件成立；`TIME_RANGE` 新增 `date_start` / `date_end` 日期范围支持；新增 `parallel`（有界 4 并发 + 同设备冲突拦截）与 `notify`（复用 `app/alerts.py` 飞书通知）动作类型；新增静态规则完整性、互斥条件、并行冲突与跨规则循环触发检测器 `validator.py` 与运行时循环深度保护；新增只读模拟执行 `simulate_rule()`（仅读取真实设备状态并推演触发/条件/预期动作，绝不发送写指令）；SQLite 自动增量迁移 `category` 与 `priority` 字段（兼容旧库），并支持规则复制与执行成功率统计。
 - **REST API 扩展（`app/routers/automations.py`）**：新增 `POST /api/automations/validate`、`POST /api/automations/{automation_id}/duplicate`、`POST /api/automations/{automation_id}/simulate` 三个接口（共 129 条路由，写接口统一 `require_same_origin`），`GET /api/automations` 自动附带每条规则的 `stats` 与 `conflicts`。

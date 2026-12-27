@@ -540,3 +540,83 @@
   color: var(--ds-text-primary, #1d1d1f);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
+
+/* Multi-Time-Window Cards, 24h Timeline & 5-Tier Relationships (MTW-3) */
+.auto-timeline-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auto-timeline-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ds-surface-inset, #f1f5f9);
+  border: 1px solid var(--ds-border-subtle, rgba(15, 23, 42, 0.07));
+  overflow: hidden;
+}
+
+.auto-timeline-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--ds-brand-fill, #0066cc);
+  opacity: 0.88;
+  border-radius: 999px;
+}
+
+.auto-timeline-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted, #5b6778);
+}
+
+.auto-tw-card {
+  background: var(--ds-surface-inset, #f1f5f9);
+  border: 1px solid var(--ds-border, #e5e7eb);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auto-tw-card.is-off {
+  opacity: 0.65;
+}
+
+.auto-rel-info {
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--ds-surface-inset, #f1f5f9);
+  color: var(--ds-text-secondary, #526071);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.auto-rel-merge {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--ds-brand-soft, #ebf4ff);
+  border: 1px solid var(--ds-brand-border, rgba(0, 122, 255, 0.24));
+  color: var(--ds-brand-text, #005dc2);
+  font-size: 12px;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.auto-merge-box {
+  background: var(--ds-surface-card, #ffffff);
+  border: 1px solid var(--ds-brand-border, rgba(0, 122, 255, 0.35));
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}

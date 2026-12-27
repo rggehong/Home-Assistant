@@ -85,6 +85,8 @@
     let filterCategory = "全部";
     let logFilter = { automation_id: "", status: "" };
     let simResults = {}; // automation_id -> simulation response
+    let merges = [];
+    let mergePreview = null; // { rule_ids, preview, customName }
     let draft = null;
     let editingId = null;
     let validationFeedback = null;
@@ -159,6 +161,77 @@
       return ["EQ", "NE"];
     }
 
+    function hhmmToMin(s) {
+      const [h, m] = String(s || "00:00").split(":").map(Number);
+      return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+    }
+
+    function render24hTimeline(windows) {
+      const enabled = (windows || []).filter((w) => w && w.enabled !== false);
+      const segs = [];
+      for (const w of enabled) {
+        const s = hhmmToMin(w.start_time);
+        const e = hhmmToMin(w.end_time);
+        if (s === e) {
+          segs.push([0, 1440]);
+        } else if (e > s) {
+          segs.push([s, e]);
+        } else {
+          segs.push([s, 1440]);
+          segs.push([0, e]);
+        }
+      }
+      return `
+        <div class="auto-timeline-wrap" aria-label="24小时生效时间轴">
+          <div class="auto-timeline-bar">
+            ${segs
+              .map(([s, e]) => `<span class="auto-timeline-seg" style="left:${((s / 1440) * 100).toFixed(2)}%;width:${(((e - s) / 1440) * 100).toFixed(2)}%"></span>`)
+              .join("")}
+          </div>
+          <div class="auto-timeline-ticks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+        </div>
+      `;
+    }
+
+    function detectLocalWindowOverlap(windows) {
+      const enabled = (windows || []).filter((w) => w && w.enabled !== false);
+      if ((windows || []).length > 0 && enabled.length === 0) return "所有生效时段均已停用，规则当前不会触发";
+      const toSegs = (w) => {
+        const s = hhmmToMin(w.start_time), e = hhmmToMin(w.end_time);
+        return s === e ? [[0, 1440]] : e > s ? [[s, e]] : [[s, 1440], [0, e]];
+      };
+      for (let i = 0; i < enabled.length; i++) {
+        const a = toSegs(enabled[i]);
+        const da = new Set(enabled[i].weekdays || [1, 2, 3, 4, 5, 6, 7]);
+        for (let j = i + 1; j < enabled.length; j++) {
+          const db = enabled[j].weekdays || [1, 2, 3, 4, 5, 6, 7];
+          if (!db.some((d) => da.has(d))) continue;
+          const b = toSegs(enabled[j]);
+          const hit = a.some(([s1, e1]) => b.some(([s2, e2]) => s1 < e2 && s2 < e1));
+          if (hit) {
+            return `时段「${enabled[i].name || `时段${i + 1}`}」与「${enabled[j].name || `时段${j + 1}`}」存在重叠（重叠期内同一设备事件仅触发一次）`;
+          }
+        }
+      }
+      return "";
+    }
+
+    function formatWindowShort(w) {
+      const st = w.start_time || "00:00";
+      const et = w.end_time || "23:59";
+      const span = st === et ? "全天24h" : st > et ? `${st}–次日${et}` : `${st}–${et}`;
+      return w.name ? `${w.name}(${span})` : span;
+    }
+
+    function repeatPresetOf(wds) {
+      const arr = Array.isArray(wds) && wds.length ? [...new Set(wds)].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6, 7];
+      const s = arr.join(",");
+      if (s === "1,2,3,4,5,6,7") return "daily";
+      if (s === "1,2,3,4,5") return "workdays";
+      if (s === "6,7") return "weekends";
+      return "custom";
+    }
+
     /* ---------------- Natural Language Summary Builder ---------------- */
     function describeRuleNatural(ruleOrDraft, isDraft = false) {
       const trigs = isDraft ? ruleOrDraft.triggers : ruleOrDraft.triggers || [];
@@ -185,8 +258,10 @@
       const condParts = [];
       if (isDraft) {
         if (ruleOrDraft.useTimeRange) {
-          const cross = ruleOrDraft.startTime > ruleOrDraft.endTime ? "次日" : "";
-          condParts.push(`时间在 ${ruleOrDraft.startTime} 至 ${cross}${ruleOrDraft.endTime}`);
+          const ws = ruleOrDraft.timeWindows || [];
+          const en = ws.filter((w) => w.enabled !== false);
+          if (ws.length && !en.length) condParts.push("所有生效时段均已停用");
+          else if (en.length) condParts.push(`时间在 ${en.map(formatWindowShort).join(" 或 ")}`);
         }
         for (const c of ruleOrDraft.extraConditions || []) {
           const pdef = propDefFor(c.device_id, c.property);
@@ -200,8 +275,14 @@
             return;
           }
           if (n.operator === "TIME_RANGE") {
-            const cross = (n.start_time || "") > (n.end_time || "") ? "次日" : "";
-            condParts.push(`时间 ${n.start_time}–${cross}${n.end_time}`);
+            if (Array.isArray(n.time_windows) && n.time_windows.length) {
+              const en = n.time_windows.filter((w) => w.enabled !== false);
+              if (!en.length) condParts.push("所有生效时段均已停用");
+              else condParts.push(`时间 ${en.map(formatWindowShort).join(" 或 ")}`);
+            } else {
+              const cross = (n.start_time || "") > (n.end_time || "") ? "次日" : "";
+              condParts.push(`时间 ${n.start_time}–${cross}${n.end_time}`);
+            }
             return;
           }
           const pdef = propDefFor(n.device_id, n.property);
@@ -290,10 +371,9 @@
         }],
         conditionLogic: "AND",
         useTimeRange: false,
-        startTime: "21:00",
-        endTime: "01:00",
-        dateStart: "",
-        dateEnd: "",
+        timeWindows: [
+          { id: "tw1", name: "夜间时段", enabled: true, start_time: "21:00", end_time: "01:00", weekdays: [1, 2, 3, 4, 5, 6, 7], showCustomDays: false },
+        ],
         extraConditions: [],
         actions: [{
           type: "device_set_value",
@@ -350,10 +430,31 @@
         for (const ch of children) {
           if (ch.operator === "TIME_RANGE") {
             d.useTimeRange = true;
-            d.startTime = ch.start_time || "21:00";
-            d.endTime = ch.end_time || "06:00";
-            d.dateStart = ch.date_start || "";
-            d.dateEnd = ch.date_end || "";
+            if (Array.isArray(ch.time_windows) && ch.time_windows.length) {
+              d.timeWindows = ch.time_windows.map((w, wi) => {
+                const wds = Array.isArray(w.weekdays) && w.weekdays.length ? [...w.weekdays] : [1, 2, 3, 4, 5, 6, 7];
+                return {
+                  id: w.id || `tw_${wi + 1}`,
+                  name: w.name || `时段${wi + 1}`,
+                  enabled: w.enabled !== false,
+                  start_time: w.start_time || "21:00",
+                  end_time: w.end_time || "01:00",
+                  weekdays: wds,
+                  showCustomDays: repeatPresetOf(wds) === "custom",
+                };
+              });
+            } else {
+              const wds = Array.isArray(ch.weekdays) && ch.weekdays.length ? [...ch.weekdays] : [1, 2, 3, 4, 5, 6, 7];
+              d.timeWindows = [{
+                id: "tw_legacy",
+                name: "默认时段",
+                enabled: true,
+                start_time: ch.start_time || "21:00",
+                end_time: ch.end_time || "06:00",
+                weekdays: wds,
+                showCustomDays: repeatPresetOf(wds) === "custom",
+              }];
+            }
           } else if (ch.device_id) {
             d.extraConditions.push({
               device_id: ch.device_id,
@@ -434,11 +535,18 @@
       });
 
       const condChildren = [];
-      if (d.useTimeRange) {
-        const tr = { operator: "TIME_RANGE", start_time: d.startTime || "21:00", end_time: d.endTime || "01:00" };
-        if (d.dateStart) tr.date_start = d.dateStart;
-        if (d.dateEnd) tr.date_end = d.dateEnd;
-        condChildren.push(tr);
+      if (d.useTimeRange && Array.isArray(d.timeWindows) && d.timeWindows.length) {
+        condChildren.push({
+          operator: "TIME_RANGE",
+          time_windows: d.timeWindows.map((w, wi) => ({
+            id: w.id || `tw_${wi + 1}`,
+            name: (w.name || `时段${wi + 1}`).trim(),
+            enabled: w.enabled !== false,
+            start_time: w.start_time || "21:00",
+            end_time: w.end_time || "01:00",
+            weekdays: Array.isArray(w.weekdays) && w.weekdays.length ? w.weekdays : [1, 2, 3, 4, 5, 6, 7],
+          })),
+        });
       }
       for (const c of d.extraConditions || []) {
         condChildren.push({ operator: c.operator || "EQ", device_id: c.device_id, property: c.property, value: c.value });
@@ -632,6 +740,57 @@
         </div>
       `;
 
+      if (merges.length > 0) {
+        html += `
+          <div class="auto-section">
+            <div class="auto-section-head">
+              <span class="auto-section-title"><span class="auto-step-tag">已合并</span>最近合并记录（可一键撤销）</span>
+            </div>
+            ${merges
+              .slice(0, 3)
+              .map(
+                (m) => `
+                <div class="auto-subcard">
+                  <div class="auto-card-head">
+                    <div>
+                      <strong style="font-size:13px">${esc(m.merged_rule_name)}</strong>
+                      <div class="auto-hint">原 ${(m.source_rule_ids || []).length} 条规则已停用并保留历史日志</div>
+                    </div>
+                    <button type="button" class="auto-btn-ghost is-danger" data-auto-act="revert-merge" data-id="${esc(m.merge_id)}">撤销合并</button>
+                  </div>
+                </div>
+              `
+              )
+              .join("")}
+          </div>
+        `;
+      }
+
+      if (mergePreview && mergePreview.preview) {
+        const pv = mergePreview.preview;
+        html += `
+          <div class="auto-merge-box">
+            <div class="auto-card-head">
+              <strong style="font-size:14px">规则合并前后对比</strong>
+              <button type="button" class="auto-btn-ghost" data-auto-act="close-merge">关闭</button>
+            </div>
+            ${
+              pv.eligible
+                ? `<div><strong>待合并原规则：</strong>${(pv.source_rules || []).map((s) => esc(s.name)).join(" + ")}</div>
+                   <div><strong>合并后时段（${(pv.merged_windows || []).length}个 · OR逻辑）：</strong>${(pv.merged_windows || []).map(formatWindowShort).map(esc).join(" 或 ")}</div>
+                   ${render24hTimeline(pv.merged_windows || [])}
+                   <input type="text" class="auto-input" data-merge-name value="${esc(mergePreview.customName || pv.merged_rule?.name || "")}" placeholder="合并后的规则名称">
+                   <span class="auto-hint">确认后将创建新的多时段规则，原规则自动停用并保留全部历史执行日志，支持随时一键撤销。</span>
+                   <div class="auto-row-2">
+                     <button type="button" class="auto-btn-ghost" data-auto-act="close-merge">取消</button>
+                     <button type="button" class="auto-btn-primary" data-auto-act="confirm-merge">确认合并</button>
+                   </div>`
+                : `<div class="auto-error-box"><strong>以下差异导致不可直接合并为多时段规则：</strong><br>${(pv.reasons || []).map((x) => `• ${esc(x)}`).join("<br>")}</div>`
+            }
+          </div>
+        `;
+      }
+
       if (pendingTasks.length > 0) {
         html += `
           <div class="auto-section">
@@ -698,7 +857,7 @@
 
               ${devs.length ? `<div class="auto-badges">${devs.map((dn) => `<span class="auto-badge">${esc(dn)}</span>`).join("")}</div>` : ""}
 
-              ${conflicts.length ? `<div class="auto-conflict-box">⚠ ${esc(conflicts[0])}</div>` : ""}
+              ${renderRelationshipsHtml(r)}
 
               <div class="auto-meta-row">
                 <span>最近执行：${esc(fmtTime(r.last_triggered_at))}</span>
@@ -735,9 +894,36 @@
       return html;
     }
 
+    function renderRelationshipsHtml(rule) {
+      const rels = Array.isArray(rule.relationships) ? rule.relationships : [];
+      if (!rels.length) return "";
+      const aid = rule.automation_id;
+      return rels
+        .slice(0, 2)
+        .map((rel) => {
+          if (rel.type === "non_interfering") {
+            return `<div class="auto-rel-info">ℹ <strong>互不干扰</strong>：${esc(rel.message)}</div>`;
+          }
+          if (rel.type === "merge_suggested" || rel.type === "duplicate") {
+            const label = rel.type === "merge_suggested" ? "建议合并" : "重复规则";
+            return `
+              <div class="auto-rel-merge">
+                <div><strong>${label}</strong>：${esc(rel.message)}</div>
+                <div><button type="button" class="auto-btn-ghost is-brand" data-auto-act="preview-merge" data-ids="${esc(aid)},${esc(rel.other_id)}">查看合并对比</button></div>
+              </div>
+            `;
+          }
+          if (rel.type === "hard_conflict") {
+            return `<div class="auto-error-box">⛔ <strong>明确冲突</strong>：${esc(rel.message)}</div>`;
+          }
+          return `<div class="auto-conflict-box">⚠ <strong>潜在冲突</strong>：${esc(rel.message)}</div>`;
+        })
+        .join("");
+    }
+
     function renderEditorView() {
       const d = draft;
-      const crossMidnight = d.useTimeRange && d.startTime > d.endTime;
+      const twOverlapWarn = d.useTimeRange ? detectLocalWindowOverlap(d.timeWindows) : "";
 
       let valBox = "";
       if (validationFeedback) {
@@ -841,22 +1027,57 @@
               </div>
             </div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
-              <span>限制生效时间段（Asia/Shanghai）</span>
+              <span>限制生效时间段（多时段 OR · Asia/Shanghai）</span>
               <input type="checkbox" data-ed-check="useTimeRange"${d.useTimeRange ? " checked" : ""} style="width:19px;height:19px;accent-color:var(--ds-brand-fill,#0066cc)">
             </label>
             ${
               d.useTimeRange
-                ? `<div class="auto-subcard">
-                     <div class="auto-row-2">
-                       <input type="time" class="auto-input" data-ed-field="startTime" value="${esc(d.startTime)}">
-                       <input type="time" class="auto-input" data-ed-field="endTime" value="${esc(d.endTime)}">
-                     </div>
-                     ${crossMidnight ? `<span class="auto-hint">跨午夜时间段（${esc(d.startTime)} 至次日 ${esc(d.endTime)}），系统自动按开始时间归属当天星期。</span>` : ""}
-                     <div class="auto-row-2">
-                       <input type="date" class="auto-input" data-ed-field="dateStart" value="${esc(d.dateStart)}" aria-label="生效开始日期">
-                       <input type="date" class="auto-input" data-ed-field="dateEnd" value="${esc(d.dateEnd)}" aria-label="生效结束日期">
-                     </div>
-                   </div>`
+                ? `${render24hTimeline(d.timeWindows)}
+                   ${twOverlapWarn ? `<div class="auto-conflict-box">⚠ ${esc(twOverlapWarn)}</div>` : ""}
+                   ${(d.timeWindows || [])
+                     .map((w, wi) => {
+                       const isCross = w.start_time > w.end_time;
+                       const isAllDay = w.start_time === w.end_time;
+                       const preset = w.showCustomDays ? "custom" : repeatPresetOf(w.weekdays);
+                       return `
+                         <div class="auto-tw-card${w.enabled === false ? " is-off" : ""}">
+                           <div class="auto-card-head" style="align-items:center">
+                             <input type="text" class="auto-input" data-tw-field="${wi}:name" value="${esc(w.name || "")}" placeholder="时段名称（如 夜间洗浴）" maxlength="40" style="flex:1;min-height:36px">
+                             <button type="button" class="auto-switch${w.enabled !== false ? " is-on" : ""}" data-tw-toggle="${wi}" aria-label="启停时间段"></button>
+                           </div>
+                           <div class="auto-row-2">
+                             <input type="time" class="auto-input" data-tw-field="${wi}:start_time" value="${esc(w.start_time || "21:00")}">
+                             <input type="time" class="auto-input" data-tw-field="${wi}:end_time" value="${esc(w.end_time || "01:00")}">
+                           </div>
+                           <div class="auto-badges">
+                             ${isAllDay ? '<span class="auto-badge is-brand">全天 24 小时</span>' : isCross ? `<span class="auto-badge is-brand">跨午夜 · 次日 ${esc(w.end_time)} 结束</span>` : '<span class="auto-badge">当日时段（含开始、不含结束）</span>'}
+                           </div>
+                           <div class="auto-enum-pills">
+                             <button type="button" class="auto-enum-pill${preset === "daily" ? " is-active" : ""}" data-tw-preset="${wi}:daily">每天</button>
+                             <button type="button" class="auto-enum-pill${preset === "workdays" ? " is-active" : ""}" data-tw-preset="${wi}:workdays">工作日</button>
+                             <button type="button" class="auto-enum-pill${preset === "weekends" ? " is-active" : ""}" data-tw-preset="${wi}:weekends">周末</button>
+                             <button type="button" class="auto-enum-pill${preset === "custom" ? " is-active" : ""}" data-tw-preset="${wi}:custom">自定义</button>
+                           </div>
+                           ${
+                             preset === "custom"
+                               ? `<div class="auto-enum-pills">
+                                    ${WEEKDAYS_SHORT.map((lbl, di) => {
+                                      const iso = di + 1;
+                                      const on = (w.weekdays || []).includes(iso);
+                                      return `<button type="button" class="auto-enum-pill${on ? " is-active" : ""}" data-tw-wd="${wi}:${iso}">周${lbl}</button>`;
+                                    }).join("")}
+                                  </div>`
+                               : ""
+                           }
+                           <div style="display:flex;gap:6px;justify-content:flex-end">
+                             <button type="button" class="auto-btn-ghost" data-tw-act="dup" data-idx="${wi}">复制时段</button>
+                             ${(d.timeWindows || []).length > 1 ? `<button type="button" class="auto-btn-ghost is-danger" data-tw-act="del" data-idx="${wi}">删除</button>` : ""}
+                           </div>
+                         </div>
+                       `;
+                     })
+                     .join("")}
+                   <button type="button" class="auto-btn-ghost is-brand" data-tw-act="add">+ 添加生效时间段</button>`
                 : ""
             }
             ${(d.extraConditions || [])
@@ -1176,11 +1397,120 @@
           await api(`/api/automations/tasks/${encodeURIComponent(id)}/extend`, { method: "POST", headers: headers ? headers() : {}, body: JSON.stringify({ extend_seconds: 300 }) });
           await load();
           if (showToast) showToast("延时任务已延长 5 分钟");
+        } else if (act === "preview-merge") {
+          const ids = (actBtn.dataset.ids || "").split(",").filter(Boolean);
+          if (ids.length >= 2) {
+            try {
+              const pv = await api("/api/automations/merge/preview", {
+                method: "POST",
+                headers: headers ? headers() : {},
+                body: JSON.stringify({ rule_ids: ids }),
+              });
+              mergePreview = { rule_ids: ids, preview: pv, customName: pv?.merged_rule?.name || "" };
+              render();
+            } catch (e) {
+              if (showToast) showToast(e?.message || "生成合并预览失败");
+            }
+          }
+        } else if (act === "close-merge") {
+          mergePreview = null;
+          render();
+        } else if (act === "confirm-merge") {
+          if (!mergePreview) return;
+          try {
+            await api("/api/automations/merge/apply", {
+              method: "POST",
+              headers: headers ? headers() : {},
+              body: JSON.stringify({ rule_ids: mergePreview.rule_ids, name: mergePreview.customName || undefined }),
+            });
+            mergePreview = null;
+            if (showToast) showToast("已合并为多时段规则，原规则已保留历史并可随时撤销");
+            await load();
+          } catch (e) {
+            if (showToast) showToast(e?.message || "合并失败");
+          }
+        } else if (act === "revert-merge") {
+          if (typeof global.confirm === "function" && !global.confirm("确认撤销本次合并并恢复原规则？")) return;
+          try {
+            await api(`/api/automations/merge/${encodeURIComponent(id)}/revert`, { method: "POST", headers: headers ? headers() : {} });
+            if (showToast) showToast("已撤销合并并恢复原规则");
+            await load();
+          } catch (e) {
+            if (showToast) showToast(e?.message || "撤销失败");
+          }
         }
         return;
       }
 
       if (!draft) return;
+
+      // Multi-time-window controls
+      const twToggle = ev.target.closest("[data-tw-toggle]");
+      if (twToggle) {
+        const w = draft.timeWindows[Number(twToggle.dataset.twToggle)];
+        if (w) { w.enabled = w.enabled === false ? true : false; render(); }
+        return;
+      }
+      const twPreset = ev.target.closest("[data-tw-preset]");
+      if (twPreset) {
+        const [iStr, preset] = twPreset.dataset.twPreset.split(":");
+        const w = draft.timeWindows[Number(iStr)];
+        if (w) {
+          if (preset === "daily") { w.weekdays = [1, 2, 3, 4, 5, 6, 7]; w.showCustomDays = false; }
+          else if (preset === "workdays") { w.weekdays = [1, 2, 3, 4, 5]; w.showCustomDays = false; }
+          else if (preset === "weekends") { w.weekdays = [6, 7]; w.showCustomDays = false; }
+          else { w.showCustomDays = true; }
+          render();
+        }
+        return;
+      }
+      const twWd = ev.target.closest("[data-tw-wd]");
+      if (twWd) {
+        const [iStr, isoStr] = twWd.dataset.twWd.split(":");
+        const w = draft.timeWindows[Number(iStr)];
+        const iso = Number(isoStr);
+        if (w) {
+          w.weekdays = w.weekdays || [];
+          if (w.weekdays.includes(iso)) {
+            if (w.weekdays.length > 1) w.weekdays = w.weekdays.filter((x) => x !== iso);
+          } else w.weekdays.push(iso);
+          w.showCustomDays = true;
+          render();
+        }
+        return;
+      }
+      const twAct = ev.target.closest("[data-tw-act]");
+      if (twAct) {
+        const a = twAct.dataset.twAct;
+        const idx = Number(twAct.dataset.idx);
+        if (a === "add") {
+          draft.timeWindows.push({
+            id: `tw_${Date.now().toString(36)}`,
+            name: `时段${draft.timeWindows.length + 1}`,
+            enabled: true,
+            start_time: "06:30",
+            end_time: "08:30",
+            weekdays: [1, 2, 3, 4, 5, 6, 7],
+            showCustomDays: false,
+          });
+          render();
+        } else if (a === "dup") {
+          const src = draft.timeWindows[idx];
+          if (src) {
+            draft.timeWindows.splice(idx + 1, 0, {
+              ...src,
+              id: `tw_${Date.now().toString(36)}`,
+              name: `${src.name || "时段"}（副本）`,
+              weekdays: [...(src.weekdays || [1, 2, 3, 4, 5, 6, 7])],
+            });
+            render();
+          }
+        } else if (a === "del" && draft.timeWindows.length > 1) {
+          draft.timeWindows.splice(idx, 1);
+          render();
+        }
+        return;
+      }
 
       // Editor button actions
       const logicBtn = ev.target.closest("[data-ed-logic]");
@@ -1276,6 +1606,12 @@
       }
       if (!draft) return;
 
+      if (t.matches("[data-tw-field]")) {
+        const [iStr, f] = t.dataset.twField.split(":");
+        const w = draft.timeWindows[Number(iStr)];
+        if (w) { w[f] = t.value; render(); }
+        return;
+      }
       if (t.matches("[data-ed-check]")) { draft[t.dataset.edCheck] = Boolean(t.checked); render(); return; }
       if (t.matches("[data-ed-field]")) {
         const f = t.dataset.edField;
@@ -1372,7 +1708,12 @@
     container.addEventListener("input", (ev) => {
       const t = ev.target;
       if (t.matches("[data-auto-search]")) { searchQuery = t.value; render(); return; }
+      if (t.matches("[data-merge-name]") && mergePreview) { mergePreview.customName = t.value; return; }
       if (draft && t.matches("[data-ed-field='name']")) { draft.name = t.value; }
+      if (draft && t.matches("[data-tw-field]")) {
+        const [iStr, f] = t.dataset.twField.split(":");
+        if (f === "name" && draft.timeWindows[Number(iStr)]) draft.timeWindows[Number(iStr)].name = t.value;
+      }
     });
 
     async function saveDraft() {
@@ -1422,14 +1763,16 @@
     async function load() {
       try {
         const reqOpts = { headers: headers ? headers() : {} };
-        const [caps, ruleList, sum] = await Promise.all([
+        const [caps, ruleList, sum, mergeList] = await Promise.all([
           capabilities.devices.length ? Promise.resolve(capabilities) : api("/api/automations/capabilities", reqOpts).catch(() => capabilities),
           api("/api/automations", reqOpts).catch(() => []),
           api("/api/automations/status/summary", reqOpts).catch(() => summary),
+          api("/api/automations/merges", reqOpts).catch(() => []),
         ]);
         capabilities = caps || capabilities;
         rules = Array.isArray(ruleList) ? ruleList : [];
         summary = sum || summary;
+        merges = Array.isArray(mergeList) ? mergeList : [];
         if (mode === "logs") await loadLogs();
       } finally {
         render();

@@ -67,6 +67,17 @@ class TriggerSpec(BaseModel):
     duration_seconds: int | None = Field(default=None, ge=1, le=86400)
 
 
+class TimeWindowSpec(BaseModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
+    name: str = Field(default="生效时段", max_length=40)
+    enabled: bool = True
+    start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    weekdays: list[int] | None = None  # 1=Mon .. 7=Sun (None/empty = every day)
+    date_start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_end: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class ConditionNode(BaseModel):
     operator: ConditionOperator = "AND"
     children: list["ConditionNode"] = Field(default_factory=list)
@@ -80,6 +91,7 @@ class ConditionNode(BaseModel):
     weekdays: list[int] | None = None
     date_start: str | None = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
     date_end: str | None = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
+    time_windows: list[TimeWindowSpec] | None = None
     # STATE_DURATION seconds
     duration_seconds: int | None = Field(default=None, ge=1, le=86400)
 
@@ -183,6 +195,13 @@ class AutomationRuleUpdate(BaseModel):
 
 class AutomationReorderRequest(BaseModel):
     ordered_ids: list[str] = Field(min_length=1)
+
+
+
+
+class AutomationMergeRequest(BaseModel):
+    rule_ids: list[str] = Field(min_length=2, max_length=6)
+    name: str | None = Field(default=None, max_length=80)
 
 
 class DelayedTaskExtendRequest(BaseModel):

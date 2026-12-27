@@ -118,6 +118,16 @@ CREATE TABLE IF NOT EXISTS automation_logs (
 CREATE INDEX IF NOT EXISTS idx_logs_time ON automation_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_logs_auto ON automation_logs(automation_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_logs_device ON automation_logs(device_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS automation_merges (
+    merge_id TEXT PRIMARY KEY,
+    merged_rule_id TEXT NOT NULL,
+    merged_rule_name TEXT NOT NULL,
+    source_rule_ids_json TEXT NOT NULL,
+    source_enabled_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    reverted_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_logs_status ON automation_logs(status, created_at DESC);
 """
 
@@ -426,6 +436,104 @@ class AutomationStore:
                         "success_rate": round((ok / tot) * 100, 1) if tot > 0 else None,
                     }
                 return out
+
+    def list_merges(self, *, active_only: bool = True) -> list[dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                sql = "SELECT * FROM automation_merges"
+                if active_only:
+                    sql += " WHERE reverted_at IS NULL"
+                sql += " ORDER BY created_at DESC LIMIT 20"
+                rows = conn.execute(sql).fetchall()
+                return [
+                    {
+                        "merge_id": r["merge_id"],
+                        "merged_rule_id": r["merged_rule_id"],
+                        "merged_rule_name": r["merged_rule_name"],
+                        "source_rule_ids": _loads(r["source_rule_ids_json"], []),
+                        "source_enabled": _loads(r["source_enabled_json"], {}),
+                        "created_at": r["created_at"],
+                        "reverted_at": r["reverted_at"],
+                    }
+                    for r in rows
+                ]
+
+    def apply_rule_merge(
+        self,
+        source_rule_ids: list[str],
+        merged_payload: AutomationRuleCreate,
+    ) -> dict[str, Any]:
+        """Create merged multi-window rule, disable original rules (preserving logs), and store undo record."""
+        source_enabled: dict[str, bool] = {}
+        for sid in source_rule_ids:
+            r = self.get_rule(sid)
+            if not r:
+                raise KeyError(sid)
+            source_enabled[sid] = bool(r["enabled"])
+
+        merged_rule = self.create_rule(merged_payload)
+        merge_id = f"mrg_{uuid.uuid4().hex[:10]}"
+        now = utc_now_iso()
+        with self._lock:
+            with self._connect() as conn:
+                for sid in source_rule_ids:
+                    conn.execute(
+                        "UPDATE automations SET enabled = 0, updated_at = ? WHERE automation_id = ?",
+                        (now, sid),
+                    )
+                conn.execute(
+                    """
+                    INSERT INTO automation_merges (
+                        merge_id, merged_rule_id, merged_rule_name,
+                        source_rule_ids_json, source_enabled_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        merge_id,
+                        merged_rule["automation_id"],
+                        merged_rule["name"],
+                        _dumps(source_rule_ids),
+                        _dumps(source_enabled),
+                        now,
+                    ),
+                )
+                conn.commit()
+        return {
+            "merge_id": merge_id,
+            "merged_rule": merged_rule,
+            "archived_rule_ids": source_rule_ids,
+        }
+
+    def revert_rule_merge(self, merge_id: str) -> dict[str, Any] | None:
+        """Undo a merge: delete merged rule and restore original rules' enabled flags."""
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM automation_merges WHERE merge_id = ? AND reverted_at IS NULL",
+                    (merge_id,),
+                ).fetchone()
+                if not row:
+                    return None
+                merged_id = row["merged_rule_id"]
+                src_enabled = _loads(row["source_enabled_json"], {})
+                now = utc_now_iso()
+                conn.execute("DELETE FROM automations WHERE automation_id = ?", (merged_id,))
+                for sid, was_on in src_enabled.items():
+                    conn.execute(
+                        "UPDATE automations SET enabled = ?, updated_at = ? WHERE automation_id = ?",
+                        (1 if was_on else 0, now, sid),
+                    )
+                conn.execute(
+                    "UPDATE automation_merges SET reverted_at = ? WHERE merge_id = ?",
+                    (now, merge_id),
+                )
+                conn.commit()
+                return {
+                    "reverted": True,
+                    "merge_id": merge_id,
+                    "deleted_merged_rule_id": merged_id,
+                    "restored_rule_ids": list(src_enabled.keys()),
+                }
 
     def delete_rule(self, automation_id: str) -> bool:
         with self._lock:

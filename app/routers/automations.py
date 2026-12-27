@@ -11,8 +11,9 @@ from app import main
 from app.automation.capabilities import REGISTRY_VERSION, build_capability_registry
 from app.automation.device_hub import get_capability_registry, list_capabilities
 from app.automation.engine import automation_engine
-from app.automation.validator import detect_all_rule_conflicts, validate_rule_integrity
+from app.automation.validator import analyze_rule_relationships, build_merge_preview, detect_all_rule_conflicts, validate_rule_integrity
 from app.automation.models import (
+    AutomationMergeRequest,
     AutomationReorderRequest,
     AutomationRuleCreate,
     AutomationRuleUpdate,
@@ -137,6 +138,7 @@ async def list_automations() -> list[dict[str, Any]]:
     pending = automation_engine.store.list_delayed_tasks(status="pending", limit=100)
     stats = automation_engine.store.rule_execution_stats()
     conflicts = detect_all_rule_conflicts(rules)
+    relationships = analyze_rule_relationships(rules)
     by_auto: dict[str, list[dict[str, Any]]] = {}
     for t in pending:
         by_auto.setdefault(t["automation_id"], []).append(t)
@@ -145,6 +147,7 @@ async def list_automations() -> list[dict[str, Any]]:
         r["pending_tasks"] = by_auto.get(aid, [])
         r["stats"] = stats.get(aid, {"run_count": 0, "success_count": 0, "failed_count": 0, "success_rate": None})
         r["conflicts"] = conflicts.get(aid, [])
+        r["relationships"] = relationships.get(aid, [])
     return rules
 
 
@@ -166,6 +169,11 @@ async def reorder_automations(
 ) -> list[dict[str, Any]]:
     response.headers["Cache-Control"] = "no-store"
     return automation_engine.store.reorder_rules(payload.ordered_ids)
+
+
+@router.get("/api/automations/merges", dependencies=[Depends(main.require_token)])
+async def list_automation_merges() -> list[dict[str, Any]]:
+    return automation_engine.store.list_merges(active_only=True)
 
 
 @router.get("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
@@ -244,4 +252,57 @@ async def simulate_automation(automation_id: str, request: Request, response: Re
         raise HTTPException(status_code=404, detail="自动化规则不存在")
     automation_engine.bind_main(main)
     return await automation_engine.simulate_rule(rule)
+
+
+@router.post("/api/automations/merge/preview", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def preview_automation_merge(
+    payload: AutomationMergeRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    src_rules = []
+    for rid in payload.rule_ids:
+        r = automation_engine.store.get_rule(rid)
+        if not r:
+            raise HTTPException(status_code=404, detail=f"规则不存在: {rid}")
+        src_rules.append(r)
+    return build_merge_preview(src_rules, merged_name=payload.name)
+
+
+@router.post("/api/automations/merge/apply", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def apply_automation_merge(
+    payload: AutomationMergeRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    src_rules = []
+    for rid in payload.rule_ids:
+        r = automation_engine.store.get_rule(rid)
+        if not r:
+            raise HTTPException(status_code=404, detail=f"规则不存在: {rid}")
+        src_rules.append(r)
+    preview = build_merge_preview(src_rules, merged_name=payload.name)
+    if not preview["eligible"] or not preview["merged_rule"]:
+        raise HTTPException(status_code=422, detail="；".join(preview["reasons"]))
+    merged_create = AutomationRuleCreate.model_validate(preview["merged_rule"])
+    res = automation_engine.store.apply_rule_merge(payload.rule_ids, merged_create)
+    for rid in payload.rule_ids:
+        automation_engine.cancel_tasks_for_automation(rid, reason="规则已合并为多时段规则")
+    return res
+
+
+@router.post("/api/automations/merge/{merge_id}/revert", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def revert_automation_merge(
+    merge_id: str,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    res = automation_engine.store.revert_rule_merge(merge_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="未找到可撤销的合并记录")
+    automation_engine.cancel_tasks_for_automation(res["deleted_merged_rule_id"], reason="用户撤销规则合并")
+    return res
 
