@@ -1,6 +1,196 @@
 // Commercial-grade Smart Home Overview Dashboard for H5 (Apple Home x Mi Home x Aqara Home)
 // Uses only existing read/write APIs and keeps all legacy views 100% intact.
 
+// Unified Device Card Telemetry Summary (Priority: fault > offline > state > core telemetry > secondary)
+const HOME_AC_MODE_CN = { auto: "自动", cool: "制冷", dry: "除湿", fan: "送风", heat: "制热" };
+
+function joinSummaryParts(parts, maxItems = 3) {
+  return parts.filter((p) => p !== null && p !== undefined && String(p).trim() !== "").slice(0, maxItems).join(" · ");
+}
+
+function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
+  if (!data && kind !== "hotata" && kind !== "xiaomi-scale" && kind !== "smart-device" && kind !== "tv" && kind !== "ezviz") {
+    return { text: "读取中…", alert: false };
+  }
+  switch (kind) {
+    case "purifier": {
+      if (!data.online) return { text: data.configured ? "离线" : "待授权", alert: false };
+      const heating = Boolean(data.control?.heating ?? data.heating);
+      const metrics = Array.isArray(data.metrics) ? data.metrics : [];
+      const tdsM = metrics.find((m) => m.key === "clean_tds");
+      const tempM = metrics.find((m) => m.key === "hot_water_temperature");
+      const keepWarm = data.control?.keep_warm?.value;
+      const tempText = tempM && tempM.value != null
+        ? `${tempM.value}℃`
+        : (keepWarm != null ? `设定${keepWarm}℃` : "");
+      const tdsText = tdsM && tdsM.value != null ? `TDS ${tdsM.value}` : "";
+      if (data.stale) {
+        return { text: joinSummaryParts([heating ? "加热中" : "待机", "数据待更新"]), alert: false };
+      }
+      return {
+        text: joinSummaryParts([heating ? "加热中" : "待机", tempText, tdsText], 3),
+        alert: false,
+      };
+    }
+    case "ac": {
+      if (data.online === false) return { text: "离线", alert: false };
+      const on = Boolean(data.power);
+      const modeKey = String(data.mode || "").toLowerCase();
+      const modeText = HOME_AC_MODE_CN[modeKey] || "";
+      const rawRoom = data.current_temperature ?? data.ambient_temperature;
+      const roomText = rawRoom != null ? `室温${rawRoom}℃` : "";
+      if (data.defrost === true) {
+        return { text: joinSummaryParts(["化霜中", roomText], 2), alert: false };
+      }
+      if (data.auto_clean === true) {
+        return { text: joinSummaryParts(["自动清洁中", roomText], 2), alert: false };
+      }
+      if (data.steady_heat === true) {
+        return { text: joinSummaryParts(["8℃保温", roomText], 2), alert: false };
+      }
+      if (!on) {
+        return { text: joinSummaryParts(["已关闭", roomText], 2), alert: false };
+      }
+      const hideAutoTarget = modeKey === "auto" && Boolean(data.capabilities?.mode_constraints);
+      const targetText = (!hideAutoTarget && data.target_temperature != null) ? `${data.target_temperature}℃` : "";
+      return {
+        text: joinSummaryParts([modeText || "运行中", targetText, roomText], 3),
+        alert: false,
+      };
+    }
+    case "tv": {
+      if (!data) return { text: "待机", alert: false };
+      if (data.configured === false) return { text: "待配置", alert: false };
+      if (!data.online || !data.power) return { text: "待机", alert: false };
+      const src = data.input_title || ctx.foregroundName || "";
+      return { text: joinSummaryParts(["已开机", src], 2), alert: false };
+    }
+    case "opple": {
+      if (!data.online) return { text: "离线", alert: false };
+      if (!data.power) return { text: "已关闭", alert: false };
+      const br = data.brightness != null ? `${data.brightness}%` : "";
+      const ct = data.color_temperature != null ? `${data.color_temperature}K` : "";
+      return { text: joinSummaryParts(["已开启", br, ct], 3), alert: false };
+    }
+    case "plug": {
+      if (!data.online) return { text: "离线", alert: false };
+      if (data.fault != null && data.fault !== 0) {
+        return { text: joinSummaryParts(["异常", data.fault_name || "故障"], 2), alert: true };
+      }
+      const on = Boolean(data.on ?? data.power);
+      if (!on) return { text: "已断电", alert: false };
+      const watts = data.electric_power ?? data.power_watts;
+      const wText = watts != null ? `${Number(watts)}W` : "";
+      return { text: joinSummaryParts(["通电中", wText], 2), alert: false };
+    }
+    case "water-heater": {
+      const online = Boolean(data.online || data.reachable);
+      if (!online) return { text: data.control_ready ? "离线" : "待授权", alert: false };
+      if (data.fault_code || data.gas_safe === false || data.machine_safe === false) {
+        return { text: joinSummaryParts(["故障", data.fault_code || "安全告警"], 2), alert: true };
+      }
+      const zeroCold = Boolean(data.preheat ?? data.zero_cold);
+      const burning = Boolean(data.burning);
+      const countdown = ctx.countdown || "";
+      const curT = data.current_temperature;
+      const tgtT = data.target_temperature;
+      if (burning) {
+        const tempPart = curT != null ? `水温${curT}℃` : (tgtT != null ? `设定${tgtT}℃` : "");
+        return {
+          text: joinSummaryParts([countdown ? `加热中 ${countdown}` : "加热中", tempPart], 2),
+          alert: false,
+        };
+      }
+      if (zeroCold || data.looping) {
+        return {
+          text: joinSummaryParts([countdown ? `零冷水 ${countdown}` : "零冷水运行中", tgtT != null ? `${tgtT}℃` : ""], 2),
+          alert: false,
+        };
+      }
+      if (data.power === false) return { text: "已关机", alert: false };
+      return {
+        text: joinSummaryParts(["待机", tgtT != null ? `设定${tgtT}℃` : ""], 2),
+        alert: false,
+      };
+    }
+    case "hood": {
+      if (!data.online) return { text: data.configured ? "离线" : "待授权", alert: false };
+      if (Array.isArray(data.faults) && data.faults.length > 0) {
+        return { text: joinSummaryParts(["异常", String(data.faults[0])], 2), alert: true };
+      }
+      const on = Boolean(data.power);
+      if (on) {
+        const speedText = data.wind_speed != null && Number(data.wind_speed) > 0
+          ? `${data.wind_speed}档`
+          : (data.wind_label && data.wind_label !== "关闭" ? data.wind_label : "");
+        return { text: joinSummaryParts(["排烟中", speedText, data.light ? "照明" : ""], 3), alert: false };
+      }
+      if (data.light) return { text: "照明开启", alert: false };
+      return { text: "已关闭", alert: false };
+    }
+    case "oven": {
+      if (!data.online) return { text: data.configured ? "离线" : "待授权", alert: false };
+      if (data.hot_warning) return { text: "高温提醒", alert: true };
+      if (data.door_open) return { text: "炉门已打开", alert: false };
+      if (data.device_status === 1) {
+        const t = data.temperature != null ? `设定${data.temperature}℃` : "";
+        const m = data.remaining_minutes != null ? `${data.remaining_minutes}min` : "";
+        return { text: joinSummaryParts([data.work_model_name || "运行中", t, m], 3), alert: false };
+      }
+      if (data.descaling_needed) return { text: "待机 · 建议除垢", alert: false };
+      return { text: data.status_label || "待机", alert: false };
+    }
+    case "aupu": {
+      if (!data.online) return { text: data.configured ? "离线" : "待配置", alert: false };
+      const modeOn = data.mode != null && data.mode !== 0;
+      const lightOn = Boolean(data.light);
+      const modeText = data.mode_name || data.mode_label || "待机";
+      if (modeOn) return { text: joinSummaryParts([modeText, lightOn ? "照明" : ""], 2), alert: false };
+      if (lightOn) return { text: "照明开启", alert: false };
+      return { text: "待机", alert: false };
+    }
+    case "hotata": {
+      if (!data) return { text: "阳台 · 按需连接", alert: false };
+      if (data.online === false) return { text: "离线", alert: false };
+      const motor = data.motor_text || "已停止";
+      return {
+        text: joinSummaryParts([motor, data.light ? "照明开启" : "", data.disinfection ? "除菌中" : ""], 3),
+        alert: false,
+      };
+    }
+    case "dreame": {
+      if (!data.online) return { text: data.configured ? "离线" : "待配置", alert: false };
+      const bat = data.battery != null ? `电量${data.battery}%` : "";
+      const hasErr = Boolean(data.error) || (Array.isArray(data.faults) && data.faults.length > 0);
+      if (hasErr) return { text: joinSummaryParts(["异常", bat], 2), alert: true };
+      const statusText = data.status_text || data.state_text || (data.charging_status === 1 ? "充电中" : "待机");
+      const cleaning = /清扫|扫拖|拖地|工作/.test(statusText);
+      const prog = cleaning && data.cleaning_progress != null && Number(data.cleaning_progress) > 0
+        ? `${statusText} ${data.cleaning_progress}%`
+        : statusText;
+      return { text: joinSummaryParts([prog, bat], 2), alert: false };
+    }
+    case "ezviz": {
+      if (!data || !Array.isArray(data.cameras) || data.cameras.length === 0) {
+        return { text: "查看实时画面", alert: false };
+      }
+      const total = data.cameras.length;
+      const onlineCnt = data.cameras.filter((c) => c && c.online !== false).length;
+      if (onlineCnt === 0) return { text: "全部离线", alert: true };
+      if (onlineCnt < total) return { text: `${onlineCnt}/${total}路在线`, alert: true };
+      return { text: `${onlineCnt}路在线`, alert: false };
+    }
+    case "xiaomi-scale": {
+      if (data && data.history_count != null && Number(data.history_count) > 0) {
+        return { text: `体脂趋势 · ${data.history_count}条记录`, alert: false };
+      }
+      return { text: "蓝牙体脂趋势", alert: false };
+    }
+    default:
+      return { text: "语音桥接与灯控", alert: false };
+  }
+}
+
 function createHomeDashboard({ model, api, headers, showToast, switchView, selectAcRoom, onWaterHeaterUpdate }) {
   const container = document.querySelector("#homeView");
   if (!container || typeof container.querySelectorAll !== "function") {
@@ -162,6 +352,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const tvConfigured = tv ? tv.configured !== false : true;
     const tvOnline = Boolean(tv && tv.online);
     const tvOn = tvOnline && Boolean(tv.power);
+    const tvSum = buildDeviceTelemetrySummary("tv", tv, { foregroundName: model.tvForeground?.name });
     tiles.push({
       key: "tv",
       name: "索尼电视",
@@ -169,9 +360,10 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       roomGroup: "living",
       icon: "tv",
       tone: tvOn ? "sage" : "neutral",
-      online: tv ? (tvOnline || tvConfigured) : true,
+      online: tv ? tvConfigured : true,
       on: tvOn,
-      stateText: tv ? (tvOn ? "已开机" : (tvOnline ? "待机中" : "已待机")) : "待机中",
+      stateText: tvSum.text,
+      alert: tvSum.alert,
       canQuickToggle: tvConfigured,
       actionView: "tv",
     });
@@ -181,16 +373,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     for (const dev of acList) {
       const online = dev.online !== false;
       const on = online && Boolean(dev.power);
-      const modeText = AC_MODE_CN[dev.mode] || "";
-      const target = dev.target_temperature != null ? `${dev.target_temperature}°` : "";
-      const rawRoom = dev.current_temperature ?? dev.ambient_temperature;
-      const roomTemp = rawRoom != null ? `室温 ${rawRoom}°` : "";
-      let stateText = "离线";
-      if (online) {
-        stateText = on
-          ? ([[modeText, target].filter(Boolean).join(" ") || "运行中", roomTemp].filter(Boolean).join(" · "))
-          : (roomTemp ? `已关闭 · ${roomTemp}` : "已关闭");
-      }
+      const acSum = buildDeviceTelemetrySummary("ac", dev);
       tiles.push({
         key: `ac:${dev.id}`,
         name: `${dev.room || "空调"}空调`,
@@ -200,7 +383,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
         tone: on ? "sage" : "neutral",
         online,
         on,
-        stateText,
+        stateText: acSum.text,
+        alert: acSum.alert,
         canQuickToggle: online,
         actionView: "control",
         acId: dev.id,
@@ -211,9 +395,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const opple = snapshot.opple || model.opple;
     const oppleOnline = Boolean(opple && opple.online);
     const oppleOn = oppleOnline && Boolean(opple.power);
-    const oppleState = opple
-      ? (oppleOnline ? (oppleOn ? `已开启${opple.brightness != null ? ` · ${opple.brightness}%` : ""}` : "已关闭") : "离线")
-      : "读取中…";
+    const oppleSum = buildDeviceTelemetrySummary("opple", opple);
     tiles.push({
       key: "opple",
       name: "欧普照明",
@@ -223,7 +405,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: oppleOn ? "warm" : "neutral",
       online: opple ? oppleOnline : true,
       on: oppleOn,
-      stateText: oppleState,
+      stateText: oppleSum.text,
+      alert: oppleSum.alert,
       canQuickToggle: oppleOnline,
       actionView: "opple",
     });
@@ -232,11 +415,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const plug = snapshot.plug || model.plug;
     const plugOnline = Boolean(plug && plug.online);
     const plugOn = plugOnline && Boolean(plug.on ?? plug.power);
-    const wattsRaw = plug ? (plug.electric_power ?? plug.power_watts) : null;
-    const watt = wattsRaw != null ? `${Number(wattsRaw)}W` : "";
-    const plugState = plug
-      ? (plugOnline ? (plugOn ? (watt ? `通电中 · ${watt}` : "通电中") : "已断电") : "离线")
-      : "读取中…";
+    const plugSum = buildDeviceTelemetrySummary("plug", plug);
     tiles.push({
       key: "plug",
       name: "米家智能插座",
@@ -246,21 +425,18 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: plugOn ? "sage" : "neutral",
       online: plug ? plugOnline : true,
       on: plugOn,
-      stateText: plugState,
+      stateText: plugSum.text,
+      alert: plugSum.alert,
       canQuickToggle: plugOnline,
       actionView: "plug",
     });
 
-    // 4. A.O. Smith Purifier (/api/purifier stores heating in `control.heating`)
+    // 4. A.O. Smith Purifier (real hot_water_temperature + clean_tds + heating)
     const pf = snapshot.purifier || model.purifier;
     const pfOnline = Boolean(pf && pf.online);
     const pfHeating = pfOnline && Boolean(pf.control?.heating ?? pf.heating);
     const pfCanHeat = Boolean(pfOnline && pf?.control?.writable !== false);
-    const tdsMetric = pf && Array.isArray(pf.metrics) ? pf.metrics.find((m) => m.key === "clean_tds") : null;
-    const tdsText = tdsMetric && tdsMetric.value != null ? `TDS ${tdsMetric.value}` : "";
-    const pfState = pf
-      ? (pfOnline ? [pfHeating ? "加热中" : "待机中", tdsText].filter(Boolean).join(" · ") : (pf.configured ? "离线" : "待授权"))
-      : "读取中…";
+    const pfSum = buildDeviceTelemetrySummary("purifier", pf);
     tiles.push({
       key: "purifier",
       name: "史密斯净水机",
@@ -272,7 +448,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       on: pfHeating,
       quickOn: pfHeating,
       quickLabel: "加热",
-      stateText: pfState,
+      stateText: pfSum.text,
+      alert: pfSum.alert,
       canQuickToggle: pfCanHeat,
       actionView: "purifier",
     });
@@ -283,14 +460,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const whZeroCold = Boolean(wh && (wh.preheat ?? wh.zero_cold));
     const whBurning = Boolean(wh && wh.burning);
     const whCanPreheat = Boolean(wh && whOnline && wh.control_ready);
-    const whTemp = wh && wh.target_temperature != null ? `${wh.target_temperature}°C` : "";
     const whCountdown = whZeroCold ? formatCountdown(wh?.preheat_auto_off_at) : "";
-    const whLabel = whBurning
-      ? (whCountdown ? `燃烧中 ${whCountdown}` : "燃烧加热中")
-      : (whZeroCold ? (whCountdown ? `零冷水 ${whCountdown}` : "零冷水开启") : (wh?.power === false ? "已待机" : "在线"));
-    const whState = wh
-      ? (whOnline ? [whLabel, whTemp].filter(Boolean).join(" · ") : (wh.control_ready ? "离线" : "待授权"))
-      : "读取中…";
+    const whSum = buildDeviceTelemetrySummary("water-heater", wh, { countdown: whCountdown });
     tiles.push({
       key: "water-heater",
       name: "燃气热水器",
@@ -302,7 +473,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       on: whZeroCold || whBurning,
       quickOn: whZeroCold,
       quickLabel: "零冷水",
-      stateText: whState,
+      stateText: whSum.text,
+      alert: whSum.alert,
       canQuickToggle: whCanPreheat,
       actionView: "water-heater",
     });
@@ -311,11 +483,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const hood = snapshot.hood;
     const hoodOnline = Boolean(hood && hood.online);
     const hoodOn = hoodOnline && Boolean(hood.power);
-    const hoodState = hood
-      ? (hoodOnline
-          ? (hoodOn ? [hood.wind_label, hood.light ? "照明" : ""].filter(Boolean).join(" · ") : (hood.light ? "照明开启" : "待机中"))
-          : (hood.configured ? "离线" : "待授权"))
-      : "读取中…";
+    const hoodSum = buildDeviceTelemetrySummary("hood", hood);
     tiles.push({
       key: "hood",
       name: "史密斯油烟机",
@@ -325,7 +493,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: (hoodOn || hood?.light) ? "sage" : "neutral",
       online: hood ? hoodOnline : true,
       on: hoodOn || Boolean(hoodOnline && hood?.light),
-      stateText: hoodState,
+      stateText: hoodSum.text,
+      alert: hoodSum.alert,
       canQuickToggle: Boolean(hoodOnline && hood?.can_write),
       actionView: "hood",
     });
@@ -335,13 +504,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const ovenOnline = Boolean(oven && oven.online);
     const ovenWorking = ovenOnline && oven.device_status === 1;
     const ovenOn = ovenOnline && (ovenWorking || Boolean(oven.power));
-    const ovenState = oven
-      ? (ovenOnline
-          ? (ovenWorking
-              ? `${oven.work_model_name} · ${oven.temperature}°C · 剩${oven.remaining_minutes}分`
-              : (oven.door_open ? "炉门已打开" : (oven.descaling_needed ? "待机 · 建议除垢" : (oven.status_label || "待机中"))))
-          : (oven.configured ? "离线" : "待授权"))
-      : "读取中…";
+    const ovenSum = buildDeviceTelemetrySummary("oven", oven);
     tiles.push({
       key: "oven",
       name: "史密斯蒸烤箱",
@@ -351,7 +514,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: ovenWorking ? "warm" : (ovenOn ? "sage" : "neutral"),
       online: oven ? ovenOnline : true,
       on: ovenOn,
-      stateText: ovenState,
+      stateText: ovenSum.text,
+      alert: ovenSum.alert,
       canQuickToggle: false,
       actionView: "oven",
     });
@@ -362,21 +526,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const aupuModeOn = aupuOnline && aupu.mode != null && aupu.mode !== 0;
     const aupuLightOn = aupuOnline && Boolean(aupu.light);
     const aupuActive = aupuModeOn || aupuLightOn;
-    const aupuModeText = aupu?.mode_name || aupu?.mode_label || "待机";
-    let aupuState = "读取中…";
-    if (aupu) {
-      if (!aupuOnline) {
-        aupuState = aupu.configured ? "离线" : "待配置";
-      } else if (aupuModeOn && aupuLightOn) {
-        aupuState = `${aupuModeText} · 照明`;
-      } else if (aupuModeOn) {
-        aupuState = aupuModeText;
-      } else if (aupuLightOn) {
-        aupuState = "照明开启";
-      } else {
-        aupuState = "待机中";
-      }
-    }
+    const aupuSum = buildDeviceTelemetrySummary("aupu", aupu);
     tiles.push({
       key: "aupu",
       name: "奥普浴霸",
@@ -386,14 +536,15 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: aupuActive ? "warm" : "neutral",
       online: aupu ? aupuOnline : true,
       on: aupuActive,
-      stateText: aupuState,
+      stateText: aupuSum.text,
+      alert: aupuSum.alert,
       canQuickToggle: false,
       actionView: "aupu",
     });
 
     // 8. Hotata Drying Rack (Never background-polled to protect official app session)
     const hotata = model.hotata;
-    const hotataPos = hotata && hotata.position != null ? `位置 ${hotata.position}%` : "点击进入控制";
+    const hotataSum = buildDeviceTelemetrySummary("hotata", hotata);
     tiles.push({
       key: "hotata",
       name: "好太太晾衣机",
@@ -401,22 +552,20 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       roomGroup: "utility",
       icon: "rack",
       tone: "neutral",
-      online: true,
-      on: false,
-      stateText: hotata ? hotataPos : "阳台 · 按需连接",
+      online: hotata ? hotata.online !== false : true,
+      on: Boolean(hotata && (hotata.light || hotata.disinfection || (hotata.motor_mode && hotata.motor_mode !== 0))),
+      stateText: hotataSum.text,
+      alert: hotataSum.alert,
       canQuickToggle: false,
       actionView: "hotata",
     });
 
-    // 9. Dreame Vacuum (/api/dreame uses `status_text` / `state_text`)
+    // 9. Dreame Vacuum (/api/dreame)
     const dreame = snapshot.dreame || model.dreame;
     const dreameOnline = Boolean(dreame && dreame.online);
-    const dreameText = dreame?.status_text || dreame?.state_text || "在线";
+    const dreameText = dreame?.status_text || dreame?.state_text || "";
     const dreameCleaning = dreameOnline && /清扫|扫拖|拖地|工作/.test(dreameText);
-    const dreameBat = dreame && dreame.battery != null ? `${dreame.battery}%` : "";
-    const dreameState = dreame
-      ? (dreameOnline ? [dreameText, dreameBat].filter(Boolean).join(" · ") : (dreame.configured ? "离线" : "待配置"))
-      : "读取中…";
+    const dreameSum = buildDeviceTelemetrySummary("dreame", dreame);
     tiles.push({
       key: "dreame",
       name: "追觅扫地机",
@@ -426,29 +575,35 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: dreameCleaning ? "sage" : "neutral",
       online: dreame ? dreameOnline : true,
       on: dreameCleaning,
-      stateText: dreameState,
+      stateText: dreameSum.text,
+      alert: dreameSum.alert,
       canQuickToggle: false,
       actionView: "dreame",
     });
 
-    // 10. Ezviz Cameras
+    // 10. Ezviz Cameras (count real online cameras, never expose stream URLs)
     const ez = snapshot.ezviz || model.ezviz;
-    const ezCount = ez && Array.isArray(ez.cameras) ? ez.cameras.length : 0;
+    const ezOnlineCount = ez && Array.isArray(ez.cameras)
+      ? ez.cameras.filter((c) => c && c.online !== false).length
+      : 0;
+    const ezSum = buildDeviceTelemetrySummary("ezviz", ez);
     tiles.push({
       key: "ezviz",
       name: "萤石摄像头",
       roomLabel: "安防",
       roomGroup: "utility",
       icon: "camera",
-      tone: ezCount > 0 ? "sage" : "neutral",
-      online: true,
-      on: ezCount > 0,
-      stateText: ezCount > 0 ? `${ezCount} 路画面在线` : "查看实时画面",
+      tone: ezOnlineCount > 0 ? "sage" : "neutral",
+      online: ez ? ezOnlineCount > 0 : true,
+      on: ezOnlineCount > 0,
+      stateText: ezSum.text,
+      alert: ezSum.alert,
       canQuickToggle: false,
       actionView: "ezviz",
     });
 
     // 11. Xiaomi Scale
+    const scaleSum = buildDeviceTelemetrySummary("xiaomi-scale", model.xiaomiScale);
     tiles.push({
       key: "xiaomi-scale",
       name: "小米电子秤",
@@ -458,7 +613,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
       tone: "neutral",
       online: true,
       on: false,
-      stateText: "蓝牙体脂趋势",
+      stateText: scaleSum.text,
+      alert: scaleSum.alert,
       canQuickToggle: false,
       actionView: "xiaomi-scale",
     });
@@ -705,8 +861,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
               </div>
               <div class="hd-tile-body">
                 <strong class="hd-tile-name">${esc(t.name)}</strong>
-                <span class="hd-tile-status">
-                  <i class="hd-dot${t.online ? (t.on ? " is-on" : " is-idle") : " is-off"}"></i>
+                <span class="hd-tile-status${t.alert ? " is-alert" : ""}">
+                  <i class="hd-dot${t.alert ? " is-alert" : (t.online ? (t.on ? " is-on" : " is-idle") : " is-off")}"></i>
                   <span>${esc(isBusy ? "执行中…" : t.stateText)}</span>
                 </span>
               </div>
@@ -873,4 +1029,8 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   }
 
   return { load, render, updateHeader, syncWaterHeater };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { buildDeviceTelemetrySummary, createHomeDashboard };
 }

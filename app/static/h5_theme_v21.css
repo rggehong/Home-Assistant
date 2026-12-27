@@ -1871,3 +1871,26 @@ dialog#acInfoDialog::backdrop {
   background: var(--ds-surface-inset);
   color: var(--ds-text-primary);
 }
+
+/* Home Device Card Single-Line Telemetry Summary & Semantic Alert */
+.hd-tile-status {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hd-tile-status > span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hd-tile-status.is-alert {
+  color: var(--ds-state-error, #DC2626) !important;
+  font-weight: 600;
+}
+
+.hd-dot.is-alert {
+  background: var(--ds-state-error, #DC2626) !important;
+}
