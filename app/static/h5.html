@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="/static/h5_devices.css?v=8">
     <link rel="stylesheet" href="/static/h5_v2.css?v=6">
     <link rel="stylesheet" href="/static/h5_theme_v21.css?v=11">
+    <link rel="stylesheet" href="/static/timers_v2.css?v=1">
     <script>
       (function () {
         try {
@@ -807,6 +808,8 @@
       </section>
 
       <section class="schedule-panel" id="scheduleView">
+        <div id="timerCenterRoot"></div>
+        <div id="legacyScheduleCompat" hidden>
         <div class="section-title">
           <div><span class="micro-label">自动执行</span><h3>定时开关机</h3></div>
           <span>服务器执行</span>
@@ -845,6 +848,7 @@
           <button class="secondary-button" type="submit">添加定时任务</button>
         </form>
         <div class="schedule-list" id="scheduleList"></div>
+              </div>
       </section>
 
       <section id="scenesView" aria-label="场景联动与告警总览">
@@ -1100,6 +1104,8 @@
       </div>
     </dialog>
 
+    <dialog class="tc-dialog" id="timerEditorDialog" aria-label="编辑定时任务"></dialog>
+
     <div class="toast" id="toast" role="status"></div>
     <script src="/static/request.js?v=3" defer></script>
     <script src="/static/purifier.js?v=5" defer></script>
@@ -1111,6 +1117,7 @@
     <script src="/static/home_dashboard.js?v=11" defer></script>
     <script src="/static/theme_manager.js?v=3" defer></script>
     <script src="/static/app_nav.js?v=3" defer></script>
-    <script src="/static/h5.js?v=80" defer></script>
+    <script src="/static/timers_v2.js?v=1" defer></script>
+    <script src="/static/h5.js?v=81" defer></script>
   </body>
 </html>

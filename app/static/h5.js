@@ -75,6 +75,7 @@ let homeDashboard;
 let kitchenPanels;
 let scenesAlertsPanel;
 let automationsPanel;
+let timersV2Panel;
 let h5ScenesSubTab = "scenes";
 let waterHeaterPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
@@ -405,6 +406,7 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
         model.hotata = await api("/api/hotata", { headers: requestHeaders() });
         renderHotata();
       } else if (view === "schedule") {
+        if (timersV2Panel) timersV2Panel.load(realtime);
         const revision = timerRevision;
         const tvVersion = tvRefresh.version;
         const [schedules, tv, plug, aupu] = await Promise.all([
@@ -2590,6 +2592,16 @@ async function bootstrap() {
   }
   if (typeof createAutomationsPanel === "function" && h5AutoHost) {
     automationsPanel = createAutomationsPanel({ container: h5AutoHost, mobile: true, api, headers: requestHeaders, showToast });
+  }
+  const timerCenterRoot = el("#timerCenterRoot");
+  if (typeof createTimerCenterPanel === "function" && timerCenterRoot) {
+    timersV2Panel = createTimerCenterPanel({
+      container: timerCenterRoot,
+      dialog: el("#timerEditorDialog"),
+      api,
+      headers: requestHeaders,
+      showToast,
+    });
   }
   const h5ScenesModeBar = el("#h5ScenesModeBar");
   if (h5ScenesModeBar && h5ScenesHost && h5AutoHost) {

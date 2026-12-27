@@ -1079,6 +1079,7 @@ def require_token(
 
 scene_manager = SceneManager()
 alert_monitor = AlertMonitor()
+from app.timers import timer_center
 
 
 @asynccontextmanager
@@ -1096,6 +1097,7 @@ async def lifespan(_: FastAPI):
     purifier_sched_task = asyncio.create_task(purifier_schedules.run_loop(purifier))
     oven_sched_task = asyncio.create_task(oven_schedules.run_loop(steam_oven))
     auto_engine_task = asyncio.create_task(automation_engine.run_loop(sys.modules[__name__]))
+    timer_v2_task = asyncio.create_task(timer_center.run_loop(sys.modules[__name__]))
     await ezviz.start()
     try:
         yield
@@ -1110,8 +1112,9 @@ async def lifespan(_: FastAPI):
         purifier_sched_task.cancel()
         oven_sched_task.cancel()
         auto_engine_task.cancel()
+        timer_v2_task.cancel()
         await asyncio.gather(
-            schedule_task, discovery_task, xiaomi_scale_task, alert_task, wh_sched_task, purifier_sched_task, oven_sched_task, auto_engine_task,
+            schedule_task, discovery_task, xiaomi_scale_task, alert_task, wh_sched_task, purifier_sched_task, oven_sched_task, auto_engine_task, timer_v2_task,
             return_exceptions=True,
         )
         registry.close()
@@ -1150,6 +1153,7 @@ from app.routers import media_health as _media_health_router
 from app.routers import tv as _tv_router
 from app.routers import scenes_alerts as _scenes_alerts_router
 from app.routers import automations as _automations_router
+from app.routers import timers as _timers_router
 from app.routers import web_auth as _web_auth_router
 
 for _router_module in (
@@ -1161,6 +1165,7 @@ for _router_module in (
     _aligenie_router,
     _scenes_alerts_router,
     _automations_router,
+    _timers_router,
 ):
     app.include_router(_router_module.router)
 

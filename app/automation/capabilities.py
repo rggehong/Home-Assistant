@@ -210,6 +210,8 @@ class CapabilitySpec:
     confirmation_required: bool = False
     safety_level: str = "normal"  # normal | caution | high
     verification_status: str = "verified"  # verified | code_only | unverified
+    unattended_safe: bool = True
+    supports_delay_off: bool = False
 
     def to_registry_dict(self, device_id: str) -> dict[str, Any]:
         """Serialize full A6-3 capability descriptor."""
@@ -238,6 +240,8 @@ class CapabilitySpec:
             "confirmation_required": self.confirmation_required,
             "safety_level": self.safety_level,
             "verification_status": self.verification_status,
+            "unattended_safe": self.unattended_safe,
+            "supports_delay_off": self.supports_delay_off,
         }
 
     def to_legacy_property_dict(self) -> dict[str, Any]:
@@ -266,6 +270,8 @@ class CapabilitySpec:
         out["safety_level"] = self.safety_level
         out["confirmation_required"] = self.confirmation_required
         out["verification_status"] = self.verification_status
+        out["unattended_safe"] = self.unattended_safe
+        out["supports_delay_off"] = self.supports_delay_off
         if self.constraints:
             out["constraints"] = list(self.constraints)
         return out
@@ -654,6 +660,21 @@ STATIC_DEVICE_SPECS: tuple[DeviceSpec, ...] = (
                 trigger_supported=False,
                 condition_supported=False,
                 action_supported=True,
+                schedule_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="tv",
+                capability="input_uri",
+                display_name="切换信号源",
+                property="input_uri",
+                data_type="string",
+                action="device_set_value",
+                readable=True,
+                writable=True,
+                trigger_supported=False,
+                condition_supported=False,
+                action_supported=True,
+                schedule_supported=True,
             ),
         ),
     ),
@@ -889,8 +910,10 @@ STATIC_DEVICE_SPECS: tuple[DeviceSpec, ...] = (
                 trigger_supported=False,
                 condition_supported=False,
                 action_supported=True,
-                safety_level="caution",
-                constraints=("on_demand_no_background_polling",),
+                schedule_supported=False,
+                safety_level="high",
+                unattended_safe=False,
+                constraints=("on_demand_no_background_polling", "manual_supervision_only"),
             ),
         ),
     ),
@@ -1257,3 +1280,103 @@ def validate_action_against_registry(
         if cap.max_value is not None and num > cap.max_value:
             return False, f"设备 {spec.name} 属性 {cap.display_name} 不能高于 {cap.max_value}{cap.unit}"
     return True, ""
+
+
+# Safe timer-allowed actions per device (strictly excludes unverified or unsafe unattended ops)
+TIMER_SAFE_OVEN_ACTIONS = frozenset({"power_off", "stop", "light_on", "light_off"})
+TIMER_DELAY_OFF_PROPS = frozenset({"power", "heating", "preheat", "light", "external_light", "disinfection", "mode"})
+
+
+def is_timer_action_allowed(
+    device_id: str,
+    action_type: str,
+    prop: str | None,
+    value: Any,
+    main_module: Any,
+) -> tuple[bool, str]:
+    """Validate whether a device action is safe and supported for scheduled Timer execution."""
+    if device_id in ("ezviz", "xiaomi-scale", "ais-light"):
+        return False, f"设备 {device_id} 不支持定时控制（只读或未实机验证）"
+    if device_id == "hotata" and (prop == "action" or action_type == "device_set_mode"):
+        return False, "好太太晾衣机机械升降出于安全策略不支持无人值守定时"
+    if device_id == "oven":
+        if action_type == "device_off":
+            return True, ""
+        act = str(value or "").strip().lower()
+        if act not in TIMER_SAFE_OVEN_ACTIONS:
+            return False, "蒸烤箱定时中心仅允许安全停止/关机/炉灯控制，高温烹饪请使用蒸烤箱专属定时"
+        return True, ""
+    if device_id == "tv" and prop == "input_uri":
+        uri = str(value or "").strip()
+        if not uri.startswith("extInput:"):
+            return False, "电视信号源 URI 必须以 extInput: 开头"
+        return True, ""
+    valid, reason = validate_action_against_registry(device_id, action_type, prop, value, main_module)
+    if not valid:
+        return False, reason
+    spec = get_device_spec(device_id, main_module)
+    if spec is None:
+        return False, f"未识别的设备 {device_id}"
+    if prop:
+        cap = spec.get_capability(prop)
+        if cap is not None and not cap.unattended_safe:
+            return False, f"设备 {spec.name} 的 {cap.display_name} 不允许无人值守定时执行"
+    return True, ""
+
+
+def build_timer_catalog(main_module: Any) -> dict[str, Any]:
+    """Build dynamic room-grouped device & scene action catalog for Timer Center V2.0."""
+    specs = build_capability_registry(main_module)
+    tv_inputs: list[dict[str, Any]] = []
+    try:
+        cached_tv = getattr(main_module.sony_tv, "_cached_status", None) or {}
+        if isinstance(cached_tv, dict) and isinstance(cached_tv.get("inputs"), list):
+            tv_inputs = [
+                {"value": inp["uri"], "label": f"{inp.get('title') or inp['uri']}{'' if inp.get('connected') else ' (未连接)'}"}
+                for inp in cached_tv["inputs"]
+                if isinstance(inp, dict) and inp.get("uri")
+            ]
+    except Exception:
+        pass
+
+    devices_out: list[dict[str, Any]] = []
+    for spec in specs:
+        if spec.device_id in ("ezviz", "xiaomi-scale", "ais-light"):
+            continue
+        timer_props: list[dict[str, Any]] = []
+        for cap in spec.capabilities:
+            if not cap.writable or not cap.action_supported or not cap.unattended_safe:
+                continue
+            if spec.device_id == "tv" and cap.property == "remote":
+                continue
+            item = cap.to_legacy_property_dict()
+            if spec.device_id == "oven" and cap.property == "action":
+                item["options"] = [o for o in item.get("options", []) if o["value"] in TIMER_SAFE_OVEN_ACTIONS]
+            if spec.device_id == "tv" and cap.property == "input_uri" and tv_inputs:
+                item["type"] = "enum"
+                item["options"] = tv_inputs
+            item["supports_delay_off"] = cap.property in TIMER_DELAY_OFF_PROPS
+            timer_props.append(item)
+        if not timer_props:
+            continue
+        devices_out.append({
+            "device_id": spec.device_id,
+            "device_type": spec.device_type,
+            "name": spec.name,
+            "room": spec.room,
+            "protocol": spec.protocol,
+            "actions": list(spec.actions),
+            "properties": timer_props,
+        })
+
+    scenes_out = []
+    try:
+        scenes_out = main_module.scene_manager.list_scenes()
+    except Exception:
+        pass
+
+    return {
+        "version": REGISTRY_VERSION,
+        "devices": devices_out,
+        "scenes": scenes_out,
+    }

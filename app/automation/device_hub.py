@@ -134,6 +134,7 @@ async def read_device_state(
                 "power": bool(raw.get("power")),
                 "volume": raw.get("volume"),
                 "mute": raw.get("mute"),
+                "input_uri": raw.get("input_uri"),
             }
         if device_id == "hood":
             raw = await asyncio.wait_for(main_module.range_hood.status(), timeout=timeout)
@@ -364,6 +365,12 @@ async def execute_device_action(
                     res = await asyncio.wait_for(main_module.sony_tv.launch_app(app_id), timeout=timeout)
                     ok = isinstance(res, dict) and not res.get("error")
                     return {"ok": ok, "confirmed": ok, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "电视启动应用失败"}
+                if prop == "input_uri":
+                    uri = str(value or "").strip()
+                    res = await asyncio.wait_for(main_module.sony_tv.command(TVCommand(input_uri=uri)), timeout=timeout)
+                    ok = isinstance(res, dict) and not res.get("error")
+                    confirmed = ok and (res.get("input_uri") == uri if res.get("input_uri") else False)
+                    return {"ok": ok, "confirmed": confirmed, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "电视切换信号源失败"}
                 return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"电视不支持属性 {prop}"}
 
             if device_id == "hood":

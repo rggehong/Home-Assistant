@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 定时任务中心 V2.0：持久化调度引擎、全设备能力扩展与 H5 UI 重构（TIMER-1 ~ TIMER-6）
+- **统一设备定时能力模型（`app/automation/capabilities.py`、`device_hub.py`）**：为 `CapabilitySpec` 增补 `unattended_safe` / `supports_delay_off` 安全边界；新增 `tv.input_uri` 信号源切换与 `is_timer_action_allowed()` / `build_timer_catalog()`，禁止只读/未验证设备（`ezviz` / `xiaomi-scale` / `ais-light`）、晾衣机机械升降与蒸烤箱无人值守高温烹饪进入通用定时。
+- **SQLite 持久化定时调度中心（`app/timers.py`、`app/routers/timers.py`、`app/main.py`）**：新建 `timers` / `timer_followups` / `timer_runs` 三表与 13 个 `/api/timers*` REST 接口（全部 `require_token`，写接口统一 `require_same_origin`）；支持单次、倒计时、每天、工作日、周末、自定义星期、多动作序列、持久化延时关闭（服务重启自动恢复）、原子抢占防重复触发、错过执行保护（`skip` / `compensate_off`）、手动立即执行（不破坏周期 `next_run_at`）及失败重试；完整保留旧版 `/api/schedules` 与奥普 30 分钟原子定时兼容。
+- **H5 定时任务中心 UI 重构（`app/static/timers_v2.css`、`timers_v2.js`、`h5.html`、`h5.js`）**：主页升级为任务管理优先布局（真实调度状态指示、3 指标精简统计、`全部任务 / 待执行 / 执行记录` 分段切换、任务卡片开关/编辑/复制/立即执行/记录/删除、待执行延时关闭与旧版快捷定时兼容区）；新建/编辑底部弹层支持按房间分组动态设备与场景选择、动态参数控件、快捷倒计时高亮与自然语言预览；执行记录页支持状态/任务筛选、分步设备回执详情与失败重试。
+- **验证**：新增 `tests/test_timers_v2.py`（5 项核心单测）并更新 `tests/test_router_registration.py`（124 条路由）；**204/204 Python 单测 + 全量 Node UI/安全回归（含 `test_timer_safety.cjs` 6/6）**全通；无头 Chrome 实测 `360×800` / `375×812` / `390×844` / `393×852` / `430×932` 五档视口全部 `0` 横向溢出、`0` 控制台错误、服务 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — 索尼电视遥控器 UI/UX 布局及状态反馈专项优化（TV-UI-0 ~ TV-UI-3）
 - **根因修复（电源按钮无状态变色）**：定位 `#tvPowerButton` 虽然已被 `renderTV()` 正确切换 `is-on`，但 `h5_devices.css` 的 `#tvView .remote-key` 选择器权重 `(1,1,0)` 覆盖了 `h5.css` 的 `.remote-power.is-on` `(0,2,0)`。在 `h5_theme_v21.css` 建立 `#tvView #tvPowerButton.remote-power` 全状态样式（`is-on` 品牌蓝 `#0066CC` + 白色图标、`is-off` 中性灰、`is-pending` 浅蓝等待态、`is-offline` 离线弱化态），与首页电视卡片视觉语义完全一致。
 - **状态同步与防连点（`app/static/h5.js`）**：`renderTV()` 同步维护 `is-on`/`is-off`/`is-offline`/`is-pending`、真实 `mute===true` 高亮、真实 `volume` 数值展示（无值仅显示 `VOL`）并联动刷新首页电视卡片；`sendTVCommand()` 对电源指令增加 `tvPowerPending` 防重复点击与失败自动回滚。
