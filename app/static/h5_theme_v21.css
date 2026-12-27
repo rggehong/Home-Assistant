@@ -1730,3 +1730,45 @@ dialog#acInfoDialog::backdrop {
   text-align: right;
   word-break: break-all;
 }
+
+.ac-info-actions {
+  padding: 2px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ac-discover-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, opacity 0.16s ease;
+}
+
+.ac-discover-btn:active {
+  background: var(--ds-surface-hover);
+}
+
+.ac-discover-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ac-info-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ds-text-secondary);
+  text-align: center;
+}

@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-5：前端轮询显式化、ais-light 评估决策与手动重新发现空调入口
+- **手动重新发现空调（`app/static/h5.html`、`h5_theme_v21.css`、`h5.js`）**：在不影响 `#controlView` 单屏无滚动布局的前提下，于 `#acInfoDialog` 底部新增「重新发现空调」按钮，接入已有 `POST /api/discover`（带 `require_token` + `require_same_origin`），提供扫描禁用态、结果反馈与列表实时刷新；资源版本递增为 `h5_theme_v21.css?v=8` / `h5.js?v=78`。
+- **前端轮询策略收口（`app/static/h5.js`）**：复核全部设备视图显式轮询周期（`hood`/`oven` `10s`、`hotata` `0` 禁用轮询），显式补齐 `scenes: 0`、`automations: 0`，避免编辑自动化草稿时后台刷新覆盖未保存内容。
+- **`ais-light` 评估结论**：经核查环境配置，`AIS_LIGHT_PID` 与 `AIS_LIGHT_SECRET` 均未配置，且 AIS 应用层绑定无法通过普通蓝牙配对完成；按真实性约束**暂缓接入前端控制卡片**，在能力注册表中继续保持 `unverified` 只读标注。
+- **验证**：全量 **194/194 Python 单测 + 全量 Node 安全/导航回归**全通，服务健康检查 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — A6-4：全部设备能力补齐（注册表 + device_hub 全设备覆盖）
 - **索尼电视扩展能力（`tv`）**：基于 `app/sony.py` 真实协议补齐 `volume`（`0–100%`）、`mute`、`remote`（11 个真实按键，指令下发不伪造回读确认）与 `launch_app`（`bilibili` / `iqiyi` / `iptv` / `netease`）。
 - **新增剩余 4 类设备至注册表与 `device_hub`**：

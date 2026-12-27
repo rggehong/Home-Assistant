@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="/static/h5_polish.css?v=7">
     <link rel="stylesheet" href="/static/h5_devices.css?v=8">
     <link rel="stylesheet" href="/static/h5_v2.css?v=6">
-    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=7">
+    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=8">
     <script>
       (function () {
         try {
@@ -986,6 +986,13 @@
           <div><dt>通信协议</dt><dd id="acInfoProto">—</dd></div>
           <div><dt>固件版本</dt><dd id="acInfoFirmware">—</dd></div>
         </dl>
+        <div class="ac-info-actions">
+          <button type="button" class="ac-discover-btn" id="acDiscoverButton">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span id="acDiscoverLabel">重新发现空调</span>
+          </button>
+          <p class="ac-info-hint" id="acDiscoverHint">当空调变更 IP 或新增设备时，点击扫描局域网并刷新列表。</p>
+        </div>
       </div>
     </dialog>
 
@@ -1067,6 +1074,6 @@
     <script src="/static/home_dashboard.js?v=10" defer></script>
     <script src="/static/theme_manager.js?v=3" defer></script>
     <script src="/static/app_nav.js?v=3" defer></script>
-    <script src="/static/h5.js?v=77" defer></script>
+    <script src="/static/h5.js?v=78" defer></script>
   </body>
 </html>

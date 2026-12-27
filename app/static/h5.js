@@ -104,6 +104,8 @@ const realtimeRefreshIntervals = {
   hood: 10_000,
   oven: 10_000,
   hotata: 0,
+  scenes: 0,
+  automations: 0,
 };
 
 const modeToApi = { Auto: "auto", Cool: "cool", Dry: "dry", Fan: "fan", Heat: "heat" };
@@ -1646,6 +1648,42 @@ el("#closeAcInfoDialog")?.addEventListener("click", () => {
 });
 el("#acInfoDialog")?.addEventListener("click", (event) => {
   if (event.target === el("#acInfoDialog") && typeof event.target.close === "function") event.target.close();
+});
+el("#acDiscoverButton")?.addEventListener("click", async () => {
+  const btn = el("#acDiscoverButton");
+  const label = el("#acDiscoverLabel");
+  const hint = el("#acDiscoverHint");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  if (label) label.textContent = "正在扫描局域网…";
+  if (hint) hint.textContent = "正在向局域网发送格力发现请求，请稍候…";
+  try {
+    const devices = await api("/api/discover", { method: "POST", headers: requestHeaders() });
+    const list = Array.isArray(devices) ? devices : [];
+    const online = list.filter((d) => d && d.online !== false).length;
+    if (list.length) {
+      model.devices = list;
+      list.forEach((d) => {
+        cancelOfflineAdjustment(d);
+        ensureDraft(d, true);
+      });
+      if (!list.some((d) => d.id === model.selectedId)) {
+        model.selectedId = list[0]?.id || null;
+      }
+      render();
+      setStatus(`${online} 台空调本地在线`, online ? "online" : "error");
+    }
+    const msg = `已重新发现 ${list.length} 台空调（${online} 台在线）`;
+    if (hint) hint.textContent = msg;
+    showToast(msg);
+  } catch (error) {
+    const msg = error?.message || "重新发现空调失败";
+    if (hint) hint.textContent = msg;
+    showToast(msg);
+  } finally {
+    btn.disabled = false;
+    if (label) label.textContent = "重新发现空调";
+  }
 });
 
 el("#powerButton").addEventListener("click", () => {
