@@ -2,6 +2,19 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A7：全量回归验收（A6-1 ~ A6-5 阶段汇总）
+- **单测与前端回归**：`deploy/verify-and-restart.sh` 全通，**194/194 Python 单测 + 全量 Node 安全/导航回归**零失败，服务 `SERVICE_HEALTHY`（3/3 格力空调在线），启动日志无异常报错。
+- **线上只读冒烟验证（16/16 通过，零真实设备写入）**：
+  - `/health`（`200`）、`/h5`（确认加载 `h5_theme_v21.css?v=8` 与 `h5.js?v=78`）、`/desktop`（`200`）；
+  - 未鉴权访问 `/api/capabilities`、`/api/automations/capabilities`、`/api/water-heater`、`/api/aligenie/setup`、`/api/aligenie/personal/setup` 与跨域 `POST /api/discover` 均被拦截（`401`）；
+  - 鉴权只读 `GET /api/capabilities` 返回 `version=1.0`、`16` 台设备实例（13 类静态 + 3 台空调）、`85` 项能力（`66` 可写、`15` 支持定时），`ais-light` 如实标记 `unverified`；
+  - `GET /api/automations/capabilities` 返回 `registry_version=1.0`（`16` 台设备）；
+  - `GET /api/water-heater` 返回脱敏 `mqtt_diagnostics`（零敏感键泄露）；
+  - `GET /api/aligenie/setup` 与 `/api/aligenie/personal/setup` 均包含 `Cache-Control: no-store` 且默认无敏感密钥泄露；
+  - `GET /api/overview` 返回 `200`。
+- **仓库安全审计**：无 `.env`/`.pem`/`.key` 纳入版本控制；`cb4a1f1..HEAD` 的 `app/` 新增代码中无疑似硬编码长密钥。
+- **待用户决策**：全部 6 个本地提交（A6-1 ~ A6-5 + A7 验收记录）当前位于本地 `main`，尚未推送至 `origin/main`。
+
 ## 2026-12-27 — A6-5：前端轮询显式化、ais-light 评估决策与手动重新发现空调入口
 - **手动重新发现空调（`app/static/h5.html`、`h5_theme_v21.css`、`h5.js`）**：在不影响 `#controlView` 单屏无滚动布局的前提下，于 `#acInfoDialog` 底部新增「重新发现空调」按钮，接入已有 `POST /api/discover`（带 `require_token` + `require_same_origin`），提供扫描禁用态、结果反馈与列表实时刷新；资源版本递增为 `h5_theme_v21.css?v=8` / `h5.js?v=78`。
 - **前端轮询策略收口（`app/static/h5.js`）**：复核全部设备视图显式轮询周期（`hood`/`oven` `10s`、`hotata` `0` 禁用轮询），显式补齐 `scenes: 0`、`automations: 0`，避免编辑自动化草稿时后台刷新覆盖未保存内容。
