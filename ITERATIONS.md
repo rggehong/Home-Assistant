@@ -2,6 +2,11 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 全局 UI 配色体系重构与现代极简 Design System V3.0
+- **全局 Design Tokens 架构**（新增 `app/static/design_tokens.css`，升级 `h5_theme_v21.css`、`theme_manager.js`、`desktop_polish.css`）：移除大面积灰绿色背景与绿色渐变，确立 `#F5F5F7` 中性浅灰画布、`#FFFFFF` 纯白卡片、`#1D1D1F` / `#526071` 清晰字阶、`#E5E7EB` 边框、`#007AFF` / `#0066CC` 品牌蓝主色及 `#0B0C0E` 纯净深色模式；清理 `h5.css`、`styles.css`、`scenes_alerts.css`、`purifier.css`、`water_heater.css`、`automations.css`、`h5_v2.css`、`h5_polish.css`、`h5_devices.css`、`h5.js` 中分散的硬编码旧版绿色色值。
+- **设备状态与局部语义色规范**：首页与桌面总览卡片统一保持 `#FFFFFF` 纯白表面（禁止整卡大面积染色），清晰区分运行中（`#16A34A` 状态点 + 品牌蓝交互）、已关闭、待机、离线（`#9CA3AF` 降权图标 + 高对比度说明）与异常（`#DC2626` 局部标识）；在设备详情页引入克制语义色（空调制冷冰川蓝、制热/热水器/浴霸/蒸烤箱暖橙、照明暖黄、净水机清水蓝、安防蓝紫、插座品牌蓝），并将桌面端电视遥控器重构为现代极简浅色触控面板。
+- **验证**：159 项 Python 单测 + 全量 Node UI/安全测试全通；无头 Chrome 全站 H5（17 视图 + 浅/深色 + 主题弹层）与桌面端（5 工作区）实测 0 横向溢出、WCAG AA 4.5:1 对比度达标。
+
 ## 2026-12-26 — 自定义智能自动化引擎 V1.0（事件驱动 + SQLite 持久化 + 可视化编辑器）
 - **通用规则引擎与数据模型**（新增 `app/automation/`、`app/routers/automations.py`）：建立独立于前端页面的事件驱动自动化引擎，支持 6 类触发器（`time`、`device_state`、`device_online`、`device_offline`、`sensor_value`、`schedule`）、13 种条件运算符（`AND`/`OR`/`NOT`、`EQ`/`NE`/`GT`/`GTE`/`LT`/`LTE`/`IN`/`NOT_IN`/`BETWEEN`/`STATE_DURATION` 及跨午夜时段 `TIME_RANGE`）和 10 类动作（设备开关/模式/设值、`delay`、`wait_until`、`condition`、`action_group`、`cancel_task`、`execute_scene`）；复用现有全屋设备通信协议、鉴权与同源校验，不改动既有 MQTT Topic/Payload。
 - **SQLite WAL 持久化与重启恢复**（`data/automations.db`）：持久化规则、执行实例、延时任务（创建/延长/重置/取消/服务重启自动恢复）、设备归属权与执行日志；内置重复状态去重、同规则防重入、有限重试回读确认、设备离线诚实报错与用户手动覆盖优先（热水器/浴霸/插座/照明/净水机手动指令接入 `on_manual_control`）。

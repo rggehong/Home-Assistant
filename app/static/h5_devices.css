@@ -5,12 +5,12 @@
    ========================================================================== */
 
 :root {
-  --dev-aqua: #2b8394;
+  --dev-aqua: var(--sem-water-text);
   --dev-aqua-soft: rgba(43, 131, 148, 0.12);
   --dev-aqua-border: rgba(43, 131, 148, 0.28);
-  --dev-cool: #2c7f8a;
+  --dev-cool: var(--sem-cool-text);
   --dev-cool-soft: rgba(44, 127, 138, 0.12);
-  --dev-heat: #cc7a34;
+  --dev-heat: var(--sem-heat-text);
   --dev-heat-soft: rgba(204, 122, 52, 0.13);
   --dev-remote-bg: #ffffff;
   --dev-remote-well: #f2f3f5;
@@ -201,7 +201,7 @@
 .climate-card[data-ac-mode="dry"]:not(.is-off)::before,
 .climate-card[data-ac-mode="auto"]:not(.is-off)::before {
   opacity: 1;
-  background: radial-gradient(circle, rgba(61, 122, 100, 0.14), transparent 72%);
+  background: radial-gradient(circle, rgba(0, 122, 255, 0.09), transparent 72%);
 }
 
 .climate-card[data-ac-mode="cool"]:not(.is-off) {
@@ -1183,7 +1183,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on {
 
 body[data-view="water-heater"] .wh-quick-btn[data-wh-power].is-on {
   background: var(--app-ok-soft);
-  border-color: rgba(61, 122, 100, 0.35);
+  border-color: var(--ds-brand-border);
   color: var(--app-ok-text);
 }
 
@@ -1321,7 +1321,7 @@ body[data-view="purifier"] .wh-btn.danger,
   background: var(--app-ok);
   border-color: transparent;
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(61, 122, 100, 0.28);
+  box-shadow: 0 3px 10px var(--ds-brand-border);
 }
 
 .hood-speed-grid {
@@ -2712,7 +2712,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on {
   background: var(--app-ok-soft) !important;
-  border-color: rgba(61, 122, 100, 0.35) !important;
+  border-color: var(--ds-brand-border) !important;
 }
 
 #hoodView .hood-feature-tile.active {

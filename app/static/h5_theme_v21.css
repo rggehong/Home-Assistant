@@ -1,464 +1,30 @@
 /* ==========================================================================
-   Smart Home Mobile UI/UX V2.1+ — Unified Semantic Design Tokens,
-   Immersive Multi-Theme Background & Global Color Consistency System
-   ("One Brand · One Color System · One Design Language")
-
-   Core Semantic Design Tokens (18 standardized tokens across all 4 themes):
-     --color-primary, --color-primary-soft, --color-surface,
-     --color-surface-active, --color-surface-inactive,
-     --color-text-primary, --color-text-secondary,
-     --color-state-active, --color-state-inactive, --color-state-offline,
-     --color-state-warning, --color-state-error,
-     --color-border, --color-icon-background,
-     --surface-opacity, --surface-blur, --shadow-card, --shadow-button
+   Smart Home UI Design System V3.0 — Global Neutral & Semantic Presentation Layer
+   Consumes canonical tokens from /static/design_tokens.css.
+   - Pure neutral canvas (#F5F5F7) + crisp white device cards (#FFFFFF)
+   - Zero large-area gray-green background or heavy gradients
+   - Brand Blue (#007AFF / #0066CC) for primary interactions
+   - Distinct Connection & Running states + Restrained Device Semantics
+   - WCAG AA >= 4.5:1 verified contrast across all views
    ========================================================================== */
 
-/* --------------------------------------------------------------------------
-   1. Theme 1 (Default): "sage" — 自然轻奢 (#327864 Unified Brand System)
-   -------------------------------------------------------------------------- */
-:root,
-html[data-theme="sage"] {
-  color-scheme: light;
-
-  /* 18 Canonical Semantic Design Tokens */
-  --color-primary: #327864;
-  --color-primary-soft: #e2efe9;
-  --color-primary-border: rgba(50, 120, 100, 0.26);
-  --color-surface: rgba(248, 251, 249, 0.78);
-  --color-surface-active: rgba(255, 255, 255, 0.92);
-  --color-surface-inactive: rgba(233, 239, 236, 0.84);
-  --color-text-primary: #202c26;
-  --color-text-secondary: #65756d;
-  --color-state-active: var(--color-primary);
-  --color-state-inactive: #82918a;
-  --color-state-offline: #a5aea9;
-  --color-state-warning: #d08a32;
-  --color-state-warning-soft: rgba(208, 138, 50, 0.14);
-  --color-state-error: #d64545;
-  --color-state-error-soft: rgba(214, 69, 69, 0.13);
-  --color-border: rgba(32, 44, 38, 0.08);
-  --color-icon-background: #dceae4;
-  --surface-opacity: 0.80;
-  --surface-blur: 14px;
-  --shadow-card: 0 4px 16px rgba(24, 44, 36, 0.055), 0 1px 2px rgba(24, 44, 36, 0.03);
-  --shadow-button: 0 2px 8px rgba(32, 84, 68, 0.20);
-
-  /* Mapped Legacy / App Variables (single source of truth) */
-  --v21-theme-bg: #edf4f0;
-  --app-bg: #edf4f0;
-  --app-accent: var(--color-primary);
-  --app-accent-solid: var(--color-primary);
-  --app-accent-soft: var(--color-primary-soft);
-  --app-accent-border: var(--color-primary-border);
-  --app-ok: var(--color-state-active);
-  --app-ok-soft: var(--color-primary-soft);
-  --app-ok-text: #255d4d;
-  --app-warm: var(--color-state-warning);
-  --app-warm-soft: var(--color-state-warning-soft);
-  --app-warm-border: rgba(208, 138, 50, 0.30);
-  --app-danger: var(--color-state-error);
-  --app-danger-soft: var(--color-state-error-soft);
-
-  --app-ink: var(--color-text-primary);
-  --app-ink-2: var(--color-text-secondary);
-  --app-ink-3: var(--color-state-inactive);
-  --app-sep: var(--color-border);
-  --app-sep-strong: rgba(32, 44, 38, 0.14);
-
-  --app-card: var(--color-surface-active);
-  --app-card-off: var(--color-surface);
-  --app-inset: var(--color-surface-inactive);
-  --app-inset-2: rgba(224, 232, 228, 0.88);
-  --app-fill: rgba(118, 134, 126, 0.14);
-  --app-fill-soft: rgba(118, 134, 126, 0.08);
-  --app-seg-active: rgba(255, 255, 255, 0.96);
-  --app-dialog: rgba(252, 254, 253, 0.97);
-  --app-dial-a: #4ca087;
-  --app-dial-b: var(--color-primary);
-  --app-seg-shadow: 0 2px 6px rgba(24, 44, 36, 0.08);
-  --dev-remote-bg: var(--color-surface-active);
-  --dev-remote-well: var(--color-surface-inactive);
-  --dev-remote-key: rgba(255, 255, 255, 0.94);
-  --dev-remote-key-border: var(--color-border);
-  --dev-remote-shadow: 0 2px 8px rgba(24, 44, 36, 0.07);
-  --dev-track: rgba(32, 44, 38, 0.10);
-  --purifier-accent: var(--color-primary);
-  --page: var(--app-bg);
-  --card: var(--app-card);
-  --ink: var(--app-ink);
-  --muted: var(--app-ink-2);
-  --line: var(--app-sep);
-  --green: var(--app-accent);
-  --green-soft: var(--app-accent-soft);
-  --shadow: var(--shadow-card);
-
-  --app-tabbar: rgba(238, 245, 241, 0.80);
-  --mat-tile-off: var(--color-surface);
-  --mat-tile-on: var(--color-surface-active);
-  --mat-panel-bg: rgba(249, 252, 250, 0.88);
-  --mat-pill-bg: rgba(248, 251, 249, 0.68);
-  --mat-glass-blur: var(--surface-blur);
-  --mat-nav-blur: 20px;
-  --mat-specular: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  --mat-border: rgba(255, 255, 255, 0.66);
-  --mat-border-subtle: var(--color-border);
-  --app-shadow: var(--shadow-card);
-  --app-shadow-active: var(--shadow-card);
-
-  /* Seamless Edge-to-Edge Mesh Gradient (uniform top tone -> soft botanical depth) */
-  --bg-mesh:
-    radial-gradient(ellipse 100% 52% at 50% -10%, rgba(244, 249, 246, 0.96) 0%, rgba(244, 249, 246, 0) 70%),
-    radial-gradient(ellipse 82% 54% at 94% 16%, rgba(192, 222, 208, 0.68) 0%, rgba(192, 222, 208, 0) 70%),
-    radial-gradient(ellipse 76% 52% at 10% 54%, rgba(208, 230, 220, 0.60) 0%, rgba(208, 230, 220, 0) 68%),
-    radial-gradient(ellipse 90% 58% at 84% 92%, rgba(218, 232, 224, 0.72) 0%, rgba(218, 232, 224, 0) 72%),
-    linear-gradient(175deg, #eef4f0 0%, #e4eee8 52%, #eaf2ed 100%);
-  --bg-photo-url: none;
-  --bg-photo-opacity: 0;
-  --bg-photo-blur: 0px;
-  --bg-scrim: none;
-}
-
-/* --------------------------------------------------------------------------
-   Theme 2: "glacier" — 冰川科技 (#2C6EA6 Unified Brand System)
-   -------------------------------------------------------------------------- */
-html[data-theme="glacier"] {
-  color-scheme: light;
-
-  --color-primary: #2c6ea6;
-  --color-primary-soft: rgba(44, 110, 166, 0.13);
-  --color-primary-border: rgba(44, 110, 166, 0.28);
-  --color-surface: rgba(248, 252, 255, 0.76);
-  --color-surface-active: rgba(255, 255, 255, 0.92);
-  --color-surface-inactive: rgba(231, 240, 248, 0.84);
-  --color-text-primary: #172330;
-  --color-text-secondary: #4e6073;
-  --color-state-active: var(--color-primary);
-  --color-state-inactive: #7a8d9e;
-  --color-state-offline: #9caab8;
-  --color-state-warning: #d08a32;
-  --color-state-warning-soft: rgba(208, 138, 50, 0.14);
-  --color-state-error: #d64545;
-  --color-state-error-soft: rgba(214, 69, 69, 0.13);
-  --color-border: rgba(23, 35, 48, 0.08);
-  --color-icon-background: rgba(44, 110, 166, 0.13);
-  --surface-opacity: 0.78;
-  --surface-blur: 14px;
-  --shadow-card: 0 4px 16px rgba(24, 52, 82, 0.065), 0 1px 2px rgba(24, 52, 82, 0.03);
-  --shadow-button: 0 2px 8px rgba(32, 76, 118, 0.22);
-
-  --v21-theme-bg: #ddebf7;
-  --app-bg: #ddebf7;
-  --app-accent: var(--color-primary);
-  --app-accent-solid: var(--color-primary);
-  --app-accent-soft: var(--color-primary-soft);
-  --app-accent-border: var(--color-primary-border);
-  --app-ok: var(--color-state-active);
-  --app-ok-soft: var(--color-primary-soft);
-  --app-ok-text: #215786;
-  --app-warm: var(--color-state-warning);
-  --app-warm-soft: var(--color-state-warning-soft);
-  --app-warm-border: rgba(208, 138, 50, 0.30);
-  --app-danger: var(--color-state-error);
-  --app-danger-soft: var(--color-state-error-soft);
-
-  --app-ink: var(--color-text-primary);
-  --app-ink-2: var(--color-text-secondary);
-  --app-ink-3: var(--color-state-inactive);
-  --app-sep: var(--color-border);
-  --app-sep-strong: rgba(23, 35, 48, 0.14);
-
-  --app-card: var(--color-surface-active);
-  --app-card-off: var(--color-surface);
-  --app-inset: var(--color-surface-inactive);
-  --app-inset-2: rgba(220, 232, 244, 0.88);
-  --app-fill: rgba(96, 124, 152, 0.14);
-  --app-fill-soft: rgba(96, 124, 152, 0.08);
-  --app-seg-active: rgba(255, 255, 255, 0.96);
-  --app-dialog: rgba(248, 252, 255, 0.97);
-  --app-dial-a: #4f98cc;
-  --app-dial-b: var(--color-primary);
-  --app-seg-shadow: 0 2px 6px rgba(24, 52, 82, 0.08);
-  --dev-remote-bg: var(--color-surface-active);
-  --dev-remote-well: var(--color-surface-inactive);
-  --dev-remote-key: rgba(255, 255, 255, 0.94);
-  --dev-remote-key-border: var(--color-border);
-  --dev-remote-shadow: 0 2px 8px rgba(24, 52, 82, 0.08);
-  --dev-track: rgba(23, 35, 48, 0.10);
-  --purifier-accent: var(--color-primary);
-  --page: var(--app-bg);
-  --card: var(--app-card);
-  --ink: var(--app-ink);
-  --muted: var(--app-ink-2);
-  --line: var(--app-sep);
-  --green: var(--app-accent);
-  --green-soft: var(--app-accent-soft);
-  --shadow: var(--shadow-card);
-
-  --app-tabbar: rgba(229, 240, 250, 0.80);
-  --mat-tile-off: var(--color-surface);
-  --mat-tile-on: var(--color-surface-active);
-  --mat-panel-bg: rgba(248, 252, 255, 0.88);
-  --mat-pill-bg: rgba(248, 252, 255, 0.66);
-  --mat-specular: inset 0 1px 0 rgba(255, 255, 255, 0.78);
-  --mat-border: rgba(255, 255, 255, 0.68);
-  --mat-border-subtle: var(--color-border);
-  --app-shadow: var(--shadow-card);
-  --app-shadow-active: var(--shadow-card);
-
-  --bg-mesh:
-    radial-gradient(ellipse 96% 54% at 22% -6%, rgba(168, 210, 244, 0.82) 0%, rgba(168, 210, 244, 0) 68%),
-    radial-gradient(ellipse 84% 56% at 90% 10%, rgba(190, 232, 244, 0.78) 0%, rgba(190, 232, 244, 0) 70%),
-    radial-gradient(ellipse 76% 54% at 48% 46%, rgba(240, 247, 253, 0.86) 0%, rgba(240, 247, 253, 0) 72%),
-    radial-gradient(ellipse 88% 60% at 84% 92%, rgba(182, 210, 236, 0.68) 0%, rgba(182, 210, 236, 0) 72%),
-    linear-gradient(174deg, #dceaf7 0%, #e9f2f9 52%, #e0ecf6 100%);
-  --bg-photo-url: none;
-  --bg-photo-opacity: 0;
-  --bg-photo-blur: 0px;
-  --bg-scrim: none;
-}
-
-/* --------------------------------------------------------------------------
-   Theme 3: "warm-home" — 温暖家居 (#7E6143 Unified Brand System)
-   -------------------------------------------------------------------------- */
-html[data-theme="warm-home"] {
-  color-scheme: light;
-
-  --color-primary: #7e6143;
-  --color-primary-soft: rgba(126, 97, 67, 0.13);
-  --color-primary-border: rgba(126, 97, 67, 0.30);
-  --color-surface: rgba(255, 252, 247, 0.78);
-  --color-surface-active: rgba(255, 253, 250, 0.93);
-  --color-surface-inactive: rgba(241, 234, 224, 0.86);
-  --color-text-primary: #241e18;
-  --color-text-secondary: #5e5348;
-  --color-state-active: var(--color-primary);
-  --color-state-inactive: #887b6e;
-  --color-state-offline: #a89e93;
-  --color-state-warning: #c87d2e;
-  --color-state-warning-soft: rgba(200, 125, 46, 0.14);
-  --color-state-error: #d04844;
-  --color-state-error-soft: rgba(208, 72, 68, 0.13);
-  --color-border: rgba(36, 30, 24, 0.09);
-  --color-icon-background: rgba(126, 97, 67, 0.14);
-  --surface-opacity: 0.80;
-  --surface-blur: 14px;
-  --shadow-card: 0 4px 16px rgba(48, 34, 20, 0.075), 0 1px 2px rgba(48, 34, 20, 0.035);
-  --shadow-button: 0 2px 8px rgba(84, 60, 36, 0.22);
-
-  --v21-theme-bg: #efe8de;
-  --app-bg: #efe8de;
-  --app-accent: var(--color-primary);
-  --app-accent-solid: var(--color-primary);
-  --app-accent-soft: var(--color-primary-soft);
-  --app-accent-border: var(--color-primary-border);
-  --app-ok: var(--color-state-active);
-  --app-ok-soft: var(--color-primary-soft);
-  --app-ok-text: #654c33;
-  --app-warm: var(--color-state-warning);
-  --app-warm-soft: var(--color-state-warning-soft);
-  --app-warm-border: rgba(200, 125, 46, 0.30);
-  --app-danger: var(--color-state-error);
-  --app-danger-soft: var(--color-state-error-soft);
-
-  --app-ink: var(--color-text-primary);
-  --app-ink-2: var(--color-text-secondary);
-  --app-ink-3: var(--color-state-inactive);
-  --app-sep: var(--color-border);
-  --app-sep-strong: rgba(36, 30, 24, 0.15);
-
-  --app-card: var(--color-surface-active);
-  --app-card-off: var(--color-surface);
-  --app-inset: var(--color-surface-inactive);
-  --app-inset-2: rgba(232, 223, 211, 0.90);
-  --app-fill: rgba(126, 108, 88, 0.14);
-  --app-fill-soft: rgba(126, 108, 88, 0.08);
-  --app-seg-active: rgba(255, 253, 249, 0.97);
-  --app-dialog: rgba(253, 250, 245, 0.97);
-  --app-dial-a: #b38a5c;
-  --app-dial-b: var(--color-primary);
-  --app-seg-shadow: 0 2px 6px rgba(48, 34, 20, 0.09);
-  --dev-remote-bg: var(--color-surface-active);
-  --dev-remote-well: var(--color-surface-inactive);
-  --dev-remote-key: rgba(255, 253, 250, 0.95);
-  --dev-remote-key-border: var(--color-border);
-  --dev-remote-shadow: 0 2px 8px rgba(48, 34, 20, 0.08);
-  --dev-track: rgba(36, 30, 24, 0.10);
-  --purifier-accent: var(--color-primary);
-  --page: var(--app-bg);
-  --card: var(--app-card);
-  --ink: var(--app-ink);
-  --muted: var(--app-ink-2);
-  --line: var(--app-sep);
-  --green: var(--app-accent);
-  --green-soft: var(--app-accent-soft);
-  --shadow: var(--shadow-card);
-
-  --app-tabbar: rgba(246, 240, 231, 0.82);
-  --mat-tile-off: var(--color-surface);
-  --mat-tile-on: var(--color-surface-active);
-  --mat-panel-bg: rgba(255, 253, 249, 0.90);
-  --mat-pill-bg: rgba(255, 251, 245, 0.74);
-  --mat-specular: inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  --mat-border: rgba(255, 255, 255, 0.68);
-  --mat-border-subtle: var(--color-border);
-  --app-shadow: var(--shadow-card);
-  --app-shadow-active: var(--shadow-card);
-
-  --bg-mesh: linear-gradient(170deg, #f3ece2 0%, #e7ddd0 100%);
-  --bg-photo-url: url("/static/themes/warm_home.webp");
-  --bg-photo-opacity: 1;
-  --bg-photo-blur: 1.5px;
-  --bg-scrim: linear-gradient(
-    180deg,
-    rgba(249, 244, 236, 0.60) 0%,
-    rgba(247, 241, 232, 0.34) 34%,
-    rgba(245, 239, 229, 0.50) 70%,
-    rgba(241, 234, 223, 0.78) 100%
-  );
-}
-
-/* --------------------------------------------------------------------------
-   Theme 4: "midnight" — 静谧夜色 (#52B89A Unified Dark Brand System)
-   -------------------------------------------------------------------------- */
-html[data-theme="midnight"] {
-  color-scheme: dark;
-
-  --color-primary: #52b89a;
-  --color-primary-soft: rgba(82, 184, 154, 0.18);
-  --color-primary-border: rgba(82, 184, 154, 0.34);
-  --color-surface: rgba(19, 32, 29, 0.72);
-  --color-surface-active: rgba(26, 44, 40, 0.90);
-  --color-surface-inactive: rgba(28, 45, 41, 0.84);
-  --color-text-primary: #edf4f1;
-  --color-text-secondary: #9bb0a8;
-  --color-state-active: #3d9b81;
-  --color-state-inactive: #728780;
-  --color-state-offline: #566962;
-  --color-state-warning: #e09d48;
-  --color-state-warning-soft: rgba(224, 157, 72, 0.18);
-  --color-state-error: #e56b65;
-  --color-state-error-soft: rgba(229, 107, 101, 0.18);
-  --color-border: rgba(215, 242, 233, 0.10);
-  --color-icon-background: rgba(82, 184, 154, 0.18);
-  --surface-opacity: 0.82;
-  --surface-blur: 14px;
-  --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.22);
-  --shadow-button: 0 2px 10px rgba(0, 0, 0, 0.34);
-
-  --v21-theme-bg: #0b1413;
-  --app-bg: #0b1413;
-  --app-accent: var(--color-primary);
-  --app-accent-solid: var(--color-state-active);
-  --app-accent-soft: var(--color-primary-soft);
-  --app-accent-border: var(--color-primary-border);
-  --app-ok: var(--color-state-active);
-  --app-ok-soft: var(--color-primary-soft);
-  --app-ok-text: #7cd8bd;
-  --app-warm: var(--color-state-warning);
-  --app-warm-soft: var(--color-state-warning-soft);
-  --app-warm-border: rgba(224, 157, 72, 0.36);
-  --app-danger: var(--color-state-error);
-  --app-danger-soft: var(--color-state-error-soft);
-
-  --app-ink: var(--color-text-primary);
-  --app-ink-2: var(--color-text-secondary);
-  --app-ink-3: var(--color-state-inactive);
-  --app-sep: var(--color-border);
-  --app-sep-strong: rgba(215, 242, 233, 0.16);
-
-  --app-card: var(--color-surface-active);
-  --app-card-off: var(--color-surface);
-  --app-inset: var(--color-surface-inactive);
-  --app-inset-2: rgba(36, 56, 51, 0.88);
-  --app-fill: rgba(160, 210, 195, 0.14);
-  --app-fill-soft: rgba(160, 210, 195, 0.09);
-  --app-seg-active: rgba(38, 60, 54, 0.94);
-  --app-dialog: rgba(16, 27, 25, 0.97);
-  --app-dial-a: #68cfb1;
-  --app-dial-b: var(--color-state-active);
-  --app-seg-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
-  --dev-remote-bg: var(--color-surface-active);
-  --dev-remote-well: rgba(12, 21, 19, 0.92);
-  --dev-remote-key: var(--color-surface-inactive);
-  --dev-remote-key-border: var(--color-border);
-  --dev-remote-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
-  --dev-track: rgba(220, 245, 238, 0.13);
-  --purifier-accent: var(--color-primary);
-  --page: var(--app-bg);
-  --card: var(--app-card);
-  --ink: var(--app-ink);
-  --muted: var(--app-ink-2);
-  --line: var(--app-sep);
-  --green: var(--app-accent);
-  --green-soft: var(--app-accent-soft);
-  --shadow: var(--shadow-card);
-
-  --app-tabbar: rgba(12, 22, 20, 0.84);
-  --mat-tile-off: var(--color-surface);
-  --mat-tile-on: var(--color-surface-active);
-  --mat-panel-bg: rgba(18, 30, 28, 0.88);
-  --mat-pill-bg: rgba(22, 36, 33, 0.72);
-  --mat-specular: inset 0 1px 0 rgba(210, 245, 235, 0.09);
-  --mat-border: rgba(185, 235, 220, 0.12);
-  --mat-border-subtle: var(--color-border);
-  --app-shadow: var(--shadow-card);
-  --app-shadow-active: var(--shadow-card);
-
-  --bg-mesh:
-    radial-gradient(ellipse 92% 54% at 16% -4%, rgba(28, 86, 74, 0.56) 0%, rgba(28, 86, 74, 0) 68%),
-    radial-gradient(ellipse 84% 54% at 88% 8%, rgba(20, 64, 80, 0.48) 0%, rgba(20, 64, 80, 0) 70%),
-    radial-gradient(ellipse 74% 50% at 20% 62%, rgba(16, 52, 46, 0.40) 0%, rgba(16, 52, 46, 0) 70%),
-    radial-gradient(ellipse 86% 58% at 82% 94%, rgba(22, 66, 60, 0.38) 0%, rgba(22, 66, 60, 0) 72%),
-    linear-gradient(174deg, #0b1413 0%, #091110 55%, #0c1615 100%);
-  --bg-photo-url: none;
-  --bg-photo-opacity: 0;
-  --bg-photo-blur: 0px;
-  --bg-scrim: none;
-}
-
-/* Custom User Photo Background Overrides */
-html[data-custom-bg="true"] {
-  --bg-photo-url: var(--bg-custom-photo);
-  --bg-photo-opacity: 1;
-  --bg-photo-blur: 2px;
-}
-
-html[data-custom-bg="true"][data-custom-tone="light"] {
-  --bg-scrim: linear-gradient(
-    180deg,
-    rgba(248, 250, 249, 0.62) 0%,
-    rgba(246, 248, 247, 0.36) 38%,
-    rgba(244, 246, 245, 0.54) 74%,
-    rgba(240, 243, 242, 0.80) 100%
-  );
-}
-
-html[data-custom-bg="true"][data-custom-tone="dark"] {
-  --bg-scrim: linear-gradient(
-    180deg,
-    rgba(9, 15, 14, 0.62) 0%,
-    rgba(9, 15, 14, 0.42) 40%,
-    rgba(9, 15, 14, 0.58) 76%,
-    rgba(8, 13, 12, 0.82) 100%
-  );
-}
-
-/* --------------------------------------------------------------------------
-   2. Independent Global Background Layer (#appBgLayer) — Seamless Edge-to-Edge
-   -------------------------------------------------------------------------- */
 html,
 body {
-  background-color: var(--v21-theme-bg) !important;
-  color: var(--color-text-primary) !important;
+  background-color: var(--ds-bg-page) !important;
+  background-image: none !important;
+  color: var(--ds-text-primary) !important;
 }
 
+/* --------------------------------------------------------------------------
+   1. Independent Global Background Layer (#appBgLayer) — Clean Neutral Canvas
+   -------------------------------------------------------------------------- */
 .app-bg-layer {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  background-color: var(--v21-theme-bg);
+  background-color: var(--ds-bg-page);
   transform: translateZ(0);
 }
 
@@ -466,21 +32,10 @@ body {
   position: absolute;
   inset: 0;
   background-image: var(--bg-mesh);
-  transition: opacity 0.28s ease;
 }
 
 .app-bg-layer .bg-mesh::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  opacity: 0.024;
-  background-image: radial-gradient(rgba(0, 0, 0, 0.35) 0.5px, transparent 0.5px);
-  background-size: 6px 6px;
-}
-
-html[data-theme="midnight"] .app-bg-layer .bg-mesh::after {
-  opacity: 0.030;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.28) 0.5px, transparent 0.5px);
+  display: none;
 }
 
 .app-bg-layer .bg-photo {
@@ -491,9 +46,8 @@ html[data-theme="midnight"] .app-bg-layer .bg-mesh::after {
   background-position: center 42%;
   background-repeat: no-repeat;
   opacity: var(--bg-photo-opacity);
-  filter: blur(var(--bg-photo-blur)) saturate(0.96);
-  transition: opacity 0.32s ease;
-  will-change: opacity;
+  filter: blur(var(--bg-photo-blur));
+  transition: opacity 0.28s ease;
 }
 
 .app-bg-layer .bg-scrim {
@@ -503,37 +57,28 @@ html[data-theme="midnight"] .app-bg-layer .bg-mesh::after {
   pointer-events: none;
 }
 
-/* Restrained Device-Specific Ambient Glow (inside detail pages only) */
+/* Ultra-subtle top ambient hint ONLY on device detail pages (never dyes page) */
 .app-bg-layer .bg-ambient {
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 0.35s ease, background 0.35s ease;
+  transition: opacity 0.3s ease;
 }
 
 body[data-ambient="ac-cool"] .app-bg-layer .bg-ambient {
   opacity: 1;
-  background: radial-gradient(ellipse 85% 42% at 50% 6%, rgba(84, 174, 224, 0.16) 0%, rgba(84, 174, 224, 0) 72%);
+  background: radial-gradient(ellipse 80% 32% at 50% 0%, rgba(2, 132, 199, 0.07) 0%, transparent 70%);
 }
 
-body[data-ambient="ac-heat"] .app-bg-layer .bg-ambient {
+body[data-ambient="ac-heat"] .app-bg-layer .bg-ambient,
+body[data-ambient="bath-warm"] .app-bg-layer .bg-ambient {
   opacity: 1;
-  background: radial-gradient(ellipse 85% 42% at 50% 6%, rgba(226, 152, 82, 0.16) 0%, rgba(226, 152, 82, 0) 72%);
-}
-
-body[data-ambient="ac-dry"] .app-bg-layer .bg-ambient {
-  opacity: 1;
-  background: radial-gradient(ellipse 85% 42% at 50% 6%, rgba(76, 178, 162, 0.15) 0%, rgba(76, 178, 162, 0) 72%);
+  background: radial-gradient(ellipse 80% 32% at 50% 0%, rgba(234, 88, 12, 0.07) 0%, transparent 70%);
 }
 
 body[data-ambient="light-on"] .app-bg-layer .bg-ambient {
   opacity: 1;
-  background: radial-gradient(ellipse 88% 44% at 50% 4%, rgba(238, 198, 122, 0.17) 0%, rgba(238, 198, 122, 0) 72%);
-}
-
-body[data-ambient="bath-warm"] .app-bg-layer .bg-ambient {
-  opacity: 1;
-  background: radial-gradient(ellipse 84% 42% at 50% 6%, rgba(222, 146, 94, 0.15) 0%, rgba(222, 146, 94, 0) 72%);
+  background: radial-gradient(ellipse 80% 32% at 50% 0%, rgba(217, 119, 6, 0.08) 0%, transparent 70%);
 }
 
 .app-shell {
@@ -542,13 +87,12 @@ body[data-ambient="bath-warm"] .app-bg-layer .bg-ambient {
   background: transparent !important;
 }
 
-/* Remove ghost 1px seam from legacy hidden env-strip on Home */
 body[data-view="home"] .hd-env-strip {
   display: none !important;
 }
 
 /* --------------------------------------------------------------------------
-   3. Seamless Top Header & Frosted Bottom Navigation Bar
+   2. Seamless Top AppBar & Crisp Bottom TabBar
    -------------------------------------------------------------------------- */
 .mobile-header {
   background: transparent !important;
@@ -556,13 +100,23 @@ body[data-view="home"] .hd-env-strip {
   box-shadow: none !important;
 }
 
-body[data-view="home"] .mobile-header .home-title-stack strong {
-  color: var(--color-text-primary) !important;
+body[data-view="home"] .mobile-header .home-title-stack strong,
+.mobile-header h1,
+.mobile-header #today,
+.mobile-header .subpage-title {
+  color: var(--ds-text-primary) !important;
   letter-spacing: -0.015em;
 }
 
 body[data-view="home"] .mobile-header .home-title-stack span {
-  color: var(--color-text-secondary) !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+.mobile-header .status-line {
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand-text) !important;
+  border: 0.5px solid var(--ds-brand-border) !important;
+  font-weight: 600 !important;
 }
 
 .header-actions {
@@ -584,7 +138,7 @@ body[data-view="home"] .mobile-header .home-title-stack span {
   border-radius: 12px !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--color-text-secondary) !important;
+  color: var(--ds-text-secondary) !important;
   cursor: pointer;
 }
 
@@ -592,90 +146,111 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .round-button:active,
 .avatar-button:active,
 .theme-trigger-btn:active {
-  background: var(--mat-pill-bg) !important;
+  background: var(--ds-surface-inset) !important;
 }
 
 .view-nav {
-  background: var(--app-tabbar) !important;
-  border-top: 0.5px solid var(--color-border) !important;
+  background: var(--ds-surface-nav) !important;
+  border-top: 1px solid var(--ds-border) !important;
   box-shadow: none !important;
   -webkit-backdrop-filter: blur(var(--mat-nav-blur)) saturate(1.4) !important;
   backdrop-filter: blur(var(--mat-nav-blur)) saturate(1.4) !important;
 }
 
 .view-nav button {
-  color: var(--color-text-secondary) !important;
+  color: var(--ds-text-secondary) !important;
 }
 
 .view-nav button.active {
-  color: var(--color-primary) !important;
+  color: var(--ds-brand-text) !important;
+}
+
+.view-nav button.active::after {
+  background: var(--ds-brand) !important;
 }
 
 /* --------------------------------------------------------------------------
-   4. Home Page — 100% Unified Device Tiles, Icons, Dots & Quick Toggles
+   3. Home Page — Clean White Cards & Unambiguous Device State Hierarchy
+   (Prohibits full-card background color changes for on/off/error states)
    -------------------------------------------------------------------------- */
-.hd-tile {
-  background: var(--color-surface) !important;
-  border: 0.5px solid var(--mat-border) !important;
-  border-radius: 16px !important;
-  box-shadow: var(--shadow-card), var(--mat-specular) !important;
-  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.32);
-  backdrop-filter: blur(var(--surface-blur)) saturate(1.32);
-}
-
-/* ALL active/running tiles share ONE unified luminous surface & subtle brand border */
+.hd-tile,
 .hd-tile.is-on,
-.hd-tile.is-on.tone-sage,
-.hd-tile.is-on.tone-warm {
-  background: var(--color-surface-active) !important;
-  border-color: var(--color-primary-border) !important;
-  box-shadow: var(--shadow-card), var(--mat-specular) !important;
+.hd-tile.is-off,
+.hd-tile.is-offline,
+.hd-tile.tone-sage,
+.hd-tile.tone-warm,
+.hd-tile.tone-neutral {
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--ds-shadow-card) !important;
+  opacity: 1 !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
-.hd-tile.is-offline {
-  opacity: 0.62 !important;
+/* Running card: subtle hairline highlight only — card stays pure white #FFFFFF */
+.hd-tile.is-on {
+  border-color: var(--ds-brand-border) !important;
+  box-shadow: var(--ds-shadow-card-hover) !important;
 }
 
-/* Unified Device Icon Container — Active = Brand Primary, Off = Neutral Gray */
+/* Closed / Standby icon container: clean neutral slate */
 .hd-tile .hd-tile-icon,
 .hd-tile.tone-sage .hd-tile-icon,
 .hd-tile.tone-warm .hd-tile-icon {
   width: 36px !important;
   height: 36px !important;
   border-radius: 12px !important;
-  background: var(--color-surface-inactive) !important;
-  color: var(--color-state-inactive) !important;
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
 }
 
+/* Running icon container: unified Brand Blue (keeps Home grid calm & cohesive) */
 .hd-tile.is-on .hd-tile-icon,
 .hd-tile.is-on.tone-sage .hd-tile-icon,
 .hd-tile.is-on.tone-warm .hd-tile-icon {
-  background: var(--color-icon-background) !important;
-  color: var(--color-primary) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand) !important;
+}
+
+/* Offline state: lower icon & dot weight without reducing text readability below AA */
+.hd-tile.is-offline {
+  background: var(--ds-surface-card) !important;
+  border-color: var(--ds-border) !important;
+  box-shadow: none !important;
 }
 
 .hd-tile.is-offline .hd-tile-icon {
-  background: var(--color-surface-inactive) !important;
-  color: var(--color-state-offline) !important;
+  background: var(--ds-state-offline-soft) !important;
+  color: var(--ds-state-offline) !important;
 }
 
-/* Unified Quick Toggle Buttons (both circular power AND labeled pills 加热 / 零冷水) */
+.hd-tile.is-offline .hd-tile-name {
+  color: var(--ds-text-secondary) !important;
+}
+
+.hd-tile.is-offline .hd-tile-status {
+  color: var(--ds-state-offline-text) !important;
+}
+
+/* Quick Toggle Buttons (Circular Power & Labeled Pills 加热 / 零冷水) */
 .hd-tile-power {
   height: 32px !important;
   width: 32px !important;
-  background: var(--color-surface-inactive) !important;
-  color: var(--color-state-inactive) !important;
-  border: 0.5px solid var(--color-border) !important;
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
+  border: 1px solid var(--ds-border) !important;
   box-shadow: none !important;
 }
 
 .hd-tile-power.is-on,
 .hd-tile.tone-warm .hd-tile-power.is-on,
 .hd-tile-power.is-labeled.is-on {
-  background: var(--color-state-active) !important;
+  background: var(--ds-brand-fill) !important;
   color: #ffffff !important;
   border-color: transparent !important;
-  box-shadow: var(--shadow-button) !important;
+  box-shadow: var(--ds-shadow-button) !important;
 }
 
 .hd-tile-power.is-labeled {
@@ -685,79 +260,97 @@ body[data-view="home"] .mobile-header .home-title-stack span {
   border-radius: 999px !important;
 }
 
-/* Unified Status Dot */
+/* Connection & Running Status Dots */
 .hd-dot.is-on,
 .hd-tile.tone-warm .hd-dot.is-on {
-  background: var(--color-state-active) !important;
+  background: var(--ds-state-running) !important; /* #16A34A running emerald */
+  opacity: 1 !important;
 }
 
 .hd-dot.is-idle {
-  background: var(--color-state-inactive) !important;
-  opacity: 0.72 !important;
-}
-
-.hd-dot.is-off {
-  background: var(--color-state-offline) !important;
+  background: var(--ds-state-standby) !important; /* #64748B standby slate */
   opacity: 0.85 !important;
 }
 
+.hd-dot.is-off {
+  background: var(--ds-state-offline) !important; /* #9CA3AF offline gray */
+  opacity: 0.9 !important;
+}
+
+.hd-dot.is-error,
+.hd-dot.is-alert {
+  background: var(--ds-state-error) !important;   /* #DC2626 anomaly red */
+  opacity: 1 !important;
+}
+
 .hd-tile-name {
-  color: var(--color-text-primary) !important;
+  color: var(--ds-text-primary) !important;
 }
 
 .hd-tile-status {
-  color: var(--color-text-secondary) !important;
+  color: var(--ds-text-secondary) !important;
 }
 
-/* Home Quick Scene Pills & Room Filter Pills */
-.hd-scene-pill {
-  background: var(--color-surface) !important;
-  border: 0.5px solid var(--mat-border) !important;
-  box-shadow: var(--shadow-card), var(--mat-specular) !important;
-  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.3);
-  backdrop-filter: blur(var(--surface-blur)) saturate(1.3);
+.hd-tile-arrow {
+  color: var(--ds-text-muted) !important;
+}
+
+/* Home Quick Scene Cards & Room Filter Navigation */
+.hd-scene-pill,
+.hd-scene-card {
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: var(--ds-shadow-card) !important;
 }
 
 .hd-scene-ico {
-  background: var(--color-icon-background) !important;
-  color: var(--color-primary) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand) !important;
+}
+
+.hd-scene-title,
+.hd-sec-head h2,
+.hd-sec-title {
+  color: var(--ds-text-primary) !important;
+}
+
+.hd-scene-sub,
+.hd-sec-meta,
+.hd-sec-link {
+  color: var(--ds-text-secondary) !important;
 }
 
 .hd-room-pill {
-  background: var(--mat-pill-bg) !important;
-  border: 0.5px solid var(--mat-border) !important;
-  color: var(--color-text-secondary) !important;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+.hd-room-pill i,
+.hd-room-pill small,
+.hd-room-pill .count {
+  color: inherit !important;
+  opacity: 1 !important;
 }
 
 .hd-room-pill.active {
-  background: var(--color-surface-active) !important;
-  border-color: var(--color-primary-border) !important;
-  color: var(--color-primary) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+  background: var(--ds-brand-fill) !important;
+  border-color: var(--ds-brand-fill) !important;
+  color: #ffffff !important;
+  box-shadow: var(--ds-shadow-button) !important;
 }
 
 /* --------------------------------------------------------------------------
-   5. Smart Scenes Page — Unified Surface, Brand Primary Controls & Semantic Alerts
+   4. Smart Scenes & Automations — Crisp White Cards & Clear Hierarchy
    -------------------------------------------------------------------------- */
 .sa-v2-status-card,
 .sa-v2-exec-bar,
-.sa-v2-running-list {
-  background: var(--color-surface-active) !important;
-  border: 0.5px solid var(--mat-border) !important;
-  box-shadow: var(--shadow-card), var(--mat-specular) !important;
-  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.3);
-  backdrop-filter: blur(var(--surface-blur)) saturate(1.3);
-}
-
+.sa-v2-running-list,
 .sa-v2-scene-card,
 .sa-v2-scene-card[data-scene-tone] {
-  background: var(--color-surface) !important;
-  border: 0.5px solid var(--mat-border) !important;
-  box-shadow: var(--shadow-card), var(--mat-specular) !important;
-  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.3);
-  backdrop-filter: blur(var(--surface-blur)) saturate(1.3);
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: var(--ds-shadow-card) !important;
 }
 
 .sa-v2-scene-ico,
@@ -766,28 +359,36 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .sa-v2-scene-ico.cool,
 .sa-v2-scene-ico.night,
 .sa-v2-scene-ico.tone-warm {
-  background: var(--color-icon-background) !important;
-  color: var(--color-primary) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand) !important;
 }
 
 .sa-v2-run-btn {
-  background: var(--color-primary-soft) !important;
-  color: var(--color-primary) !important;
-  border: 0.5px solid var(--color-primary-border) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand-text) !important;
+  border: 1px solid var(--ds-brand-border) !important;
+  font-weight: 600 !important;
 }
 
 .sa-v2-alert-banner {
-  background: var(--color-state-error-soft) !important;
-  border-color: rgba(214, 69, 69, 0.28) !important;
-  color: var(--color-state-error) !important;
+  background: var(--ds-state-error-soft) !important;
+  border-color: var(--ds-state-error-border) !important;
+  color: var(--ds-state-error-text) !important;
+}
+
+.sa-v2-sheet {
+  background: var(--ds-surface-dialog) !important;
+  color: var(--ds-text-primary) !important;
+  border-top: 1px solid var(--ds-border) !important;
 }
 
 /* --------------------------------------------------------------------------
-   6. All Device Control Panels — Unified Brand Buttons & Elevated Crisp Surface
+   5. All Device Detail Pages — Unified White Surface + Device Semantic Colors
    -------------------------------------------------------------------------- */
 #controlView .climate-card,
 #controlView .control-panel,
 #tvView .tv-card,
+#tvView .tv-remote,
 #aupuView .aupu-card,
 #oppleView .opple-card,
 #plugView .plug-card,
@@ -796,132 +397,325 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 #hoodView .kitchen-panel-card,
 #ovenView .kitchen-panel-card,
 #hotataView .hotata-card,
+#dreameDeviceView .dreame-card,
 #dreameView .dreame-card,
 #ezvizView .ezviz-card,
 #xiaomiScaleView .xiaomi-scale-card,
 #smartDeviceView .smart-device-card,
 #scheduleView .schedule-card,
 #scheduleView .schedule-list-card,
-.room-tabs {
-  background: var(--mat-panel-bg) !important;
-  border-color: var(--mat-border) !important;
-  box-shadow: var(--shadow-card), var(--mat-specular) !important;
+.dev-surface-card {
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: var(--ds-shadow-card) !important;
 }
 
-/* Unified Power Buttons across ALL Devices (AC, Plug, Opple, etc.) */
-.climate-card:not(.is-off) .power-button,
-.plug-power-button.is-on,
-.opple-power-button.is-on {
-  background: var(--color-state-active) !important;
+/* Room Switcher Segmented Bar */
+.room-tabs {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+}
+
+.room-tabs button {
+  color: var(--ds-text-secondary) !important;
+}
+
+.room-tabs button.active {
+  background: var(--ds-surface-card) !important;
+  color: var(--ds-text-primary) !important;
+  box-shadow: var(--ds-shadow-seg) !important;
+}
+
+/* Off-state Power Buttons across Device Detail Pages (WCAG AA 6.85:1) */
+.power-button,
+.plug-power-button,
+.opple-power-button {
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
+  border: 1px solid var(--ds-border) !important;
+}
+
+/* 5a. Air Conditioner (#controlView) — Cooling Glacier Blue / Heating Warm Orange */
+.climate-card:not(.is-off) .power-button {
+  background: var(--ds-brand-fill) !important;
   color: #ffffff !important;
   border-color: transparent !important;
-  box-shadow: var(--shadow-button) !important;
+  box-shadow: var(--ds-shadow-button) !important;
 }
 
-/* Unified Active State Controls across Opple, Water Heater, Hood, Aupu, Purifier, Oven */
-#oppleView .opple-preset-btn.is-active,
+.climate-card[data-ac-mode="cool"]:not(.is-off) {
+  --app-dial-a: #38bdf8;
+  --app-dial-b: var(--sem-cool);
+}
+
+.climate-card[data-ac-mode="cool"]:not(.is-off) .power-button {
+  background: var(--sem-cool-fill) !important;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.24) !important;
+}
+
+.climate-card[data-ac-mode="cool"]:not(.is-off)::before {
+  background: radial-gradient(circle, rgba(2, 132, 199, 0.11), transparent 72%) !important;
+}
+
+.climate-card[data-ac-mode="cool"] .mode-strip button.active {
+  color: var(--sem-cool-text) !important;
+}
+
+.climate-card[data-ac-mode="heat"]:not(.is-off) {
+  --app-dial-a: #fb923c;
+  --app-dial-b: var(--sem-heat);
+}
+
+.climate-card[data-ac-mode="heat"]:not(.is-off) .power-button {
+  background: var(--sem-heat-fill) !important;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.24) !important;
+}
+
+.climate-card[data-ac-mode="heat"]:not(.is-off)::before {
+  background: radial-gradient(circle, rgba(234, 88, 12, 0.12), transparent 72%) !important;
+}
+
+.climate-card[data-ac-mode="heat"] .mode-strip button.active {
+  color: var(--sem-heat-text) !important;
+}
+
+.climate-card[data-ac-mode="dry"]:not(.is-off)::before,
+.climate-card[data-ac-mode="auto"]:not(.is-off)::before {
+  background: radial-gradient(circle, rgba(0, 122, 255, 0.09), transparent 72%) !important;
+}
+
+#controlView .switch-card {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+#controlView .switch-card:has(input:checked) {
+  background: var(--ds-brand-soft) !important;
+  border-color: var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+
+/* 5b. Smart Lighting (#oppleView) — Semantic Warm Amber/Yellow */
+.opple-power-button.is-on {
+  background: var(--sem-light-fill) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.24) !important;
+}
+
+#oppleView .opple-preset-btn {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-primary) !important;
+}
+
+#oppleView .opple-preset-btn.is-active {
+  background: var(--sem-light-soft) !important;
+  border-color: var(--sem-light-border) !important;
+  color: var(--sem-light-text) !important;
+}
+
+/* 5c. Smart Plug (#plugView) — Brand Blue & Emerald Running Indicator */
+.plug-power-button.is-on {
+  background: var(--sem-plug-fill) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: var(--ds-shadow-button) !important;
+}
+
+/* 5d. Water Purifier (#purifierView) — Semantic Clear Water Blue */
+#purifierView .purifier-card {
+  --purifier-accent: var(--sem-water-fill) !important;
+}
+
+#purifierView .purifier-metrics div {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-primary) !important;
+}
+
+#purifierView .purifier-metrics div:first-child {
+  background: var(--sem-water-soft) !important;
+  border-color: var(--sem-water-border) !important;
+  color: var(--sem-water-text) !important;
+}
+
+#purifierView .purifier-control {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+}
+
+#purifierView .purifier-control button:not(.secondary) {
+  background: var(--sem-water-fill) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(14, 116, 144, 0.22) !important;
+}
+
+/* 5e. Water Heater, Bath Heater & Steam Oven — Semantic Thermal Warm Orange */
 body[data-view="water-heater"] .wh-quick-btn.is-on,
 #waterHeaterView .wh-quick-btn.is-on,
-#waterHeaterView .wh-quick-btn[data-wh-power].is-on,
-#hoodView .hood-feature-tile.active,
-#hoodView .hood-feature-tile[data-hood-toggle="light"].active,
-#aupuView .aupu-timer-button.is-scheduled,
 #waterHeaterView .wh-mode-pill.is-active,
-#waterHeaterView .wh-hero-apply-row {
-  background: var(--color-primary-soft) !important;
-  border-color: var(--color-primary-border) !important;
-  color: var(--color-primary) !important;
+#waterHeaterView .wh-hero-apply-row,
+#aupuView .aupu-mode-btn.active,
+#aupuView .aupu-timer-button.is-scheduled,
+#ovenView .ka-pill.active {
+  background: var(--sem-thermal-soft) !important;
+  border-color: var(--sem-thermal-border) !important;
+  color: var(--sem-thermal-text) !important;
 }
 
 #waterHeaterView .wh-quick-btn.is-on span,
 #waterHeaterView .wh-quick-btn.is-on small,
-#waterHeaterView .wh-hero-apply-row span,
-#hoodView .hood-feature-tile.active strong,
-#hoodView .hood-feature-tile.active span {
-  color: var(--color-primary) !important;
+#waterHeaterView .wh-hero-apply-row span {
+  color: var(--sem-thermal-text) !important;
+}
+
+#waterHeaterView .wh-hero-temp strong {
+  color: var(--sem-thermal-text) !important;
 }
 
 #waterHeaterView .wh-btn:not(.secondary):not(.danger),
 #waterHeaterView .wh-hero-apply-btn,
-#purifierView .purifier-control button:not(.secondary),
-.primary-button {
-  background: var(--color-state-active) !important;
+#ovenView .ka-start-btn {
+  background: var(--sem-thermal-fill) !important;
   border-color: transparent !important;
   color: #ffffff !important;
-  box-shadow: var(--shadow-button) !important;
+  box-shadow: 0 2px 8px rgba(194, 65, 12, 0.22) !important;
 }
 
 #waterHeaterView .wh-btn.secondary {
-  background: var(--color-primary-soft) !important;
-  color: var(--color-primary) !important;
-  border: 0.5px solid var(--color-primary-border) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand-text) !important;
+  border: 1px solid var(--ds-brand-border) !important;
   box-shadow: none !important;
 }
 
 #waterHeaterView .wh-btn.danger {
-  background: var(--color-state-error-soft) !important;
-  color: var(--color-state-error) !important;
-  border: 0.5px solid rgba(214, 69, 69, 0.24) !important;
+  background: var(--ds-state-error-soft) !important;
+  color: var(--ds-state-error-text) !important;
+  border: 1px solid var(--ds-state-error-border) !important;
   box-shadow: none !important;
 }
 
-#waterHeaterView .wh-metric strong,
-#waterHeaterView .wh-sched-head strong,
-#purifierView .purifier-control strong {
-  color: var(--color-text-primary) !important;
-}
-
-#waterHeaterView .wh-metric span,
-#waterHeaterView .wh-sched-head small {
-  color: var(--color-text-secondary) !important;
-}
-
-#waterHeaterView .wh-select,
-#waterHeaterView .wh-time-input,
-#purifierView .purifier-control select {
-  background: var(--color-surface-active) !important;
-  color: var(--color-text-primary) !important;
-  border-color: var(--app-sep-strong) !important;
-}
-
 #waterHeaterView .wh-sched-tag {
-  background: var(--color-primary-soft) !important;
-  color: var(--color-primary) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand-text) !important;
 }
 
-/* Genuine Warning & Error Semantics (never confused with normal active state) */
+/* 5f. Range Hood (#hoodView) — Clean Brand Blue Controls */
+#hoodView .hood-feature-tile.active,
+#hoodView .ka-pill.active {
+  background: var(--ds-brand-soft) !important;
+  border-color: var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+
+#hoodView .hood-feature-tile.active strong,
+#hoodView .hood-feature-tile.active span,
+#hoodView .hood-feature-tile.active b {
+  color: var(--ds-brand-text) !important;
+}
+
+/* 5g. Security Cameras (#ezvizView) — Semantic Indigo Blue-Purple */
+#ezvizView .ezviz-badge,
+#ezvizView .status-pill {
+  background: var(--sem-security-soft) !important;
+  color: var(--sem-security-text) !important;
+  border-color: var(--sem-security-border) !important;
+}
+
+#ezvizView .ezviz-actions button:first-child {
+  background: var(--sem-security-fill) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+
+/* 5h. TV Remote (#tvView) — Crisp Tactile Neutral Keys & WCAG AA App Badges */
+#tvView .tv-app-button {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-primary) !important;
+  box-shadow: none !important;
+}
+
+#tvView .tv-app-button.active {
+  background: var(--ds-brand-soft) !important;
+  border-color: var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+
+.app-bilibili i { background: #c92a6a !important; color: #ffffff !important; } /* 5.38:1 */
+.app-iqiyi i    { background: #15803d !important; color: #ffffff !important; } /* 5.02:1 */
+.app-iptv i     { background: #1d4ed8 !important; color: #ffffff !important; } /* 6.70:1 */
+.app-netease i  { background: #c92a2a !important; color: #ffffff !important; } /* 5.56:1 */
+
+/* 5i. Primary Buttons, Forms, Badges & Alerts */
+.primary-button {
+  background: var(--ds-brand-fill) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: var(--ds-shadow-button) !important;
+}
+
+.secondary-button {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-primary) !important;
+}
+
+input[type="range"] {
+  accent-color: var(--ds-brand);
+}
+
+#oppleView input[type="range"] {
+  accent-color: var(--sem-light);
+}
+
 .plug-load-fill.is-warn,
 .dev-pill-badge.is-warn {
-  background: var(--color-state-warning-soft) !important;
-  color: var(--color-state-warning) !important;
+  background: var(--ds-state-warning-soft) !important;
+  color: var(--ds-state-warning-text) !important;
 }
 
 .dev-pill-badge.is-danger,
 #waterHeaterView .wh-metric.is-alert,
-#waterHeaterView .wh-hero-sub > div.is-alert {
-  color: var(--color-state-error) !important;
+#waterHeaterView .wh-hero-sub > div.is-alert,
+.error-text {
+  color: var(--ds-state-error-text) !important;
 }
 
-/* Room tabs segmented container */
-.room-tabs {
-  background: var(--mat-pill-bg) !important;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+/* Readable secondary/hint text normalization across legacy device cards */
+.card-subtitle,
+.section-hint,
+.status-meta,
+.schedule-badge,
+.hotata-mark,
+.tv-app-heading span,
+.purifier-hint,
+.purifier-meta {
+  color: var(--ds-text-secondary) !important;
 }
 
-.room-tabs button.active {
-  background: var(--color-surface-active) !important;
-  color: var(--color-text-primary) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.07) !important;
-}
-
+/* --------------------------------------------------------------------------
+   6. Modals, Toast & Appearance Settings Sheet (#themeDialog)
+   -------------------------------------------------------------------------- */
 dialog {
-  background: var(--app-dialog) !important;
-  color: var(--color-text-primary) !important;
-  border: 0.5px solid var(--color-border) !important;
+  background: var(--ds-surface-dialog) !important;
+  color: var(--ds-text-primary) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: var(--ds-shadow-dialog) !important;
 }
 
-/* Auth Dialog Appearance Entry Row */
+.toast,
+#toast {
+  background: rgba(29, 29, 31, 0.92) !important;
+  color: #ffffff !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+}
+
 .auth-theme-entry {
   display: flex;
   align-items: center;
@@ -932,9 +726,9 @@ dialog {
   padding: 10px 13px;
   margin-top: 8px;
   border-radius: 13px;
-  border: 0.5px solid var(--app-sep-strong);
-  background: var(--color-surface-inactive);
-  color: var(--color-text-primary);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
   font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
@@ -949,12 +743,9 @@ dialog {
 
 .auth-theme-entry-val {
   font-size: 12px;
-  color: var(--color-text-secondary);
+  color: var(--ds-text-secondary);
 }
 
-/* --------------------------------------------------------------------------
-   7. Appearance & Theme Settings Bottom Sheet (#themeDialog)
-   -------------------------------------------------------------------------- */
 dialog#themeDialog {
   width: min(100vw - 20px, 420px);
   max-height: min(86dvh, 680px);
@@ -962,12 +753,12 @@ dialog#themeDialog {
   padding: 0;
   border-radius: 22px;
   overflow: hidden;
-  background: var(--app-dialog) !important;
-  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.24);
+  background: var(--ds-surface-dialog) !important;
+  box-shadow: var(--ds-shadow-dialog);
 }
 
 dialog#themeDialog::backdrop {
-  background: rgba(10, 16, 14, 0.42);
+  background: rgba(15, 23, 42, 0.42);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
@@ -983,20 +774,20 @@ dialog#themeDialog::backdrop {
   align-items: center;
   justify-content: space-between;
   padding: 16px 18px 12px;
-  border-bottom: 0.5px solid var(--color-border);
+  border-bottom: 1px solid var(--ds-border);
 }
 
 .theme-sheet-head h3 {
   margin: 0;
   font-size: 16.5px;
   font-weight: 600;
-  color: var(--color-text-primary);
+  color: var(--ds-text-primary);
 }
 
 .theme-sheet-head p {
   margin: 2px 0 0;
   font-size: 11.5px;
-  color: var(--color-text-secondary);
+  color: var(--ds-text-secondary);
 }
 
 .theme-sheet-close {
@@ -1004,8 +795,8 @@ dialog#themeDialog::backdrop {
   height: 34px;
   border: 0;
   border-radius: 50%;
-  background: var(--color-surface-inactive);
-  color: var(--color-text-secondary);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-secondary);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
@@ -1033,8 +824,8 @@ dialog#themeDialog::backdrop {
   flex-direction: column;
   padding: 0;
   border-radius: 15px;
-  border: 1.5px solid var(--app-sep-strong);
-  background: var(--color-surface-inactive);
+  border: 1.5px solid var(--ds-border);
+  background: var(--ds-surface-inset);
   overflow: hidden;
   text-align: left;
   cursor: pointer;
@@ -1046,13 +837,13 @@ dialog#themeDialog::backdrop {
 }
 
 .theme-card.is-active {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-primary-soft);
+  border-color: var(--ds-brand);
+  box-shadow: 0 0 0 2px var(--ds-brand-soft);
 }
 
 .theme-swatch {
   position: relative;
-  height: 76px;
+  height: 72px;
   width: 100%;
   overflow: hidden;
 }
@@ -1065,40 +856,33 @@ dialog#themeDialog::backdrop {
   bottom: 9px;
   height: 22px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 0.5px solid rgba(255, 255, 255, 0.75);
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
+.theme-swatch[data-swatch="neutral"],
 .theme-swatch[data-swatch="sage"] {
-  background:
-    radial-gradient(circle at 18% 15%, #f4f9f6 0%, transparent 62%),
-    radial-gradient(circle at 86% 24%, #b6dac8 0%, transparent 68%),
-    linear-gradient(155deg, #eef4f0 0%, #dceae2 100%);
+  background: linear-gradient(160deg, #f5f5f7 0%, #eceef2 100%);
 }
 
 .theme-swatch[data-swatch="glacier"] {
-  background:
-    radial-gradient(circle at 18% 15%, #96c9f0 0%, transparent 62%),
-    radial-gradient(circle at 88% 25%, #b8e6f0 0%, transparent 68%),
-    linear-gradient(155deg, #d8eaf8 0%, #e8f3fb 100%);
+  background: linear-gradient(160deg, #eaf2fa 0%, #f4f8fc 100%);
 }
 
 .theme-swatch[data-swatch="warm-home"] {
   background:
-    linear-gradient(180deg, rgba(249, 244, 236, 0.34), rgba(242, 234, 222, 0.45)),
+    linear-gradient(180deg, rgba(246, 244, 240, 0.72), rgba(242, 238, 231, 0.80)),
     url("/static/themes/warm_home_thumb.webp") center/cover no-repeat;
 }
 
 .theme-swatch[data-swatch="midnight"] {
-  background:
-    radial-gradient(circle at 20% 15%, rgba(44, 128, 108, 0.72) 0%, transparent 65%),
-    radial-gradient(circle at 88% 28%, rgba(30, 88, 112, 0.65) 0%, transparent 68%),
-    linear-gradient(160deg, #0c1716 0%, #091211 100%);
+  background: linear-gradient(160deg, #12141a 0%, #0b0c0e 100%);
 }
 
 .theme-swatch[data-swatch="midnight"]::after {
-  background: rgba(24, 42, 38, 0.78);
-  border-color: rgba(160, 230, 210, 0.22);
+  background: #1c1f26;
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .theme-check {
@@ -1108,7 +892,7 @@ dialog#themeDialog::backdrop {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--color-state-active);
+  background: var(--ds-brand-fill);
   color: #ffffff;
   display: none;
   place-items: center;
@@ -1131,12 +915,12 @@ dialog#themeDialog::backdrop {
 .theme-card-meta strong {
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-text-primary);
+  color: var(--ds-text-primary);
 }
 
 .theme-card-meta small {
   font-size: 11px;
-  color: var(--color-text-secondary);
+  color: var(--ds-text-secondary);
 }
 
 .theme-option-row {
@@ -1146,8 +930,8 @@ dialog#themeDialog::backdrop {
   gap: 12px;
   padding: 12px 13px;
   border-radius: 14px;
-  background: var(--color-surface-inactive);
-  border: 0.5px solid var(--color-border);
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 .theme-option-text {
@@ -1159,12 +943,12 @@ dialog#themeDialog::backdrop {
 .theme-option-text strong {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--color-text-primary);
+  color: var(--ds-text-primary);
 }
 
 .theme-option-text small {
   font-size: 11.5px;
-  color: var(--color-text-secondary);
+  color: var(--ds-text-secondary);
 }
 
 .theme-toggle {
@@ -1185,7 +969,7 @@ dialog#themeDialog::backdrop {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: var(--app-sep-strong);
+  background: var(--ds-border-strong);
   transition: background-color 0.2s ease;
   cursor: pointer;
 }
@@ -1204,7 +988,7 @@ dialog#themeDialog::backdrop {
 }
 
 .theme-toggle input:checked + .theme-toggle-track {
-  background: var(--color-state-active);
+  background: var(--ds-brand);
 }
 
 .theme-toggle input:checked + .theme-toggle-track::after {
@@ -1217,8 +1001,8 @@ dialog#themeDialog::backdrop {
   gap: 10px;
   padding: 12px 13px;
   border-radius: 14px;
-  background: var(--color-surface-inactive);
-  border: 0.5px solid var(--color-border);
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 .theme-custom-actions {
@@ -1231,9 +1015,9 @@ dialog#themeDialog::backdrop {
   min-height: 40px;
   padding: 0 12px;
   border-radius: 11px;
-  border: 0.5px solid var(--app-sep-strong);
-  background: var(--color-surface-active);
-  color: var(--color-text-primary);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
@@ -1244,9 +1028,9 @@ dialog#themeDialog::backdrop {
 }
 
 .theme-action-btn.is-primary {
-  border-color: var(--color-primary-border);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
+  border-color: var(--ds-brand-border);
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
   font-weight: 600;
 }
 
@@ -1257,44 +1041,11 @@ dialog#themeDialog::backdrop {
 
 .theme-custom-status {
   font-size: 11.5px;
-  color: var(--color-text-secondary);
+  color: var(--ds-text-secondary);
 }
 
 /* --------------------------------------------------------------------------
-   8. Graceful Fallback for Low-End Devices / Unsupported backdrop-filter
-   -------------------------------------------------------------------------- */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root,
-  html[data-theme="sage"],
-  html[data-theme="glacier"],
-  html[data-theme="warm-home"] {
-    --color-surface: rgba(248, 251, 249, 0.94);
-    --color-surface-active: #ffffff;
-    --mat-panel-bg: rgba(255, 255, 255, 0.96);
-    --app-tabbar: rgba(248, 251, 249, 0.96);
-  }
-  html[data-theme="midnight"] {
-    --color-surface: rgba(20, 32, 30, 0.94);
-    --color-surface-active: rgba(28, 46, 42, 0.98);
-    --mat-panel-bg: rgba(20, 32, 30, 0.96);
-    --app-tabbar: rgba(14, 24, 22, 0.96);
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .hd-tile,
-  .hd-scene-pill,
-  .hd-room-pill,
-  .sa-v2-scene-card,
-  .sa-v2-status-card,
-  .view-nav {
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-}
-
-/* --------------------------------------------------------------------------
-   9. Unified AppBar & Context-Aware Back Chevron (All 17 Views)
+   7. Unified AppBar & Context-Aware Back Chevron (All 17 Views)
    -------------------------------------------------------------------------- */
 .mobile-header.app-bar {
   display: flex !important;
@@ -1320,14 +1071,14 @@ dialog#themeDialog::backdrop {
   height: 44px !important;
   min-width: 44px !important;
   min-height: 44px !important;
-  margin: -4px 0 -4px -12px !important;
+  margin-left: -10px !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: 12px !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--color-text-primary) !important;
-  cursor: pointer !important;
+  color: var(--ds-text-primary) !important;
+  cursor: pointer;
   flex-shrink: 0 !important;
   -webkit-tap-highlight-color: transparent;
 }
@@ -1337,99 +1088,43 @@ dialog#themeDialog::backdrop {
 }
 
 .app-bar-back:active {
-  background: var(--mat-pill-bg) !important;
-  transform: scale(0.94);
+  background: var(--ds-surface-inset) !important;
 }
 
 .app-bar-back svg {
   width: 22px !important;
   height: 22px !important;
-  display: block;
 }
 
-.mobile-header.app-bar .subpage-title {
-  display: none;
-  font-family: var(--font-rounded);
-  font-size: 17px !important;
-  font-weight: 600 !important;
-  line-height: 1.2;
-  color: var(--color-text-primary) !important;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.mobile-header.app-bar.has-back .home-title-stack,
+.mobile-header.app-bar.has-back .ac-header-stack {
   min-width: 0;
 }
 
-body[data-subpage="true"] .mobile-header.app-bar .subpage-title {
-  display: block !important;
+.ac-header-stack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
 }
 
-body[data-subpage="true"] .mobile-header.app-bar #today,
-body[data-subpage="true"] .mobile-header.app-bar .status-line,
-body[data-subpage="true"] .mobile-header.app-bar .home-title-stack {
-  display: none !important;
-}
-
-body[data-view="home"] .mobile-header.app-bar .home-title-stack {
-  display: flex !important;
-}
-
-body[data-view="home"] .mobile-header.app-bar #today,
-body[data-view="home"] .mobile-header.app-bar .status-line,
-body[data-view="home"] .mobile-header.app-bar .subpage-title {
-  display: none !important;
-}
-
-.mobile-header.app-bar #today {
+.ac-header-stack h1,
+.mobile-header.app-bar .subpage-title {
   margin: 0 !important;
   font-size: 18px !important;
   font-weight: 600 !important;
   line-height: 1.2 !important;
+  color: var(--ds-text-primary) !important;
   white-space: nowrap !important;
-  flex-shrink: 0 !important;
-  color: var(--color-text-primary) !important;
-}
-
-body[data-can-back="true"] .mobile-header.app-bar #today {
-  font-size: 17px !important;
-}
-
-.mobile-header.app-bar .status-line {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 5px !important;
-  max-width: 148px !important;
-  padding: 3px 8px !important;
-  font-size: 11px !important;
-  min-width: 0 !important;
-  flex: 0 1 auto !important;
-  background: var(--color-primary-soft) !important;
-  color: var(--color-primary) !important;
-}
-
-.mobile-header.app-bar .status-line span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-body[data-has-status="true"] .mobile-header.app-bar .status-line {
-  display: inline-flex !important;
-}
-
-body[data-has-status="false"] .mobile-header.app-bar .status-line {
-  display: none !important;
-}
-
-body[data-can-back="true"] .mobile-header.app-bar #alertBellButton {
-  display: none !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 @media (max-width: 385px) {
-  body[data-can-back="true"] .mobile-header.app-bar .status-line {
-    max-width: 108px !important;
-    padding: 3px 7px !important;
-    font-size: 10.5px !important;
+  .ac-header-stack h1,
+  .mobile-header.app-bar .subpage-title {
+    font-size: 16.5px !important;
   }
   .header-bell-button,
   .round-button,
@@ -1440,4 +1135,93 @@ body[data-can-back="true"] .mobile-header.app-bar #alertBellButton {
     min-width: 36px !important;
     min-height: 36px !important;
   }
+}
+
+/* --------------------------------------------------------------------------
+   8. WCAG AA >= 4.5:1 Micro-Text & Badge Contrast Guarantees (All H5 Views)
+   -------------------------------------------------------------------------- */
+.hd-room-pill span,
+.hd-room-pill b {
+  color: inherit !important;
+  opacity: 1 !important;
+}
+
+.hd-room-pill.active,
+.hd-room-pill.active span,
+.hd-room-pill.active b {
+  color: #ffffff !important;
+}
+
+.hd-empty,
+.sa-v2-empty,
+.schedule-empty {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+
+#tvView .tv-input-field span,
+#tvView .tv-app-heading strong,
+#tvView .tv-app-heading span,
+#tvView .remote-volume-rocker span,
+#tvView .remote-volume-label {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+
+#hotataView .hotata-motor button.is-stop,
+#hotataView .hotata-motor button.is-stop span,
+#hotataView .hotata-motor button.is-stop strong,
+#hotataView .hotata-pos-badge,
+#hotataView .hotata-slider-head strong,
+#hotataView .hotata-slider-head b {
+  color: var(--ds-brand-text) !important;
+}
+
+#smartDeviceView .smart-note,
+#smartDeviceView .smart-status,
+#smartDeviceView .smart-skill-hint,
+#smartDeviceView p,
+#smartDeviceView small {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+
+.ring-inner span,
+.ring-inner small,
+.dial-meta {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+
+#hotataView .hotata-best {
+  background: var(--ds-brand-fill) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+#hotataView .hotata-best span,
+#hotataView .hotata-best b {
+  color: #ffffff !important;
+}
+#hotataView .hotata-stop {
+  background: var(--ds-brand-soft) !important;
+  border: 1px solid var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+#hotataView .hotata-stop b,
+#hotataView .hotata-stop span {
+  color: var(--ds-brand-text) !important;
+}
+#tmallBridgeStatus,
+.tmall-bridge-card span {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+#waterHeaterView .wh-quick-btn[data-wh-power].is-on {
+  background: var(--sem-thermal-soft) !important;
+  border-color: var(--sem-thermal-border) !important;
+  color: var(--sem-thermal-text) !important;
+}
+#waterHeaterView .wh-quick-btn[data-wh-power].is-on span,
+#waterHeaterView .wh-quick-btn[data-wh-power].is-on small {
+  color: var(--sem-thermal-text) !important;
 }

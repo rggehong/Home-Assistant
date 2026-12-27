@@ -945,7 +945,7 @@ function renderXiaomiScaleTrend(points, displayUnit) {
   [["0%", ".24"], ["100%", "0"]].forEach(([offset, opacity]) => {
     const stop = document.createElementNS("http://www.w3.org/2000/svg", "stop");
     stop.setAttribute("offset", offset);
-    stop.setAttribute("stop-color", "#07c160");
+    stop.setAttribute("stop-color", "#007aff");
     stop.setAttribute("stop-opacity", opacity);
     gradient.append(stop);
   });

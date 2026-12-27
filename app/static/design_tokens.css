@@ -1,0 +1,514 @@
+/* ==========================================================================
+   Smart Home Global Design System — Canonical Design Tokens (V3.0)
+   Positioning: Modern Minimalist · Neutral Foundation · Restrained Brand & Device Semantics
+   References: Apple Home · Mi Home · Samsung SmartThings
+   ========================================================================== */
+
+:root,
+html[data-theme="neutral"],
+html[data-theme="sage"] {
+  color-scheme: light;
+
+  /* 1. Foundation Neutral Surfaces */
+  --ds-bg-page: #f5f5f7;
+  --ds-bg-sidebar: #fbfbfd;
+  --ds-surface-card: #ffffff;
+  --ds-surface-elevated: #ffffff;
+  --ds-surface-inset: #f1f5f9;
+  --ds-surface-hover: #e8eef5;
+  --ds-surface-nav: rgba(255, 255, 255, 0.90);
+  --ds-surface-header: rgba(245, 245, 247, 0.88);
+  --ds-surface-dialog: #ffffff;
+  --ds-surface-pill: rgba(255, 255, 255, 0.86);
+
+  /* 2. Typography Hierarchy (WCAG AA >= 4.5:1 verified on #FFFFFF, #F5F5F7, #F1F5F9) */
+  --ds-text-primary: #1d1d1f;      /* 16.83:1 on white, 15.46:1 on #F5F5F7 */
+  --ds-text-secondary: #526071;    /* 6.43:1 on white, 5.91:1 on #F5F5F7, 5.57:1 on #F1F5F9 */
+  --ds-text-muted: #5b6778;        /* 5.75:1 on white, 5.28:1 on #F5F5F7 (readable auxiliary text) */
+  --ds-text-auxiliary: #94a3b8;    /* Strictly for placeholders, disabled hints & decorative ticks */
+
+  /* 3. Hairlines, Dividers & Borders */
+  --ds-border: #e5e7eb;
+  --ds-border-subtle: rgba(15, 23, 42, 0.07);
+  --ds-border-strong: #cbd5e1;
+
+  /* 4. Brand Primary (#007AFF Apple Blue + WCAG AA contrast pairs) */
+  --ds-brand: #007aff;
+  --ds-brand-fill: #0066cc;        /* 5.57:1 with #FFFFFF button labels */
+  --ds-brand-hover: #0055b3;
+  --ds-brand-text: #005dc2;        /* 5.48:1 on #EBF4FF soft pills, 6.42:1 on #FFFFFF */
+  --ds-brand-soft: #ebf4ff;
+  --ds-brand-border: rgba(0, 122, 255, 0.24);
+
+  /* 5. Connection & Operational Status Tokens */
+  --ds-state-running: #16a34a;
+  --ds-state-running-text: #15803d; /* 5.02:1 on white, 4.57:1 on #DCFCE7 */
+  --ds-state-running-soft: #dcfce7;
+  --ds-state-running-border: rgba(22, 163, 74, 0.24);
+
+  --ds-state-standby: #64748b;
+  --ds-state-standby-text: #475569; /* 7.58:1 on white */
+  --ds-state-standby-soft: #f1f5f9;
+
+  --ds-state-off-bg: #f1f5f9;
+  --ds-state-off-fg: #475569;       /* 6.85:1 on #F1F5F9 */
+
+  --ds-state-offline: #9ca3af;
+  --ds-state-offline-text: #646d7a; /* 5.25:1 on white */
+  --ds-state-offline-soft: #f3f4f6;
+
+  --ds-state-warning: #f59e0b;
+  --ds-state-warning-text: #b45309; /* 5.02:1 on white, 4.51:1 on #FEF3C7 */
+  --ds-state-warning-soft: #fef3c7;
+  --ds-state-warning-border: rgba(245, 158, 11, 0.30);
+
+  --ds-state-error: #dc2626;        /* 4.83:1 on white */
+  --ds-state-error-text: #b91c1c;   /* 5.30:1 on #FEE2E2 */
+  --ds-state-error-soft: #fee2e2;
+  --ds-state-error-border: rgba(220, 38, 38, 0.25);
+
+  /* 6. Device Semantic Palette (Detail Pages & Targeted Indicators Only) */
+  /* 6a. AC Cooling — Glacier Blue */
+  --sem-cool: #0284c7;
+  --sem-cool-fill: #0369a1;         /* 5.93:1 with #FFFFFF */
+  --sem-cool-text: #0369a1;         /* 5.17:1 on #E0F2FE */
+  --sem-cool-soft: #e0f2fe;
+  --sem-cool-border: rgba(2, 132, 199, 0.25);
+
+  /* 6b. AC Heating — Warm Orange */
+  --sem-heat: #ea580c;
+  --sem-heat-fill: #c2410c;         /* 5.18:1 with #FFFFFF */
+  --sem-heat-text: #c2410c;         /* 4.52:1 on #FFEDD5 */
+  --sem-heat-soft: #ffedd5;
+  --sem-heat-border: rgba(234, 88, 12, 0.25);
+
+  /* 6c. Smart Lighting — Warm Amber/Yellow */
+  --sem-light: #d97706;
+  --sem-light-fill: #b45309;        /* 5.02:1 with #FFFFFF */
+  --sem-light-text: #92400e;        /* 5.82:1 on #FEF3C7 */
+  --sem-light-soft: #fef3c7;
+  --sem-light-border: rgba(217, 119, 6, 0.28);
+
+  /* 6d. Water Purifier — Clear Water Blue */
+  --sem-water: #0891b2;
+  --sem-water-fill: #0e7490;        /* 5.36:1 with #FFFFFF */
+  --sem-water-text: #0e7490;        /* 4.79:1 on #CFFAFE */
+  --sem-water-soft: #ecfeff;
+  --sem-water-border: rgba(8, 145, 178, 0.25);
+
+  /* 6e. Water Heater, Bath Heater & Steam Oven — Thermal Warm Orange */
+  --sem-thermal: #ea580c;
+  --sem-thermal-fill: #c2410c;
+  --sem-thermal-text: #c2410c;
+  --sem-thermal-soft: #fff7ed;
+  --sem-thermal-border: rgba(234, 88, 12, 0.24);
+
+  /* 6f. Security & Cameras — Indigo Blue-Purple */
+  --sem-security: #4f46e5;
+  --sem-security-fill: #4f46e5;     /* 6.29:1 with #FFFFFF */
+  --sem-security-text: #4338ca;     /* 5.86:1 on #E0E7FF */
+  --sem-security-soft: #eef2ff;
+  --sem-security-border: rgba(79, 70, 229, 0.24);
+
+  /* 6g. Smart Plug — Brand Blue */
+  --sem-plug: #007aff;
+  --sem-plug-fill: #0066cc;
+  --sem-plug-text: #005dc2;
+  --sem-plug-soft: #ebf4ff;
+  --sem-plug-border: rgba(0, 122, 255, 0.24);
+
+  /* 7. Elevation & Subtle Shadows (No heavy/skeuomorphic shadows) */
+  --ds-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --ds-shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.06), 0 8px 20px rgba(15, 23, 42, 0.04);
+  --ds-shadow-button: 0 2px 6px rgba(0, 102, 204, 0.20);
+  --ds-shadow-seg: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --ds-shadow-dialog: 0 20px 48px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+
+  /* 8. Background Layer Defaults (Pure Neutral #F5F5F7 — ZERO green gradient) */
+  --bg-mesh: none;
+  --bg-photo-url: none;
+  --bg-photo-opacity: 0;
+  --bg-photo-blur: 0px;
+  --bg-scrim: none;
+
+  /* 9. Unified Cross-Layer Semantic Aliases (backwards-compatible with all components) */
+  --color-primary: var(--ds-brand);
+  --color-primary-fill: var(--ds-brand-fill);
+  --color-primary-text: var(--ds-brand-text);
+  --color-primary-soft: var(--ds-brand-soft);
+  --color-primary-border: var(--ds-brand-border);
+  --color-surface: var(--ds-surface-card);
+  --color-surface-active: var(--ds-surface-card);
+  --color-surface-inactive: var(--ds-surface-inset);
+  --color-text-primary: var(--ds-text-primary);
+  --color-text-secondary: var(--ds-text-secondary);
+  --color-text-muted: var(--ds-text-muted);
+  --color-text-auxiliary: var(--ds-text-auxiliary);
+  --color-state-active: var(--ds-brand-fill);
+  --color-state-running: var(--ds-state-running);
+  --color-state-inactive: var(--ds-state-off-fg);
+  --color-state-offline: var(--ds-state-offline);
+  --color-state-warning: var(--ds-state-warning-text);
+  --color-state-warning-soft: var(--ds-state-warning-soft);
+  --color-state-error: var(--ds-state-error-text);
+  --color-state-error-soft: var(--ds-state-error-soft);
+  --color-border: var(--ds-border);
+  --color-icon-background: var(--ds-brand-soft);
+  --surface-opacity: 1;
+  --surface-blur: 12px;
+  --shadow-card: var(--ds-shadow-card);
+  --shadow-button: var(--ds-shadow-button);
+
+  /* Legacy H5 & Desktop Token Mappings */
+  --v21-theme-bg: var(--ds-bg-page);
+  --app-bg: var(--ds-bg-page);
+  --app-card: var(--ds-surface-card);
+  --app-card-off: var(--ds-surface-card);
+  --app-inset: var(--ds-surface-inset);
+  --app-inset-2: var(--ds-surface-hover);
+  --app-fill: rgba(100, 116, 139, 0.12);
+  --app-fill-soft: rgba(100, 116, 139, 0.07);
+  --app-seg-active: #ffffff;
+  --app-seg-shadow: var(--ds-shadow-seg);
+  --app-tabbar: var(--ds-surface-nav);
+  --app-dialog: var(--ds-surface-dialog);
+  --app-ink: var(--ds-text-primary);
+  --app-ink-2: var(--ds-text-secondary);
+  --app-ink-3: var(--ds-text-muted);
+  --app-sep: var(--ds-border);
+  --app-sep-strong: var(--ds-border-strong);
+  --app-accent: var(--ds-brand-text);
+  --app-accent-solid: var(--ds-brand-fill);
+  --app-accent-soft: var(--ds-brand-soft);
+  --app-accent-border: var(--ds-brand-border);
+  --app-ok: var(--ds-state-running);
+  --app-ok-text: var(--ds-state-running-text);
+  --app-ok-soft: var(--ds-state-running-soft);
+  --app-warm: var(--sem-heat-fill);
+  --app-warm-soft: var(--sem-heat-soft);
+  --app-warm-border: var(--sem-heat-border);
+  --app-danger: var(--ds-state-error);
+  --app-danger-soft: var(--ds-state-error-soft);
+  --app-dial-a: #38bdf8;
+  --app-dial-b: var(--ds-brand);
+  --app-shadow: var(--ds-shadow-card);
+  --app-shadow-active: var(--ds-shadow-card-hover);
+
+  --dev-cool: var(--sem-cool-text);
+  --dev-cool-soft: var(--sem-cool-soft);
+  --dev-heat: var(--sem-heat-text);
+  --dev-heat-soft: var(--sem-heat-soft);
+  --dev-aqua: var(--sem-water-text);
+  --dev-aqua-soft: var(--sem-water-soft);
+  --dev-aqua-border: var(--sem-water-border);
+  --dev-remote-bg: var(--ds-surface-card);
+  --dev-remote-well: var(--ds-surface-inset);
+  --dev-remote-key: #ffffff;
+  --dev-remote-key-border: var(--ds-border);
+  --dev-remote-shadow: var(--ds-shadow-seg);
+  --dev-track: rgba(15, 23, 42, 0.10);
+  --purifier-accent: var(--sem-water-fill);
+
+  --ui-bg: var(--ds-bg-page);
+  --ui-sidebar: var(--ds-bg-sidebar);
+  --ui-surface: var(--ds-surface-card);
+  --ui-surface-off: var(--ds-surface-card);
+  --ui-inset: var(--ds-surface-inset);
+  --ui-inset-hover: var(--ds-surface-hover);
+  --ui-border: var(--ds-border);
+  --ui-border-strong: var(--ds-border-strong);
+  --ui-ink: var(--ds-text-primary);
+  --ui-ink-2: var(--ds-text-secondary);
+  --ui-ink-3: var(--ds-text-muted);
+  --ui-accent: var(--ds-brand-text);
+  --ui-accent-solid: var(--ds-brand-fill);
+  --ui-accent-soft: var(--ds-brand-soft);
+  --ui-accent-border: var(--ds-brand-border);
+  --ui-sage: var(--ds-state-running);
+  --ui-sage-text: var(--ds-state-running-text);
+  --ui-sage-soft: var(--ds-state-running-soft);
+  --ui-sage-border: var(--ds-state-running-border);
+  --ui-brass: var(--ds-state-warning-text);
+  --ui-brass-soft: var(--ds-state-warning-soft);
+  --ui-brass-border: var(--ds-state-warning-border);
+  --ui-clay: var(--ds-state-error-text);
+  --ui-clay-soft: var(--ds-state-error-soft);
+  --ui-clay-border: var(--ds-state-error-border);
+  --ui-shadow: var(--ds-shadow-card);
+  --ui-shadow-active: var(--ds-shadow-card-hover);
+  --ui-shadow-dialog: var(--ds-shadow-dialog);
+
+  --page: var(--ds-bg-page);
+  --card: var(--ds-surface-card);
+  --panel: var(--ds-surface-card);
+  --panel-strong: var(--ds-surface-card);
+  --ink: var(--ds-text-primary);
+  --muted: var(--ds-text-secondary);
+  --line: var(--ds-border);
+  --green: var(--ds-brand-fill);
+  --green-bright: var(--ds-brand);
+  --green-soft: var(--ds-brand-soft);
+  --danger: var(--ds-state-error);
+  --shadow: var(--ds-shadow-card);
+
+  --mat-tile-off: var(--ds-surface-card);
+  --mat-tile-on: var(--ds-surface-card);
+  --mat-panel-bg: var(--ds-surface-card);
+  --mat-pill-bg: var(--ds-surface-inset);
+  --mat-glass-blur: 12px;
+  --mat-nav-blur: 18px;
+  --mat-specular: none;
+  --mat-border: var(--ds-border);
+  --mat-border-subtle: var(--ds-border);
+}
+
+/* Optional Curated Light Theme 2: Glacier Airy Cool Neutral */
+html[data-theme="glacier"] {
+  color-scheme: light;
+  --ds-bg-page: #f2f6fa;
+  --ds-surface-inset: #eaf1f8;
+  --ds-surface-hover: #dfeaf4;
+  --ds-surface-header: rgba(242, 246, 250, 0.88);
+  --bg-mesh: linear-gradient(180deg, #f0f5fa 0%, #f6f8fb 100%);
+}
+
+/* Optional Curated Light Theme 3: Warm Home Alabaster */
+html[data-theme="warm-home"] {
+  color-scheme: light;
+  --ds-bg-page: #f6f4f0;
+  --ds-surface-inset: #efeae2;
+  --ds-surface-hover: #e6dfd5;
+  --ds-surface-header: rgba(246, 244, 240, 0.88);
+  --bg-mesh: linear-gradient(180deg, #f7f4ef 0%, #f2ede6 100%);
+  --bg-photo-url: url("/static/themes/warm_home.webp");
+  --bg-photo-opacity: 0.22;
+  --bg-photo-blur: 4px;
+  --bg-scrim: linear-gradient(180deg, rgba(247, 245, 241, 0.82) 0%, rgba(245, 242, 237, 0.88) 100%);
+}
+
+/* ==========================================================================
+   Dark Mode — Pure Neutral Charcoal & Apple Dark Blue (#0A84FF)
+   Applies when user selects "midnight" OR when OS prefers dark on unthemed Desktop
+   ========================================================================== */
+html[data-theme="midnight"] {
+  color-scheme: dark;
+
+  --ds-bg-page: #0b0c0e;
+  --ds-bg-sidebar: #111317;
+  --ds-surface-card: #16181d;
+  --ds-surface-elevated: #1c1f26;
+  --ds-surface-inset: #22262f;
+  --ds-surface-hover: #2c313c;
+  --ds-surface-nav: rgba(22, 24, 29, 0.90);
+  --ds-surface-header: rgba(11, 12, 14, 0.88);
+  --ds-surface-dialog: #1a1d24;
+  --ds-surface-pill: rgba(34, 38, 47, 0.88);
+
+  --ds-text-primary: #f5f5f7;
+  --ds-text-secondary: #a3adc0;
+  --ds-text-muted: #9da8bc;
+  --ds-text-auxiliary: #64748b;
+
+  --ds-border: rgba(255, 255, 255, 0.10);
+  --ds-border-subtle: rgba(255, 255, 255, 0.07);
+  --ds-border-strong: rgba(255, 255, 255, 0.18);
+
+  --ds-brand: #0a84ff;
+  --ds-brand-fill: #0070e0;
+  --ds-brand-hover: #1a8cff;
+  --ds-brand-text: #7cc0ff;
+  --ds-brand-soft: rgba(10, 132, 255, 0.18);
+  --ds-brand-border: rgba(10, 132, 255, 0.34);
+
+  --ds-state-running: #22c55e;
+  --ds-state-running-text: #4ade80;
+  --ds-state-running-soft: rgba(34, 197, 94, 0.16);
+  --ds-state-running-border: rgba(34, 197, 94, 0.30);
+
+  --ds-state-standby: #94a3b8;
+  --ds-state-standby-text: #cbd5e1;
+  --ds-state-standby-soft: rgba(148, 163, 184, 0.16);
+
+  --ds-state-off-bg: #22262f;
+  --ds-state-off-fg: #a3adc0;
+
+  --ds-state-offline: #6b7280;
+  --ds-state-offline-text: #9ca3af;
+  --ds-state-offline-soft: rgba(107, 114, 128, 0.18);
+
+  --ds-state-warning: #f59e0b;
+  --ds-state-warning-text: #fbbf24;
+  --ds-state-warning-soft: rgba(245, 158, 11, 0.18);
+  --ds-state-warning-border: rgba(245, 158, 11, 0.34);
+
+  --ds-state-error: #ef4444;
+  --ds-state-error-text: #f87171;
+  --ds-state-error-soft: rgba(239, 68, 68, 0.18);
+  --ds-state-error-border: rgba(239, 68, 68, 0.34);
+
+  --sem-cool: #38bdf8;
+  --sem-cool-fill: #0284c7;
+  --sem-cool-text: #7dd3fc;
+  --sem-cool-soft: rgba(56, 189, 248, 0.16);
+  --sem-cool-border: rgba(56, 189, 248, 0.32);
+
+  --sem-heat: #fb923c;
+  --sem-heat-fill: #c2410c;
+  --sem-heat-text: #fdba74;
+  --sem-heat-soft: rgba(251, 146, 60, 0.16);
+  --sem-heat-border: rgba(251, 146, 60, 0.32);
+
+  --sem-light: #fbbf24;
+  --sem-light-fill: #b45309;
+  --sem-light-text: #fde68a;
+  --sem-light-soft: rgba(251, 191, 36, 0.16);
+  --sem-light-border: rgba(251, 191, 36, 0.32);
+
+  --sem-water: #22d3ee;
+  --sem-water-fill: #0e7490;
+  --sem-water-text: #67e8f9;
+  --sem-water-soft: rgba(34, 211, 238, 0.16);
+  --sem-water-border: rgba(34, 211, 238, 0.32);
+
+  --sem-thermal: #fb923c;
+  --sem-thermal-fill: #c2410c;
+  --sem-thermal-text: #fdba74;
+  --sem-thermal-soft: rgba(251, 146, 60, 0.16);
+  --sem-thermal-border: rgba(251, 146, 60, 0.32);
+
+  --sem-security: #818cf8;
+  --sem-security-fill: #4f46e5;
+  --sem-security-text: #a5b4fc;
+  --sem-security-soft: rgba(129, 140, 248, 0.18);
+  --sem-security-border: rgba(129, 140, 248, 0.34);
+
+  --sem-plug: #0a84ff;
+  --sem-plug-fill: #0070e0;
+  --sem-plug-text: #66b2ff;
+  --sem-plug-soft: rgba(10, 132, 255, 0.18);
+  --sem-plug-border: rgba(10, 132, 255, 0.34);
+
+  --ds-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --ds-shadow-card-hover: 0 6px 22px rgba(0, 0, 0, 0.40);
+  --ds-shadow-button: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --ds-shadow-seg: 0 2px 6px rgba(0, 0, 0, 0.36);
+  --ds-shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.56);
+
+  --app-seg-active: #2c313c;
+  --dev-remote-key: #22262f;
+  --dev-track: rgba(255, 255, 255, 0.14);
+  --bg-mesh: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    color-scheme: dark;
+    --ds-bg-page: #0b0c0e;
+    --ds-bg-sidebar: #111317;
+    --ds-surface-card: #16181d;
+    --ds-surface-elevated: #1c1f26;
+    --ds-surface-inset: #22262f;
+    --ds-surface-hover: #2c313c;
+    --ds-surface-nav: rgba(22, 24, 29, 0.90);
+    --ds-surface-header: rgba(11, 12, 14, 0.88);
+    --ds-surface-dialog: #1a1d24;
+    --ds-surface-pill: rgba(34, 38, 47, 0.88);
+    --ds-text-primary: #f5f5f7;
+    --ds-text-secondary: #a3adc0;
+    --ds-text-muted: #9da8bc;
+    --ds-text-auxiliary: #64748b;
+    --ds-border: rgba(255, 255, 255, 0.10);
+    --ds-border-subtle: rgba(255, 255, 255, 0.07);
+    --ds-border-strong: rgba(255, 255, 255, 0.18);
+    --ds-brand: #0a84ff;
+    --ds-brand-fill: #0070e0;
+    --ds-brand-hover: #1a8cff;
+    --ds-brand-text: #7cc0ff;
+    --ds-brand-soft: rgba(10, 132, 255, 0.18);
+    --ds-brand-border: rgba(10, 132, 255, 0.34);
+    --ds-state-running: #22c55e;
+    --ds-state-running-text: #4ade80;
+    --ds-state-running-soft: rgba(34, 197, 94, 0.16);
+    --ds-state-running-border: rgba(34, 197, 94, 0.30);
+    --ds-state-standby: #94a3b8;
+    --ds-state-standby-text: #cbd5e1;
+    --ds-state-standby-soft: rgba(148, 163, 184, 0.16);
+    --ds-state-off-bg: #22262f;
+    --ds-state-off-fg: #a3adc0;
+    --ds-state-offline: #6b7280;
+    --ds-state-offline-text: #9ca3af;
+    --ds-state-offline-soft: rgba(107, 114, 128, 0.18);
+    --ds-state-warning: #f59e0b;
+    --ds-state-warning-text: #fbbf24;
+    --ds-state-warning-soft: rgba(245, 158, 11, 0.18);
+    --ds-state-warning-border: rgba(245, 158, 11, 0.34);
+    --ds-state-error: #ef4444;
+    --ds-state-error-text: #f87171;
+    --ds-state-error-soft: rgba(239, 68, 68, 0.18);
+    --ds-state-error-border: rgba(239, 68, 68, 0.34);
+    --sem-cool: #38bdf8;
+    --sem-cool-fill: #0284c7;
+    --sem-cool-text: #7dd3fc;
+    --sem-cool-soft: rgba(56, 189, 248, 0.16);
+    --sem-cool-border: rgba(56, 189, 248, 0.32);
+    --sem-heat: #fb923c;
+    --sem-heat-fill: #c2410c;
+    --sem-heat-text: #fdba74;
+    --sem-heat-soft: rgba(251, 146, 60, 0.16);
+    --sem-heat-border: rgba(251, 146, 60, 0.32);
+    --sem-light: #fbbf24;
+    --sem-light-fill: #b45309;
+    --sem-light-text: #fde68a;
+    --sem-light-soft: rgba(251, 191, 36, 0.16);
+    --sem-light-border: rgba(251, 191, 36, 0.32);
+    --sem-water: #22d3ee;
+    --sem-water-fill: #0e7490;
+    --sem-water-text: #67e8f9;
+    --sem-water-soft: rgba(34, 211, 238, 0.16);
+    --sem-water-border: rgba(34, 211, 238, 0.32);
+    --sem-thermal: #fb923c;
+    --sem-thermal-fill: #c2410c;
+    --sem-thermal-text: #fdba74;
+    --sem-thermal-soft: rgba(251, 146, 60, 0.16);
+    --sem-thermal-border: rgba(251, 146, 60, 0.32);
+    --sem-security: #818cf8;
+    --sem-security-fill: #4f46e5;
+    --sem-security-text: #a5b4fc;
+    --sem-security-soft: rgba(129, 140, 248, 0.18);
+    --sem-security-border: rgba(129, 140, 248, 0.34);
+    --sem-plug: #0a84ff;
+    --sem-plug-fill: #0070e0;
+    --sem-plug-text: #66b2ff;
+    --sem-plug-soft: rgba(10, 132, 255, 0.18);
+    --sem-plug-border: rgba(10, 132, 255, 0.34);
+    --ds-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --ds-shadow-card-hover: 0 6px 22px rgba(0, 0, 0, 0.40);
+    --ds-shadow-button: 0 2px 8px rgba(0, 0, 0, 0.36);
+    --ds-shadow-seg: 0 2px 6px rgba(0, 0, 0, 0.36);
+    --ds-shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.56);
+    --app-seg-active: #2c313c;
+    --dev-remote-key: #22262f;
+    --dev-track: rgba(255, 255, 255, 0.14);
+  }
+}
+
+/* Custom User Photo Scrims */
+html[data-custom-bg="true"] {
+  --bg-photo-url: var(--bg-custom-photo);
+  --bg-photo-opacity: 1;
+  --bg-photo-blur: 2px;
+}
+
+html[data-custom-bg="true"][data-custom-tone="light"] {
+  --bg-scrim: linear-gradient(180deg, rgba(245, 245, 247, 0.72) 0%, rgba(245, 245, 247, 0.56) 45%, rgba(245, 245, 247, 0.84) 100%);
+}
+
+html[data-custom-bg="true"][data-custom-tone="dark"] {
+  --bg-scrim: linear-gradient(180deg, rgba(11, 12, 14, 0.70) 0%, rgba(11, 12, 14, 0.54) 45%, rgba(11, 12, 14, 0.86) 100%);
+}
+
+/* Placeholder Color Normalization */
+::placeholder {
+  color: var(--ds-text-auxiliary);
+  opacity: 1;
+}

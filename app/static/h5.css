@@ -5,7 +5,7 @@
   --ink: #1d2821;
   --muted: #7a877d;
   --line: #dfe7df;
-  --green: #07c160;
+  --green: var(--ds-brand);
   --green-soft: #e8f8ef;
   --lime: #9fe7bf;
   --shadow: 0 18px 50px rgba(38, 68, 48, .09);
@@ -126,10 +126,10 @@ button { color: inherit; }
   transition: box-shadow .18s ease, transform .18s ease;
 }
 .temperature-ring:hover {
-  box-shadow: 0 16px 48px rgba(7, 193, 96, .18);
+  box-shadow: 0 16px 48px var(--ds-brand-soft);
 }
 .temperature-ring:focus-visible {
-  box-shadow: 0 0 0 4px rgba(7, 193, 96, .18), 0 16px 48px rgba(7, 193, 96, .16);
+  box-shadow: 0 0 0 4px var(--ds-brand-soft), 0 16px 48px rgba(7, 193, 96, .16);
 }
 .temperature-ring.is-dragging {
   cursor: grabbing;
@@ -265,7 +265,7 @@ select, input[type="datetime-local"] {
   border-radius: 15px;
   font-weight: 700;
 }
-.primary-button { margin-top: 16px; color: white; border: 0; background: var(--green); box-shadow: 0 10px 24px rgba(7,193,96,.18); }
+.primary-button { margin-top: 16px; color: white; border: 0; background: var(--green); box-shadow: 0 10px 24px var(--ds-brand-soft); }
 .secondary-button { margin-top: 13px; color: var(--green); border: 1px solid #bcd2c1; background: var(--green-soft); }
 
 .schedule-fields {
@@ -384,7 +384,7 @@ dialog input[type="password"] {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #f2f6f0;
+  background: var(--ds-bg-page);
   outline: none;
 }
 dialog input[type="text"], dialog select {
@@ -393,7 +393,7 @@ dialog input[type="text"], dialog select {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #f2f6f0;
+  background: var(--ds-bg-page);
   outline: none;
 }
 dialog input[type="tel"] {
@@ -402,7 +402,7 @@ dialog input[type="tel"] {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #f2f6f0;
+  background: var(--ds-bg-page);
   outline: none;
 }
 .purifier-captcha-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
@@ -440,7 +440,7 @@ dialog input[type="tel"] {
   color: #286c48;
   border: 1px solid #c5ddcc;
   border-radius: 999px;
-  background: #edf6ef;
+  background: var(--ds-bg-page);
   font-size: 10px;
   font-weight: 700;
 }
@@ -696,7 +696,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
   height: 54px;
   color: white;
   border-radius: 18px;
-  background: linear-gradient(145deg, #22d477, #07c160);
+  background: linear-gradient(145deg, #22d477, var(--ds-brand));
   font-size: 20px;
   font-weight: 800;
 }
@@ -751,7 +751,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
   padding: 12px 8px;
   text-align: center;
   border-radius: 16px;
-  background: #edf4ef;
+  background: var(--ds-bg-page);
 }
 .dreame-metrics strong { color: #235f43; font-size: 20px; }
 .dreame-metrics span { color: #77847c; font-size: 10px; }
@@ -770,8 +770,8 @@ body[data-view="ezviz"] #ezvizView { display: block; }
 }
 .dreame-actions button:first-child {
   color: white;
-  border-color: #2b7651;
-  background: #2b7651;
+  border-color: var(--ds-brand-fill);
+  background: var(--ds-brand-fill);
 }
 .dreame-actions button:disabled { cursor: not-allowed; opacity: .42; }
 .dreame-section {
@@ -815,7 +815,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
   display: flex;
   justify-content: space-between;
 }
-.dreame-volume input { width: 100%; accent-color: #2b7651; }
+.dreame-volume input { width: 100%; accent-color: var(--ds-brand-fill); }
 .dreame-toggle-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -833,7 +833,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
   background: white;
   font-size: 11px;
 }
-.dreame-toggle input { width: 18px; height: 18px; accent-color: #2b7651; }
+.dreame-toggle input { width: 18px; height: 18px; accent-color: var(--ds-brand-fill); }
 .dreame-consumables {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -849,7 +849,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
   background: white;
   font-size: 9px;
 }
-.dreame-consumables b { color: #286a49; font-size: 13px; }
+.dreame-consumables b { color: var(--ds-brand-fill); font-size: 13px; }
 .dreame-capability[hidden] { display: none !important; }
 @media (max-width: 720px) {
   .smart-device-view { grid-template-columns: 1fr; }
@@ -1299,7 +1299,7 @@ body[data-view="xiaomi-scale"] #xiaomiScaleView { display: grid; }
   border: 1px solid rgba(255,255,255,.84);
   border-radius: 30px;
   background:
-    radial-gradient(circle at 94% 4%, rgba(7,193,96,.18), transparent 180px),
+    radial-gradient(circle at 94% 4%, var(--ds-brand-soft), transparent 180px),
     linear-gradient(145deg, rgba(255,255,255,.96), rgba(244,250,246,.9));
   box-shadow: var(--shadow);
 }
@@ -1409,7 +1409,7 @@ body[data-view="xiaomi-scale"] #xiaomiScaleView { display: grid; }
 .xiaomi-scale-section-heading span { color: var(--muted); font-size: 9px; }
 .xiaomi-scale-periods { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: #edf3ee; }
 .xiaomi-scale-periods button { min-width: 38px; padding: 5px 6px; color: var(--muted); border: 0; border-radius: 8px; background: transparent; font-size: 9px; }
-.xiaomi-scale-periods button.active { color: #fff; background: var(--green); box-shadow: 0 4px 12px rgba(7,193,96,.18); }
+.xiaomi-scale-periods button.active { color: #fff; background: var(--green); box-shadow: 0 4px 12px var(--ds-brand-soft); }
 .xiaomi-scale-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .xiaomi-scale-metrics div { display: grid; gap: 4px; padding: 9px 8px; border-radius: 12px; background: var(--green-soft); }
 .xiaomi-scale-metrics span { color: var(--muted); font-size: 9px; }
@@ -1510,7 +1510,7 @@ body[data-view="aupu"] #aupuView { display: grid; }
   color: white;
   border-color: var(--green);
   background: var(--green);
-  box-shadow: 0 8px 22px rgba(7,193,96,.18);
+  box-shadow: 0 8px 22px var(--ds-brand-soft);
 }
 .aupu-mode-action {
   display: grid;
@@ -1624,7 +1624,7 @@ body[data-view="tv"] #tvView { display: block; }
 .remote-header, .remote-row { display: grid; align-items: center; }
 .remote-header { grid-template-columns: 1fr auto; }
 .remote-header > div { display: grid; gap: 1px; }
-.remote-brand { color: #07c160; font-size: 8px; font-weight: 800; letter-spacing: .18em; }
+.remote-brand { color: var(--ds-brand); font-size: 8px; font-weight: 800; letter-spacing: .18em; }
 .remote-header strong { font-size: 12px; font-weight: 650; }
 .tv-status, .desktop-tv-status {
   flex: 1;
@@ -1644,7 +1644,7 @@ body[data-view="tv"] #tvView { display: block; }
 .tv-screen-open {
   flex: none;
   padding: 4px 9px;
-  color: #07c160;
+  color: var(--ds-brand);
   border: 1px solid #355044;
   border-radius: 999px;
   background: #17201b;
@@ -1749,12 +1749,12 @@ body[data-view="tv"] #tvView { display: block; }
   white-space: nowrap;
 }
 .tv-app-button.active {
-  border-color: #07c160;
-  box-shadow: 0 0 0 1px rgba(7,193,96,.18), 0 5px 15px rgba(0,0,0,.2);
+  border-color: var(--ds-brand);
+  box-shadow: 0 0 0 1px var(--ds-brand-soft), 0 5px 15px rgba(0,0,0,.2);
 }
 .tv-app-button:disabled { cursor: not-allowed; opacity: .38; }
-.app-bilibili i { color: white; background: #fb7299; }
-.app-iqiyi i { color: white; background: #00be06; }
+.app-bilibili i { color: white; background: #c92a6a; }
+.app-iqiyi i { color: white; background: #15803d; }
 .app-iptv i { color: white; background: #2364aa; font-family: Arial, sans-serif; }
 .app-netease i { color: white; background: #d52b2b; }
 .remote-row-three { grid-template-columns: 1fr 1fr 1fr; justify-items: center; }
@@ -1816,7 +1816,7 @@ body[data-view="tv"] #tvView { display: block; }
   background: currentColor;
 }
 .remote-power.is-on {
-  color: #07c160;
+  color: var(--ds-brand);
   box-shadow: 0 0 18px rgba(7,193,96,.26), 0 3px 5px rgba(0,0,0,.48);
 }
 .remote-icon { font-size: 21px; }
@@ -1982,7 +1982,7 @@ body[data-view="tv"] #tvView { display: block; }
   --ink: #242424;
   --muted: #8a8a8a;
   --line: #ececec;
-  --green: #07c160;
+  --green: var(--ds-brand);
   --green-soft: #e8f8ef;
   --lime: #9fe7bf;
   --shadow: 0 8px 26px rgba(0, 0, 0, .055);
@@ -2070,7 +2070,7 @@ body {
 }
 
 .status-line.online i {
-  background: #07c160;
+  background: var(--ds-brand);
   box-shadow: none;
 }
 
@@ -2220,7 +2220,7 @@ input[type="datetime-local"] {
 
 .primary-button {
   background: var(--green);
-  box-shadow: 0 8px 18px rgba(7, 193, 96, .18);
+  box-shadow: 0 8px 18px var(--ds-brand-soft);
 }
 
 .secondary-button,
@@ -2233,7 +2233,7 @@ input[type="datetime-local"] {
 .aupu-device-icon,
 .purifier-device-icon,
 .dreame-icon {
-  background: linear-gradient(145deg, #22d477, #07c160);
+  background: linear-gradient(145deg, #22d477, var(--ds-brand));
 }
 
 .aupu-current strong,
@@ -2368,7 +2368,7 @@ input[type="datetime-local"] {
 .view-nav button.active {
   color: var(--green);
   border-color: transparent;
-  background: #edf6ef;
+  background: var(--ds-bg-page);
 }
 
 dialog {

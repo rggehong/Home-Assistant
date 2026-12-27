@@ -10,8 +10,8 @@
   padding: 4px;
   margin-bottom: 10px;
   border-radius: 14px;
-  background: var(--mat-pill-bg, var(--color-surface-inactive, #e9efec));
-  border: 0.5px solid var(--mat-border, var(--color-border, rgba(32, 44, 38, 0.08)));
+  background: var(--mat-pill-bg, var(--color-surface-inactive, #f1f5f9));
+  border: 0.5px solid var(--mat-border, var(--color-border, var(--ds-border, #e5e7eb)));
 }
 
 .auto-mode-btn {
@@ -28,7 +28,7 @@
 
 .auto-mode-btn.is-active {
   background: var(--color-surface-active, #ffffff);
-  color: var(--color-primary, #327864);
+  color: var(--color-primary-text, var(--ds-brand-text, #005dc2));
   font-weight: 600;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
@@ -107,7 +107,7 @@
 .auto-btn.is-soft {
   background: var(--color-primary-soft);
   border-color: var(--color-primary-border);
-  color: var(--color-primary);
+  color: var(--color-primary-text, var(--ds-brand-text, #005dc2));
   font-weight: 600;
 }
 
@@ -141,7 +141,7 @@
   justify-content: space-between;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--color-primary);
+  color: var(--color-primary-text, var(--ds-brand-text, #005dc2));
 }
 
 .auto-task-row {
@@ -242,7 +242,7 @@
 
 .auto-chip.is-primary {
   background: var(--color-primary-soft);
-  color: var(--color-primary);
+  color: var(--color-primary-text, var(--ds-brand-text, #005dc2));
 }
 
 .auto-chip.is-error {
@@ -303,7 +303,7 @@
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--color-primary-soft);
-  color: var(--color-primary);
+  color: var(--color-primary-text, var(--ds-brand-text, #005dc2));
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -385,7 +385,7 @@
 .auto-check-row input {
   width: 16px;
   height: 16px;
-  accent-color: var(--color-primary);
+  accent-color: var(--color-primary-text, var(--ds-brand-text, #005dc2));
 }
 
 .auto-ed-footer {
@@ -471,7 +471,7 @@
   width: 46px;
   height: 26px;
   border-radius: 999px;
-  background: var(--color-surface-inactive, #d8e1dd);
+  background: var(--color-surface-inactive, #cbd5e1);
   transition: background 0.2s ease;
 }
 .auto-rule-head .theme-toggle-track::after {
@@ -487,7 +487,7 @@
   transition: transform 0.2s ease;
 }
 .auto-rule-head .theme-toggle input:checked + .theme-toggle-track {
-  background: var(--color-primary, #327864);
+  background: var(--color-primary, #0066cc);
 }
 .auto-rule-head .theme-toggle input:checked + .theme-toggle-track::after {
   transform: translateX(20px);

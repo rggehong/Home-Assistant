@@ -10,7 +10,6 @@
 
 :root {
   color-scheme: light dark;
-
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
     "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei",
     system-ui, sans-serif;
@@ -19,114 +18,13 @@
   --font-display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont,
     "SF Pro Display", "PingFang SC", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-
-  /* Light Mode — Warm Alabaster & Botanical Sage (identical product family to H5) */
-  --ui-bg: #f5f5f7;
-  --ui-sidebar: #fbfbfc;
-  --ui-surface: #ffffff;
-  --ui-surface-off: #fafafc;
-  --ui-inset: #f2f2f5;
-  --ui-inset-hover: #e9e9ef;
-  --ui-border: rgba(28, 28, 30, 0.08);
-  --ui-border-strong: rgba(28, 28, 30, 0.14);
-
-  --ui-ink: #1d1d1f;
-  --ui-ink-2: #6e6e73;
-  --ui-ink-3: #98989f;
-
-  --ui-accent: #3d7a64;
-  --ui-accent-solid: #468a71;
-  --ui-accent-soft: #eaf3ef;
-  --ui-accent-border: rgba(61, 122, 100, 0.2);
-
-  --ui-primary-bg: #262522;
-  --ui-primary-hover: #383632;
-  --ui-primary-text: #faf9f6;
-
-  --ui-sage: #46a86e;
-  --ui-sage-text: #2a7048;
-  --ui-sage-soft: #e9f6ee;
-  --ui-sage-border: rgba(70, 168, 110, 0.22);
-
-  --ui-brass: #c9853b;
-  --ui-brass-soft: #fbf2e6;
-  --ui-brass-border: rgba(201, 133, 59, 0.24);
-
-  --ui-clay: #c94a44;
-  --ui-clay-soft: #fceeed;
-  --ui-clay-border: rgba(201, 74, 68, 0.22);
-
-  --ui-shadow: 0 2px 10px rgba(0, 0, 0, 0.03), 0 0.5px 1px rgba(0, 0, 0, 0.025);
-  --ui-shadow-active: 0 4px 16px rgba(61, 122, 100, 0.075), 0 0.5px 1px rgba(0, 0, 0, 0.03);
-  --ui-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.18);
-
-  --ink: var(--ui-ink);
-  --muted: var(--ui-ink-2);
-  --line: var(--ui-border);
-  --panel: var(--ui-surface);
-  --panel-strong: var(--ui-surface);
-  --green: var(--ui-accent);
-  --green-bright: var(--ui-accent);
-  --cream: var(--ui-ink);
-  --dark: var(--ui-bg);
-  --danger: var(--ui-clay);
-
+  --ui-primary-bg: var(--ds-brand-fill);
+  --ui-primary-hover: var(--ds-brand-hover);
+  --ui-primary-text: #ffffff;
+  --cream: var(--ds-text-primary);
+  --dark: var(--ds-bg-page);
   font-family: var(--font-sans);
   font-size: 14px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ui-bg: #0b0b0c;
-    --ui-sidebar: #121214;
-    --ui-surface: #18181b;
-    --ui-surface-off: #151518;
-    --ui-inset: #232327;
-    --ui-inset-hover: #2d2d33;
-    --ui-border: rgba(255, 255, 255, 0.08);
-    --ui-border-strong: rgba(255, 255, 255, 0.15);
-
-    --ui-ink: #ececf0;
-    --ui-ink-2: #9898a0;
-    --ui-ink-3: #64646c;
-
-    --ui-accent: #73c4a7;
-    --ui-accent-solid: #4d9a7f;
-    --ui-accent-soft: rgba(115, 196, 167, 0.14);
-    --ui-accent-border: rgba(115, 196, 167, 0.26);
-
-    --ui-primary-bg: #ececf0;
-    --ui-primary-hover: #ffffff;
-    --ui-primary-text: #141416;
-
-    --ui-sage: #4ec47e;
-    --ui-sage-text: #72da9b;
-    --ui-sage-soft: rgba(78, 196, 126, 0.15);
-    --ui-sage-border: rgba(78, 196, 126, 0.28);
-
-    --ui-brass: #e0a054;
-    --ui-brass-soft: rgba(224, 160, 84, 0.14);
-    --ui-brass-border: rgba(224, 160, 84, 0.28);
-
-    --ui-clay: #e4726b;
-    --ui-clay-soft: rgba(228, 114, 107, 0.16);
-    --ui-clay-border: rgba(228, 114, 107, 0.28);
-
-    --ui-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.05), 0 4px 16px rgba(0, 0, 0, 0.34);
-    --ui-shadow-active: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 6px 20px rgba(0, 0, 0, 0.42);
-    --ui-shadow-dialog: 0 28px 80px rgba(0, 0, 0, 0.56);
-
-    --ink: var(--ui-ink);
-    --muted: var(--ui-ink-2);
-    --line: var(--ui-border);
-    --panel: var(--ui-surface);
-    --panel-strong: var(--ui-surface);
-    --green: var(--ui-accent);
-    --green-bright: var(--ui-accent);
-    --cream: var(--ui-ink);
-    --dark: var(--ui-bg);
-    --danger: var(--ui-clay);
-  }
 }
 
 /* Strip ambient blobs & unlock natural scrolling */
@@ -952,127 +850,334 @@ footer { margin-top: 32px; padding: 18px 0 8px !important; border-top: 1px solid
   height: 12px;
   flex-shrink: 0;
 }
-.do-tile-power.is-labeled.is-on {
-  background: var(--app-warm, #c9853b) !important;
-  color: #ffffff !important;
-}
-
 /* ==========================================================================
-   Global Color Consistency & Canonical Design Tokens (/desktop)
-   One Brand · One Color System · One Design Language (#327864)
+   Global Design System V3.0 (/desktop) — Neutral Foundation, Device Card States,
+   Device Semantic Accents & Modern Neutral TV Remote (WCAG AA >= 4.5:1)
    ========================================================================== */
-:root {
-  --color-primary: #327864;
-  --color-primary-soft: #e2efe9;
-  --color-primary-border: rgba(50, 120, 100, 0.26);
-  --color-surface: #f8fbf9;
-  --color-surface-active: #ffffff;
-  --color-surface-inactive: #e9efec;
-  --color-text-primary: #202c26;
-  --color-text-secondary: #65756d;
-  --color-state-active: #327864;
-  --color-state-inactive: #82918a;
-  --color-state-offline: #a5aea9;
-  --color-state-warning: #d08a32;
-  --color-state-error: #d64545;
-  --color-border: rgba(32, 44, 38, 0.08);
-  --color-icon-background: #dceae4;
-  --shadow-card: 0 4px 16px rgba(24, 44, 36, 0.055), 0 1px 2px rgba(24, 44, 36, 0.03);
-  --shadow-button: 0 2px 8px rgba(32, 84, 68, 0.20);
-  --ui-accent: var(--color-primary);
-  --ui-accent-solid: var(--color-primary);
-  --ui-accent-soft: var(--color-primary-soft);
-  --ui-accent-border: var(--color-primary-border);
-  --ui-sage: var(--color-primary);
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-primary: #52b89a;
-    --color-primary-soft: rgba(82, 184, 154, 0.18);
-    --color-primary-border: rgba(82, 184, 154, 0.34);
-    --color-surface: #14221f;
-    --color-surface-active: #1a2c28;
-    --color-surface-inactive: #1e312d;
-    --color-text-primary: #edf4f1;
-    --color-text-secondary: #9bb0a8;
-    --color-state-active: #3d9b81;
-    --color-state-inactive: #728780;
-    --color-state-offline: #566962;
-    --color-state-warning: #e09d48;
-    --color-state-error: #e56b65;
-    --color-border: rgba(215, 242, 233, 0.10);
-    --color-icon-background: rgba(82, 184, 154, 0.18);
-    --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.30);
-    --shadow-button: 0 2px 10px rgba(0, 0, 0, 0.34);
-  }
-}
-
-.do-tile {
-  background: var(--color-surface) !important;
-  border-color: var(--color-border) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-
+/* 1. Desktop Home Overview Tiles — Pure White Cards & Distinct State Hierarchy */
+.do-tile,
 .do-tile.is-on,
-.do-tile.is-on.tone-sage,
-.do-tile.is-on.tone-warm {
-  background: var(--color-surface-active) !important;
-  border-color: var(--color-primary-border) !important;
-  box-shadow: var(--shadow-card) !important;
+.do-tile.is-off,
+.do-tile.is-offline,
+.do-tile.tone-sage,
+.do-tile.tone-warm,
+.do-tile.tone-neutral {
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: var(--ds-shadow-card) !important;
+  opacity: 1 !important;
+}
+
+.do-tile:hover {
+  border-color: var(--ds-border-strong) !important;
+}
+
+.do-tile.is-on {
+  border-color: var(--ds-brand-border) !important;
+  box-shadow: var(--ds-shadow-card-hover) !important;
 }
 
 .do-tile .do-tile-ico,
 .do-tile.tone-sage .do-tile-ico,
 .do-tile.tone-warm .do-tile-ico {
-  background: var(--color-surface-inactive) !important;
-  color: var(--color-state-inactive) !important;
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
 }
 
 .do-tile.is-on .do-tile-ico,
 .do-tile.is-on.tone-sage .do-tile-ico,
 .do-tile.is-on.tone-warm .do-tile-ico {
-  background: var(--color-icon-background) !important;
-  color: var(--color-primary) !important;
+  background: var(--ds-brand-soft) !important;
+  color: var(--ds-brand) !important;
+}
+
+.do-tile.is-offline {
+  box-shadow: none !important;
 }
 
 .do-tile.is-offline .do-tile-ico {
-  color: var(--color-state-offline) !important;
+  background: var(--ds-state-offline-soft) !important;
+  color: var(--ds-state-offline) !important;
+}
+
+.do-tile.is-offline .do-tile-body strong {
+  color: var(--ds-text-secondary) !important;
+}
+
+.do-tile.is-offline .do-tile-status {
+  color: var(--ds-state-offline-text) !important;
 }
 
 .do-tile-power {
-  background: var(--color-surface-inactive) !important;
-  color: var(--color-state-inactive) !important;
-  border: 0.5px solid var(--color-border) !important;
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
+  border: 1px solid var(--ds-border) !important;
   box-shadow: none !important;
 }
 
 .do-tile-power.is-on,
 .do-tile.tone-warm .do-tile-power.is-on,
 .do-tile-power.is-labeled.is-on {
-  background: var(--color-state-active) !important;
+  background: var(--ds-brand-fill) !important;
   color: #ffffff !important;
   border-color: transparent !important;
-  box-shadow: var(--shadow-button) !important;
+  box-shadow: var(--ds-shadow-button) !important;
 }
 
 .do-dot.is-on,
 .do-tile.tone-warm .do-dot.is-on {
-  background: var(--color-state-active) !important;
+  background: var(--ds-state-running) !important;
+  opacity: 1 !important;
 }
 
 .do-dot.is-idle {
-  background: var(--color-state-inactive) !important;
+  background: var(--ds-state-standby) !important;
+  opacity: 0.85 !important;
 }
 
 .do-dot.is-off {
-  background: var(--color-state-offline) !important;
+  background: var(--ds-state-offline) !important;
+  opacity: 0.9 !important;
 }
 
-.wh-quick-btn.is-on,
+.do-dot.is-error {
+  background: var(--ds-state-error) !important;
+  opacity: 1 !important;
+}
+
+.do-room-pill {
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-secondary) !important;
+}
+
+.do-room-pill span {
+  color: inherit !important;
+}
+
+.do-room-pill.active {
+  background: var(--ds-brand-fill) !important;
+  border-color: var(--ds-brand-fill) !important;
+  color: #ffffff !important;
+}
+
+.do-room-pill.active span {
+  color: #ffffff !important;
+}
+
+/* 2. Desktop Device Detail Semantic Accents */
+.opple-mark {
+  background: var(--sem-light-soft) !important;
+  color: var(--sem-light-text) !important;
+}
+.desktop-opple-power.is-on {
+  background: var(--sem-light-fill) !important;
+  color: #ffffff !important;
+}
+.desktop-opple-slider b {
+  color: var(--sem-light-text) !important;
+}
+.desktop-opple-slider input {
+  accent-color: var(--sem-light) !important;
+}
+
+.purifier-mark {
+  background: var(--sem-water-soft) !important;
+  color: var(--sem-water-text) !important;
+}
+
+.water-heater-mark,
+.aupu-mark {
+  background: var(--sem-thermal-soft) !important;
+  color: var(--sem-thermal-text) !important;
+}
+
+.ezviz-mark {
+  background: var(--sem-security-soft) !important;
+  color: var(--sem-security-text) !important;
+}
+.desktop-cameras .ezviz-actions button:first-child {
+  background: var(--sem-security-soft) !important;
+  border-color: var(--sem-security-border) !important;
+  color: var(--sem-security-text) !important;
+}
+
+.plug-mark {
+  background: var(--sem-plug-soft) !important;
+  color: var(--sem-plug-text) !important;
+}
+.desktop-plug-power.is-on,
+.is-on .power-button {
+  background: var(--ds-brand-fill) !important;
+  color: #ffffff !important;
+}
+
+.power-button,
+.desktop-plug-power,
+.desktop-opple-power {
+  background: var(--ds-state-off-bg) !important;
+  color: var(--ds-state-off-fg) !important;
+  border: 1px solid var(--ds-border) !important;
+}
+
+.wh-quick-btn.is-on {
+  background: var(--sem-thermal-soft) !important;
+  border-color: var(--sem-thermal-border) !important;
+  color: var(--sem-thermal-text) !important;
+}
+.wh-quick-btn.is-on small {
+  color: var(--sem-thermal-text) !important;
+}
 .wh-btn:not(.secondary):not(.danger) {
-  background: var(--color-state-active) !important;
+  background: var(--sem-thermal-fill) !important;
   border-color: transparent !important;
   color: #ffffff !important;
 }
 
+/* 3. Desktop TV Remote — Modern Minimalist Tactile Neutral Surface (Fixes dark skeuomorphism & AA contrast) */
+.desktop-tv .tv-remote,
+.desktop-tv .remote-shell {
+  background: var(--ds-surface-inset) !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+  color: var(--ds-text-primary) !important;
+}
+
+.desktop-tv .tv-app-button {
+  background: var(--ds-surface-card) !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-primary) !important;
+  box-shadow: none !important;
+}
+
+.desktop-tv .tv-app-button b {
+  color: var(--ds-text-primary) !important;
+  font-size: 10px !important;
+}
+
+.desktop-tv .tv-app-button.active {
+  background: var(--ds-brand-soft) !important;
+  border-color: var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+
+.desktop-tv .remote-key,
+.desktop-tv .remote-dpad button,
+.desktop-tv .remote-ok,
+.desktop-tv .remote-volume-rocker button {
+  background: var(--ds-surface-card) !important;
+  background-image: none !important;
+  border: 1px solid var(--ds-border) !important;
+  color: var(--ds-text-primary) !important;
+  box-shadow: var(--ds-shadow-seg) !important;
+}
+
+.desktop-tv .remote-key span,
+.desktop-tv .remote-key small,
+.desktop-tv .remote-ok,
+.desktop-tv .remote-volume-rocker span {
+  color: var(--ds-text-primary) !important;
+}
+
+.desktop-tv .remote-dpad {
+  background: var(--ds-surface-hover) !important;
+  background-image: none !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+}
+
+.desktop-tv .remote-power.is-on {
+  background: var(--ds-brand-fill) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
+/* 4. Desktop Sidebar, Footer & Subtitle Contrast Normalization (WCAG AA >= 4.5:1) */
+.desk-brand span,
+.desk-sidebar-foot,
+footer,
+.do-scene-txt small,
+.shell > .section-heading > p,
+.device-ip,
+.desktop-kitchen-slot .ka-metrics span,
+.desktop-kitchen-slot .ka-block-head small,
+.desktop-kitchen-slot .ka-foot,
+.desktop-kitchen-slot .ka-empty {
+  color: var(--ds-text-secondary) !important;
+}
+
+/* 5. Desktop Legacy Sub-Element Contrast Cleanup (Overrides dark-only styles.css rules) */
+.desktop-tv :is(span, small, strong, b, em, p, label, h3, h4),
+.desktop-tv .tv-app-heading :is(strong, span, button),
+.desktop-tv .remote-volume-rocker :is(span, small),
+.desktop-schedules :is(label, span, small, p),
+.purifier-summary :is(span, small, em),
+.water-heater-summary :is(span, small, em),
+.desktop-plug-metrics :is(span, small, em),
+.desktop-dreame-metrics :is(span, small, em),
+.desktop-dreame-footer :is(span, small, em),
+.camera-viewer-panel button,
+.dialog-close,
+button[aria-label="关闭"] {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+
+.desktop-tv :is(h3, strong, .tv-app-button b, .remote-key, .remote-ok),
+.purifier-summary b,
+.water-heater-summary b,
+.desktop-plug-metrics b,
+.desktop-dreame-metrics b,
+.desktop-dreame-footer b {
+  color: var(--ds-text-primary) !important;
+}
+
+.desktop-tv .remote-power.is-on,
+.desktop-tv .remote-power.is-on * {
+  color: #ffffff !important;
+}
+
+.desktop-tv .tv-cleanup-button {
+  background: var(--ds-brand-soft) !important;
+  border: 1px solid var(--ds-brand-border) !important;
+  color: var(--ds-brand-text) !important;
+}
+.eyebrow {
+  color: var(--ds-brand-text) !important;
+}
+.desktop-hotata :is(span, small, em, label) {
+  color: var(--ds-text-secondary) !important;
+  opacity: 1 !important;
+}
+.desktop-hotata :is(strong, b) {
+  color: var(--ds-text-primary) !important;
+}
+.desktop-hotata .desktop-hotata-best,
+.desktop-hotata .desktop-hotata-best b,
+.desktop-hotata .is-stop {
+  color: var(--ds-brand-text) !important;
+}
+.desktop-tv .tv-app-section,
+.desktop-tv .tv-status-row,
+.desktop-tv .tv-input-field,
+.desktop-tv .remote-volume-rocker,
+.desktop-schedules .schedule-form,
+.desktop-schedules form {
+  background: var(--ds-surface-inset) !important;
+  background-image: none !important;
+  border: 1px solid var(--ds-border) !important;
+  box-shadow: none !important;
+  color: var(--ds-text-primary) !important;
+}
+
+.desktop-tv .tv-screenshot-button,
+.desktop-tv select,
+.desktop-schedules select,
+.desktop-schedules input {
+  background: var(--ds-surface-card) !important;
+  background-image: none !important;
+  border: 1px solid var(--ds-border-strong) !important;
+  color: var(--ds-text-primary) !important;
+  box-shadow: none !important;
+}

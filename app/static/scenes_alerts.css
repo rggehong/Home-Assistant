@@ -1,4 +1,5 @@
-/* Shared styles for Whole-Home Scenes, Overview & Feishu Alerts (H5 + Desktop) */
+/* Shared styles for Whole-Home Scenes, Overview & Feishu Alerts (H5 + Desktop)
+   Powered by Global Design System tokens (design_tokens.css) */
 #scenesView {
   display: none;
   flex: 1 1 auto;
@@ -48,11 +49,11 @@ body[data-view="scenes"] #scenesView {
 }
 
 .sa-card {
-  background: #fff;
-  border: 1px solid rgba(25, 72, 48, 0.1);
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
   border-radius: 18px;
   padding: 14px 16px;
-  box-shadow: 0 6px 20px rgba(21, 56, 38, 0.05);
+  box-shadow: var(--ds-shadow-card);
 }
 
 .sa-card-head {
@@ -66,18 +67,18 @@ body[data-view="scenes"] #scenesView {
 .sa-card-head h3 {
   margin: 0;
   font-size: 15px;
-  color: #173226;
+  color: var(--ds-text-primary);
 }
 
 .sa-card-head small {
-  color: #62756b;
+  color: var(--ds-text-secondary);
   font-size: 12px;
 }
 
 .sa-btn-ghost {
-  border: 1px solid rgba(43, 118, 81, 0.25);
-  background: #f2f8f4;
-  color: #1f5e3e;
+  border: 1px solid var(--ds-brand-border);
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
   border-radius: 10px;
   padding: 5px 10px;
   font-size: 12px;
@@ -98,7 +99,7 @@ body[data-view="scenes"] #scenesView {
 }
 
 .sa-metric {
-  background: #f4f9f6;
+  background: var(--ds-surface-inset);
   border-radius: 12px;
   padding: 9px 10px;
   text-align: center;
@@ -107,17 +108,17 @@ body[data-view="scenes"] #scenesView {
 .sa-metric strong {
   display: block;
   font-size: 18px;
-  color: #173226;
+  color: var(--ds-text-primary);
   line-height: 1.2;
 }
 
 .sa-metric span {
   font-size: 11px;
-  color: #62756b;
+  color: var(--ds-text-secondary);
 }
 
 .sa-metric.has-alert strong {
-  color: #c2410c;
+  color: var(--ds-state-warning-text);
 }
 
 .sa-chip-list {
@@ -131,13 +132,13 @@ body[data-view="scenes"] #scenesView {
   font-size: 12px;
   padding: 4px 9px;
   border-radius: 999px;
-  background: #edf5ef;
-  color: #1c4d35;
+  background: var(--ds-state-running-soft);
+  color: var(--ds-state-running-text);
 }
 
 .sa-chip.offline {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--ds-state-offline-soft);
+  color: var(--ds-state-offline-text);
 }
 
 .sa-alert-list {
@@ -151,24 +152,24 @@ body[data-view="scenes"] #scenesView {
   padding: 9px 12px;
   font-size: 12px;
   line-height: 1.45;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #9a3412;
+  background: var(--ds-state-warning-soft);
+  border: 1px solid var(--ds-state-warning-border);
+  color: var(--ds-state-warning-text);
 }
 
 .sa-alert-item.error {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #991b1b;
+  background: var(--ds-state-error-soft);
+  border-color: var(--ds-state-error-border);
+  color: var(--ds-state-error-text);
 }
 
 .sa-alert-ok {
   border-radius: 12px;
   padding: 9px 12px;
   font-size: 12px;
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
-  color: #065f46;
+  background: var(--ds-state-running-soft);
+  border: 1px solid var(--ds-state-running-border);
+  color: var(--ds-state-running-text);
 }
 
 .sa-scene-grid {
@@ -184,10 +185,10 @@ body[data-view="scenes"] #scenesView {
 }
 
 .sa-scene-card {
-  border: 1px solid rgba(25, 72, 48, 0.12);
+  border: 1px solid var(--ds-border);
   border-radius: 14px;
   padding: 12px;
-  background: #fafdfb;
+  background: var(--ds-surface-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -202,29 +203,29 @@ body[data-view="scenes"] #scenesView {
 
 .sa-scene-badge {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   padding: 3px 8px;
   border-radius: 999px;
-  background: #e2f2e8;
-  color: #1f5e3e;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
 }
 
 .sa-scene-title {
   font-size: 14px;
-  font-weight: 700;
-  color: #173226;
+  font-weight: 600;
+  color: var(--ds-text-primary);
 }
 
 .sa-scene-desc {
   margin: 0;
   font-size: 12px;
-  color: #52665c;
+  color: var(--ds-text-secondary);
   line-height: 1.45;
 }
 
 .sa-scene-meta {
   font-size: 11px;
-  color: #6b7d73;
+  color: var(--ds-text-muted);
 }
 
 .sa-scene-btn {
@@ -232,8 +233,8 @@ body[data-view="scenes"] #scenesView {
   border: 0;
   border-radius: 11px;
   padding: 8px 12px;
-  background: #2b7651;
-  color: #fff;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -258,13 +259,13 @@ body[data-view="scenes"] #scenesView {
   font-size: 12px;
   padding: 6px 10px;
   border-radius: 10px;
-  background: #f5f8f6;
-  color: #243b30;
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
 }
 
-.sa-status-ok { color: #15803d; font-weight: 600; }
-.sa-status-skipped { color: #6b7280; }
-.sa-status-failed { color: #b91c1c; font-weight: 600; }
+.sa-status-ok { color: var(--ds-state-running-text); font-weight: 600; }
+.sa-status-skipped { color: var(--ds-text-secondary); }
+.sa-status-failed { color: var(--ds-state-error-text); font-weight: 600; }
 
 .sa-form {
   display: grid;
@@ -281,7 +282,7 @@ body[data-view="scenes"] #scenesView {
   display: grid;
   gap: 4px;
   font-size: 12px;
-  color: #365043;
+  color: var(--ds-text-secondary);
 }
 
 .sa-field input[type="text"],
@@ -289,12 +290,12 @@ body[data-view="scenes"] #scenesView {
 .sa-field input[type="number"] {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #d0dfd5;
+  border: 1px solid var(--ds-border-strong);
   border-radius: 10px;
   padding: 7px 10px;
   font-size: 13px;
-  color: #173226;
-  background: #fff;
+  color: var(--ds-text-primary);
+  background: var(--ds-surface-card);
 }
 
 .sa-toggle-row {
@@ -302,7 +303,7 @@ body[data-view="scenes"] #scenesView {
   flex-wrap: wrap;
   gap: 14px;
   font-size: 12px;
-  color: #2c4639;
+  color: var(--ds-text-primary);
 }
 
 .sa-toggle-row label {
@@ -321,8 +322,8 @@ body[data-view="scenes"] #scenesView {
   border: 0;
   border-radius: 10px;
   padding: 8px 14px;
-  background: #2b7651;
-  color: #fff;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;

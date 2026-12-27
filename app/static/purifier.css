@@ -1,11 +1,11 @@
-/* Keep the two themes; iPhone 16 Pro compact layout + Desktop support for DR1600HF2 purifier. */
-.purifier-status[data-online="true"] { color: var(--purifier-accent); }
+/* Water Purifier DR1600HF2 (H5 + Desktop) — Clear Water Blue Semantics via design_tokens.css */
+.purifier-status[data-online="true"] { color: var(--sem-water-text); }
 .purifier-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 10px;
   justify-content: space-between;
-  color: var(--muted);
+  color: var(--ds-text-secondary);
   overflow-wrap: anywhere;
   font-size: 11px;
 }
@@ -24,20 +24,21 @@
   gap: 3px;
   padding: 9px 6px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(7, 130, 72, 0.1);
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
   text-align: center;
 }
-.purifier-metrics dt, .purifier-metrics small { color: var(--muted); font-size: 11px; }
+.purifier-metrics dt, .purifier-metrics small { color: var(--ds-text-secondary); font-size: 11px; }
 .purifier-metrics dd {
   margin: 0;
   font-size: clamp(16px, 4.6vw, 20px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
+  color: var(--ds-text-primary);
 }
 .purifier-metrics small { margin-left: 2px; font-weight: 500; }
-.purifier-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.purifier-hint { margin: 0; color: var(--ds-text-secondary); font-size: 12px; line-height: 1.5; }
 .purifier-metrics:not([hidden]) + .purifier-hint { margin-top: 6px; }
 .purifier-control[hidden] { display: none; }
 .purifier-control {
@@ -46,21 +47,21 @@
   align-items: center;
   gap: 4px 8px;
   padding: 10px 12px;
-  border: 1px solid rgba(25, 72, 48, 0.11);
+  border: 1px solid var(--ds-border);
   border-radius: 15px;
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--ds-surface-inset);
 }
 .purifier-control strong, .purifier-control small { display: block; }
-.purifier-control strong { font-size: 13px; color: #173226; }
-.purifier-control small { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.purifier-control strong { font-size: 13px; color: var(--ds-text-primary); }
+.purifier-control small { color: var(--ds-text-secondary); font-size: 11px; margin-top: 2px; }
 .purifier-control .purifier-hint { grid-column: 1 / -1; }
 .purifier-heating {
   min-height: 36px;
   padding: 0 13px;
-  border: 1px solid var(--purifier-accent);
+  border: 1px solid transparent;
   border-radius: 10px;
-  color: #fff;
-  background: var(--purifier-accent);
+  color: #ffffff;
+  background: var(--sem-water-fill);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -75,23 +76,22 @@
   max-width: 100%;
   min-height: 36px;
   padding: 4px 8px;
-  border: 1px solid #c7d9ce;
+  border: 1px solid var(--ds-border-strong);
   border-radius: 10px;
-  background: #fff;
-  color: #173226;
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
   font: inherit;
   font-size: 16px;
 }
 .purifier-setting-actions select:disabled { opacity: .55; }
-#desktopPurifier .purifier-setting-actions select { color-scheme: dark; background: transparent; color: inherit; font-size: 13px; }
-#desktopPurifier .purifier-control { background: transparent; border-color: var(--line); }
-#desktopPurifier .purifier-control strong { color: inherit; }
-#desktopPurifier .purifier-heating { background: transparent; color: var(--purifier-accent); }
+#desktopPurifier .purifier-setting-actions select { background: var(--ds-surface-card); color: var(--ds-text-primary); font-size: 13px; }
+#desktopPurifier .purifier-control { background: var(--ds-surface-inset); border-color: var(--ds-border); }
+#desktopPurifier .purifier-control strong { color: var(--ds-text-primary); }
+#desktopPurifier .purifier-heating { background: var(--sem-water-soft); border-color: var(--sem-water-border); color: var(--sem-water-text); }
 @media (max-width: 340px) {
   .purifier-setting { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* iPhone 16 Pro scrollable & compact purifier view */
 body[data-view="purifier"] #purifierView {
   display: block;
   overflow-y: auto;
@@ -100,7 +100,7 @@ body[data-view="purifier"] #purifierView {
 }
 
 #purifierView .purifier-card {
-  --purifier-accent: #2b7651;
+  --purifier-accent: var(--sem-water-fill);
   display: flex;
   flex-direction: column;
   align-content: start;
@@ -114,10 +114,11 @@ body[data-view="purifier"] #purifierView {
 }
 #purifierView .purifier-status { margin-top: 2px; font-size: 12px; }
 #purifierView .purifier-metrics div:first-child {
-  background: var(--green-soft);
-  color: var(--purifier-accent);
+  background: var(--sem-water-soft);
+  border-color: var(--sem-water-border);
+  color: var(--sem-water-text);
 }
-#purifierView .purifier-metrics div:first-child :is(dt,small) { color: inherit; }
+#purifierView .purifier-metrics div:first-child :is(dt, small, dd) { color: var(--sem-water-text); }
 #purifierView .purifier-meta { flex-direction: row; }
 #purifierView .aupu-setup-button {
   margin-top: 2px;
@@ -131,7 +132,7 @@ body[data-view="purifier"] #purifierView {
 }
 
 #desktopPurifier {
-  --purifier-accent: var(--green-bright);
+  --purifier-accent: var(--sem-water-text);
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
   gap: 7px;
@@ -143,30 +144,29 @@ body[data-view="purifier"] #purifierView {
   gap: 3px;
   padding: 7px 3px;
   text-align: center;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ds-border);
   border-radius: 9px;
-  background: rgba(255,255,255,.03);
+  background: var(--ds-surface-inset);
 }
-#desktopPurifier .purifier-metrics dd { font-size: 14px; color: var(--purifier-accent); }
-#desktopPurifier .purifier-metrics :is(dt, small) { font-size: 9px; }
-#desktopPurifier :is(.purifier-meta, .purifier-hint, .purifier-status) { font-size: 10px; }
+#desktopPurifier .purifier-metrics dd { font-size: 14px; color: var(--sem-water-text); }
+#desktopPurifier .purifier-metrics :is(dt, small) { font-size: 10px; color: var(--ds-text-secondary); }
+#desktopPurifier :is(.purifier-meta, .purifier-hint, .purifier-status) { font-size: 11px; }
 #desktopPurifier .wh-sched-card {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: var(--line);
+  background: var(--ds-surface-inset);
+  border-color: var(--ds-border);
 }
 #desktopPurifier .wh-sched-head strong,
 #desktopPurifier .wh-sched-time {
-  color: inherit;
+  color: var(--ds-text-primary);
 }
 #desktopPurifier .wh-sched-item {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--ds-surface-card);
 }
 #desktopPurifier .wh-sched-form .wh-select,
 #desktopPurifier .wh-sched-form .wh-time-input {
-  color-scheme: dark;
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  border-color: var(--line);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  border-color: var(--ds-border-strong);
   font-size: 13px;
 }
 @media (max-width: 920px) {

@@ -1,4 +1,4 @@
-/* Shared styles for Huawei SmartHome A.O. Smith Gas Water Heater (iPhone 16 Pro H5 + Desktop) */
+/* Huawei SmartHome A.O. Smith Gas Water Heater (H5 + Desktop) — Thermal Warm Semantics via design_tokens.css */
 body[data-view="water-heater"] #waterHeaterView {
   display: block;
   overflow-y: auto;
@@ -50,8 +50,8 @@ body[data-view="water-heater"] .water-heater-auth {
 }
 
 .wh-metric {
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(154, 101, 57, 0.14);
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
   border-radius: 14px;
   padding: 9px 6px;
   text-align: center;
@@ -61,7 +61,7 @@ body[data-view="water-heater"] .water-heater-auth {
   display: block;
   font-size: 17px;
   font-weight: 700;
-  color: #173226;
+  color: var(--ds-text-primary);
   line-height: 1.25;
 }
 
@@ -69,11 +69,11 @@ body[data-view="water-heater"] .water-heater-auth {
   display: block;
   margin-top: 2px;
   font-size: 11px;
-  color: #6b6359;
+  color: var(--ds-text-secondary);
 }
 
 .wh-metric.is-alert strong {
-  color: #b91c1c;
+  color: var(--ds-state-error-text);
 }
 
 .wh-quick-grid {
@@ -91,9 +91,9 @@ body[data-view="water-heater"] .water-heater-auth {
   min-height: 56px;
   padding: 8px 6px;
   border-radius: 15px;
-  border: 1px solid rgba(25, 72, 48, 0.14);
-  background: rgba(255, 255, 255, 0.85);
-  color: #173226;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -104,17 +104,17 @@ body[data-view="water-heater"] .water-heater-auth {
 .wh-quick-btn small {
   font-size: 11px;
   font-weight: 500;
-  color: #62756b;
+  color: var(--ds-text-secondary);
 }
 
 .wh-quick-btn.is-on {
-  background: #2b7651;
-  border-color: #2b7651;
-  color: #fff;
+  background: var(--sem-thermal-soft);
+  border-color: var(--sem-thermal-border);
+  color: var(--sem-thermal-text);
 }
 
 .wh-quick-btn.is-on small {
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--sem-thermal-text);
 }
 
 .wh-quick-btn:disabled {
@@ -134,8 +134,8 @@ body[data-view="water-heater"] .water-heater-auth {
   gap: 8px;
   padding: 10px 12px;
   border-radius: 15px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(25, 72, 48, 0.11);
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 .wh-control-row > div {
@@ -145,13 +145,13 @@ body[data-view="water-heater"] .water-heater-auth {
 .wh-control-row > div strong {
   display: block;
   font-size: 13px;
-  color: #173226;
+  color: var(--ds-text-primary);
 }
 
 .wh-control-row > div small {
   display: block;
   font-size: 11px;
-  color: #62756b;
+  color: var(--ds-text-secondary);
   margin-top: 2px;
 }
 
@@ -164,13 +164,13 @@ body[data-view="water-heater"] .water-heater-auth {
 
 .wh-select,
 .wh-time-input {
-  border: 1px solid #c7d9ce;
+  border: 1px solid var(--ds-border-strong);
   border-radius: 10px;
   padding: 6px 8px;
   min-height: 36px;
   font-size: 16px;
-  background: #fff;
-  color: #173226;
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
   box-sizing: border-box;
 }
 
@@ -181,23 +181,23 @@ body[data-view="water-heater"] .water-heater-auth {
   min-height: 36px;
   font-size: 13px;
   font-weight: 600;
-  background: #2b7651;
-  color: #fff;
+  background: var(--sem-thermal-fill);
+  color: #ffffff;
   cursor: pointer;
   touch-action: manipulation;
   white-space: nowrap;
 }
 
 .wh-btn.secondary {
-  background: #eaf3ed;
-  color: #1f5e3e;
-  border: 1px solid rgba(43, 118, 81, 0.25);
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  border: 1px solid var(--ds-brand-border);
 }
 
 .wh-btn.danger {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+  background: var(--ds-state-error-soft);
+  color: var(--ds-state-error-text);
+  border: 1px solid var(--ds-state-error-border);
 }
 
 .wh-btn.sm {
@@ -211,12 +211,11 @@ body[data-view="water-heater"] .water-heater-auth {
   cursor: not-allowed;
 }
 
-/* Zero-cold-water recurring time-range schedule card */
 .wh-sched-card {
   padding: 12px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.86);
-  border: 1px solid rgba(25, 72, 48, 0.12);
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
   display: grid;
   gap: 10px;
 }
@@ -230,12 +229,12 @@ body[data-view="water-heater"] .water-heater-auth {
 
 .wh-sched-head strong {
   font-size: 13px;
-  color: #173226;
+  color: var(--ds-text-primary);
 }
 
 .wh-sched-head small {
   font-size: 11px;
-  color: #62756b;
+  color: var(--ds-text-secondary);
 }
 
 .wh-sched-form {
@@ -254,13 +253,13 @@ body[data-view="water-heater"] .water-heater-auth {
   display: grid;
   gap: 3px;
   font-size: 11px;
-  color: #5b6f64;
+  color: var(--ds-text-secondary);
 }
 
 .wh-sched-sep {
   padding-bottom: 9px;
   font-weight: 700;
-  color: #62756b;
+  color: var(--ds-text-secondary);
 }
 
 .wh-sched-submit-row {
@@ -287,8 +286,8 @@ body[data-view="water-heater"] .water-heater-auth {
   gap: 8px;
   padding: 9px 10px;
   border-radius: 12px;
-  background: #f4f8f5;
-  border: 1px solid rgba(25, 72, 48, 0.08);
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
 }
 
 .wh-sched-item.is-disabled {
@@ -302,7 +301,7 @@ body[data-view="water-heater"] .water-heater-auth {
 .wh-sched-time {
   font-size: 15px;
   font-weight: 700;
-  color: #173226;
+  color: var(--ds-text-primary);
   margin-right: 6px;
 }
 
@@ -311,21 +310,21 @@ body[data-view="water-heater"] .water-heater-auth {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #e2f1e7;
-  color: #1f5e3e;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
   font-weight: 600;
 }
 
 .wh-sched-tag.is-off {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-secondary);
 }
 
 .wh-sched-sub {
   display: block;
   margin-top: 3px;
   font-size: 11px;
-  color: #62756b;
+  color: var(--ds-text-secondary);
 }
 
 .wh-sched-actions {
@@ -337,7 +336,7 @@ body[data-view="water-heater"] .water-heater-auth {
 .wh-sched-empty {
   margin: 0;
   font-size: 12px;
-  color: #7b887f;
+  color: var(--ds-text-secondary);
   text-align: center;
   padding: 4px 0;
 }
@@ -345,12 +344,12 @@ body[data-view="water-heater"] .water-heater-auth {
 .wh-device-picker {
   padding: 10px 12px;
   border-radius: 14px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--ds-state-warning-soft);
+  border: 1px solid var(--ds-state-warning-border);
   display: grid;
   gap: 8px;
   font-size: 12px;
-  color: #92400e;
+  color: var(--ds-state-warning-text);
 }
 
 .wh-auth-form {
@@ -363,19 +362,19 @@ body[data-view="water-heater"] .water-heater-auth {
   display: grid;
   gap: 4px;
   font-size: 12px;
-  color: #324b3e;
+  color: var(--ds-text-secondary);
 }
 
 .wh-auth-form input,
 .wh-auth-form select {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #cddfd4;
+  border: 1px solid var(--ds-border-strong);
   border-radius: 10px;
   padding: 9px 11px;
   font-size: 16px;
-  color: #173226;
-  background: #fff;
+  color: var(--ds-text-primary);
+  background: var(--ds-surface-card);
 }
 
 .wh-auth-row {
@@ -393,15 +392,15 @@ body[data-view="water-heater"] .water-heater-auth {
 .wh-auth-error {
   margin: 0;
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--ds-state-error-text);
   min-height: 16px;
 }
 
 .wh-auth-prompt {
   margin: 0;
   font-size: 12px;
-  color: #1f5e3e;
-  background: #edf6f0;
+  color: var(--ds-brand-text);
+  background: var(--ds-brand-soft);
   padding: 8px 10px;
   border-radius: 10px;
   line-height: 1.45;
