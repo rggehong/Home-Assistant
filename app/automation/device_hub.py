@@ -131,6 +131,8 @@ async def read_device_state(
             return {
                 "online": bool(raw.get("online") or raw.get("reachable")),
                 "power": bool(raw.get("power")),
+                "volume": raw.get("volume"),
+                "mute": raw.get("mute"),
             }
         if device_id == "hood":
             raw = await asyncio.wait_for(main_module.range_hood.status(), timeout=timeout)
@@ -158,6 +160,34 @@ async def read_device_state(
                 "state": raw.get("state") or raw.get("status_text"),
                 "battery": raw.get("battery"),
             }
+        if device_id == "hotata":
+            # Keep force=False to avoid aggressive polling that conflicts with the official App
+            raw = await asyncio.wait_for(main_module.hotata.status(force=False), timeout=timeout)
+            return {
+                "online": bool(raw.get("online")),
+                "light": raw.get("light"),
+                "disinfection": raw.get("disinfection"),
+                "motor_mode": raw.get("motor_mode"),
+            }
+        if device_id == "ezviz":
+            raw = await asyncio.wait_for(main_module.ezviz.status(), timeout=timeout)
+            cams = raw.get("cameras") if isinstance(raw.get("cameras"), list) else []
+            total = len(cams)
+            online_cnt = sum(1 for c in cams if isinstance(c, dict) and c.get("online"))
+            return {
+                "online": bool(raw.get("configured")),
+                "online_count": online_cnt,
+                "total_count": total,
+                "all_online": total > 0 and online_cnt == total,
+            }
+        if device_id == "xiaomi-scale":
+            raw = main_module.xiaomi_scale.summary()
+            return {
+                "online": True,
+                "latest_kg": raw.get("latest_kg"),
+                "count": raw.get("count", 0),
+                "latest_at": raw.get("latest_at"),
+            }
         if device_id.startswith("ac:"):
             ac_id = device_id.split(":", 1)[1]
             for d in main_module.registry.cached():
@@ -177,6 +207,7 @@ async def read_device_state(
                         "lower_outlet": d.get("lower_outlet"),
                         "anti_direct": d.get("anti_direct"),
                         "turbo": d.get("turbo"),
+                        "xfan": d.get("xfan"),
                         "health": d.get("health"),
                     }
             return {"online": False}
@@ -301,10 +332,33 @@ async def execute_device_action(
                 return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "插座回读不匹配"}
 
             if device_id == "tv":
-                val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
-                res = await asyncio.wait_for(main_module.sony_tv.set_power_verified(val), timeout=timeout)
-                ok = isinstance(res, dict) and _matches_expected(res.get("power"), val)
-                return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "电视电源回读未确认"}
+                from app.sony import TVCommand
+                if action_type in ("device_on", "device_off") or prop == "power":
+                    val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
+                    res = await asyncio.wait_for(main_module.sony_tv.set_power_verified(val), timeout=timeout)
+                    ok = isinstance(res, dict) and _matches_expected(res.get("power"), val)
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "电视电源回读未确认"}
+                if prop == "volume":
+                    vol = int(value)
+                    res = await asyncio.wait_for(main_module.sony_tv.command(TVCommand(volume=vol)), timeout=timeout)
+                    ok = isinstance(res, dict) and (res.get("volume") is None or _matches_expected(res.get("volume"), vol))
+                    return {"ok": ok, "confirmed": isinstance(res, dict) and _matches_expected(res.get("volume"), vol), "offline": False, "state": res, "error": "" if ok else "电视音量回读未确认"}
+                if prop == "mute":
+                    muted = bool(value)
+                    res = await asyncio.wait_for(main_module.sony_tv.command(TVCommand(mute=muted)), timeout=timeout)
+                    ok = isinstance(res, dict) and (res.get("mute") is None or _matches_expected(res.get("mute"), muted))
+                    return {"ok": ok, "confirmed": isinstance(res, dict) and _matches_expected(res.get("mute"), muted), "offline": False, "state": res, "error": "" if ok else "电视静音回读未确认"}
+                if prop == "remote":
+                    key = _norm_enum_val(value)
+                    res = await asyncio.wait_for(main_module.sony_tv.command(TVCommand(remote=key)), timeout=timeout)
+                    ok = isinstance(res, dict) and not res.get("error")
+                    return {"ok": ok, "confirmed": False, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "电视遥控指令失败"}
+                if prop == "launch_app":
+                    app_id = _norm_enum_val(value)
+                    res = await asyncio.wait_for(main_module.sony_tv.launch_app(app_id), timeout=timeout)
+                    ok = isinstance(res, dict) and not res.get("error")
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "电视启动应用失败"}
+                return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"电视不支持属性 {prop}"}
 
             if device_id == "hood":
                 from app.ailink_kitchen import RangeHoodCommand
@@ -348,6 +402,33 @@ async def execute_device_action(
                 confirmed = isinstance(res, dict) and not res.get("error")
                 return {"ok": confirmed, "confirmed": confirmed, "offline": False, "state": res, "error": "" if confirmed else "追觅指令未被确认"}
 
+            if device_id == "hotata":
+                from app.hotata import HotataCommand
+                if prop in ("light", "disinfection"):
+                    enabled = bool(value)
+                    res = await asyncio.wait_for(
+                        main_module.hotata.command(HotataCommand(action=prop, enabled=enabled)),
+                        timeout=timeout,
+                    )
+                    ok = isinstance(res, dict) and not res.get("error")
+                    confirmed = ok and _matches_expected(res.get(prop), enabled)
+                    return {"ok": confirmed, "confirmed": confirmed, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if confirmed else "晾衣机回读未确认"}
+                act = _norm_enum_val(value or params.get("action"))
+                if act not in allowed_option_values("hotata", "action", main_module):
+                    return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"晾衣机不支持动作 {act}"}
+                res = await asyncio.wait_for(
+                    main_module.hotata.command(HotataCommand(action=act)),
+                    timeout=timeout,
+                )
+                ok = isinstance(res, dict) and not res.get("error")
+                return {"ok": ok, "confirmed": ok, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "晾衣机指令失败"}
+
+            if device_id in ("ezviz", "xiaomi-scale"):
+                return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"设备 {device_id} 为只读监测设备，不支持控制指令"}
+
+            if device_id == "ais-light":
+                return {"ok": False, "confirmed": False, "offline": False, "state": {}, "error": "蓝牙灯具(ais-light)尚未完成实机绑定验证，暂不开放自动化控制"}
+
             if device_id.startswith("ac:"):
                 ac_id = device_id.split(":", 1)[1]
                 kwargs: dict[str, Any] = {}
@@ -363,7 +444,7 @@ async def execute_device_action(
                     kwargs["target_temperature"] = float(value)
                 elif prop in ("fan_speed", "vertical_swing", "horizontal_swing"):
                     kwargs[prop] = _norm_enum_val(value)
-                elif prop in ("power", "sleep", "light", "quiet", "lower_outlet", "anti_direct", "turbo", "health"):
+                elif prop in ("power", "sleep", "light", "quiet", "lower_outlet", "anti_direct", "turbo", "xfan", "health"):
                     kwargs[prop] = bool(value)
                 else:
                     return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"空调不支持属性 {prop}"}

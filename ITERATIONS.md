@@ -2,6 +2,16 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-4：全部设备能力补齐（注册表 + device_hub 全设备覆盖）
+- **索尼电视扩展能力（`tv`）**：基于 `app/sony.py` 真实协议补齐 `volume`（`0–100%`）、`mute`、`remote`（11 个真实按键，指令下发不伪造回读确认）与 `launch_app`（`bilibili` / `iqiyi` / `iptv` / `netease`）。
+- **新增剩余 4 类设备至注册表与 `device_hub`**：
+  - `hotata`（好太太晾衣机）：按需读取固定使用 `force=False`（绝不恢复后台轮询以免影响官方 App），支持 `light`、`disinfection`、`motor_mode`（只读）与 `action`（`up`/`down`/`stop`/`best_position`）。
+  - `ezviz`（萤石摄像头）：只读监测 `online_count`、`total_count`、`all_online`（禁止写入）。
+  - `xiaomi-scale`（小米体脂秤）：只读汇总 `latest_kg`、`count`（复用 `summary()`，不触发 BLE 扫描，禁止写入）。
+  - `ais-light`（蓝牙灯具）：如实标记 `verification_status="unverified"` / `availability="unverified"` 并禁止自动化写入，待实机绑定验证后再开放。
+- **格力空调精确化（`ac:*`）**：修正 `target_temperature` `step` 为 `0.5`（对齐 `main.Command` 的 `multiple_of=0.5`），并在 `AC_EXTRA_FLAGS` 中补齐 `xfan`（干燥防霉，仅在机型实际支持时动态暴露）。
+- **验证**：新增 `tests/test_capabilities_a6_4.py`（4 项用例），全量 **194/194 Python 单测 + 全量 Node 安全/导航回归**全通，服务健康检查 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — A6-3：统一设备能力注册机制（Device Capability Registry）
 - **新增轻量级能力注册中心（`app/automation/capabilities.py`）**：建立 `CapabilitySpec` / `DeviceSpec` 单一事实源（`REGISTRY_VERSION = "1.0"`），覆盖 `device_type`、`device_id`、`capability`、`display_name`、`property`、`action`、`event`、`data_type`、`allowed_values`、`min/max/step`、`unit`、`readable/writable`、`trigger/condition/action/schedule_supported`、`availability`、`constraints`、`confirmation_required`、`safety_level` 与 `verification_status`；动态适配格力空调机型能力，绝不虚构未支持的功能。
 - **增量复用与参数校验（`app/automation/device_hub.py`）**：移除重复硬编码的选项/标签常量并由 `capabilities.py` 统一导出，`list_capabilities()` 直接基于注册表输出兼容格式；`execute_device_action()` 增加 `validate_action_against_registry()` 写前校验（拦截只读属性、越界数值与非法枚举值，蒸烤箱动作清单直接复用注册表）。
