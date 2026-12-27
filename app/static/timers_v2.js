@@ -1079,9 +1079,12 @@
       return `${when}${condTxt} 执行：${ed.actions.map(describeAction).join(" → ")}${fu}`;
     }
 
-    function renderEditor() {
+    function renderEditor(opts = {}) {
       const ed = state.editor;
       if (!dialog || !ed) return;
+      const prevBody = dialog.querySelector(".tc-dialog-body");
+      const prevScroll = prevBody ? prevBody.scrollTop : 0;
+      const prevDetails = Array.from(dialog.querySelectorAll("details.tc-details")).map((d) => d.open);
 
       const kindPills = ["countdown", "once", "daily", "workdays", "weekends", "weekly"]
         .map((k) => `<button type="button" class="tc-pill-btn${ed.schedule_kind === k ? " is-active" : ""}" data-ed-kind="${k}">${SCHEDULE_KIND_LABELS[k]}</button>`)
@@ -1265,6 +1268,25 @@
           </div>
         </div>
       `;
+
+      // Restore <details> open states and scroll position so edits never jump back to top
+      const nextDetails = dialog.querySelectorAll("details.tc-details");
+      prevDetails.forEach((wasOpen, i) => {
+        if (nextDetails[i] && wasOpen) nextDetails[i].open = true;
+      });
+      const nextBody = dialog.querySelector(".tc-dialog-body");
+      if (nextBody) {
+        if (opts && opts.scrollToNewNode) {
+          const nodes = nextBody.querySelectorAll(".tc-wf-node, .tc-action-box");
+          const last = nodes[nodes.length - 1];
+          nextBody.scrollTop = prevScroll;
+          if (last && typeof last.scrollIntoView === "function") {
+            last.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }
+        } else if (prevScroll > 0) {
+          nextBody.scrollTop = prevScroll;
+        }
+      }
     }
 
     function resolveActionTarget(ed, path) {
@@ -1523,7 +1545,7 @@
         }
 
         if (ev.target.closest("[data-ed-add-act]")) {
-          if (ed.actions.length < 12) { ed.actions.push(makeDefaultAction()); renderEditor(); }
+          if (ed.actions.length < 12) { ed.actions.push(makeDefaultAction()); renderEditor({ scrollToNewNode: true }); }
           return;
         }
         const delAct = ev.target.closest("[data-ed-del-act]");
@@ -1550,7 +1572,7 @@
         if (wfAdd) {
           if (ed.workflow_nodes.length < 24) {
             ed.workflow_nodes.push(makeDefaultWorkflowNode(wfAdd.dataset.wfAdd));
-            renderEditor();
+            renderEditor({ scrollToNewNode: true });
           }
           return;
         }
