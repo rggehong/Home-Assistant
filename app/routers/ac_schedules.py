@@ -19,7 +19,7 @@ async def devices(refresh: bool = True) -> list[dict[str, Any]]:
     return main.registry.cached()
 
 
-@router.post("/api/discover", dependencies=[Depends(main.require_token)])
+@router.post("/api/discover", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def discover() -> list[dict[str, Any]]:
     return await main.registry.discover()
 
@@ -32,7 +32,7 @@ async def device(device_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="device not found") from exc
 
 
-@router.post("/api/devices/{device_id}/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/devices/{device_id}/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def command(device_id: str, payload: main.Command) -> dict[str, Any]:
     try:
         return await main.registry.command(device_id, payload)
@@ -49,7 +49,7 @@ async def list_schedules() -> list[dict[str, Any]]:
     )
 
 
-@router.post("/api/schedules", dependencies=[Depends(main.require_token)])
+@router.post("/api/schedules", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def create_schedule(payload: main.ScheduleCreate) -> dict[str, Any]:
     if payload.device_id == main.SONY_TV_DEVICE_ID:
         if not main.sony_tv.configured:
@@ -72,7 +72,7 @@ async def create_schedule(payload: main.ScheduleCreate) -> dict[str, Any]:
     return main.schedules.add(payload)
 
 
-@router.delete("/api/schedules/{schedule_id}", dependencies=[Depends(main.require_token)])
+@router.delete("/api/schedules/{schedule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def delete_schedule(schedule_id: str) -> dict[str, bool]:
     item = main.schedules.items.get(schedule_id)
     if not item:

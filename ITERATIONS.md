@@ -2,6 +2,13 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 全量 API 接口审计与 Phase R1–R3 修复（自动化 P0 缺陷 + 能力扩展 + 同源安全统一）
+- **API 资产与能力审计归档**：新增 `docs/api/API_INVENTORY.md`（106 条路由 + 协议通道）、`docs/api/DEVICE_CAPABILITY_MATRIX.md`（15 类设备全链路矩阵）与 `docs/api/API_AUDIT_REPORT.md`。
+- **Phase R1（P0/P1 缺陷修复，`app/automation/device_hub.py`）**：修复自动化引擎调用 `main_module.opple`（应为 `opple_light`）导致的 100% `AttributeError`；修复空调目标温度传入 `temperature`（应为 `target_temperature`）导致的 100% `HTTP 422`；统一所有设备动作的诚实回读确认判定（不再无条件返回 `confirmed=True`，且热水器不再以缓存字段掩盖 `command_confirmed=False`）。
+- **Phase R2（能力扩展与 MQTT 防乱序）**：`app/automation/device_hub.py` 补齐格力空调按机型能力动态暴露的 `fan_speed`/`vertical_swing`/`horizontal_swing`/`sleep`/`light`/`quiet`/`lower_outlet`/`anti_direct`/`turbo`/`health`、油烟机风速/延时/烟灶联动/清洁锁屏、净水机保温温度/补水模式、蒸烤箱（`oven`）及追觅扫地机（`dreame`）10 项动作；`app/water_heater.py` 为华为 MQTT 入站报文增加基于时间戳的乱序旧包丢弃保护。
+- **Phase R3（安全一致性与轮询显式化）**：抽取共享 `main.require_same_origin(request)` 消除 4 份重复实现并覆盖全部鉴权写接口；`GET /api/aligenie/setup` 与 `GET /api/aligenie/personal/setup` 默认脱敏密钥（显式 `?reveal=true` 才返回）；`app/static/h5.js` 显式列出 `hood`/`oven` `10_000ms` 轮询周期。
+- **验证**：新增 `tests/test_api_audit_fixes.py`（7 项专项用例），全量 **166/166 Python 单测 + 全量 Node 安全/导航回归**全部通过，服务健康检查 `SERVICE_HEALTHY`。
+
 ## 2026-12-27 — 空调控制页（#controlView）UI/UX 专项缺陷审计与增量修复
 - **顶部背景无缝衔接与图标统一**（`h5.html`、`h5_theme_v21.css`）：同步首屏防闪烁脚本读取 `smartHomeThemeV3`（默认 `neutral`），移除空调页顶部 `bg-ambient` 与 `.climate-card::before` 叠加光晕，消除状态栏/导航/卡片之间的灰蓝暖分层；统一顶部 4 枚功能图标尺寸（`18px` / `40×40px` 触控区）并与左返回箭头垂直居中。
 - **温度仪表盘几何对齐与状态语义修正**（`h5.js`、`h5_theme_v21.css`）：修正滑块半径由 `42%` 至 `46.5%` 并收紧 `11px` 圆弧轨道，使滑块精确居中于圆弧中心线；以绝对定位 `°C` 单位实现温度数字几何居中并增大内圈空间，消除室温文字截断与圆弧重叠；补全自动/制冷/除湿/送风/制热 5 档语义色，关机态仪表盘与选中模式退为中性灰，电源键仅表达开关状态避免与模式色混淆。

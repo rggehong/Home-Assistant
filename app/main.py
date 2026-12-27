@@ -856,6 +856,21 @@ def _same_secret(left: str, right: str) -> bool:
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
+
+
+def require_same_origin(request: Request) -> None:
+    """Block cross-origin browser CSRF on cookie-authenticated write endpoints."""
+    origin = request.headers.get("origin")
+    site = request.headers.get("sec-fetch-site")
+    same_origin = f"{'https' if _secure_cookie(request) else 'http'}://{request.url.netloc}"
+    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
+    trusted_origins = {same_origin}
+    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
+        trusted_origins.add(f"https://{public_url.netloc}")
+    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+
+
 def require_token(
     request: Request,
     authorization: str | None = Header(default=None),

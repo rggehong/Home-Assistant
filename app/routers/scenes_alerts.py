@@ -30,7 +30,7 @@ async def list_scenes() -> list[dict[str, Any]]:
     return main.scene_manager.list_scenes()
 
 
-@router.post("/api/scenes/{scene_id}/run", dependencies=[Depends(main.require_token)])
+@router.post("/api/scenes/{scene_id}/run", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def run_scene(scene_id: str, request: Request, response: Response) -> dict[str, Any]:
     _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
@@ -60,7 +60,7 @@ async def get_alert_config() -> dict[str, Any]:
     return main.alert_monitor.public_config()
 
 
-@router.put("/api/alerts/config", dependencies=[Depends(main.require_token)])
+@router.put("/api/alerts/config", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def update_alert_config(payload: AlertConfigUpdate, request: Request, response: Response) -> dict[str, Any]:
     _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
@@ -70,7 +70,7 @@ async def update_alert_config(payload: AlertConfigUpdate, request: Request, resp
         raise HTTPException(status_code=500, detail=f"告警配置保存失败: {exc}") from exc
 
 
-@router.post("/api/alerts/test", dependencies=[Depends(main.require_token)])
+@router.post("/api/alerts/test", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def test_alert_push(request: Request, response: Response) -> dict[str, Any]:
     _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"

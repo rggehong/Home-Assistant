@@ -366,6 +366,7 @@ class WaterHeaterController:
         self._last_device: RemoteDeviceDescriptor | None = None
         self._last_discovered: list[dict[str, Any]] = []
         self._last_services: dict[str, dict[str, Any]] = {}
+        self._last_mqtt_ts: dict[str, float] = {}
         self._last_online: bool = False
         self._last_parsed: dict[str, Any] = {}
         self._snapshot_at: float = 0.0
@@ -474,6 +475,24 @@ class WaterHeaterController:
                         updates[sid] = dict(data)
         if not updates:
             return
+        raw_ts = msg.header.get("timestamp") or msg.header.get("msgTime") or msg.body.get("timestamp")
+        msg_ts = None
+        if raw_ts is not None:
+            try:
+                msg_ts = float(raw_ts)
+            except (TypeError, ValueError):
+                msg_ts = None
+        if msg_ts is not None:
+            fresh_updates: dict[str, dict[str, Any]] = {}
+            for sid, data in updates.items():
+                prev_ts = self._last_mqtt_ts.get(sid)
+                if prev_ts is not None and msg_ts < prev_ts:
+                    continue
+                self._last_mqtt_ts[sid] = msg_ts
+                fresh_updates[sid] = data
+            updates = fresh_updates
+            if not updates:
+                return
         merged = {sid: dict(vals) for sid, vals in self._last_services.items()}
         for sid, data in updates.items():
             cur = dict(merged.get(sid) or {})

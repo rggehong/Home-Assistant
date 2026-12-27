@@ -101,6 +101,8 @@ const realtimeRefreshIntervals = {
   dreame: 10_000,
   purifier: 10_000,
   "water-heater": 10_000,
+  hood: 10_000,
+  oven: 10_000,
   hotata: 0,
 };
 

@@ -33,7 +33,7 @@ async def xiaomi_scale_preferences() -> dict[str, Any]:
     return main.xiaomi_scale.preferences()
 
 
-@router.put("/api/xiaomi-scale/preferences", dependencies=[Depends(main.require_token)])
+@router.put("/api/xiaomi-scale/preferences", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def update_xiaomi_scale_preferences(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         return main.xiaomi_scale.update_preferences(payload)

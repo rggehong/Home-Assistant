@@ -36,7 +36,7 @@ async def tv_foreground() -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.post("/api/tv/apps/{app_id}", dependencies=[Depends(main.require_token)])
+@router.post("/api/tv/apps/{app_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def tv_launch_app(app_id: str) -> dict[str, Any]:
     try:
         return await main.sony_tv.launch_app(app_id)
@@ -44,7 +44,7 @@ async def tv_launch_app(app_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/tv/cleanup", dependencies=[Depends(main.require_token)])
+@router.post("/api/tv/cleanup", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def tv_cleanup_apps() -> dict[str, Any]:
     try:
         return await main.sony_tv.cleanup_apps()
@@ -52,7 +52,7 @@ async def tv_cleanup_apps() -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/tv/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/tv/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def tv_command(payload: main.TVCommand) -> dict[str, Any]:
     try:
         return await main.sony_tv.command(payload)

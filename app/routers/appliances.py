@@ -30,7 +30,7 @@ async def aupu_status() -> dict[str, Any]:
     return await main.aupu.status()
 
 
-@router.post("/api/aupu/qr/start", dependencies=[Depends(main.require_token)])
+@router.post("/api/aupu/qr/start", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def aupu_qr_start(payload: main.AupuQrStartRequest) -> dict[str, Any]:
     try:
         return await main.aupu.start_qr(payload)
@@ -79,7 +79,7 @@ async def _change_aupu(payload: main.AupuCommand, *, timed: bool = False) -> dic
         return {"device": result, "schedule": timer} if timer else result
 
 
-@router.post("/api/aupu/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/aupu/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def aupu_command(payload: main.AupuCommand) -> dict[str, Any]:
     try:
         res = await _change_aupu(payload)
@@ -92,7 +92,7 @@ async def aupu_command(payload: main.AupuCommand) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/aupu/timed-mode", dependencies=[Depends(main.require_token)])
+@router.post("/api/aupu/timed-mode", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def aupu_timed_mode(payload: main.AupuTimedMode) -> dict[str, Any]:
     try:
         return await _change_aupu(main.AupuCommand(mode=payload.mode), timed=True)
@@ -105,7 +105,7 @@ async def hotata_status() -> dict[str, Any]:
     return await main.hotata.status()
 
 
-@router.post("/api/hotata/login", dependencies=[Depends(main.require_token)])
+@router.post("/api/hotata/login", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def hotata_login(payload: main.HotataLoginRequest) -> dict[str, Any]:
     try:
         return await main.hotata.login(payload)
@@ -113,7 +113,7 @@ async def hotata_login(payload: main.HotataLoginRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/hotata/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/hotata/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def hotata_command(payload: main.HotataCommand) -> dict[str, Any]:
     try:
         return await main.hotata.command(payload)
@@ -121,7 +121,7 @@ async def hotata_command(payload: main.HotataCommand) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.put("/api/hotata/settings", dependencies=[Depends(main.require_token)])
+@router.put("/api/hotata/settings", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def hotata_settings(payload: main.HotataSettings) -> dict[str, Any]:
     try:
         return await main.hotata.update_settings(payload)
@@ -134,7 +134,7 @@ async def plug_status() -> dict[str, Any]:
     return await main.plug.status()
 
 
-@router.post("/api/plug/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/plug/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def plug_command(payload: main.PlugCommand) -> dict[str, Any]:
     try:
         res = await main.plug.command(payload)
@@ -152,7 +152,7 @@ async def opple_status() -> dict[str, Any]:
     return await main.opple_light.status()
 
 
-@router.post("/api/opple/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/opple/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def opple_command(payload: main.OppleCommand) -> dict[str, Any]:
     try:
         res = await main.opple_light.command(payload)
@@ -170,7 +170,7 @@ async def ais_light_status() -> dict[str, Any]:
     return await main.ais_light.status()
 
 
-@router.post("/api/ais-light/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/ais-light/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def ais_light_command(payload: main.AisLightCommand) -> dict[str, Any]:
     try:
         return await main.ais_light.command(payload)
@@ -178,7 +178,7 @@ async def ais_light_command(payload: main.AisLightCommand) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/ais-light/bind", dependencies=[Depends(main.require_token)])
+@router.post("/api/ais-light/bind", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def ais_light_bind() -> dict[str, Any]:
     try:
         return await main.ais_light.bind()
@@ -196,7 +196,7 @@ async def list_purifier_schedules() -> list[dict[str, Any]]:
     return main.purifier_schedules.list_rules()
 
 
-@router.post("/api/purifier/schedules", dependencies=[Depends(main.require_token)])
+@router.post("/api/purifier/schedules", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def create_purifier_schedule(payload: PurifierScheduleCreate, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -205,7 +205,7 @@ async def create_purifier_schedule(payload: PurifierScheduleCreate, response: Re
         raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
 
 
-@router.put("/api/purifier/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+@router.put("/api/purifier/schedules/{rule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def update_purifier_schedule(rule_id: str, payload: PurifierScheduleUpdate, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -216,7 +216,7 @@ async def update_purifier_schedule(rule_id: str, payload: PurifierScheduleUpdate
         raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
 
 
-@router.delete("/api/purifier/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+@router.delete("/api/purifier/schedules/{rule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def delete_purifier_schedule(rule_id: str, response: Response) -> dict[str, bool]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -226,7 +226,7 @@ async def delete_purifier_schedule(rule_id: str, response: Response) -> dict[str
         raise HTTPException(status_code=404, detail="定时规则不存在") from exc
 
 
-@router.post("/api/purifier/captcha", dependencies=[Depends(main.require_token)])
+@router.post("/api/purifier/captcha", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def purifier_captcha(payload: main.PurifierSmsRequest) -> dict[str, Any]:
     try:
         return await main.purifier.send_captcha(payload)
@@ -234,7 +234,7 @@ async def purifier_captcha(payload: main.PurifierSmsRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/purifier/login", dependencies=[Depends(main.require_token)])
+@router.post("/api/purifier/login", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def purifier_login(payload: main.PurifierLoginRequest) -> dict[str, Any]:
     try:
         return await main.purifier.login(payload)
@@ -242,19 +242,11 @@ async def purifier_login(payload: main.PurifierLoginRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/purifier/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/purifier/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def purifier_command(payload: main.PurifierCommand, request: Request, response: Response) -> dict[str, Any]:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
-    origin = request.headers.get("origin")
-    site = request.headers.get("sec-fetch-site")
-    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
-    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
-    trusted_origins = {same_origin}
-    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
-        trusted_origins.add(f"https://{public_url.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
-        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    main.require_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         res = await main.purifier.set_control(payload)
@@ -275,18 +267,10 @@ async def hood_status(refresh: bool = False) -> dict[str, Any]:
 def _check_kitchen_origin(request: Request) -> None:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPException(status_code=415, detail="此操作需要 JSON 请求")
-    origin = request.headers.get("origin")
-    site = request.headers.get("sec-fetch-site")
-    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
-    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
-    trusted_origins = {same_origin}
-    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
-        trusted_origins.add(f"https://{public_url.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
-        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    main.require_same_origin(request)
 
 
-@router.post("/api/hood/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/hood/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def hood_command(payload: RangeHoodCommand, request: Request, response: Response) -> dict[str, Any]:
     _check_kitchen_origin(request)
     response.headers["Cache-Control"] = "no-store"
@@ -301,7 +285,7 @@ async def oven_status(refresh: bool = False) -> dict[str, Any]:
     return await main.steam_oven.status(refresh=refresh)
 
 
-@router.post("/api/oven/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/oven/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def oven_command(payload: SteamOvenCommand, request: Request, response: Response) -> dict[str, Any]:
     _check_kitchen_origin(request)
     response.headers["Cache-Control"] = "no-store"
@@ -316,7 +300,7 @@ async def list_oven_schedules() -> list[dict[str, Any]]:
     return main.oven_schedules.list_rules()
 
 
-@router.post("/api/oven/schedules", dependencies=[Depends(main.require_token)])
+@router.post("/api/oven/schedules", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def create_oven_schedule(payload: OvenScheduleCreate, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -325,7 +309,7 @@ async def create_oven_schedule(payload: OvenScheduleCreate, response: Response) 
         raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
 
 
-@router.put("/api/oven/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+@router.put("/api/oven/schedules/{rule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def update_oven_schedule(rule_id: str, payload: OvenScheduleUpdate, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -338,7 +322,7 @@ async def update_oven_schedule(rule_id: str, payload: OvenScheduleUpdate, respon
         raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
 
 
-@router.delete("/api/oven/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+@router.delete("/api/oven/schedules/{rule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def delete_oven_schedule(rule_id: str, response: Response) -> dict[str, bool]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -353,7 +337,7 @@ async def water_heater_status(response: Response, refresh: bool = False) -> dict
     response.headers["Cache-Control"] = "no-store"
     return await main.water_heater.status(force=refresh)
 
-@router.post("/api/water-heater/auth/begin", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/auth/begin", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def water_heater_auth_begin(payload: HuaweiAuthBeginRequest, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -362,7 +346,7 @@ async def water_heater_auth_begin(payload: HuaweiAuthBeginRequest, response: Res
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/water-heater/auth/send-code", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/auth/send-code", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def water_heater_auth_send_code(payload: HuaweiAuthSendCodeRequest, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -371,7 +355,7 @@ async def water_heater_auth_send_code(payload: HuaweiAuthSendCodeRequest, respon
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/water-heater/auth/verify", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/auth/verify", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def water_heater_auth_verify(payload: HuaweiAuthVerifyRequest, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -380,29 +364,21 @@ async def water_heater_auth_verify(payload: HuaweiAuthVerifyRequest, response: R
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/water-heater/auth/logout", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/auth/logout", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def water_heater_auth_logout(response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     return await main.water_heater.logout()
 
 
-@router.post("/api/water-heater/select", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/select", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def water_heater_select(payload: WaterHeaterSelectRequest, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     return await main.water_heater.select_device(payload.dev_id)
 
 
-@router.post("/api/water-heater/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def water_heater_command(payload: WaterHeaterCommand, request: Request, response: Response) -> dict[str, Any]:
-    origin = request.headers.get("origin")
-    site = request.headers.get("sec-fetch-site")
-    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
-    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
-    trusted_origins = {same_origin}
-    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
-        trusted_origins.add(f"https://{public_url.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
-        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    main.require_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
         changed = [k for k in ('power', 'preheat', 'boost', 'target_temperature', 'mode') if getattr(payload, k, None) is not None]
@@ -417,7 +393,7 @@ async def list_water_heater_schedules() -> list[dict[str, Any]]:
     return main.zero_cold_schedules.list_rules()
 
 
-@router.post("/api/water-heater/schedules", dependencies=[Depends(main.require_token)])
+@router.post("/api/water-heater/schedules", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def create_water_heater_schedule(payload: ZeroColdScheduleCreate, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -426,7 +402,7 @@ async def create_water_heater_schedule(payload: ZeroColdScheduleCreate, response
         raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
 
 
-@router.put("/api/water-heater/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+@router.put("/api/water-heater/schedules/{rule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def update_water_heater_schedule(rule_id: str, payload: ZeroColdScheduleUpdate, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -437,7 +413,7 @@ async def update_water_heater_schedule(rule_id: str, payload: ZeroColdScheduleUp
         raise HTTPException(status_code=500, detail=f"定时保存失败：{exc}") from exc
 
 
-@router.delete("/api/water-heater/schedules/{rule_id}", dependencies=[Depends(main.require_token)])
+@router.delete("/api/water-heater/schedules/{rule_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def delete_water_heater_schedule(rule_id: str, response: Response) -> dict[str, bool]:
     response.headers["Cache-Control"] = "no-store"
     try:
@@ -461,7 +437,7 @@ async def dreame_status() -> dict[str, Any]:
     return await main.dreame.status()
 
 
-@router.post("/api/dreame/login", dependencies=[Depends(main.require_token)])
+@router.post("/api/dreame/login", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def dreame_login(payload: main.DreameLoginRequest) -> dict[str, Any]:
     try:
         return await main.dreame.login(payload)
@@ -469,7 +445,7 @@ async def dreame_login(payload: main.DreameLoginRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/dreame/command", dependencies=[Depends(main.require_token)])
+@router.post("/api/dreame/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def dreame_command(payload: main.DreameCommand) -> dict[str, Any]:
     try:
         return await main.dreame.command(payload)
@@ -477,7 +453,7 @@ async def dreame_command(payload: main.DreameCommand) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/dreame/setting", dependencies=[Depends(main.require_token)])
+@router.post("/api/dreame/setting", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def dreame_setting(payload: main.DreameSettingRequest) -> dict[str, Any]:
     try:
         return await main.dreame.setting(payload)

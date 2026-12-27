@@ -10,6 +10,47 @@ logger = logging.getLogger("gree_home.automation.hub")
 # Local LAN devices can be polled briskly; cloud devices use gentler intervals or MQTT push.
 LAN_DEVICE_IDS = {"aupu", "opple", "plug", "tv"}
 
+VERTICAL_SWING_LABELS = {
+    "full": "自动扫风",
+    "upper": "上方定格",
+    "upper_middle": "偏上定格",
+    "middle": "中间定格",
+    "lower_middle": "偏下定格",
+    "lower": "下方定格",
+}
+
+HORIZONTAL_SWING_LABELS = {
+    "full": "自动扫风",
+    "left": "左侧定格",
+    "left_center": "偏左定格",
+    "center": "中间定格",
+    "right_center": "偏右定格",
+    "right": "右侧定格",
+}
+
+DREAME_ACTIONS = [
+    {"value": "start", "label": "开始清扫"},
+    {"value": "pause", "label": "暂停清扫"},
+    {"value": "charge", "label": "回充"},
+    {"value": "stop", "label": "停止"},
+    {"value": "auto_empty", "label": "自动集尘"},
+    {"value": "wash_mop", "label": "清洗拖布"},
+    {"value": "stop_washing", "label": "停止洗布"},
+    {"value": "dry_mop", "label": "烘干拖布"},
+    {"value": "stop_drying", "label": "停止烘干"},
+    {"value": "locate", "label": "定位发声"},
+]
+
+OVEN_ACTIONS = [
+    {"value": "power_on", "label": "开机"},
+    {"value": "power_off", "label": "关机"},
+    {"value": "light_on", "label": "打开炉灯"},
+    {"value": "light_off", "label": "关闭炉灯"},
+    {"value": "pause", "label": "暂停烹饪"},
+    {"value": "resume", "label": "继续烹饪"},
+    {"value": "stop", "label": "停止烹饪"},
+]
+
 
 def is_lan_device(device_id: str) -> bool:
     return device_id in LAN_DEVICE_IDS or device_id.startswith("ac:")
@@ -23,6 +64,23 @@ def resource_key_for(device_id: str, prop: str | None, action_type: str) -> str:
     if action_type == "device_set_mode":
         return f"{device_id}:mode"
     return f"{device_id}:state"
+
+
+def _norm_enum_val(val: Any) -> str:
+    return str(val or "").strip().lower()
+
+
+def _matches_expected(observed: Any, expected: Any) -> bool:
+    if expected is None:
+        return True
+    if isinstance(expected, bool):
+        return bool(observed) is expected
+    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
+        try:
+            return float(observed) == float(expected)
+        except (TypeError, ValueError):
+            return False
+    return _norm_enum_val(observed) == _norm_enum_val(expected)
 
 
 def list_capabilities(main_module: Any) -> list[dict[str, Any]]:
@@ -88,6 +146,17 @@ def list_capabilities(main_module: Any) -> list[dict[str, Any]]:
             "protocol": "AI-LiNK",
             "properties": [
                 {"key": "heating", "label": "加热开关", "type": "bool", "writable": True},
+                {"key": "keep_warm", "label": "保温温度(℃)", "type": "number", "min": 45, "max": 98, "writable": True},
+                {
+                    "key": "refill",
+                    "label": "补水模式",
+                    "type": "enum",
+                    "writable": True,
+                    "options": [
+                        {"value": "smart", "label": "智能补水"},
+                        {"value": "empty_tank", "label": "排空后补水"},
+                    ],
+                },
                 {"key": "tds", "label": "净水 TDS", "type": "number", "writable": False},
             ],
             "actions": ["device_set_value", "device_on", "device_off"],
@@ -133,8 +202,31 @@ def list_capabilities(main_module: Any) -> list[dict[str, Any]]:
             "properties": [
                 {"key": "power", "label": "电源开关", "type": "bool", "writable": True},
                 {"key": "light", "label": "灶台照明", "type": "bool", "writable": True},
+                {"key": "wind_speed", "label": "风速档位(0-4)", "type": "number", "min": 0, "max": 4, "writable": True},
+                {"key": "delay_minutes", "label": "延时关机(分钟)", "type": "number", "min": 0, "max": 3, "writable": True},
+                {"key": "linkage", "label": "烟灶联动", "type": "bool", "writable": True},
+                {"key": "cleaning_lock", "label": "清洁锁屏", "type": "bool", "writable": True},
             ],
             "actions": ["device_on", "device_off", "device_set_value"],
+        },
+        {
+            "device_id": "oven",
+            "name": "史密斯蒸烤箱",
+            "room": "厨卫",
+            "protocol": "AI-LiNK",
+            "properties": [
+                {"key": "power", "label": "电源状态", "type": "bool", "writable": False},
+                {"key": "door_open", "label": "炉门状态", "type": "bool", "writable": False},
+                {"key": "device_status", "label": "工作状态", "type": "string", "writable": False},
+                {
+                    "key": "action",
+                    "label": "控制指令",
+                    "type": "enum",
+                    "writable": True,
+                    "options": OVEN_ACTIONS,
+                },
+            ],
+            "actions": ["device_set_mode", "device_off"],
         },
         {
             "device_id": "dreame",
@@ -144,39 +236,92 @@ def list_capabilities(main_module: Any) -> list[dict[str, Any]]:
             "properties": [
                 {"key": "state", "label": "工作状态", "type": "string", "writable": False},
                 {"key": "battery", "label": "电量(%)", "type": "number", "writable": False},
+                {
+                    "key": "action",
+                    "label": "执行动作",
+                    "type": "enum",
+                    "writable": True,
+                    "options": DREAME_ACTIONS,
+                },
             ],
             "actions": ["device_set_mode"],
         },
     ]
 
-    # Dynamically append all discovered Gree ACs
+    # Dynamically append all discovered Gree ACs with capability-matched properties
     try:
         for dev in main_module.registry.cached():
             did = f"ac:{dev['id']}"
+            dcaps = dev.get("capabilities") or {}
+            props: list[dict[str, Any]] = [
+                {"key": "power", "label": "电源开关", "type": "bool", "writable": True},
+                {
+                    "key": "mode",
+                    "label": "运行模式",
+                    "type": "enum",
+                    "writable": True,
+                    "options": [
+                        {"value": "auto", "label": "自动"},
+                        {"value": "cool", "label": "制冷"},
+                        {"value": "dry", "label": "除湿"},
+                        {"value": "fan", "label": "送风"},
+                        {"value": "heat", "label": "制热"},
+                    ],
+                },
+                {"key": "target_temperature", "label": "目标温度(℃)", "type": "number", "min": 16, "max": 30, "writable": True},
+                {"key": "current_temperature", "label": "当前室温(℃)", "type": "number", "writable": False},
+                {
+                    "key": "fan_speed",
+                    "label": "风速",
+                    "type": "enum",
+                    "writable": True,
+                    "options": [
+                        {"value": "auto", "label": "自动风"},
+                        {"value": "low", "label": "低风"},
+                        {"value": "medium_low", "label": "中低风"},
+                        {"value": "medium", "label": "中风"},
+                        {"value": "medium_high", "label": "中高风"},
+                        {"value": "high", "label": "高风"},
+                    ],
+                },
+            ]
+            v_opts = dcaps.get("vertical_swing") or []
+            if v_opts:
+                props.append({
+                    "key": "vertical_swing",
+                    "label": "上下风向",
+                    "type": "enum",
+                    "writable": True,
+                    "options": [{"value": v, "label": VERTICAL_SWING_LABELS.get(v, v)} for v in v_opts],
+                })
+            h_opts = dcaps.get("horizontal_swing") or []
+            if h_opts:
+                props.append({
+                    "key": "horizontal_swing",
+                    "label": "左右风向",
+                    "type": "enum",
+                    "writable": True,
+                    "options": [{"value": v, "label": HORIZONTAL_SWING_LABELS.get(v, v)} for v in h_opts],
+                })
+            for flag, label in (
+                ("sleep", "睡眠模式"),
+                ("light", "屏显灯光"),
+                ("quiet", "静音模式"),
+                ("lower_outlet", "下出风"),
+                ("anti_direct", "防直吹"),
+                ("turbo", "强劲模式"),
+                ("health", "健康净化"),
+            ):
+                if dcaps.get(flag):
+                    props.append({"key": flag, "label": label, "type": "bool", "writable": True})
+
             caps.append(
                 {
                     "device_id": did,
                     "name": f"{dev.get('room') or dev['id']}空调",
                     "room": dev.get("room") or "空调",
                     "protocol": "Gree UDP",
-                    "properties": [
-                        {"key": "power", "label": "电源开关", "type": "bool", "writable": True},
-                        {
-                            "key": "mode",
-                            "label": "运行模式",
-                            "type": "enum",
-                            "writable": True,
-                            "options": [
-                                {"value": "auto", "label": "自动"},
-                                {"value": "cool", "label": "制冷"},
-                                {"value": "dry", "label": "除湿"},
-                                {"value": "fan", "label": "送风"},
-                                {"value": "heat", "label": "制热"},
-                            ],
-                        },
-                        {"key": "target_temperature", "label": "目标温度(℃)", "type": "number", "min": 16, "max": 30, "writable": True},
-                        {"key": "current_temperature", "label": "当前室温(℃)", "type": "number", "writable": False},
-                    ],
+                    "properties": props,
                     "actions": ["device_on", "device_off", "device_set_mode", "device_set_value"],
                 }
             )
@@ -208,15 +353,14 @@ async def read_device_state(
             raw = await asyncio.wait_for(main_module.water_heater.status(force=force), timeout=timeout)
             return {
                 "online": bool(raw.get("online")),
-                "control_ready": bool(raw.get("control_ready")),
                 "power": raw.get("power"),
                 "preheat": raw.get("preheat"),
                 "boost": raw.get("boost"),
-                "mode": raw.get("mode"),
                 "burning": raw.get("burning"),
-                "looping": raw.get("looping"),
                 "target_temperature": raw.get("target_temperature"),
                 "current_temperature": raw.get("current_temperature"),
+                "mode": raw.get("mode"),
+                "mode_name": raw.get("mode_name"),
                 "fault_code": raw.get("fault_code"),
             }
         if device_id == "purifier":
@@ -228,10 +372,14 @@ async def read_device_state(
                 "online": bool(raw.get("online")),
                 "heating": ctrl.get("heating"),
                 "power": ctrl.get("heating"),
+                "keep_warm": ctrl.get("keep_warm"),
+                "refill": ctrl.get("refill"),
                 "tds": tds.get("value") if isinstance(tds, dict) else tds,
             }
         if device_id == "opple":
-            raw = await asyncio.wait_for(main_module.opple.status(), timeout=timeout)
+            # BUG-1 FIX: controller in app.main is `opple_light` (not `opple`)
+            ctrl = getattr(main_module, "opple_light", None) or getattr(main_module, "opple")
+            raw = await asyncio.wait_for(ctrl.status(), timeout=timeout)
             return {
                 "online": bool(raw.get("online")),
                 "power": raw.get("power"),
@@ -257,7 +405,18 @@ async def read_device_state(
                 "online": bool(raw.get("online")),
                 "power": bool(raw.get("power")),
                 "light": bool(raw.get("light")),
-                "fan_speed": raw.get("fan_speed"),
+                "wind_speed": raw.get("wind_speed") if raw.get("wind_speed") is not None else raw.get("fan_speed"),
+                "delay_minutes": raw.get("delay_minutes"),
+                "linkage": raw.get("linkage"),
+                "cleaning_lock": raw.get("cleaning_lock"),
+            }
+        if device_id == "oven":
+            raw = await asyncio.wait_for(main_module.steam_oven.status(), timeout=timeout)
+            return {
+                "online": bool(raw.get("online")),
+                "power": bool(raw.get("power")),
+                "door_open": bool(raw.get("door_open")),
+                "device_status": raw.get("device_status"),
             }
         if device_id == "dreame":
             raw = await asyncio.wait_for(main_module.dreame.status(), timeout=timeout)
@@ -273,9 +432,19 @@ async def read_device_state(
                     return {
                         "online": d.get("online") is not False,
                         "power": bool(d.get("power")),
-                        "mode": str(d.get("mode") or "").lower(),
+                        "mode": _norm_enum_val(d.get("mode")),
                         "target_temperature": d.get("target_temperature"),
                         "current_temperature": d.get("current_temperature"),
+                        "fan_speed": _norm_enum_val(d.get("fan_speed")),
+                        "vertical_swing": _norm_enum_val(d.get("vertical_swing")),
+                        "horizontal_swing": _norm_enum_val(d.get("horizontal_swing")),
+                        "sleep": d.get("sleep"),
+                        "light": d.get("light"),
+                        "quiet": d.get("quiet"),
+                        "lower_outlet": d.get("lower_outlet"),
+                        "anti_direct": d.get("anti_direct"),
+                        "turbo": d.get("turbo"),
+                        "health": d.get("health"),
                     }
             return {"online": False}
     except Exception as exc:
@@ -295,7 +464,7 @@ async def execute_device_action(
     timeout: float = 15.0,
     max_retries: int = 1,
 ) -> dict[str, Any]:
-    """Execute one device action via existing controller with bounded retry & readback."""
+    """Execute one device action via existing controller with bounded retry & honest readback."""
     attempts = max(1, int(max_retries) + 1)
     last_error = ""
 
@@ -323,9 +492,10 @@ async def execute_device_action(
                     main_module.water_heater.command(WaterHeaterCommand(**{field: val})),
                     timeout=timeout,
                 )
-                confirmed = bool(res.get("command_confirmed", True)) and res.get(field) == val
+                # BUG-3 FIX: never mask unconfirmed write with cached field value
+                confirmed = bool(res.get("command_confirmed", True)) and _matches_expected(res.get(field), val)
                 return {
-                    "ok": confirmed or (res.get(field) == val),
+                    "ok": confirmed,
                     "confirmed": confirmed,
                     "offline": False,
                     "state": res,
@@ -347,28 +517,39 @@ async def execute_device_action(
                     cmd = AupuCommand(mode=2 if action_type == "device_on" else 0)
                     expect_k, expect_v = "mode", 2 if action_type == "device_on" else 0
                 res = await asyncio.wait_for(main_module.aupu.command(cmd), timeout=timeout)
-                ok = res.get(expect_k) == expect_v
+                ok = _matches_expected(res.get(expect_k), expect_v)
                 return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "浴霸回读不匹配"}
 
             if device_id == "purifier":
-                val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
-                res = await asyncio.wait_for(main_module.purifier.set_heating(val), timeout=timeout)
+                from app.purifier import PurifierCommand
+                field = prop or "heating"
+                if field == "heating" or action_type in ("device_on", "device_off"):
+                    val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
+                    res = await asyncio.wait_for(main_module.purifier.set_heating(val), timeout=timeout)
+                elif field == "keep_warm":
+                    res = await asyncio.wait_for(main_module.purifier.set_control(PurifierCommand(keep_warm=int(value))), timeout=timeout)
+                elif field == "refill":
+                    res = await asyncio.wait_for(main_module.purifier.set_control(PurifierCommand(refill=str(value))), timeout=timeout)
+                else:
+                    return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"净水机不支持属性 {field}"}
                 status = res.get("status") if isinstance(res, dict) else {}
                 ok = (res.get("result") in ("confirmed", "unchanged")) if isinstance(res, dict) else False
                 return {"ok": ok, "confirmed": ok, "offline": False, "state": status, "error": "" if ok else "净水机回读未确认"}
 
             if device_id == "opple":
                 from app.opple import OppleCommand
+                # BUG-1 FIX: controller in app.main is `opple_light` (not `opple`)
+                ctrl = getattr(main_module, "opple_light", None) or getattr(main_module, "opple")
                 if action_type == "device_on":
-                    cmd = OppleCommand(power=True)
+                    field, v = "power", True
                 elif action_type == "device_off":
-                    cmd = OppleCommand(power=False)
+                    field, v = "power", False
                 else:
                     field = prop or "power"
                     v = bool(value) if field == "power" else int(value)
-                    cmd = OppleCommand(**{field: v})
-                res = await asyncio.wait_for(main_module.opple.command(cmd), timeout=timeout)
-                return {"ok": True, "confirmed": True, "offline": False, "state": res, "error": ""}
+                res = await asyncio.wait_for(ctrl.command(OppleCommand(**{field: v})), timeout=timeout)
+                ok = isinstance(res, dict) and _matches_expected(res.get(field), v)
+                return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "欧普灯具回读未确认"}
 
             if device_id == "plug":
                 from app.plug import PlugCommand
@@ -380,25 +561,50 @@ async def execute_device_action(
             if device_id == "tv":
                 val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
                 res = await asyncio.wait_for(main_module.sony_tv.set_power_verified(val), timeout=timeout)
-                return {"ok": True, "confirmed": True, "offline": False, "state": res, "error": ""}
+                ok = isinstance(res, dict) and _matches_expected(res.get("power"), val)
+                return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "电视电源回读未确认"}
 
             if device_id == "hood":
                 from app.ailink_kitchen import RangeHoodCommand
                 if action_type == "device_on":
-                    cmd = RangeHoodCommand(power=True)
+                    field, v = "power", True
                 elif action_type == "device_off":
-                    cmd = RangeHoodCommand(power=False)
+                    field, v = "power", False
                 else:
                     field = prop or "power"
-                    cmd = RangeHoodCommand(**{field: bool(value) if field in ("power", "light") else value})
-                res = await asyncio.wait_for(main_module.range_hood.command(cmd), timeout=timeout)
-                return {"ok": True, "confirmed": True, "offline": False, "state": res, "error": ""}
+                    if field in ("power", "light", "linkage", "cleaning_lock"):
+                        v = bool(value)
+                    elif field in ("wind_speed", "delay_minutes"):
+                        v = int(value)
+                    else:
+                        return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"油烟机不支持属性 {field}"}
+                res = await asyncio.wait_for(main_module.range_hood.command(RangeHoodCommand(**{field: v})), timeout=timeout)
+                if isinstance(res, dict) and field in res:
+                    ok = _matches_expected(res.get(field), v)
+                else:
+                    ok = isinstance(res, dict) and res.get("online", True) is not False
+                return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "油烟机回读未确认"}
+
+            if device_id == "oven":
+                from app.ailink_kitchen import SteamOvenCommand
+                act = "power_off" if action_type == "device_off" else str(value or params.get("action") or "")
+                if act not in {o["value"] for o in OVEN_ACTIONS}:
+                    return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"蒸烤箱不支持动作 {act}"}
+                res = await asyncio.wait_for(main_module.steam_oven.command(SteamOvenCommand(action=act)), timeout=timeout)
+                confirmed = isinstance(res, dict) and res.get("online", True) is not False
+                if act == "power_off" and isinstance(res, dict) and "power" in res:
+                    confirmed = res.get("power") is False
+                elif act == "power_on" and isinstance(res, dict) and "power" in res:
+                    confirmed = res.get("power") is True
+                return {"ok": confirmed, "confirmed": confirmed, "offline": False, "state": res, "error": "" if confirmed else "蒸烤箱回读未确认"}
 
             if device_id == "dreame":
                 from app.dreame import DreameCommand
                 act = str(value or params.get("action") or "charge")
                 res = await asyncio.wait_for(main_module.dreame.command(DreameCommand(action=act)), timeout=timeout)
-                return {"ok": True, "confirmed": True, "offline": False, "state": res, "error": ""}
+                # Dreame cloud returns accepted status/state; require non-error response
+                confirmed = isinstance(res, dict) and not res.get("error")
+                return {"ok": confirmed, "confirmed": confirmed, "offline": False, "state": res, "error": "" if confirmed else "追觅指令未被确认"}
 
             if device_id.startswith("ac:"):
                 ac_id = device_id.split(":", 1)[1]
@@ -409,30 +615,30 @@ async def execute_device_action(
                     kwargs["power"] = False
                 elif action_type == "device_set_mode" or prop == "mode":
                     kwargs["power"] = True
-                    kwargs["mode"] = str(value).lower()
+                    kwargs["mode"] = _norm_enum_val(value)
                 elif prop == "target_temperature":
-                    kwargs["temperature"] = float(value)
-                elif prop == "power":
-                    kwargs["power"] = bool(value)
+                    # BUG-2 FIX: main.Command uses `target_temperature`, not `temperature`
+                    kwargs["target_temperature"] = float(value)
+                elif prop in ("fan_speed", "vertical_swing", "horizontal_swing"):
+                    kwargs[prop] = _norm_enum_val(value)
+                elif prop in ("power", "sleep", "light", "quiet", "lower_outlet", "anti_direct", "turbo", "health"):
+                    kwargs[prop] = bool(value)
+                else:
+                    return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"空调不支持属性 {prop}"}
                 res = await asyncio.wait_for(
                     main_module.registry.command(ac_id, main_module.Command(**kwargs)),
                     timeout=timeout,
                 )
-                return {"ok": True, "confirmed": True, "offline": False, "state": res, "error": ""}
+                # BUG-3 FIX: verify readback matches every requested field
+                confirmed = isinstance(res, dict) and all(_matches_expected(res.get(k), v) for k, v in kwargs.items())
+                return {"ok": confirmed, "confirmed": confirmed, "offline": False, "state": res, "error": "" if confirmed else "空调回读与目标不一致"}
 
             return {"ok": False, "confirmed": False, "offline": False, "state": {}, "error": f"不支持的设备 {device_id}"}
         except asyncio.TimeoutError:
             last_error = f"设备 {device_id} 控制超时 ({timeout}s)"
         except Exception as exc:
-            last_error = str(exc) or type(exc).__name__
-
+            last_error = str(exc) or exc.__class__.__name__
         if attempt < attempts:
-            await asyncio.sleep(0.8)
+            await asyncio.sleep(0.4)
 
-    return {
-        "ok": False,
-        "confirmed": False,
-        "offline": False,
-        "state": {},
-        "error": last_error or "设备控制失败",
-    }
+    return {"ok": False, "confirmed": False, "offline": False, "state": {}, "error": last_error or "执行失败"}

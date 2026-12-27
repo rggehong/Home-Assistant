@@ -21,15 +21,7 @@ router = APIRouter()
 
 
 def _check_same_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    site = request.headers.get("sec-fetch-site")
-    same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
-    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
-    trusted_origins = {same_origin}
-    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
-        trusted_origins.add(f"https://{public_url.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
-        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    main.require_same_origin(request)
 
 
 @router.get("/api/automations/capabilities", dependencies=[Depends(main.require_token)])

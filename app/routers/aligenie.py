@@ -22,9 +22,9 @@ from app.aligenie_personal import personal_response
 router = APIRouter()
 
 
-@router.get("/api/aligenie/setup", dependencies=[Depends(main.require_token)])
-async def aligenie_setup() -> dict[str, Any]:
-    return main.aligenie_oauth.setup(include_secret=True)
+@router.get("/api/aligenie/setup", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+async def aligenie_setup(reveal: bool = False) -> dict[str, Any]:
+    return main.aligenie_oauth.setup(include_secret=bool(reveal))
 
 
 def _aligenie_authorize_page(
@@ -559,15 +559,16 @@ async def _run_personal_command(command: main.PersonalCommand) -> str:
 
 @router.get(
     "/api/aligenie/personal/setup",
-    dependencies=[Depends(main.require_token)],
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
 )
-async def aligenie_personal_setup() -> dict[str, str | bool]:
+async def aligenie_personal_setup(reveal: bool = False) -> dict[str, str | bool]:
     token = _personal_webhook_token()
+    masked = f"{token[:4]}***{token[-4:]}" if len(token) > 8 else ("***" if token else "")
     return {
         "configured": bool(token),
         "webhook_url": _personal_webhook_url(),
         "header_name": "X-Home-Skill-Token",
-        "header_value": token,
+        "header_value": token if reveal else masked,
         "skill_id": "119359",
         "application_id": "2026073128637",
     }
