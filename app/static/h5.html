@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="/static/h5_polish.css?v=7">
     <link rel="stylesheet" href="/static/h5_devices.css?v=8">
     <link rel="stylesheet" href="/static/h5_v2.css?v=6">
-    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=8">
+    <link rel="stylesheet" href="/static/h5_theme_v21.css?v=9">
     <script>
       (function () {
         try {
@@ -193,6 +193,22 @@
               <input type="checkbox" id="auxiliaryHeatSwitch"><i></i>
             </label>
           </div>
+
+          <div class="ac-aux-row" id="auxHeatRow" hidden>
+            <div class="ac-aux-label">
+              <svg class="ac-m-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c2 3 5 5.2 5 9a5 5 0 0 1-10 0c0-2.4 1.3-4.6 3-6 .2 1.8 1.2 2.7 2 3 .3-2 .8-4 0-6Z"/></svg>
+              <span>电辅热</span>
+              <small id="auxHeatHint">仅制热</small>
+            </div>
+            <div class="ac-aux-seg" role="group" aria-label="电辅热三态模式">
+              <button type="button" data-aux-mode="auto">自动</button>
+              <button type="button" data-aux-mode="on">开启</button>
+              <button type="button" data-aux-mode="off">关闭</button>
+            </div>
+          </div>
+
+          <p class="ac-mode-hint" id="acModeHint" hidden></p>
+          <div class="ac-diag-badges" id="acDiagBadges" hidden></div>
 
         </section>
       </section>
@@ -1074,6 +1090,6 @@
     <script src="/static/home_dashboard.js?v=10" defer></script>
     <script src="/static/theme_manager.js?v=3" defer></script>
     <script src="/static/app_nav.js?v=3" defer></script>
-    <script src="/static/h5.js?v=78" defer></script>
+    <script src="/static/h5.js?v=79" defer></script>
   </body>
 </html>

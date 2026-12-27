@@ -1772,3 +1772,102 @@ dialog#acInfoDialog::backdrop {
   color: var(--ds-text-secondary);
   text-align: center;
 }
+
+/* AC-4: KFR-72LW tri-state AssHt selector, mode locks, and diagnostic pills */
+.ac-aux-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+}
+
+.ac-aux-row.is-mode-disabled {
+  opacity: 0.56;
+  border-style: dashed;
+}
+
+.ac-aux-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+  white-space: nowrap;
+}
+
+.ac-aux-label small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+}
+
+.ac-aux-seg {
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(46px, 1fr));
+  gap: 4px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+}
+
+.ac-aux-seg button {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ac-aux-seg button.active {
+  background: var(--mode-heat, #EA580C);
+  color: #FFFFFF;
+}
+
+.ac-aux-seg button:disabled {
+  cursor: not-allowed;
+}
+
+.switch-card.is-mode-disabled {
+  opacity: 0.5;
+  border-style: dashed !important;
+}
+
+.ac-mode-hint {
+  margin: 6px 2px 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ds-text-secondary);
+  text-align: center;
+}
+
+.ac-diag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ac-diag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
+}

@@ -263,7 +263,27 @@ function draftFromDevice(device) {
     turbo: Boolean(device.turbo),
     health: Boolean(device.health),
     auxiliaryHeat: Boolean(device.auxiliary_heat),
+    auxiliaryHeatMode: device.auxiliary_heat_mode || "auto",
   };
+}
+
+function kfr72lwModeLocks(device, mode) {
+  const none = { temp: false, fan: false, sleep: false, quiet: false, turbo: false, aux: false, hint: "" };
+  if (!device?.capabilities?.mode_constraints) return none;
+  const m = String(mode || "").toLowerCase();
+  if (m === "auto") {
+    return { temp: true, fan: false, sleep: true, quiet: true, turbo: true, aux: true, hint: "自动模式不可调温，禁用睡眠/静音/强劲/电辅热" };
+  }
+  if (m === "dry") {
+    return { temp: false, fan: true, sleep: true, quiet: true, turbo: true, aux: true, hint: "除湿模式强制低风速，禁用睡眠/静音/强劲/电辅热" };
+  }
+  if (m === "fan") {
+    return { temp: false, fan: false, sleep: true, quiet: true, turbo: true, aux: true, hint: "送风模式禁用睡眠/静音/强劲/电辅热" };
+  }
+  if (m === "cool") {
+    return { temp: false, fan: false, sleep: false, quiet: false, turbo: false, aux: true, hint: "" };
+  }
+  return none;
 }
 
 function ensureDraft(device, sync = false) {
@@ -1474,8 +1494,67 @@ function renderDevice() {
   el("#turboSwitch").checked = draft.turbo;
   el("#healthCard").hidden = !device.capabilities.health;
   el("#healthSwitch").checked = draft.health;
-  el("#auxiliaryHeatCard").hidden = !device.capabilities.auxiliary_heat;
+
+  // AC-4: KFR-72LW mode constraints, tri-state AssHt selector, and read-only diagnostics
+  const locks = kfr72lwModeLocks(device, modeKey);
+  const fanSelect = el("#fanSelect");
+  if (fanSelect) {
+    fanSelect.disabled = offline || locks.fan;
+    if (locks.fan && !offline) fanSelect.value = "low";
+  }
+  const tDown = el("#tempDown");
+  const tUp = el("#tempUp");
+  if (tDown) tDown.disabled = offline || locks.temp;
+  if (tUp) tUp.disabled = offline || locks.temp;
+  if (locks.temp && !offline) {
+    temperatureRing.tabIndex = -1;
+    temperatureRing.setAttribute("aria-disabled", "true");
+    el("#dialHandle").hidden = true;
+  }
+  const applyLock = (cardId, inputId, locked) => {
+    const c = el(cardId);
+    const inp = el(inputId);
+    if (c?.classList) c.classList.toggle("is-mode-disabled", Boolean(!offline && locked));
+    if (inp) inp.disabled = offline || Boolean(locked);
+  };
+  applyLock("#sleepCard", "#sleepSwitch", locks.sleep);
+  applyLock("#quietCard", "#quietSwitch", locks.quiet);
+  applyLock("#turboCard", "#turboSwitch", locks.turbo);
+
+  const hasTriAux = Boolean(device.capabilities.auxiliary_heat_tri_state);
+  el("#auxiliaryHeatCard").hidden = hasTriAux || !device.capabilities.auxiliary_heat;
   el("#auxiliaryHeatSwitch").checked = draft.auxiliaryHeat;
+  const auxRow = el("#auxHeatRow");
+  if (auxRow) {
+    auxRow.hidden = !hasTriAux;
+    auxRow.classList.toggle("is-mode-disabled", Boolean(!offline && locks.aux));
+    const auxHint = el("#auxHeatHint");
+    if (auxHint) auxHint.hidden = !locks.aux;
+    auxRow.querySelectorAll("button[data-aux-mode]").forEach((btn) => {
+      btn.classList.toggle("active", !offline && btn.dataset.auxMode === draft.auxiliaryHeatMode);
+      btn.disabled = offline || locks.aux;
+    });
+  }
+  const modeHint = el("#acModeHint");
+  if (modeHint) {
+    const showHint = !offline && Boolean(locks.hint);
+    modeHint.hidden = !showHint;
+    modeHint.textContent = showHint ? locks.hint : "";
+  }
+  const diagBadges = el("#acDiagBadges");
+  if (diagBadges) {
+    const tags = [];
+    if (!offline && device.defrost === true) tags.push("化霜运行中");
+    if (!offline && device.auto_clean === true) tags.push("自动清洁运行中 (CL)");
+    if (!offline && device.steady_heat === true) tags.push("8℃保温模式");
+    diagBadges.hidden = tags.length === 0;
+    diagBadges.replaceChildren(...tags.map((t) => {
+      const span = document.createElement("span");
+      span.className = "ac-diag-pill";
+      span.textContent = t;
+      return span;
+    }));
+  }
 }
 
 function fillSelect(select, values, label, selected) {
@@ -1698,6 +1777,10 @@ function adjustTemperature(amount) {
   const device = controllableDevice();
   if (!device) return;
   const draft = ensureDraft(device);
+  if (kfr72lwModeLocks(device, draft.mode).temp) {
+    showToast("自动模式下不可调节设定温度");
+    return;
+  }
   draft.temperature = normalizeTemperature(draft.temperature + amount * TEMPERATURE_STEP);
   updateTemperatureDisplay(draft.temperature);
   queueCommand({ power: true, target_temperature: draft.temperature }, 350);
@@ -1743,6 +1826,10 @@ function previewTemperatureFromPointer(event) {
 
 temperatureRing.addEventListener("pointerdown", (event) => {
   const device = controllableDevice();
+  if (device && kfr72lwModeLocks(device, ensureDraft(device).mode).temp) {
+    showToast("自动模式下不可调节设定温度");
+    return;
+  }
   if (!device) return;
   const draft = ensureDraft(device);
   climateCommands.cancelTemperature(device.id);
@@ -1845,7 +1932,11 @@ el("#lightSwitch").addEventListener("change", (event) => {
 });
 el("#quietSwitch").addEventListener("change", (event) => {
   const device = controllableDevice();
-  if (device) ensureDraft(device).quiet = event.target.checked;
+  if (device) {
+    const d = ensureDraft(device);
+    d.quiet = event.target.checked;
+    if (event.target.checked && device.capabilities?.mode_constraints) d.turbo = false;
+  }
   sendCommand({ quiet: event.target.checked });
 });
 el("#lowerOutletSwitch").addEventListener("change", (event) => {
@@ -1860,7 +1951,11 @@ el("#antiDirectSwitch").addEventListener("change", (event) => {
 });
 el("#turboSwitch").addEventListener("change", (event) => {
   const device = controllableDevice();
-  if (device) ensureDraft(device).turbo = event.target.checked;
+  if (device) {
+    const d = ensureDraft(device);
+    d.turbo = event.target.checked;
+    if (event.target.checked && device.capabilities?.mode_constraints) d.quiet = false;
+  }
   sendCommand({ turbo: event.target.checked });
 });
 el("#healthSwitch").addEventListener("change", (event) => {
@@ -1872,6 +1967,19 @@ el("#auxiliaryHeatSwitch").addEventListener("change", (event) => {
   const device = controllableDevice();
   if (device) ensureDraft(device).auxiliaryHeat = event.target.checked;
   sendCommand({ auxiliary_heat: event.target.checked });
+});
+el("#auxHeatRow")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-aux-mode]");
+  const device = controllableDevice();
+  if (!btn || !device || btn.disabled) return;
+  const nextMode = btn.dataset.auxMode;
+  if (kfr72lwModeLocks(device, ensureDraft(device).mode).aux) {
+    showToast("电辅热仅可在制热模式下设置");
+    return;
+  }
+  ensureDraft(device).auxiliaryHeatMode = nextMode;
+  renderDevice();
+  sendCommand({ auxiliary_heat_mode: nextMode });
 });
 
 el("#tvPowerButton").addEventListener("click", () => {

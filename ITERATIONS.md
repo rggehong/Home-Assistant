@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-AC / AC-4：H5 客厅空调模式约束交互、三态电辅热与诊断徽章
+- **三态电辅热控件（`app/static/h5.html`、`h5_theme_v21.css`、`h5.js`）**：新增 `#auxHeatRow` 紧凑三态分段器（自动 / 开启 / 关闭），仅在具备 `auxiliary_heat_tri_state` 的客厅 `KFR-72LW` 上显示，非制热模式自动禁用并提示「仅制热」；主卧/次卧 `KFR-35GW` 保持隐藏不受影响。
+- **前端运行模式约束与互斥同步**：新增 `kfr72lwModeLocks()`，在 `auto` 模式禁用温度环与加减键及睡眠/静音/强劲/电辅热，在 `dry` 模式强制显示并锁定低风速且禁用睡眠/静音/强劲/电辅热，在 `fan` 模式禁用睡眠/静音/强劲/电辅热；`#acModeHint` 展示简短禁用原因；`quiet` 与 `turbo` 切换时乐观互斥清零；新增 `.is-mode-disabled` 虚线弱化态区分于普通关闭态。
+- **只读诊断徽章**：新增 `#acDiagBadges`，仅在 `defrost` / `auto_clean` / `steady_heat` 为 `true` 时显示轻量胶囊标识，常规状态下零占位。
+- **验证**：静态资源递增为 `h5_theme_v21.css?v=9` / `h5.js?v=79`，全量 **199/199 Python 单测 + 全量 Node 安全/导航回归**全通，服务 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — A6-AC / AC-3：客厅格力空调模式约束、三态电辅热（AssHt）与只读诊断字段
 - **多列状态读取支持（`app/gree_feedback.py`）**：`read_status` / `set_verified` 兼容 `str | Sequence[str]`，保留卧室 `KFR-35GW` 单字段行为同时支持客厅 `KFR-72LW` 读取已证实的扩展字段元组。
 - **客厅 `KFR-72LW` 专属三态 `AssHt` 与模式约束（`app/main.py`）**：
