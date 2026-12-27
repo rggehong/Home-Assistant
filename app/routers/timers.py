@@ -139,3 +139,18 @@ async def cancel_timer_followup(followup_id: str) -> dict[str, bool]:
     if not timer_center.cancel_followup(followup_id):
         raise HTTPException(status_code=404, detail="待执行后续任务不存在或已结束")
     return {"cancelled": True}
+
+
+@router.get("/api/timers/checkpoints", dependencies=[Depends(main.require_token)])
+async def list_workflow_checkpoints(status: str | None = Query(default="pending")) -> list[dict[str, Any]]:
+    return timer_center.list_checkpoints(status=status)
+
+
+@router.delete(
+    "/api/timers/checkpoints/{checkpoint_id}",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def cancel_workflow_checkpoint(checkpoint_id: str) -> dict[str, bool]:
+    if not timer_center.cancel_checkpoint(checkpoint_id):
+        raise HTTPException(status_code=404, detail="待恢复工作流延时节点不存在或已结束")
+    return {"cancelled": True}

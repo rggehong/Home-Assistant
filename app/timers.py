@@ -23,6 +23,13 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.automation.capabilities import is_timer_action_allowed
 from app.automation.device_hub import execute_device_action
+from app.timer_workflow import (
+    WorkflowConditionGroup,
+    evaluate_workflow_condition,
+    execute_workflow_nodes,
+    is_workflow_protective_off,
+    validate_workflow_safety,
+)
 
 logger = logging.getLogger("gree_home.timers_v2")
 
@@ -72,8 +79,12 @@ class TimerCreateRequest(BaseModel):
     countdown_minutes: int | None = Field(default=None, ge=1, le=1440)
     time_of_day: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     weekdays: list[int] = Field(default_factory=list)
+    date_start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_end: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     timezone: str = DEFAULT_TIMEZONE
-    actions: list[TimerActionItem] = Field(min_length=1, max_length=12)
+    actions: list[TimerActionItem] = Field(default_factory=list, max_length=12)
+    workflow_nodes: list[dict[str, Any]] | None = None
+    entry_condition: WorkflowConditionGroup | None = None
     followup: TimerFollowupSpec | None = None
     misfire_policy: MisfirePolicy = "skip"
     max_retries: int = Field(default=1, ge=0, le=3)
@@ -84,6 +95,10 @@ class TimerCreateRequest(BaseModel):
             ZoneInfo(self.timezone)
         except Exception as exc:
             raise ValueError(f"无效时区: {self.timezone}") from exc
+        if not self.actions and not self.workflow_nodes:
+            raise ValueError("定时任务至少需要一个执行动作或工作流步骤")
+        if self.date_start and self.date_end and self.date_start > self.date_end:
+            raise ValueError("生效开始日期不能晚于结束日期")
         if self.schedule_kind == "once":
             if not self.run_at:
                 raise ValueError("单次任务必须指定执行时间 run_at")
@@ -141,6 +156,8 @@ def compute_next_run(
     countdown_minutes: int | None = None,
     time_of_day: str | None = None,
     weekdays: list[int] | None = None,
+    date_start: str | None = None,
+    date_end: str | None = None,
     tz_name: str = DEFAULT_TIMEZONE,
     after: datetime | None = None,
 ) -> datetime | None:
@@ -177,8 +194,16 @@ def compute_next_run(
     if not allowed_days:
         return None
 
-    for day_offset in range(0, 8):
-        cand_date = (ref + timedelta(days=day_offset)).date()
+    start_date = datetime.strptime(date_start, "%Y-%m-%d").date() if date_start else None
+    end_date = datetime.strptime(date_end, "%Y-%m-%d").date() if date_end else None
+    base_date = ref.date()
+    if start_date and start_date > base_date:
+        base_date = start_date
+
+    for day_offset in range(0, 366):
+        cand_date = base_date + timedelta(days=day_offset)
+        if end_date and cand_date > end_date:
+            return None
         if cand_date.weekday() not in allowed_days:
             continue
         cand = datetime(cand_date.year, cand_date.month, cand_date.day, hh, mm, tzinfo=tz)
@@ -280,12 +305,39 @@ class TimerCenter:
             );
             CREATE INDEX IF NOT EXISTS idx_tr_started ON timer_runs(started_at DESC);
             CREATE INDEX IF NOT EXISTS idx_tr_timer ON timer_runs(timer_id, started_at DESC);
+            CREATE TABLE IF NOT EXISTS timer_workflow_checkpoints (
+                id TEXT PRIMARY KEY,
+                timer_id TEXT NOT NULL,
+                timer_name TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                remaining_nodes_json TEXT NOT NULL,
+                prior_results_json TEXT NOT NULL DEFAULT '[]',
+                resume_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                cancel_reason TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                resumed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_twc_status_resume ON timer_workflow_checkpoints(status, resume_at);
             """
         )
+        # Incremental schema migrations for existing timers.db
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(timers)").fetchall()}
+        for col_name, col_def in (
+            ("date_start", "TEXT"),
+            ("date_end", "TEXT"),
+            ("entry_condition_json", "TEXT"),
+            ("workflow_json", "TEXT"),
+        ):
+            if col_name not in cols:
+                conn.execute(f"ALTER TABLE timers ADD COLUMN {col_name} {col_def}")
         conn.commit()
 
     @staticmethod
     def _row_to_timer(row: sqlite3.Row) -> dict[str, Any]:
+        keys = row.keys()
+        wf_raw = row["workflow_json"] if "workflow_json" in keys else None
+        ec_raw = row["entry_condition_json"] if "entry_condition_json" in keys else None
         return {
             "id": row["id"],
             "name": row["name"],
@@ -294,8 +346,12 @@ class TimerCenter:
             "run_at": row["run_at"],
             "time_of_day": row["time_of_day"],
             "weekdays": json.loads(row["weekdays_json"] or "[]"),
+            "date_start": row["date_start"] if "date_start" in keys else None,
+            "date_end": row["date_end"] if "date_end" in keys else None,
             "timezone": row["timezone"],
             "actions": json.loads(row["actions_json"] or "[]"),
+            "workflow_nodes": json.loads(wf_raw) if wf_raw else None,
+            "entry_condition": json.loads(ec_raw) if ec_raw else None,
             "followup": json.loads(row["followup_json"]) if row["followup_json"] else None,
             "misfire_policy": row["misfire_policy"],
             "max_retries": int(row["max_retries"]),
@@ -362,8 +418,49 @@ class TimerCenter:
             if not ok:
                 raise ValueError(reason)
 
+    @staticmethod
+    def _row_to_checkpoint(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "timer_id": row["timer_id"],
+            "timer_name": row["timer_name"],
+            "run_id": row["run_id"],
+            "remaining_nodes": json.loads(row["remaining_nodes_json"] or "[]"),
+            "prior_results": json.loads(row["prior_results_json"] or "[]"),
+            "resume_at": row["resume_at"],
+            "status": row["status"],
+            "cancel_reason": row["cancel_reason"] or "",
+            "created_at": row["created_at"],
+            "resumed_at": row["resumed_at"],
+        }
+
+    def list_checkpoints(self, *, status: str | None = "pending") -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM timer_workflow_checkpoints WHERE status=? ORDER BY resume_at ASC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM timer_workflow_checkpoints ORDER BY created_at DESC LIMIT 50"
+                ).fetchall()
+        return [self._row_to_checkpoint(r) for r in rows]
+
+    def cancel_checkpoint(self, checkpoint_id: str, reason: str = "user_cancelled") -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE timer_workflow_checkpoints SET status='cancelled', cancel_reason=? WHERE id=? AND status='pending'",
+                (reason, checkpoint_id),
+            )
+            conn.commit()
+        return cur.rowcount > 0
+
     def create_timer(self, payload: TimerCreateRequest, main_module: Any) -> dict[str, Any]:
-        self.validate_actions(payload.actions, payload.followup, main_module)
+        if payload.actions or payload.followup:
+            self.validate_actions(payload.actions, payload.followup, main_module)
+        if payload.workflow_nodes:
+            validate_workflow_safety(payload.workflow_nodes, main_module)
         now = _now_utc()
         next_dt = compute_next_run(
             schedule_kind=payload.schedule_kind,
@@ -371,6 +468,8 @@ class TimerCenter:
             countdown_minutes=payload.countdown_minutes,
             time_of_day=payload.time_of_day,
             weekdays=payload.weekdays,
+            date_start=payload.date_start,
+            date_end=payload.date_end,
             tz_name=payload.timezone,
             after=now,
         )
@@ -387,10 +486,11 @@ class TimerCenter:
                 """
                 INSERT INTO timers (
                     id, name, enabled, schedule_kind, run_at, time_of_day,
-                    weekdays_json, timezone, actions_json, followup_json,
+                    weekdays_json, date_start, date_end, timezone, actions_json,
+                    workflow_json, entry_condition_json, followup_json,
                     misfire_policy, max_retries, next_run_at, last_status,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                 """,
                 (
                     tid,
@@ -400,8 +500,12 @@ class TimerCenter:
                     run_at_val,
                     payload.time_of_day,
                     json.dumps(payload.weekdays),
+                    payload.date_start,
+                    payload.date_end,
                     payload.timezone,
                     json.dumps([a.model_dump() for a in payload.actions], ensure_ascii=False),
+                    json.dumps(payload.workflow_nodes, ensure_ascii=False) if payload.workflow_nodes else None,
+                    json.dumps(payload.entry_condition.model_dump(), ensure_ascii=False) if payload.entry_condition else None,
                     json.dumps(payload.followup.model_dump(), ensure_ascii=False) if payload.followup else None,
                     payload.misfire_policy,
                     payload.max_retries,
@@ -441,7 +545,10 @@ class TimerCenter:
         existing = self.get_timer(timer_id)
         if existing is None:
             raise KeyError(timer_id)
-        self.validate_actions(payload.actions, payload.followup, main_module)
+        if payload.actions or payload.followup:
+            self.validate_actions(payload.actions, payload.followup, main_module)
+        if payload.workflow_nodes:
+            validate_workflow_safety(payload.workflow_nodes, main_module)
         now = _now_utc()
         next_dt = compute_next_run(
             schedule_kind=payload.schedule_kind,
@@ -449,6 +556,8 @@ class TimerCenter:
             countdown_minutes=payload.countdown_minutes,
             time_of_day=payload.time_of_day,
             weekdays=payload.weekdays,
+            date_start=payload.date_start,
+            date_end=payload.date_end,
             tz_name=payload.timezone,
             after=now,
         )
@@ -464,7 +573,8 @@ class TimerCenter:
                 """
                 UPDATE timers SET
                     name=?, enabled=?, schedule_kind=?, run_at=?, time_of_day=?,
-                    weekdays_json=?, timezone=?, actions_json=?, followup_json=?,
+                    weekdays_json=?, date_start=?, date_end=?, timezone=?, actions_json=?,
+                    workflow_json=?, entry_condition_json=?, followup_json=?,
                     misfire_policy=?, max_retries=?, next_run_at=?, updated_at=?
                 WHERE id=?
                 """,
@@ -475,8 +585,12 @@ class TimerCenter:
                     run_at_val,
                     payload.time_of_day,
                     json.dumps(payload.weekdays),
+                    payload.date_start,
+                    payload.date_end,
                     payload.timezone,
                     json.dumps([a.model_dump() for a in payload.actions], ensure_ascii=False),
+                    json.dumps(payload.workflow_nodes, ensure_ascii=False) if payload.workflow_nodes else None,
+                    json.dumps(payload.entry_condition.model_dump(), ensure_ascii=False) if payload.entry_condition else None,
                     json.dumps(payload.followup.model_dump(), ensure_ascii=False) if payload.followup else None,
                     payload.misfire_policy,
                     payload.max_retries,
@@ -487,6 +601,10 @@ class TimerCenter:
             )
             conn.execute(
                 "UPDATE timer_followups SET status='cancelled', cancel_reason='timer_updated' WHERE timer_id=? AND status='pending'",
+                (timer_id,),
+            )
+            conn.execute(
+                "UPDATE timer_workflow_checkpoints SET status='cancelled', cancel_reason='timer_updated' WHERE timer_id=? AND status='pending'",
                 (timer_id,),
             )
             conn.commit()
@@ -505,6 +623,8 @@ class TimerCenter:
                 run_at=existing["run_at"],
                 time_of_day=existing["time_of_day"],
                 weekdays=existing["weekdays"],
+                date_start=existing.get("date_start"),
+                date_end=existing.get("date_end"),
                 tz_name=existing["timezone"],
                 after=now,
             )
@@ -519,6 +639,10 @@ class TimerCenter:
             if not enabled:
                 conn.execute(
                     "UPDATE timer_followups SET status='cancelled', cancel_reason='timer_disabled' WHERE timer_id=? AND status='pending'",
+                    (timer_id,),
+                )
+                conn.execute(
+                    "UPDATE timer_workflow_checkpoints SET status='cancelled', cancel_reason='timer_disabled' WHERE timer_id=? AND status='pending'",
                     (timer_id,),
                 )
             conn.commit()
@@ -537,10 +661,11 @@ class TimerCenter:
                 """
                 INSERT INTO timers (
                     id, name, enabled, schedule_kind, run_at, time_of_day,
-                    weekdays_json, timezone, actions_json, followup_json,
+                    weekdays_json, date_start, date_end, timezone, actions_json,
+                    workflow_json, entry_condition_json, followup_json,
                     misfire_policy, max_retries, next_run_at, last_status,
                     created_at, updated_at
-                ) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)
+                ) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)
                 """,
                 (
                     new_id,
@@ -549,8 +674,12 @@ class TimerCenter:
                     existing["run_at"],
                     existing["time_of_day"],
                     json.dumps(existing["weekdays"]),
+                    existing.get("date_start"),
+                    existing.get("date_end"),
                     existing["timezone"],
                     json.dumps(existing["actions"], ensure_ascii=False),
+                    json.dumps(existing["workflow_nodes"], ensure_ascii=False) if existing.get("workflow_nodes") else None,
+                    json.dumps(existing["entry_condition"], ensure_ascii=False) if existing.get("entry_condition") else None,
                     json.dumps(existing["followup"], ensure_ascii=False) if existing["followup"] else None,
                     existing["misfire_policy"],
                     existing["max_retries"],
@@ -567,6 +696,10 @@ class TimerCenter:
             cur = conn.execute("DELETE FROM timers WHERE id = ?", (timer_id,))
             conn.execute(
                 "UPDATE timer_followups SET status='cancelled', cancel_reason='timer_deleted' WHERE timer_id=? AND status='pending'",
+                (timer_id,),
+            )
+            conn.execute(
+                "UPDATE timer_workflow_checkpoints SET status='cancelled', cancel_reason='timer_deleted' WHERE timer_id=? AND status='pending'",
                 (timer_id,),
             )
             conn.commit()
@@ -768,14 +901,87 @@ class TimerCenter:
     ) -> dict[str, Any]:
         run_id = uuid.uuid4().hex[:12]
         t0 = time.monotonic()
-        started_iso = (now or _now_utc()).isoformat()
-        status, confirmed, error, results = await self._execute_action_list(
-            timer["actions"],
-            main_module,
-            max_retries=int(timer.get("max_retries", 1)),
-        )
+        ref_now = now or _now_utc()
+        started_iso = ref_now.isoformat()
+
+        # 1. Optional pre-execution entry condition guard (never treats unknown/offline as true)
+        entry_cond = timer.get("entry_condition")
+        if entry_cond:
+            matched, unknown_hit, trace = await evaluate_workflow_condition(entry_cond, main_module)
+            if not matched:
+                reason = f"前置条件未满足({'含未知/离线' if unknown_hit else '不匹配'})：{trace}"
+                finished_dt = now or _now_utc()
+                run_rec = self._record_run(
+                    run_id=run_id,
+                    timer_id=timer["id"],
+                    timer_name=timer["name"],
+                    source=source,
+                    planned_at=planned_at,
+                    started_at=started_iso,
+                    finished_at=finished_dt.isoformat(),
+                    duration_ms=int((time.monotonic() - t0) * 1000),
+                    status="skipped",
+                    confirmed=True,
+                    retry_count=retry_count,
+                    error=reason,
+                    results=[{"node_type": "condition", "ok": True, "confirmed": True, "detail": reason}],
+                )
+                with self._connect() as conn:
+                    conn.execute(
+                        "UPDATE timers SET last_run_at=?, last_status='skipped', last_error=?, updated_at=? WHERE id=?",
+                        (finished_dt.isoformat(), reason, finished_dt.isoformat(), timer["id"]),
+                    )
+                    conn.commit()
+                return run_rec
+
+        # 2. Execute either visual workflow_nodes OR legacy actions list
+        wf_nodes = timer.get("workflow_nodes")
+        paused_checkpoint: dict[str, Any] | None = None
+        if wf_nodes:
+            wf_out = await execute_workflow_nodes(
+                wf_nodes,
+                main_module,
+                max_retries=int(timer.get("max_retries", 1)),
+            )
+            status = wf_out["status"]
+            confirmed = wf_out["confirmed"]
+            error = wf_out["error"]
+            results = wf_out["results"]
+            paused_checkpoint = wf_out.get("paused_checkpoint")
+        else:
+            status, confirmed, error, results = await self._execute_action_list(
+                timer["actions"],
+                main_module,
+                max_retries=int(timer.get("max_retries", 1)),
+            )
+
         finished_dt = now or _now_utc()
         duration_ms = int((time.monotonic() - t0) * 1000)
+
+        # Persist workflow delay checkpoint if paused on a long delay node
+        if paused_checkpoint:
+            cp_id = uuid.uuid4().hex[:12]
+            resume_at = (finished_dt + timedelta(seconds=int(paused_checkpoint["resume_after_seconds"]))).isoformat()
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO timer_workflow_checkpoints (
+                        id, timer_id, timer_name, run_id, remaining_nodes_json,
+                        prior_results_json, resume_at, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                    """,
+                    (
+                        cp_id,
+                        timer["id"],
+                        timer["name"],
+                        run_id,
+                        json.dumps(paused_checkpoint["remaining_nodes"], ensure_ascii=False),
+                        json.dumps(results, ensure_ascii=False),
+                        resume_at,
+                        finished_dt.isoformat(),
+                    ),
+                )
+                conn.commit()
 
         # Schedule persistent follow-up action when primary execution succeeded (or partially succeeded)
         followup = timer.get("followup")
@@ -877,6 +1083,8 @@ class TimerCenter:
                         schedule_kind=timer["schedule_kind"],
                         time_of_day=timer["time_of_day"],
                         weekdays=timer["weekdays"],
+                        date_start=timer.get("date_start"),
+                        date_end=timer.get("date_end"),
                         tz_name=timer["timezone"],
                         after=cur_now,
                     )
@@ -894,7 +1102,11 @@ class TimerCenter:
                     continue
 
                 lag_seconds = (cur_now - due_dt).total_seconds()
-                protective_off = _is_protective_off(timer["actions"])
+                protective_off = (
+                    is_workflow_protective_off(timer["workflow_nodes"])
+                    if timer.get("workflow_nodes")
+                    else _is_protective_off(timer["actions"])
+                )
                 allow_misfire = (
                     lag_seconds <= START_GRACE_SECONDS
                     or (
@@ -980,6 +1192,77 @@ class TimerCenter:
                     retry_count=0,
                     error=error,
                     results=results,
+                )
+                processed += 1
+
+            # 3. Process due persistent workflow delay checkpoints (survives restarts)
+            for cp in self.list_checkpoints(status="pending"):
+                resume_dt = _parse_iso(cp["resume_at"], DEFAULT_TIMEZONE)
+                if resume_dt is None or resume_dt > cur_now:
+                    continue
+                with self._connect() as conn:
+                    claimed = conn.execute(
+                        "UPDATE timer_workflow_checkpoints SET status='running' WHERE id=? AND status='pending'",
+                        (cp["id"],),
+                    ).rowcount
+                    conn.commit()
+                if claimed == 0:
+                    continue
+                t0 = time.monotonic()
+                wf_out = await execute_workflow_nodes(
+                    cp["remaining_nodes"],
+                    main_module,
+                    max_retries=1,
+                    prior_results=cp["prior_results"],
+                )
+                fin_dt = now or _now_utc()
+                fin_iso = fin_dt.isoformat()
+                next_cp = wf_out.get("paused_checkpoint")
+                with self._connect() as conn:
+                    conn.execute(
+                        "UPDATE timer_workflow_checkpoints SET status=?, cancel_reason=?, resumed_at=? WHERE id=?",
+                        ("executed" if wf_out["status"] != "failed" else "failed", wf_out["error"], fin_iso, cp["id"]),
+                    )
+                    if next_cp:
+                        new_cp_id = uuid.uuid4().hex[:12]
+                        next_resume = (fin_dt + timedelta(seconds=int(next_cp["resume_after_seconds"]))).isoformat()
+                        conn.execute(
+                            """
+                            INSERT INTO timer_workflow_checkpoints (
+                                id, timer_id, timer_name, run_id, remaining_nodes_json,
+                                prior_results_json, resume_at, status, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                            """,
+                            (
+                                new_cp_id,
+                                cp["timer_id"],
+                                cp["timer_name"],
+                                cp["run_id"],
+                                json.dumps(next_cp["remaining_nodes"], ensure_ascii=False),
+                                json.dumps(wf_out["results"], ensure_ascii=False),
+                                next_resume,
+                                fin_iso,
+                            ),
+                        )
+                    conn.execute(
+                        "UPDATE timers SET last_run_at=?, last_status=?, last_error=?, updated_at=? WHERE id=?",
+                        (fin_iso, wf_out["status"], wf_out["error"], fin_iso, cp["timer_id"]),
+                    )
+                    conn.commit()
+                self._record_run(
+                    run_id=uuid.uuid4().hex[:12],
+                    timer_id=cp["timer_id"],
+                    timer_name=f"{cp['timer_name']}（工作流续跑）",
+                    source="followup",
+                    planned_at=cp["resume_at"],
+                    started_at=cur_now.isoformat(),
+                    finished_at=fin_iso,
+                    duration_ms=int((time.monotonic() - t0) * 1000),
+                    status=wf_out["status"],
+                    confirmed=wf_out["confirmed"],
+                    retry_count=0,
+                    error=wf_out["error"],
+                    results=wf_out["results"],
                 )
                 processed += 1
 

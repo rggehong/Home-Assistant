@@ -1375,8 +1375,103 @@ def build_timer_catalog(main_module: Any) -> dict[str, Any]:
     except Exception:
         pass
 
+    condition_devices: list[dict[str, Any]] = []
+    for spec in specs:
+        cond_props: list[dict[str, Any]] = []
+        for cap in spec.capabilities:
+            if not cap.readable:
+                continue
+            cond_props.append(cap.to_legacy_property_dict())
+        if cond_props:
+            condition_devices.append({
+                "device_id": spec.device_id,
+                "device_type": spec.device_type,
+                "name": spec.name,
+                "room": spec.room,
+                "properties": cond_props,
+            })
+
+    # Real-device workflow templates (only referencing verified devices present in catalog)
+    avail_ids = {d["device_id"] for d in devices_out}
+    first_ac = next((d["device_id"] for d in devices_out if d["device_type"] == "ac"), None)
+    templates: list[dict[str, Any]] = []
+    if "tv" in avail_ids:
+        templates.append({
+            "id": "morning_tv_iptv",
+            "name": "早间开机看 IPTV",
+            "description": "开启索尼电视 → 等待开机确认 → 启动 IPTV 直播",
+            "schedule_kind": "workdays",
+            "time_of_day": "07:00",
+            "workflow_nodes": [
+                {"type": "device_action", "device_id": "tv", "action_type": "device_on"},
+                {"type": "wait_state", "device_id": "tv", "property": "power", "operator": "EQ", "value": True, "timeout_seconds": 30, "on_timeout": "abort"},
+                {"type": "device_action", "device_id": "tv", "action_type": "device_set_value", "property": "launch_app", "value": "iptv"},
+            ],
+        })
+    if "water-heater" in avail_ids:
+        templates.append({
+            "id": "night_zero_cold_5m",
+            "name": "晚间零冷水 5 分钟自动关",
+            "description": "开启一键零冷水 → 服务端持久化等待 5 分钟 → 自动关闭零冷水",
+            "schedule_kind": "daily",
+            "time_of_day": "21:30",
+            "workflow_nodes": [
+                {"type": "device_action", "device_id": "water-heater", "action_type": "device_set_value", "property": "preheat", "value": True},
+                {"type": "delay", "amount": 5, "unit": "minutes"},
+                {"type": "device_action", "device_id": "water-heater", "action_type": "device_set_value", "property": "preheat", "value": False},
+            ],
+        })
+    if first_ac:
+        templates.append({
+            "id": "night_ac_temp_guard",
+            "name": "夜间室温条件温控",
+            "description": "22:00 判断室温 < 18℃ 且空调关闭时，自动开启制热 22℃，否则跳过",
+            "schedule_kind": "daily",
+            "time_of_day": "22:00",
+            "workflow_nodes": [
+                {
+                    "type": "branch",
+                    "condition": {
+                        "operator": "AND",
+                        "unknown_policy": "fail",
+                        "items": [
+                            {"device_id": first_ac, "property": "current_temperature", "operator": "LT", "value": 18},
+                            {"device_id": first_ac, "property": "power", "operator": "EQ", "value": False},
+                        ],
+                    },
+                    "then_nodes": [
+                        {"type": "device_action", "device_id": first_ac, "action_type": "device_on"},
+                        {"type": "device_action", "device_id": first_ac, "action_type": "device_set_mode", "property": "mode", "value": "heat"},
+                        {"type": "device_action", "device_id": first_ac, "action_type": "device_set_value", "property": "target_temperature", "value": 22},
+                    ],
+                    "else_nodes": [],
+                }
+            ],
+        })
+    parallel_off_devs = [d for d in ("tv", "opple", "plug") if d in avail_ids]
+    if len(parallel_off_devs) >= 2:
+        templates.append({
+            "id": "sleep_parallel_off",
+            "name": "睡前并行关灯关电视",
+            "description": "并行关闭电视、欧普照明与米家插座，并发送飞书完成通知",
+            "schedule_kind": "daily",
+            "time_of_day": "23:30",
+            "workflow_nodes": [
+                {
+                    "type": "parallel",
+                    "actions": [
+                        {"type": "device_action", "device_id": dev_id, "action_type": "device_off"}
+                        for dev_id in parallel_off_devs
+                    ],
+                },
+                {"type": "notify", "event": "always", "title": "睡前联动已执行", "message": "已完成电视、照明与插座的并行关闭"},
+            ],
+        })
+
     return {
         "version": REGISTRY_VERSION,
         "devices": devices_out,
+        "condition_devices": condition_devices,
         "scenes": scenes_out,
+        "templates": templates,
     }

@@ -244,6 +244,23 @@ class AlertMonitor:
         self._last_push_error = None
         return {"sent": True, "pushed_at": self._last_push_at}
 
+    async def send_notice(
+        self,
+        title: str,
+        lines: list[str],
+        *,
+        level: str = "blue",
+    ) -> dict[str, Any]:
+        cfg = self._load_raw_config()
+        url = str(cfg.get("webhook_url") or "")
+        if not url:
+            return {"sent": False, "channel": "feishu", "detail": "未配置飞书 Webhook 地址"}
+        secret = str(cfg.get("webhook_secret") or "")
+        await asyncio.to_thread(_post_feishu_sync, url, title, lines, secret=secret, level=level)
+        self._last_push_at = _now_iso()
+        self._last_push_error = None
+        return {"sent": True, "channel": "feishu", "pushed_at": self._last_push_at}
+
     async def _safe_call(self, coro: Any, timeout: float = 4.0) -> dict[str, Any] | None:
         try:
             result = await asyncio.wait_for(coro, timeout=timeout)

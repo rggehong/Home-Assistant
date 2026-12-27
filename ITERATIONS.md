@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — 跨设备联动定时任务及可视化工作流编排（WF-1 ~ WF-3）
+- **统一工作流编排引擎（`app/timer_workflow.py`、`app/timers.py`、`app/routers/timers.py`）**：在定时任务中心 V2.0 基础上增量扩展 8 类标准节点：`device_action`（设备控制）、`scene`（智能场景，含循环引用防护）、`delay`（秒/分/小时延时，SQLite `timer_workflow_checkpoints` 断点持久化支持服务重启续跑）、`wait_state`（真实设备状态轮询确认与超时策略）、`condition`（AND/OR 条件判断）、`branch`（IF/ELSE 条件分支）、`parallel`（有界并发执行并拦截同设备冲突动作）及 `notify`（复用 `app/alerts.py` `send_notice()` 飞书通知）。
+- **触发器与安全边界增强（`app/automation/capabilities.py`、`app/alerts.py`）**：支持生效日期范围（`date_start` / `date_end`）与触发前置条件（`entry_condition`）；未知或离线设备状态严格禁止默认视为关闭或条件成立；`GET /api/timers/catalog` 新增 `condition_devices`（全部可读状态属性）与 4 套基于真实家庭设备的一键联动模板；新增 `GET /api/timers/checkpoints` 与 `DELETE /api/timers/checkpoints/{checkpoint_id}`（共 126 条路由）。
+- **H5 可视化工作流编排器与执行追踪（`app/static/timers_v2.js`、`timers_v2.css`、`h5.html`）**：新建/编辑底部弹层新增「快捷定时 / 跨设备工作流」双模式切换、一键套用联动模板条、可视化步骤时间线、8 类节点一键添加面板、日期范围与前置条件折叠区及自然语言实时预览；主页支持待续跑延时工作流卡片与取消操作，执行记录页展示节点级追踪与分支走向详情。
+- **验证**：新增 `tests/test_timer_workflow.py`（6 项核心单测覆盖 8 类节点、未知/离线安全策略、同设备并行冲突拦截、日期范围与重启断点续跑）；**210/210 Python 单测 + 全量 Node 安全/UI 回归**全通；无头 Chrome 实测 `360×800` ~ `430×932` 五档视口 `0` 横向溢出、`0` 控制台报错、服务 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — 定时任务中心 V2.0：持久化调度引擎、全设备能力扩展与 H5 UI 重构（TIMER-1 ~ TIMER-6）
 - **统一设备定时能力模型（`app/automation/capabilities.py`、`device_hub.py`）**：为 `CapabilitySpec` 增补 `unattended_safe` / `supports_delay_off` 安全边界；新增 `tv.input_uri` 信号源切换与 `is_timer_action_allowed()` / `build_timer_catalog()`，禁止只读/未验证设备（`ezviz` / `xiaomi-scale` / `ais-light`）、晾衣机机械升降与蒸烤箱无人值守高温烹饪进入通用定时。
 - **SQLite 持久化定时调度中心（`app/timers.py`、`app/routers/timers.py`、`app/main.py`）**：新建 `timers` / `timer_followups` / `timer_runs` 三表与 13 个 `/api/timers*` REST 接口（全部 `require_token`，写接口统一 `require_same_origin`）；支持单次、倒计时、每天、工作日、周末、自定义星期、多动作序列、持久化延时关闭（服务重启自动恢复）、原子抢占防重复触发、错过执行保护（`skip` / `compensate_off`）、手动立即执行（不破坏周期 `next_run_at`）及失败重试；完整保留旧版 `/api/schedules` 与奥普 30 分钟原子定时兼容。

@@ -852,3 +852,200 @@ dialog.tc-dialog::backdrop {
   font-size: 11px;
   color: var(--ds-text-secondary, #526071);
 }
+
+/* ==========================================================================
+   Visual Workflow Orchestrator (WF-2)
+   ========================================================================== */
+.tc-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--ds-surface-inset, #f1f5f9);
+  border: 1px solid var(--ds-border-subtle, rgba(15, 23, 42, 0.07));
+}
+
+.tc-mode-btn {
+  min-height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ds-text-secondary, #526071);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tc-mode-btn.is-active {
+  background: var(--ds-surface-card, #ffffff);
+  color: var(--ds-brand-text, #005dc2);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.tc-templates-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tc-tpl-chip {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border, #e5e7eb);
+  background: var(--ds-surface-card, #ffffff);
+  color: var(--ds-text-primary, #1d1d1f);
+  cursor: pointer;
+  max-width: 210px;
+  text-align: left;
+}
+
+.tc-tpl-chip strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ds-brand-text, #005dc2);
+}
+
+.tc-tpl-chip small {
+  font-size: 11px;
+  color: var(--ds-text-secondary, #526071);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tc-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+
+.tc-wf-node {
+  position: relative;
+  background: var(--ds-surface-inset, #f1f5f9);
+  border: 1px solid var(--ds-border, #e5e7eb);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tc-wf-node .tc-input,
+.tc-wf-node .tc-select {
+  background: var(--ds-surface-card, #ffffff);
+}
+
+.tc-wf-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tc-wf-node-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ds-text-primary, #1d1d1f);
+}
+
+.tc-wf-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ds-brand-fill, #0066cc);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.tc-wf-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--ds-brand-soft, #ebf4ff);
+  color: var(--ds-brand-text, #005dc2);
+}
+
+.tc-wf-tag.is-delay {
+  background: var(--ds-state-warning-soft, #fef3c7);
+  color: var(--ds-state-warning-text, #b45309);
+}
+
+.tc-wf-tag.is-cond {
+  background: var(--ds-state-running-soft, #dcfce7);
+  color: var(--ds-state-running-text, #15803d);
+}
+
+.tc-wf-subbox {
+  background: var(--ds-surface-card, #ffffff);
+  border: 1px solid var(--ds-border, #e5e7eb);
+  border-radius: 11px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tc-wf-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ds-text-secondary, #526071);
+}
+
+.tc-node-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tc-node-add-btn {
+  min-height: 36px;
+  padding: 4px 4px;
+  border-radius: 10px;
+  border: 1px dashed var(--ds-brand-border, rgba(0, 122, 255, 0.35));
+  background: var(--ds-brand-soft, #ebf4ff);
+  color: var(--ds-brand-text, #005dc2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tc-cond-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.tc-log-node-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--ds-brand-soft, #ebf4ff);
+  color: var(--ds-brand-text, #005dc2);
+  margin-right: 5px;
+}
