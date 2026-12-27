@@ -838,9 +838,45 @@ def _valid_session(value: str | None) -> bool:
     return hmac.compare_digest(supplied_signature, expected_signature)
 
 
+def _is_trusted_proxy(request: Request) -> bool:
+    direct = request.client.host if request.client else ""
+    extra = {x.strip() for x in os.getenv("GREE_TRUSTED_PROXIES", "").split(",") if x.strip()}
+    return direct in {"127.0.0.1", "::1"} | extra
+
+
 def _secure_cookie(request: Request) -> bool:
-    forwarded_proto = request.headers.get("x-forwarded-proto", "")
-    return request.url.scheme == "https" or forwarded_proto.lower() == "https"
+    if request.url.scheme == "https":
+        return True
+    if _is_trusted_proxy(request):
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+        return forwarded_proto == "https"
+    return False
+
+
+def _origin_tuple(raw: str) -> tuple[str, str, int] | None:
+    parts = urlsplit(raw.strip())
+    scheme = parts.scheme.lower()
+    if scheme not in {"http", "https"} or not parts.hostname:
+        return None
+    if parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment:
+        return None
+    try:
+        port = parts.port if parts.port is not None else (443 if scheme == "https" else 80)
+    except ValueError:
+        return None
+    return (scheme, parts.hostname.lower(), port)
+
+
+def _has_valid_api_token_header(request: Request) -> bool:
+    try:
+        expected = _api_token()
+    except HTTPException:
+        return False
+    supplied = request.headers.get("x-api-token")
+    auth = request.headers.get("authorization")
+    if auth and auth.lower().startswith("bearer "):
+        supplied = auth[7:]
+    return bool(supplied and _same_secret(supplied, expected))
 
 
 def _client_address(request: Request) -> str:
@@ -859,15 +895,39 @@ def _same_secret(left: str, right: str) -> bool:
 
 
 def require_same_origin(request: Request) -> None:
-    """Block cross-origin browser CSRF on cookie-authenticated write endpoints."""
-    origin = request.headers.get("origin")
+    """Strict (scheme, host, port) origin & Sec-Fetch-Site CSRF guard.
+
+    - Non-browser clients authenticated via explicit API token header bypass origin checks.
+    - Cookie-authenticated browser writes must pass both Sec-Fetch-Site and exact Origin match.
+    - Only trusts X-Forwarded-Proto when the direct peer is a trusted loopback/configured proxy.
+    """
+    if _has_valid_api_token_header(request):
+        return
     site = request.headers.get("sec-fetch-site")
-    same_origin = f"{'https' if _secure_cookie(request) else 'http'}://{request.url.netloc}"
-    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
-    trusted_origins = {same_origin}
-    if public_url.scheme == "https" and public_url.netloc and not public_url.username:
-        trusted_origins.add(f"https://{public_url.netloc}")
-    if site not in (None, "same-origin", "none") or (origin is not None and origin not in trusted_origins):
+    if site is not None and site.strip().lower() not in {"same-origin", "none"}:
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    origin = request.headers.get("origin")
+    if origin is None:
+        return
+    parsed_origin = _origin_tuple(origin)
+    if parsed_origin is None:
+        raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    scheme = "https" if _secure_cookie(request) else "http"
+    trusted: set[tuple[str, str, int]] = set()
+    req_origin = _origin_tuple(f"{scheme}://{request.url.netloc}")
+    if req_origin:
+        trusted.add(req_origin)
+    public_url = os.getenv("GREE_PUBLIC_URL", "").strip()
+    if public_url:
+        pub = _origin_tuple(public_url)
+        if pub and pub[0] == "https":
+            trusted.add(pub)
+    for extra in os.getenv("GREE_TRUSTED_ORIGINS", "").split(","):
+        if extra.strip():
+            ex = _origin_tuple(extra)
+            if ex:
+                trusted.add(ex)
+    if parsed_origin not in trusted:
         raise HTTPException(status_code=403, detail="此操作只接受本站请求")
 
 

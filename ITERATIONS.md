@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-1：API 安全加固（严格同源校验 + 可信代理 + AliGenie 高权限脱敏）
+- **严格同源与可信代理校验（`app/main.py`）**：将 `require_same_origin` 升级为标准化 `(scheme, host, port)` 三元组精确比对，拒绝子串伪造、userinfo、错端口/错协议与 `Sec-Fetch-Site: cross-site`；仅在直连对端为回环或 `GREE_TRUSTED_PROXIES` 时信任 `X-Forwarded-Proto`；为显式携带合法 `X-API-Token` / `Bearer` 的非浏览器客户端放行。
+- **全写接口统一覆盖**：将 `POST /api/auth/logout` 与 `app/routers/automations.py` 全部写路由统一挂载为 `Depends(main.require_same_origin)`，消除全部重复包装函数。
+- **AliGenie 敏感凭据纵深保护（`app/routers/aligenie.py`）**：`GET /api/aligenie/setup` 与 `GET /api/aligenie/personal/setup` 强制添加 `Cache-Control: no-store` 与 `Pragma: no-cache`，默认脱敏；`?reveal=true` 仅允许携带合法 API Token 请求，纯 Cookie 会话返回 `HTTP 403`。
+- **验证**：新增 `tests/test_security_a6_1.py`（8 项安全回归测试），全量 **174/174 Python 单测 + 全量 Node 安全/导航测试**全通，服务健康检查 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — 全量 API 接口审计与 Phase R1–R3 修复（自动化 P0 缺陷 + 能力扩展 + 同源安全统一）
 - **API 资产与能力审计归档**：新增 `docs/api/API_INVENTORY.md`（106 条路由 + 协议通道）、`docs/api/DEVICE_CAPABILITY_MATRIX.md`（15 类设备全链路矩阵）与 `docs/api/API_AUDIT_REPORT.md`。
 - **Phase R1（P0/P1 缺陷修复，`app/automation/device_hub.py`）**：修复自动化引擎调用 `main_module.opple`（应为 `opple_light`）导致的 100% `AttributeError`；修复空调目标温度传入 `temperature`（应为 `target_temperature`）导致的 100% `HTTP 422`；统一所有设备动作的诚实回读确认判定（不再无条件返回 `confirmed=True`，且热水器不再以缓存字段掩盖 `command_confirmed=False`）。

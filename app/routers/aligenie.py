@@ -23,7 +23,11 @@ router = APIRouter()
 
 
 @router.get("/api/aligenie/setup", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
-async def aligenie_setup(reveal: bool = False) -> dict[str, Any]:
+async def aligenie_setup(request: Request, response: Response, reveal: bool = False) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    if reveal and not main._has_valid_api_token_header(request):
+        raise HTTPException(status_code=403, detail="查看完整密钥需使用 API Token 高权限凭据")
     return main.aligenie_oauth.setup(include_secret=bool(reveal))
 
 
@@ -561,7 +565,11 @@ async def _run_personal_command(command: main.PersonalCommand) -> str:
     "/api/aligenie/personal/setup",
     dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
 )
-async def aligenie_personal_setup(reveal: bool = False) -> dict[str, str | bool]:
+async def aligenie_personal_setup(request: Request, response: Response, reveal: bool = False) -> dict[str, str | bool]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    if reveal and not main._has_valid_api_token_header(request):
+        raise HTTPException(status_code=403, detail="查看完整密钥需使用 API Token 高权限凭据")
     token = _personal_webhook_token()
     masked = f"{token[:4]}***{token[-4:]}" if len(token) > 8 else ("***" if token else "")
     return {

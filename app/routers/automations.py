@@ -69,9 +69,8 @@ async def list_delayed_tasks(
     )
 
 
-@router.post("/api/automations/tasks/{task_id}/cancel", dependencies=[Depends(main.require_token)])
+@router.post("/api/automations/tasks/{task_id}/cancel", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def cancel_delayed_task(task_id: str, request: Request, response: Response) -> dict[str, Any]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     ok = automation_engine.cancel_delayed_task(task_id, reason="用户手动取消延时任务")
     if not ok:
@@ -79,14 +78,13 @@ async def cancel_delayed_task(task_id: str, request: Request, response: Response
     return {"ok": True, "task_id": task_id, "status": "cancelled"}
 
 
-@router.post("/api/automations/tasks/{task_id}/extend", dependencies=[Depends(main.require_token)])
+@router.post("/api/automations/tasks/{task_id}/extend", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def extend_delayed_task(
     task_id: str,
     payload: DelayedTaskExtendRequest,
     request: Request,
     response: Response,
 ) -> dict[str, Any]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     updated = automation_engine.extend_delayed_task(task_id, payload.extend_seconds)
     if not updated:
@@ -125,24 +123,22 @@ async def list_automations() -> list[dict[str, Any]]:
     return rules
 
 
-@router.post("/api/automations", dependencies=[Depends(main.require_token)])
+@router.post("/api/automations", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def create_automation(
     payload: AutomationRuleCreate,
     request: Request,
     response: Response,
 ) -> dict[str, Any]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     return automation_engine.store.create_rule(payload)
 
 
-@router.post("/api/automations/reorder", dependencies=[Depends(main.require_token)])
+@router.post("/api/automations/reorder", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def reorder_automations(
     payload: AutomationReorderRequest,
     request: Request,
     response: Response,
 ) -> list[dict[str, Any]]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     return automation_engine.store.reorder_rules(payload.ordered_ids)
 
@@ -158,14 +154,13 @@ async def get_automation(automation_id: str) -> dict[str, Any]:
     return rule
 
 
-@router.put("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
+@router.put("/api/automations/{automation_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def update_automation(
     automation_id: str,
     payload: AutomationRuleUpdate,
     request: Request,
     response: Response,
 ) -> dict[str, Any]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     updated = automation_engine.store.update_rule(automation_id, payload)
     if not updated:
@@ -175,9 +170,8 @@ async def update_automation(
     return updated
 
 
-@router.delete("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
+@router.delete("/api/automations/{automation_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def delete_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已删除")
     ok = automation_engine.store.delete_rule(automation_id)
@@ -186,9 +180,8 @@ async def delete_automation(automation_id: str, request: Request, response: Resp
     return {"ok": True, "automation_id": automation_id}
 
 
-@router.post("/api/automations/{automation_id}/run", dependencies=[Depends(main.require_token)])
+@router.post("/api/automations/{automation_id}/run", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
 async def run_automation_now(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
-    _check_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     rule = automation_engine.store.get_rule(automation_id)
     if not rule:

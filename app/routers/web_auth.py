@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Cookie, HTTPException, Request, Response
+from fastapi import Depends, APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from app import main
@@ -101,7 +101,7 @@ async def auth_status(
     return {"authenticated": main._valid_session(gree_home_session)}
 
 
-@router.post("/api/auth/logout")
+@router.post("/api/auth/logout", dependencies=[Depends(main.require_same_origin)])
 async def logout(request: Request, response: Response) -> dict[str, bool]:
     response.delete_cookie(
         key=main.SESSION_COOKIE,

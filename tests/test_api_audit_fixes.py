@@ -162,11 +162,15 @@ class DeviceHubAndAuditFixTests(unittest.IsolatedAsyncioTestCase):
         orig_tok = ali_r._personal_webhook_token
         ali_r._personal_webhook_token = lambda: "abcdef1234567890"
         try:
-            masked = await ali_r.aligenie_personal_setup(reveal=False)
-            self.assertNotIn("abcdef1234567890", masked["header_value"])
-            self.assertIn("***", masked["header_value"])
-            revealed = await ali_r.aligenie_personal_setup(reveal=True)
-            self.assertEqual(revealed["header_value"], "abcdef1234567890")
+            import os
+            from fastapi import Response
+            from unittest.mock import patch
+            with patch.dict(os.environ, {"GREE_API_TOKEN": "unit-test-token-value"}):
+                masked = await ali_r.aligenie_personal_setup(_make_request("GET", "/api/aligenie/personal/setup"), Response(), reveal=False)
+                self.assertNotIn("abcdef1234567890", masked["header_value"])
+                self.assertIn("***", masked["header_value"])
+                revealed = await ali_r.aligenie_personal_setup(_make_request("GET", "/api/aligenie/personal/setup", {"x-api-token": "unit-test-token-value"}), Response(), reveal=True)
+                self.assertEqual(revealed["header_value"], "abcdef1234567890")
         finally:
             ali_r._personal_webhook_token = orig_tok
 
