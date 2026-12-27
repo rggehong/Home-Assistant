@@ -1,0 +1,918 @@
+"""Lightweight unified Device Capability Registry (A6-3).
+
+Single source of truth for device properties, enum options, numeric bounds,
+safety levels, confirmation flags, and trigger/condition/action/schedule support.
+Reused by ``device_hub``, automation APIs, and future UI/scheduler consumers
+without duplicating hardcoded capability tables.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+REGISTRY_VERSION = "1.0"
+
+VERTICAL_SWING_LABELS: dict[str, str] = {
+    "full": "自动扫风",
+    "upper": "上方定格",
+    "upper_middle": "偏上定格",
+    "middle": "中间定格",
+    "lower_middle": "偏下定格",
+    "lower": "下方定格",
+}
+
+HORIZONTAL_SWING_LABELS: dict[str, str] = {
+    "full": "自动扫风",
+    "left": "左侧定格",
+    "left_center": "偏左定格",
+    "center": "中间定格",
+    "right_center": "偏右定格",
+    "right": "右侧定格",
+}
+
+AUPU_MODE_OPTIONS: tuple[dict[str, Any], ...] = (
+    {"value": 0, "label": "待机"},
+    {"value": 1, "label": "弱暖风"},
+    {"value": 2, "label": "强暖风"},
+    {"value": 3, "label": "吹风"},
+    {"value": 4, "label": "换气"},
+    {"value": 5, "label": "干燥"},
+    {"value": 6, "label": "杀菌除臭"},
+)
+
+WATER_HEATER_MODE_OPTIONS: tuple[dict[str, Any], ...] = (
+    {"value": 0, "label": "标准模式"},
+    {"value": 1, "label": "厨房模式"},
+    {"value": 2, "label": "夏季淋浴"},
+    {"value": 3, "label": "冬季泡澡"},
+)
+
+PURIFIER_REFILL_OPTIONS: tuple[dict[str, Any], ...] = (
+    {"value": "smart", "label": "智能补水"},
+    {"value": "empty_tank", "label": "排空后补水"},
+)
+
+AC_MODE_OPTIONS: tuple[dict[str, Any], ...] = (
+    {"value": "auto", "label": "自动"},
+    {"value": "cool", "label": "制冷"},
+    {"value": "dry", "label": "除湿"},
+    {"value": "fan", "label": "送风"},
+    {"value": "heat", "label": "制热"},
+)
+
+AC_FAN_SPEED_OPTIONS: tuple[dict[str, Any], ...] = (
+    {"value": "auto", "label": "自动风"},
+    {"value": "low", "label": "低风"},
+    {"value": "medium_low", "label": "中低风"},
+    {"value": "medium", "label": "中风"},
+    {"value": "medium_high", "label": "中高风"},
+    {"value": "high", "label": "高风"},
+)
+
+AC_EXTRA_FLAGS: tuple[tuple[str, str], ...] = (
+    ("sleep", "睡眠模式"),
+    ("light", "屏显灯光"),
+    ("quiet", "静音模式"),
+    ("lower_outlet", "下出风"),
+    ("anti_direct", "防直吹"),
+    ("turbo", "强劲模式"),
+    ("health", "健康净化"),
+)
+
+DREAME_ACTIONS: list[dict[str, str]] = [
+    {"value": "start", "label": "开始清扫"},
+    {"value": "pause", "label": "暂停清扫"},
+    {"value": "charge", "label": "回充"},
+    {"value": "stop", "label": "停止"},
+    {"value": "auto_empty", "label": "自动集尘"},
+    {"value": "wash_mop", "label": "清洗拖布"},
+    {"value": "stop_washing", "label": "停止洗布"},
+    {"value": "dry_mop", "label": "烘干拖布"},
+    {"value": "stop_drying", "label": "停止烘干"},
+    {"value": "locate", "label": "定位发声"},
+]
+
+OVEN_ACTIONS: list[dict[str, str]] = [
+    {"value": "power_on", "label": "开机"},
+    {"value": "power_off", "label": "关机"},
+    {"value": "light_on", "label": "打开炉灯"},
+    {"value": "light_off", "label": "关闭炉灯"},
+    {"value": "pause", "label": "暂停烹饪"},
+    {"value": "resume", "label": "继续烹饪"},
+    {"value": "stop", "label": "停止烹饪"},
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilitySpec:
+    """Normalized metadata for a single device property / control capability."""
+
+    device_type: str
+    capability: str
+    display_name: str
+    property: str
+    data_type: str  # bool | number | enum | string
+    action: str | None = None
+    event: str | None = None
+    allowed_values: tuple[dict[str, Any], ...] = ()
+    min_value: float | None = None
+    max_value: float | None = None
+    step: float | None = None
+    unit: str = ""
+    readable: bool = True
+    writable: bool = False
+    trigger_supported: bool = True
+    condition_supported: bool = True
+    action_supported: bool = False
+    schedule_supported: bool = False
+    availability: str = "available"  # available | read_only | unsupported | unverified
+    constraints: tuple[str, ...] = ()
+    confirmation_required: bool = False
+    safety_level: str = "normal"  # normal | caution | high
+    verification_status: str = "verified"  # verified | code_only | unverified
+
+    def to_registry_dict(self, device_id: str) -> dict[str, Any]:
+        """Serialize full A6-3 capability descriptor."""
+        return {
+            "device_type": self.device_type,
+            "device_id": device_id,
+            "capability": self.capability,
+            "display_name": self.display_name,
+            "property": self.property,
+            "action": self.action,
+            "event": self.event,
+            "data_type": self.data_type,
+            "allowed_values": [dict(o) for o in self.allowed_values],
+            "min": self.min_value,
+            "max": self.max_value,
+            "step": self.step,
+            "unit": self.unit,
+            "readable": self.readable,
+            "writable": self.writable,
+            "trigger_supported": self.trigger_supported,
+            "condition_supported": self.condition_supported,
+            "action_supported": self.action_supported,
+            "schedule_supported": self.schedule_supported,
+            "availability": self.availability,
+            "constraints": list(self.constraints),
+            "confirmation_required": self.confirmation_required,
+            "safety_level": self.safety_level,
+            "verification_status": self.verification_status,
+        }
+
+    def to_legacy_property_dict(self) -> dict[str, Any]:
+        """Serialize backwards-compatible property descriptor for automations UI."""
+        out: dict[str, Any] = {
+            "key": self.property,
+            "label": self.display_name,
+            "type": self.data_type,
+            "writable": self.writable,
+        }
+        if self.allowed_values:
+            out["options"] = [dict(o) for o in self.allowed_values]
+        if self.min_value is not None:
+            out["min"] = self.min_value
+        if self.max_value is not None:
+            out["max"] = self.max_value
+        if self.step is not None:
+            out["step"] = self.step
+        if self.unit:
+            out["unit"] = self.unit
+        out["trigger_supported"] = self.trigger_supported
+        out["condition_supported"] = self.condition_supported
+        out["action_supported"] = self.action_supported
+        out["schedule_supported"] = self.schedule_supported
+        out["availability"] = self.availability
+        out["safety_level"] = self.safety_level
+        out["confirmation_required"] = self.confirmation_required
+        out["verification_status"] = self.verification_status
+        if self.constraints:
+            out["constraints"] = list(self.constraints)
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceSpec:
+    """Normalized descriptor for one device instance and its capabilities."""
+
+    device_id: str
+    device_type: str
+    name: str
+    room: str
+    protocol: str
+    actions: tuple[str, ...]
+    capabilities: tuple[CapabilitySpec, ...]
+    schedule_supported: bool = False
+    verification_status: str = "verified"
+
+    def to_legacy_device_dict(self) -> dict[str, Any]:
+        """Return dict compatible with ``/api/automations/capabilities``."""
+        return {
+            "device_id": self.device_id,
+            "device_type": self.device_type,
+            "name": self.name,
+            "room": self.room,
+            "protocol": self.protocol,
+            "schedule_supported": self.schedule_supported,
+            "verification_status": self.verification_status,
+            "properties": [cap.to_legacy_property_dict() for cap in self.capabilities],
+            "actions": list(self.actions),
+        }
+
+    def get_capability(self, prop: str) -> CapabilitySpec | None:
+        for cap in self.capabilities:
+            if cap.property == prop or cap.capability == prop:
+                return cap
+        return None
+
+
+def _opt_tuple(options: list[dict[str, Any]] | tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+    return tuple(dict(item) for item in options)
+
+
+STATIC_DEVICE_SPECS: tuple[DeviceSpec, ...] = (
+    DeviceSpec(
+        device_id="aupu",
+        device_type="bath_heater",
+        name="奥普浴霸",
+        room="厨卫",
+        protocol="miIO LAN",
+        actions=("device_set_mode", "device_set_value", "device_off"),
+        schedule_supported=True,
+        capabilities=(
+            CapabilitySpec(
+                device_type="bath_heater",
+                capability="mode",
+                display_name="运行模式",
+                property="mode",
+                data_type="enum",
+                action="device_set_mode",
+                allowed_values=AUPU_MODE_OPTIONS,
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+                safety_level="caution",
+                constraints=("power_off_schedule_supported",),
+            ),
+            CapabilitySpec(
+                device_type="bath_heater",
+                capability="light",
+                display_name="主照明",
+                property="light",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="bath_heater",
+                capability="external_light",
+                display_name="外部灯光",
+                property="external_light",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="water-heater",
+        device_type="water_heater",
+        name="燃气热水器",
+        room="厨卫",
+        protocol="华为智慧生活 MQTT",
+        actions=("device_set_value", "device_set_mode", "device_on", "device_off"),
+        schedule_supported=True,
+        capabilities=(
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="preheat",
+                display_name="一键零冷水",
+                property="preheat",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+                constraints=("supports_auto_off_timer",),
+            ),
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="power",
+                display_name="电源开关",
+                property="power",
+                data_type="bool",
+                action="device_on",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="boost",
+                display_name="增压模式",
+                property="boost",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="target_temperature",
+                display_name="设定水温(℃)",
+                property="target_temperature",
+                data_type="number",
+                action="device_set_value",
+                min_value=35,
+                max_value=60,
+                step=1,
+                unit="℃",
+                writable=True,
+                action_supported=True,
+                safety_level="caution",
+            ),
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="current_temperature",
+                display_name="进水温度(℃)",
+                property="current_temperature",
+                data_type="number",
+                unit="℃",
+                writable=False,
+                availability="read_only",
+            ),
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="burning",
+                display_name="燃烧状态",
+                property="burning",
+                data_type="bool",
+                event="burning_changed",
+                writable=False,
+                availability="read_only",
+            ),
+            CapabilitySpec(
+                device_type="water_heater",
+                capability="mode",
+                display_name="用水模式",
+                property="mode",
+                data_type="enum",
+                action="device_set_mode",
+                allowed_values=WATER_HEATER_MODE_OPTIONS,
+                writable=True,
+                action_supported=True,
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="purifier",
+        device_type="purifier",
+        name="史密斯净水机",
+        room="厨卫",
+        protocol="AI-LiNK",
+        actions=("device_set_value", "device_on", "device_off"),
+        schedule_supported=True,
+        capabilities=(
+            CapabilitySpec(
+                device_type="purifier",
+                capability="heating",
+                display_name="加热开关",
+                property="heating",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="purifier",
+                capability="keep_warm",
+                display_name="保温温度(℃)",
+                property="keep_warm",
+                data_type="number",
+                action="device_set_value",
+                min_value=45,
+                max_value=98,
+                step=1,
+                unit="℃",
+                writable=True,
+                action_supported=True,
+                safety_level="caution",
+            ),
+            CapabilitySpec(
+                device_type="purifier",
+                capability="refill",
+                display_name="补水模式",
+                property="refill",
+                data_type="enum",
+                action="device_set_value",
+                allowed_values=PURIFIER_REFILL_OPTIONS,
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="purifier",
+                capability="tds",
+                display_name="净水 TDS",
+                property="tds",
+                data_type="number",
+                unit="ppm",
+                writable=False,
+                availability="read_only",
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="opple",
+        device_type="light",
+        name="欧普照明",
+        room="客厅",
+        protocol="LAN",
+        actions=("device_on", "device_off", "device_set_value"),
+        capabilities=(
+            CapabilitySpec(
+                device_type="light",
+                capability="power",
+                display_name="开关",
+                property="power",
+                data_type="bool",
+                action="device_on",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="light",
+                capability="brightness",
+                display_name="亮度(%)",
+                property="brightness",
+                data_type="number",
+                action="device_set_value",
+                min_value=4,
+                max_value=100,
+                step=1,
+                unit="%",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="light",
+                capability="color_temperature",
+                display_name="色温(K)",
+                property="color_temperature",
+                data_type="number",
+                action="device_set_value",
+                min_value=2700,
+                max_value=6500,
+                step=100,
+                unit="K",
+                writable=True,
+                action_supported=True,
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="plug",
+        device_type="plug",
+        name="米家智能插座",
+        room="客厅",
+        protocol="miIO LAN",
+        actions=("device_on", "device_off"),
+        schedule_supported=True,
+        capabilities=(
+            CapabilitySpec(
+                device_type="plug",
+                capability="power",
+                display_name="通电开关",
+                property="power",
+                data_type="bool",
+                action="device_on",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="plug",
+                capability="power_w",
+                display_name="实时功率(W)",
+                property="power_w",
+                data_type="number",
+                unit="W",
+                writable=False,
+                availability="read_only",
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="tv",
+        device_type="tv",
+        name="索尼电视",
+        room="客厅",
+        protocol="BRAVIA LAN",
+        actions=("device_on", "device_off"),
+        schedule_supported=True,
+        capabilities=(
+            CapabilitySpec(
+                device_type="tv",
+                capability="power",
+                display_name="电源状态",
+                property="power",
+                data_type="bool",
+                action="device_on",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="hood",
+        device_type="hood",
+        name="史密斯油烟机",
+        room="厨卫",
+        protocol="AI-LiNK",
+        actions=("device_on", "device_off", "device_set_value"),
+        capabilities=(
+            CapabilitySpec(
+                device_type="hood",
+                capability="power",
+                display_name="电源开关",
+                property="power",
+                data_type="bool",
+                action="device_on",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="hood",
+                capability="light",
+                display_name="灶台照明",
+                property="light",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="hood",
+                capability="wind_speed",
+                display_name="风速档位(0-4)",
+                property="wind_speed",
+                data_type="number",
+                action="device_set_value",
+                min_value=0,
+                max_value=4,
+                step=1,
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="hood",
+                capability="delay_minutes",
+                display_name="延时关机(分钟)",
+                property="delay_minutes",
+                data_type="number",
+                action="device_set_value",
+                min_value=0,
+                max_value=3,
+                step=1,
+                unit="min",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="hood",
+                capability="linkage",
+                display_name="烟灶联动",
+                property="linkage",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+            ),
+            CapabilitySpec(
+                device_type="hood",
+                capability="cleaning_lock",
+                display_name="清洁锁屏",
+                property="cleaning_lock",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+                safety_level="caution",
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="oven",
+        device_type="oven",
+        name="史密斯蒸烤箱",
+        room="厨卫",
+        protocol="AI-LiNK",
+        actions=("device_set_mode", "device_off"),
+        schedule_supported=True,
+        capabilities=(
+            CapabilitySpec(
+                device_type="oven",
+                capability="power",
+                display_name="电源状态",
+                property="power",
+                data_type="bool",
+                writable=False,
+                availability="read_only",
+            ),
+            CapabilitySpec(
+                device_type="oven",
+                capability="door_open",
+                display_name="炉门状态",
+                property="door_open",
+                data_type="bool",
+                event="door_state_changed",
+                writable=False,
+                availability="read_only",
+                safety_level="high",
+            ),
+            CapabilitySpec(
+                device_type="oven",
+                capability="device_status",
+                display_name="工作状态",
+                property="device_status",
+                data_type="string",
+                writable=False,
+                availability="read_only",
+            ),
+            CapabilitySpec(
+                device_type="oven",
+                capability="action",
+                display_name="控制指令",
+                property="action",
+                data_type="enum",
+                action="device_set_mode",
+                allowed_values=_opt_tuple(OVEN_ACTIONS),
+                writable=True,
+                trigger_supported=False,
+                condition_supported=False,
+                action_supported=True,
+                schedule_supported=True,
+                constraints=("cooking_requires_door_closed",),
+                confirmation_required=True,
+                safety_level="high",
+            ),
+        ),
+    ),
+    DeviceSpec(
+        device_id="dreame",
+        device_type="vacuum",
+        name="追觅扫地机",
+        room="阳台",
+        protocol="Dreamehome",
+        actions=("device_set_mode",),
+        capabilities=(
+            CapabilitySpec(
+                device_type="vacuum",
+                capability="state",
+                display_name="工作状态",
+                property="state",
+                data_type="string",
+                writable=False,
+                availability="read_only",
+            ),
+            CapabilitySpec(
+                device_type="vacuum",
+                capability="battery",
+                display_name="电量(%)",
+                property="battery",
+                data_type="number",
+                unit="%",
+                min_value=0,
+                max_value=100,
+                writable=False,
+                availability="read_only",
+            ),
+            CapabilitySpec(
+                device_type="vacuum",
+                capability="action",
+                display_name="执行动作",
+                property="action",
+                data_type="enum",
+                action="device_set_mode",
+                allowed_values=_opt_tuple(DREAME_ACTIONS),
+                writable=True,
+                trigger_supported=False,
+                condition_supported=False,
+                action_supported=True,
+            ),
+        ),
+    ),
+)
+
+
+def build_ac_device_spec(dev: dict[str, Any]) -> DeviceSpec:
+    """Build a DeviceSpec dynamically matching one discovered Gree AC's capabilities."""
+    did = f"ac:{dev['id']}"
+    dcaps = dev.get("capabilities") or {}
+    caps: list[CapabilitySpec] = [
+        CapabilitySpec(
+            device_type="ac",
+            capability="power",
+            display_name="电源开关",
+            property="power",
+            data_type="bool",
+            action="device_on",
+            writable=True,
+            action_supported=True,
+            schedule_supported=True,
+        ),
+        CapabilitySpec(
+            device_type="ac",
+            capability="mode",
+            display_name="运行模式",
+            property="mode",
+            data_type="enum",
+            action="device_set_mode",
+            allowed_values=AC_MODE_OPTIONS,
+            writable=True,
+            action_supported=True,
+            schedule_supported=True,
+        ),
+        CapabilitySpec(
+            device_type="ac",
+            capability="target_temperature",
+            display_name="目标温度(℃)",
+            property="target_temperature",
+            data_type="number",
+            action="device_set_value",
+            min_value=16,
+            max_value=30,
+            step=1,
+            unit="℃",
+            writable=True,
+            action_supported=True,
+            schedule_supported=True,
+        ),
+        CapabilitySpec(
+            device_type="ac",
+            capability="current_temperature",
+            display_name="当前室温(℃)",
+            property="current_temperature",
+            data_type="number",
+            unit="℃",
+            writable=False,
+            availability="read_only",
+        ),
+        CapabilitySpec(
+            device_type="ac",
+            capability="fan_speed",
+            display_name="风速",
+            property="fan_speed",
+            data_type="enum",
+            action="device_set_value",
+            allowed_values=AC_FAN_SPEED_OPTIONS,
+            writable=True,
+            action_supported=True,
+        ),
+    ]
+    v_opts = dcaps.get("vertical_swing") or []
+    if v_opts:
+        caps.append(
+            CapabilitySpec(
+                device_type="ac",
+                capability="vertical_swing",
+                display_name="上下风向",
+                property="vertical_swing",
+                data_type="enum",
+                action="device_set_value",
+                allowed_values=tuple({"value": v, "label": VERTICAL_SWING_LABELS.get(v, v)} for v in v_opts),
+                writable=True,
+                action_supported=True,
+            )
+        )
+    h_opts = dcaps.get("horizontal_swing") or []
+    if h_opts:
+        caps.append(
+            CapabilitySpec(
+                device_type="ac",
+                capability="horizontal_swing",
+                display_name="左右风向",
+                property="horizontal_swing",
+                data_type="enum",
+                action="device_set_value",
+                allowed_values=tuple({"value": v, "label": HORIZONTAL_SWING_LABELS.get(v, v)} for v in h_opts),
+                writable=True,
+                action_supported=True,
+            )
+        )
+    for flag, label in AC_EXTRA_FLAGS:
+        if dcaps.get(flag):
+            caps.append(
+                CapabilitySpec(
+                    device_type="ac",
+                    capability=flag,
+                    display_name=label,
+                    property=flag,
+                    data_type="bool",
+                    action="device_set_value",
+                    writable=True,
+                    action_supported=True,
+                )
+            )
+    return DeviceSpec(
+        device_id=did,
+        device_type="ac",
+        name=f"{dev.get('room') or dev['id']}空调",
+        room=dev.get("room") or "空调",
+        protocol="Gree UDP",
+        actions=("device_on", "device_off", "device_set_mode", "device_set_value"),
+        capabilities=tuple(caps),
+        schedule_supported=True,
+    )
+
+
+def build_capability_registry(main_module: Any) -> list[DeviceSpec]:
+    """Return all registered device specs including dynamically discovered ACs."""
+    specs = list(STATIC_DEVICE_SPECS)
+    try:
+        for dev in main_module.registry.cached():
+            specs.append(build_ac_device_spec(dev))
+    except Exception:
+        pass
+    return specs
+
+
+def get_device_spec(device_id: str, main_module: Any) -> DeviceSpec | None:
+    for spec in build_capability_registry(main_module):
+        if spec.device_id == device_id:
+            return spec
+    return None
+
+
+def get_capability_spec(device_id: str, prop: str, main_module: Any) -> CapabilitySpec | None:
+    spec = get_device_spec(device_id, main_module)
+    if spec is None:
+        return None
+    return spec.get_capability(prop)
+
+
+def list_flat_capabilities(main_module: Any) -> list[dict[str, Any]]:
+    """Return the flat A6-3 capability descriptor list across all devices."""
+    rows: list[dict[str, Any]] = []
+    for spec in build_capability_registry(main_module):
+        for cap in spec.capabilities:
+            rows.append(cap.to_registry_dict(spec.device_id))
+    return rows
+
+
+def allowed_option_values(device_id: str, prop: str, main_module: Any = None) -> set[Any]:
+    """Return allowed enum option values for ``(device_id, prop)``."""
+    spec = get_device_spec(device_id, main_module) if main_module is not None else next(
+        (s for s in STATIC_DEVICE_SPECS if s.device_id == device_id), None
+    )
+    if spec is None:
+        return set()
+    cap = spec.get_capability(prop)
+    if cap is None:
+        return set()
+    return {item["value"] for item in cap.allowed_values}
+
+
+def validate_action_against_registry(
+    device_id: str,
+    action_type: str,
+    prop: str | None,
+    value: Any,
+    main_module: Any,
+) -> tuple[bool, str]:
+    """Validate an action against registry metadata when the device/property is registered.
+
+    Conservatively returns ``(True, "")`` if a dynamic device isn't currently loaded
+    in memory so existing test mocks continue to operate smoothly.
+    """
+    spec = get_device_spec(device_id, main_module)
+    if spec is None:
+        return True, ""
+    if action_type in ("device_on", "device_off"):
+        return True, ""
+    if not prop:
+        return True, ""
+    cap = spec.get_capability(prop)
+    if cap is None:
+        return True, ""
+    if not cap.writable or not cap.action_supported:
+        return False, f"设备 {spec.name} 的属性 {cap.display_name} ({prop}) 为只读或不支持控制"
+    if cap.data_type == "enum" and cap.allowed_values:
+        allowed = {o["value"] for o in cap.allowed_values}
+        if value not in allowed:
+            # Permit numeric strings / normalized lowercase enums matching device_hub coercion
+            norm_str = str(value).strip().lower()
+            if norm_str not in {str(a).strip().lower() for a in allowed}:
+                return False, f"设备 {spec.name} 属性 {cap.display_name} 不支持取值 {value!r}"
+    if cap.data_type == "number" and value is not None:
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return False, f"设备 {spec.name} 属性 {cap.display_name} 需要数值，收到 {value!r}"
+        if cap.min_value is not None and num < cap.min_value:
+            return False, f"设备 {spec.name} 属性 {cap.display_name} 不能低于 {cap.min_value}{cap.unit}"
+        if cap.max_value is not None and num > cap.max_value:
+            return False, f"设备 {spec.name} 属性 {cap.display_name} 不能高于 {cap.max_value}{cap.unit}"
+    return True, ""

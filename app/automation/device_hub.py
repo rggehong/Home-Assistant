@@ -10,46 +10,16 @@ logger = logging.getLogger("gree_home.automation.hub")
 # Local LAN devices can be polled briskly; cloud devices use gentler intervals or MQTT push.
 LAN_DEVICE_IDS = {"aupu", "opple", "plug", "tv"}
 
-VERTICAL_SWING_LABELS = {
-    "full": "自动扫风",
-    "upper": "上方定格",
-    "upper_middle": "偏上定格",
-    "middle": "中间定格",
-    "lower_middle": "偏下定格",
-    "lower": "下方定格",
-}
-
-HORIZONTAL_SWING_LABELS = {
-    "full": "自动扫风",
-    "left": "左侧定格",
-    "left_center": "偏左定格",
-    "center": "中间定格",
-    "right_center": "偏右定格",
-    "right": "右侧定格",
-}
-
-DREAME_ACTIONS = [
-    {"value": "start", "label": "开始清扫"},
-    {"value": "pause", "label": "暂停清扫"},
-    {"value": "charge", "label": "回充"},
-    {"value": "stop", "label": "停止"},
-    {"value": "auto_empty", "label": "自动集尘"},
-    {"value": "wash_mop", "label": "清洗拖布"},
-    {"value": "stop_washing", "label": "停止洗布"},
-    {"value": "dry_mop", "label": "烘干拖布"},
-    {"value": "stop_drying", "label": "停止烘干"},
-    {"value": "locate", "label": "定位发声"},
-]
-
-OVEN_ACTIONS = [
-    {"value": "power_on", "label": "开机"},
-    {"value": "power_off", "label": "关机"},
-    {"value": "light_on", "label": "打开炉灯"},
-    {"value": "light_off", "label": "关闭炉灯"},
-    {"value": "pause", "label": "暂停烹饪"},
-    {"value": "resume", "label": "继续烹饪"},
-    {"value": "stop", "label": "停止烹饪"},
-]
+from app.automation.capabilities import (
+    DREAME_ACTIONS,
+    HORIZONTAL_SWING_LABELS,
+    OVEN_ACTIONS,
+    VERTICAL_SWING_LABELS,
+    allowed_option_values,
+    build_capability_registry,
+    list_flat_capabilities,
+    validate_action_against_registry,
+)
 
 
 def is_lan_device(device_id: str) -> bool:
@@ -85,249 +55,12 @@ def _matches_expected(observed: Any, expected: Any) -> bool:
 
 def list_capabilities(main_module: Any) -> list[dict[str, Any]]:
     """Return dynamic device capability catalog for the visual automation editor."""
-    caps: list[dict[str, Any]] = [
-        {
-            "device_id": "aupu",
-            "name": "奥普浴霸",
-            "room": "厨卫",
-            "protocol": "miIO LAN",
-            "properties": [
-                {
-                    "key": "mode",
-                    "label": "运行模式",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [
-                        {"value": 0, "label": "待机"},
-                        {"value": 1, "label": "弱暖风"},
-                        {"value": 2, "label": "强暖风"},
-                        {"value": 3, "label": "吹风"},
-                        {"value": 4, "label": "换气"},
-                        {"value": 5, "label": "干燥"},
-                        {"value": 6, "label": "杀菌除臭"},
-                    ],
-                },
-                {"key": "light", "label": "主照明", "type": "bool", "writable": True},
-                {"key": "external_light", "label": "外部灯光", "type": "bool", "writable": True},
-            ],
-            "actions": ["device_set_mode", "device_set_value", "device_off"],
-        },
-        {
-            "device_id": "water-heater",
-            "name": "燃气热水器",
-            "room": "厨卫",
-            "protocol": "华为智慧生活 MQTT",
-            "properties": [
-                {"key": "preheat", "label": "一键零冷水", "type": "bool", "writable": True},
-                {"key": "power", "label": "电源开关", "type": "bool", "writable": True},
-                {"key": "boost", "label": "增压模式", "type": "bool", "writable": True},
-                {"key": "target_temperature", "label": "设定水温(℃)", "type": "number", "min": 35, "max": 60, "writable": True},
-                {"key": "current_temperature", "label": "进水温度(℃)", "type": "number", "writable": False},
-                {"key": "burning", "label": "燃烧状态", "type": "bool", "writable": False},
-                {
-                    "key": "mode",
-                    "label": "用水模式",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [
-                        {"value": 0, "label": "标准模式"},
-                        {"value": 1, "label": "厨房模式"},
-                        {"value": 2, "label": "夏季淋浴"},
-                        {"value": 3, "label": "冬季泡澡"},
-                    ],
-                },
-            ],
-            "actions": ["device_set_value", "device_set_mode", "device_on", "device_off"],
-        },
-        {
-            "device_id": "purifier",
-            "name": "史密斯净水机",
-            "room": "厨卫",
-            "protocol": "AI-LiNK",
-            "properties": [
-                {"key": "heating", "label": "加热开关", "type": "bool", "writable": True},
-                {"key": "keep_warm", "label": "保温温度(℃)", "type": "number", "min": 45, "max": 98, "writable": True},
-                {
-                    "key": "refill",
-                    "label": "补水模式",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [
-                        {"value": "smart", "label": "智能补水"},
-                        {"value": "empty_tank", "label": "排空后补水"},
-                    ],
-                },
-                {"key": "tds", "label": "净水 TDS", "type": "number", "writable": False},
-            ],
-            "actions": ["device_set_value", "device_on", "device_off"],
-        },
-        {
-            "device_id": "opple",
-            "name": "欧普照明",
-            "room": "客厅",
-            "protocol": "LAN",
-            "properties": [
-                {"key": "power", "label": "开关", "type": "bool", "writable": True},
-                {"key": "brightness", "label": "亮度(%)", "type": "number", "min": 4, "max": 100, "writable": True},
-                {"key": "color_temperature", "label": "色温(K)", "type": "number", "min": 2700, "max": 6500, "writable": True},
-            ],
-            "actions": ["device_on", "device_off", "device_set_value"],
-        },
-        {
-            "device_id": "plug",
-            "name": "米家智能插座",
-            "room": "客厅",
-            "protocol": "miIO LAN",
-            "properties": [
-                {"key": "power", "label": "通电开关", "type": "bool", "writable": True},
-                {"key": "power_w", "label": "实时功率(W)", "type": "number", "writable": False},
-            ],
-            "actions": ["device_on", "device_off"],
-        },
-        {
-            "device_id": "tv",
-            "name": "索尼电视",
-            "room": "客厅",
-            "protocol": "BRAVIA LAN",
-            "properties": [
-                {"key": "power", "label": "电源状态", "type": "bool", "writable": True},
-            ],
-            "actions": ["device_on", "device_off"],
-        },
-        {
-            "device_id": "hood",
-            "name": "史密斯油烟机",
-            "room": "厨卫",
-            "protocol": "AI-LiNK",
-            "properties": [
-                {"key": "power", "label": "电源开关", "type": "bool", "writable": True},
-                {"key": "light", "label": "灶台照明", "type": "bool", "writable": True},
-                {"key": "wind_speed", "label": "风速档位(0-4)", "type": "number", "min": 0, "max": 4, "writable": True},
-                {"key": "delay_minutes", "label": "延时关机(分钟)", "type": "number", "min": 0, "max": 3, "writable": True},
-                {"key": "linkage", "label": "烟灶联动", "type": "bool", "writable": True},
-                {"key": "cleaning_lock", "label": "清洁锁屏", "type": "bool", "writable": True},
-            ],
-            "actions": ["device_on", "device_off", "device_set_value"],
-        },
-        {
-            "device_id": "oven",
-            "name": "史密斯蒸烤箱",
-            "room": "厨卫",
-            "protocol": "AI-LiNK",
-            "properties": [
-                {"key": "power", "label": "电源状态", "type": "bool", "writable": False},
-                {"key": "door_open", "label": "炉门状态", "type": "bool", "writable": False},
-                {"key": "device_status", "label": "工作状态", "type": "string", "writable": False},
-                {
-                    "key": "action",
-                    "label": "控制指令",
-                    "type": "enum",
-                    "writable": True,
-                    "options": OVEN_ACTIONS,
-                },
-            ],
-            "actions": ["device_set_mode", "device_off"],
-        },
-        {
-            "device_id": "dreame",
-            "name": "追觅扫地机",
-            "room": "阳台",
-            "protocol": "Dreamehome",
-            "properties": [
-                {"key": "state", "label": "工作状态", "type": "string", "writable": False},
-                {"key": "battery", "label": "电量(%)", "type": "number", "writable": False},
-                {
-                    "key": "action",
-                    "label": "执行动作",
-                    "type": "enum",
-                    "writable": True,
-                    "options": DREAME_ACTIONS,
-                },
-            ],
-            "actions": ["device_set_mode"],
-        },
-    ]
+    return [spec.to_legacy_device_dict() for spec in build_capability_registry(main_module)]
 
-    # Dynamically append all discovered Gree ACs with capability-matched properties
-    try:
-        for dev in main_module.registry.cached():
-            did = f"ac:{dev['id']}"
-            dcaps = dev.get("capabilities") or {}
-            props: list[dict[str, Any]] = [
-                {"key": "power", "label": "电源开关", "type": "bool", "writable": True},
-                {
-                    "key": "mode",
-                    "label": "运行模式",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [
-                        {"value": "auto", "label": "自动"},
-                        {"value": "cool", "label": "制冷"},
-                        {"value": "dry", "label": "除湿"},
-                        {"value": "fan", "label": "送风"},
-                        {"value": "heat", "label": "制热"},
-                    ],
-                },
-                {"key": "target_temperature", "label": "目标温度(℃)", "type": "number", "min": 16, "max": 30, "writable": True},
-                {"key": "current_temperature", "label": "当前室温(℃)", "type": "number", "writable": False},
-                {
-                    "key": "fan_speed",
-                    "label": "风速",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [
-                        {"value": "auto", "label": "自动风"},
-                        {"value": "low", "label": "低风"},
-                        {"value": "medium_low", "label": "中低风"},
-                        {"value": "medium", "label": "中风"},
-                        {"value": "medium_high", "label": "中高风"},
-                        {"value": "high", "label": "高风"},
-                    ],
-                },
-            ]
-            v_opts = dcaps.get("vertical_swing") or []
-            if v_opts:
-                props.append({
-                    "key": "vertical_swing",
-                    "label": "上下风向",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [{"value": v, "label": VERTICAL_SWING_LABELS.get(v, v)} for v in v_opts],
-                })
-            h_opts = dcaps.get("horizontal_swing") or []
-            if h_opts:
-                props.append({
-                    "key": "horizontal_swing",
-                    "label": "左右风向",
-                    "type": "enum",
-                    "writable": True,
-                    "options": [{"value": v, "label": HORIZONTAL_SWING_LABELS.get(v, v)} for v in h_opts],
-                })
-            for flag, label in (
-                ("sleep", "睡眠模式"),
-                ("light", "屏显灯光"),
-                ("quiet", "静音模式"),
-                ("lower_outlet", "下出风"),
-                ("anti_direct", "防直吹"),
-                ("turbo", "强劲模式"),
-                ("health", "健康净化"),
-            ):
-                if dcaps.get(flag):
-                    props.append({"key": flag, "label": label, "type": "bool", "writable": True})
 
-            caps.append(
-                {
-                    "device_id": did,
-                    "name": f"{dev.get('room') or dev['id']}空调",
-                    "room": dev.get("room") or "空调",
-                    "protocol": "Gree UDP",
-                    "properties": props,
-                    "actions": ["device_on", "device_off", "device_set_mode", "device_set_value"],
-                }
-            )
-    except Exception:
-        pass
-    return caps
+def get_capability_registry(main_module: Any) -> list[dict[str, Any]]:
+    """Return full flat A6-3 capability descriptors across all registered devices."""
+    return list_flat_capabilities(main_module)
 
 
 async def read_device_state(
@@ -470,6 +203,15 @@ async def execute_device_action(
 
     for attempt in range(1, attempts + 1):
         try:
+            valid, reason = validate_action_against_registry(device_id, action_type, prop, value, main_module)
+            if not valid:
+                return {
+                    "ok": False,
+                    "confirmed": False,
+                    "offline": False,
+                    "state": {},
+                    "error": reason,
+                }
             state = await read_device_state(device_id, main_module, force=(attempt > 1), timeout=min(timeout, 8.0))
             if not state.get("online"):
                 return {
@@ -588,7 +330,7 @@ async def execute_device_action(
             if device_id == "oven":
                 from app.ailink_kitchen import SteamOvenCommand
                 act = "power_off" if action_type == "device_off" else str(value or params.get("action") or "")
-                if act not in {o["value"] for o in OVEN_ACTIONS}:
+                if act not in allowed_option_values("oven", "action", main_module):
                     return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"蒸烤箱不支持动作 {act}"}
                 res = await asyncio.wait_for(main_module.steam_oven.command(SteamOvenCommand(action=act)), timeout=timeout)
                 confirmed = isinstance(res, dict) and res.get("online", True) is not False

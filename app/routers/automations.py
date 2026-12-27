@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app import main
-from app.automation.device_hub import list_capabilities
+from app.automation.capabilities import REGISTRY_VERSION, build_capability_registry
+from app.automation.device_hub import get_capability_registry, list_capabilities
 from app.automation.engine import automation_engine
 from app.automation.models import (
     AutomationReorderRequest,
@@ -24,9 +25,27 @@ def _check_same_origin(request: Request) -> None:
     main.require_same_origin(request)
 
 
+@router.get("/api/capabilities", dependencies=[Depends(main.require_token)])
+async def get_device_capability_registry() -> dict[str, Any]:
+    specs = build_capability_registry(main)
+    flat = get_capability_registry(main)
+    return {
+        "version": REGISTRY_VERSION,
+        "devices": [s.to_legacy_device_dict() for s in specs],
+        "capabilities": flat,
+        "summary": {
+            "device_count": len(specs),
+            "capability_count": len(flat),
+            "writable_count": sum(1 for c in flat if c["writable"]),
+            "schedulable_count": sum(1 for c in flat if c["schedule_supported"]),
+        },
+    }
+
+
 @router.get("/api/automations/capabilities", dependencies=[Depends(main.require_token)])
 async def get_automation_capabilities() -> dict[str, Any]:
     return {
+        "registry_version": REGISTRY_VERSION,
         "devices": list_capabilities(main),
         "scenes": main.scene_manager.list_scenes(),
         "operators": [

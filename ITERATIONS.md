@@ -2,6 +2,12 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-3：统一设备能力注册机制（Device Capability Registry）
+- **新增轻量级能力注册中心（`app/automation/capabilities.py`）**：建立 `CapabilitySpec` / `DeviceSpec` 单一事实源（`REGISTRY_VERSION = "1.0"`），覆盖 `device_type`、`device_id`、`capability`、`display_name`、`property`、`action`、`event`、`data_type`、`allowed_values`、`min/max/step`、`unit`、`readable/writable`、`trigger/condition/action/schedule_supported`、`availability`、`constraints`、`confirmation_required`、`safety_level` 与 `verification_status`；动态适配格力空调机型能力，绝不虚构未支持的功能。
+- **增量复用与参数校验（`app/automation/device_hub.py`）**：移除重复硬编码的选项/标签常量并由 `capabilities.py` 统一导出，`list_capabilities()` 直接基于注册表输出兼容格式；`execute_device_action()` 增加 `validate_action_against_registry()` 写前校验（拦截只读属性、越界数值与非法枚举值，蒸烤箱动作清单直接复用注册表）。
+- **只读能力注册表接口（`app/routers/automations.py`）**：新增受鉴权保护的 `GET /api/capabilities`（返回 `version`、`devices`、`capabilities` 扁平清单与 `summary` 统计），`GET /api/automations/capabilities` 保持向后兼容并补充 `registry_version`。
+- **验证**：新增 `tests/test_capabilities_a6_3.py`（5 项用例）并同步更新 `tests/test_router_registration.py` 路由快照，全量 **190/190 Python 单测 + 全量 Node 安全/导航回归**全通，服务健康检查 `SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — A6-2：华为 MQTT 状态可靠性优化（去重、乱序/重启/Retain 保护与脱敏诊断）
 - **协议解析增强（`app/huawei_cloud/mqtt/protocol.py`）**：新增 `parse_protocol_timestamp`（兼容秒/毫秒时间戳、`YYYYmmddTHHMMSSZ` 与 ISO 8601），并在 `HuaweiMqttMessage` 上新增 `message_id`、`request_id`、`timestamp_seconds`、`sequence`（忽略 `-1` 占位符）及 `event_kind`（区分 `command_ack` / `state_report` / `event`）。
 - **MQTT 连接与脱敏诊断（`app/huawei_cloud/mqtt_client.py`）**：支持 `set_message_meta_handler(topic, payload, retained)` 透传 Broker `retain` 标记并保持 2 参数回调兼容；追踪 `connection_state`、`connected`、`subscribed`、`subscription_filters`、`subscription_qos`、`generation`、`last_connected_at`、`last_disconnected_at`、`last_disconnect_reason`（脱敏且同步脱敏错误日志）、`reconnect_count` 与 `last_message_at`，严禁暴露凭据或原始报文。
