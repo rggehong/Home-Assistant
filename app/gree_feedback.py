@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from greeclimate.device import Device, Props
@@ -56,7 +57,7 @@ class ConfirmedDevice(Device):
         if self._waiting and not self._waiting.done():
             self._waiting.set_exception(ConnectionError("格力空调暂时无法连接"))
 
-    async def read_status(self, extra: str) -> dict[str, Any]:
+    async def read_status(self, extra: str | Sequence[str]) -> dict[str, Any]:
         if self._waiting is not None:
             raise RuntimeError("空调状态读取已在进行")
         # Gree echoes the ordered column list. Rotate it to distinguish a late
@@ -64,7 +65,8 @@ class ConfirmedDevice(Device):
         keys = [prop.value for prop in Props]
         index = self._sequence % len(keys)
         self._sequence += 1
-        self._columns = keys[index:] + keys[:index] + [extra]
+        extras = [extra] if isinstance(extra, str) else list(extra)
+        self._columns = keys[index:] + keys[:index] + extras
         if not self.hid:
             self._columns.append("hid")
         self._waiting = asyncio.get_running_loop().create_future()
@@ -88,7 +90,7 @@ class ConfirmedDevice(Device):
     def recently_online(self) -> bool:
         return not self.fault and self.last_seen > 0 and time.monotonic() - self.last_seen <= 30
 
-    async def set_verified(self, desired: dict[str, int], extra: str) -> None:
+    async def set_verified(self, desired: dict[str, int], extra: str | Sequence[str]) -> None:
         # The caller holds the per-device lock and just read the full status.
         if all(self.raw_properties.get(k) == v for k, v in desired.items()):
             return

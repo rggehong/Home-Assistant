@@ -80,6 +80,51 @@ AC_EXTRA_FLAGS: tuple[tuple[str, str], ...] = (
     ("health", "健康净化"),
 )
 
+ASS_HEAT_MODE_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "off", "label": "辅热关"},
+    {"value": "on", "label": "辅热开"},
+    {"value": "auto", "label": "自动辅热"},
+)
+
+
+def validate_ac_mode_constraints(
+    mode: str | None,
+    prop: str | None,
+    value: Any,
+) -> tuple[bool, str]:
+    """Shared KFR-72LW mode-constraint validator reused by automation hub."""
+    m = (mode or "").strip().lower()
+    p = (prop or "").strip().lower()
+    if m == "auto":
+        if p == "target_temperature":
+            return False, "自动模式下不可调节设定温度"
+        if p == "sleep" and bool(value):
+            return False, "自动模式下不能开启睡眠模式"
+        if p in ("quiet", "turbo") and bool(value):
+            return False, "静音和强劲仅可在制冷或制热模式下开启"
+        if p in ("auxiliary_heat_mode", "auxiliary_heat"):
+            return False, "电辅热仅可在制热模式下设置"
+    elif m == "dry":
+        if p == "fan_speed" and str(value or "").strip().lower() != "low":
+            return False, "除湿模式下强制低风速，不可调整为其他风速"
+        if p == "sleep" and bool(value):
+            return False, "除湿模式下不能开启睡眠模式"
+        if p in ("quiet", "turbo") and bool(value):
+            return False, "静音和强劲仅可在制冷或制热模式下开启"
+        if p in ("auxiliary_heat_mode", "auxiliary_heat"):
+            return False, "电辅热仅可在制热模式下设置"
+    elif m == "fan":
+        if p == "sleep" and bool(value):
+            return False, "送风模式下不能开启睡眠模式"
+        if p in ("quiet", "turbo") and bool(value):
+            return False, "静音和强劲仅可在制冷或制热模式下开启"
+        if p in ("auxiliary_heat_mode", "auxiliary_heat"):
+            return False, "电辅热仅可在制热模式下设置"
+    elif m == "cool":
+        if p in ("auxiliary_heat_mode", "auxiliary_heat"):
+            return False, "电辅热仅可在制热模式下设置"
+    return True, "" 
+
 TV_REMOTE_OPTIONS: tuple[dict[str, str], ...] = (
     {"value": "up", "label": "上"},
     {"value": "down", "label": "下"},
@@ -1041,6 +1086,12 @@ def build_ac_device_spec(dev: dict[str, Any]) -> DeviceSpec:
         )
     for flag, label in AC_EXTRA_FLAGS:
         if dcaps.get(flag):
+            constraints: tuple[str, ...] = ()
+            if dcaps.get("mode_constraints"):
+                if flag == "sleep":
+                    constraints = ("cool_heat_only",)
+                elif flag in ("quiet", "turbo"):
+                    constraints = ("cool_heat_only", "quiet_turbo_exclusive")
             caps.append(
                 CapabilitySpec(
                     device_type="ac",
@@ -1051,8 +1102,61 @@ def build_ac_device_spec(dev: dict[str, Any]) -> DeviceSpec:
                     action="device_set_value",
                     writable=True,
                     action_supported=True,
+                    constraints=constraints,
                 )
             )
+    if dcaps.get("auxiliary_heat_tri_state"):
+        caps.append(
+            CapabilitySpec(
+                device_type="ac",
+                capability="auxiliary_heat_mode",
+                display_name="电辅热",
+                property="auxiliary_heat_mode",
+                data_type="enum",
+                action="device_set_mode",
+                allowed_values=ASS_HEAT_MODE_OPTIONS,
+                writable=True,
+                action_supported=True,
+                constraints=("heat_mode_only",),
+            )
+        )
+    if dcaps.get("defrost_status"):
+        caps.append(
+            CapabilitySpec(
+                device_type="ac",
+                capability="defrost",
+                display_name="化霜状态",
+                property="defrost",
+                data_type="bool",
+                writable=False,
+                availability="read_only",
+            )
+        )
+    if dcaps.get("auto_clean_status"):
+        caps.append(
+            CapabilitySpec(
+                device_type="ac",
+                capability="auto_clean",
+                display_name="自动清洁状态",
+                property="auto_clean",
+                data_type="bool",
+                writable=False,
+                availability="read_only",
+            )
+        )
+    if dcaps.get("mode_constraints"):
+        caps.append(
+            CapabilitySpec(
+                device_type="ac",
+                capability="steady_heat",
+                display_name="8℃保温状态",
+                property="steady_heat",
+                data_type="bool",
+                writable=False,
+                availability="read_only",
+                verification_status="code_only",
+            )
+        )
     return DeviceSpec(
         device_id=did,
         device_type="ac",

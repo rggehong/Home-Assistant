@@ -2,6 +2,15 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-AC / AC-3：客厅格力空调模式约束、三态电辅热（AssHt）与只读诊断字段
+- **多列状态读取支持（`app/gree_feedback.py`）**：`read_status` / `set_verified` 兼容 `str | Sequence[str]`，保留卧室 `KFR-35GW` 单字段行为同时支持客厅 `KFR-72LW` 读取已证实的扩展字段元组。
+- **客厅 `KFR-72LW` 专属三态 `AssHt` 与模式约束（`app/main.py`）**：
+  - 接入实机只读对照定型的 `AssHt` 三态映射（`off`=0 / `on`=1 / `auto`=2），新增 `Command.auxiliary_heat_mode`（兼容旧 `auxiliary_heat` 布尔字段），卧室 `KFR-35GW` 未实测前继续保持 HTTP `422` 保护。
+  - 新增 `_validate_kfr72lw_mode_constraints()` 并结合在线实时模式校验（`auto` 禁调温/睡眠/静音/强劲/电辅热；`dry` 强制低风且禁睡眠/静音/强劲/电辅热；`fan` 禁睡眠/静音/强劲/电辅热；`cool` 禁电辅热；`quiet` 与 `turbo` 互斥且开启其一自动清零另一项）。
+  - `_serialize()` 补齐 `capabilities.xfan`、`auxiliary_heat_tri_state`、`mode_constraints`、`defrost_status`、`auto_clean_status` 及顶层 `auxiliary_heat_mode`、`steady_heat`、`power_save`、`defrost`、`auto_clean`、`timer_on`、`timer_off`。
+- **统一能力模型与自动化引擎复用（`app/automation/capabilities.py`、`device_hub.py`）**：新增 `ASS_HEAT_MODE_OPTIONS` 与 `validate_ac_mode_constraints()`，仅对具备 `mode_constraints` 标记的 `KFR-72LW` 生效，拦截非法自动化动作。
+- **验证**：新增 `tests/test_ac3_kfr72lw.py`（5 项用例），全量 **199/199 Python 单测 + 全量 Node 安全/导航回归**全通，线上只读回读核验成功，`SERVICE_HEALTHY`（本地提交，未推送远端）。
+
 ## 2026-12-27 — A7：全量回归验收（A6-1 ~ A6-5 阶段汇总）
 - **单测与前端回归**：`deploy/verify-and-restart.sh` 全通，**194/194 Python 单测 + 全量 Node 安全/导航回归**零失败，服务 `SERVICE_HEALTHY`（3/3 格力空调在线），启动日志无异常报错。
 - **线上只读冒烟验证（16/16 通过，零真实设备写入）**：

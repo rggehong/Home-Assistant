@@ -132,10 +132,19 @@ HORIZONTAL_SWING_NAMES = {
 class ExtraProps(str, Enum):
     LOWER_OUTLET = "UDFanPort"
     ANTI_DIRECT = "AntiDirectBlow"
+    ASS_HEAT = "AssHt"
+    DEFROST = "Defrost"
+    AUTO_CLEAN = "AutoClean"
+    TIMER_ON = "TmrOn"
+    TIMER_OFF = "TmrOff"
 
 
 LOWER_OUTLET_OFF = 0
 LOWER_OUTLET_FORCED = 2
+
+# Hardware-verified on living-room KFR-72LW (U-WB04MAV1.70.bin) via read-only status diff
+ASS_HEAT_MODES = {"off": 0, "on": 1, "auto": 2}
+ASS_HEAT_LABELS = {0: "off", 1: "on", 2: "auto"}
 
 
 def _lower_outlet_enabled(value: Any) -> bool:
@@ -165,6 +174,16 @@ ROOMS = {
         "anti_direct": False,
         "turbo": True,
         "health": True,
+        "auxiliary_heat_tri_state": True,
+        "mode_constraints": "kfr72lw",
+        "extra_status_keys": (
+            ExtraProps.LOWER_OUTLET.value,
+            ExtraProps.ASS_HEAT.value,
+            ExtraProps.DEFROST.value,
+            ExtraProps.AUTO_CLEAN.value,
+            ExtraProps.TIMER_ON.value,
+            ExtraProps.TIMER_OFF.value,
+        ),
     },
     "192.168.0.114": {
         "room": "主卧",
@@ -216,6 +235,7 @@ class Command(BaseModel):
     anti_direct: bool | None = None
     health: bool | None = None
     auxiliary_heat: bool | None = None
+    auxiliary_heat_mode: Literal["off", "on", "auto"] | None = None
 
 
 class ScheduleCreate(BaseModel):
@@ -295,7 +315,18 @@ def _serialize(device: Device) -> dict[str, Any]:
                                 device.raw_properties.get(ExtraProps.ANTI_DIRECT.value) is not None),
             "turbo": room.get("turbo", False) and device.turbo is not None,
             "health": room.get("health", False) and device.anion is not None,
-            "auxiliary_heat": False,
+            "xfan": device.xfan is not None,
+            "auxiliary_heat": bool(
+                room.get("auxiliary_heat_tri_state")
+                and device.raw_properties.get(ExtraProps.ASS_HEAT.value) in (0, 1, 2)
+            ),
+            "auxiliary_heat_tri_state": bool(
+                room.get("auxiliary_heat_tri_state")
+                and device.raw_properties.get(ExtraProps.ASS_HEAT.value) in (0, 1, 2)
+            ),
+            "mode_constraints": room.get("mode_constraints") == "kfr72lw",
+            "defrost_status": device.raw_properties.get(ExtraProps.DEFROST.value) is not None,
+            "auto_clean_status": device.raw_properties.get(ExtraProps.AUTO_CLEAN.value) is not None,
             "sleep": device.sleep is not None,
             "light": device.light is not None,
             "quiet": device.quiet is not None,
@@ -313,7 +344,40 @@ def _serialize(device: Device) -> dict[str, Any]:
         "quiet": bool(device.quiet) if device.quiet is not None else None,
         "turbo": device.turbo,
         "health": device.anion,
-        "auxiliary_heat": None,
+        "auxiliary_heat": (
+            int(device.raw_properties[ExtraProps.ASS_HEAT.value]) == 1
+            if room.get("auxiliary_heat_tri_state")
+            and device.raw_properties.get(ExtraProps.ASS_HEAT.value) in (0, 1, 2)
+            else None
+        ),
+        "auxiliary_heat_mode": (
+            ASS_HEAT_LABELS.get(int(device.raw_properties[ExtraProps.ASS_HEAT.value]))
+            if room.get("auxiliary_heat_tri_state")
+            and device.raw_properties.get(ExtraProps.ASS_HEAT.value) in (0, 1, 2)
+            else None
+        ),
+        "steady_heat": device.steady_heat,
+        "power_save": device.power_save,
+        "defrost": (
+            bool(device.raw_properties[ExtraProps.DEFROST.value])
+            if device.raw_properties.get(ExtraProps.DEFROST.value) is not None
+            else None
+        ),
+        "auto_clean": (
+            bool(device.raw_properties[ExtraProps.AUTO_CLEAN.value])
+            if device.raw_properties.get(ExtraProps.AUTO_CLEAN.value) is not None
+            else None
+        ),
+        "timer_on": (
+            int(device.raw_properties[ExtraProps.TIMER_ON.value])
+            if device.raw_properties.get(ExtraProps.TIMER_ON.value) is not None
+            else None
+        ),
+        "timer_off": (
+            int(device.raw_properties[ExtraProps.TIMER_OFF.value])
+            if device.raw_properties.get(ExtraProps.TIMER_OFF.value) is not None
+            else None
+        ),
         "anti_direct": (
             bool(device.raw_properties.get(ExtraProps.ANTI_DIRECT.value, 0))
             if room.get("anti_direct") and device.raw_properties.get(ExtraProps.ANTI_DIRECT.value) is not None
@@ -342,7 +406,9 @@ def _sort_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
-def _extra_status(room: dict[str, Any]) -> str:
+def _extra_status(room: dict[str, Any]) -> str | tuple[str, ...]:
+    if room.get("extra_status_keys"):
+        return tuple(room["extra_status_keys"])
     return ExtraProps.LOWER_OUTLET.value if room.get("lower_outlet") else ExtraProps.ANTI_DIRECT.value
 
 
@@ -350,8 +416,55 @@ async def _update_device_state(device: ConfirmedDevice) -> None:
     await device.read_status(_extra_status(_room(device)))
 
 
-def _desired_properties(room: dict[str, Any], command: Command) -> dict[str, int]:
+def _validate_kfr72lw_mode_constraints(
+    effective_mode: str | None,
+    command: Command,
+) -> None:
+    """Enforce KFR-72LW official manual mode constraints."""
+    mode = (effective_mode or "").strip().lower()
+    if command.quiet is True and command.turbo is True:
+        raise HTTPException(422, "静音与强劲属于同一风速循环，不能同时开启")
+    wants_aux = command.auxiliary_heat_mode is not None or command.auxiliary_heat is not None
+    if mode == "auto":
+        if command.target_temperature is not None:
+            raise HTTPException(422, "自动模式下不可调节设定温度")
+        if command.sleep is True:
+            raise HTTPException(422, "自动模式下不能开启睡眠模式")
+        if command.quiet is True or command.turbo is True:
+            raise HTTPException(422, "静音和强劲仅可在制冷或制热模式下开启")
+        if wants_aux:
+            raise HTTPException(422, "电辅热仅可在制热模式下设置")
+    elif mode == "dry":
+        if command.fan_speed is not None and command.fan_speed.lower() != "low":
+            raise HTTPException(422, "除湿模式下强制低风速，不可调整为其他风速")
+        if command.sleep is True:
+            raise HTTPException(422, "除湿模式下不能开启睡眠模式")
+        if command.quiet is True or command.turbo is True:
+            raise HTTPException(422, "静音和强劲仅可在制冷或制热模式下开启")
+        if wants_aux:
+            raise HTTPException(422, "电辅热仅可在制热模式下设置")
+    elif mode == "fan":
+        if command.sleep is True:
+            raise HTTPException(422, "送风模式下不能开启睡眠模式")
+        if command.quiet is True or command.turbo is True:
+            raise HTTPException(422, "静音和强劲仅可在制冷或制热模式下开启")
+        if wants_aux:
+            raise HTTPException(422, "电辅热仅可在制热模式下设置")
+    elif mode == "cool":
+        if wants_aux:
+            raise HTTPException(422, "电辅热仅可在制热模式下设置")
+
+
+def _desired_properties(
+    room: dict[str, Any],
+    command: Command,
+    *,
+    current_mode: str | None = None,
+) -> dict[str, int]:
     """Validate the entire request before changing anything in the driver."""
+    effective_mode = (command.mode or current_mode or "").strip().lower() or None
+    if room.get("mode_constraints") == "kfr72lw":
+        _validate_kfr72lw_mode_constraints(effective_mode, command)
     result: dict[str, int] = {}
     for key, prop, options in (
         ("mode", Props.MODE, MODE_NAMES), ("fan_speed", Props.FAN_SPEED, FAN_NAMES),
@@ -383,9 +496,20 @@ def _desired_properties(room: dict[str, Any], command: Command) -> dict[str, int
             result[prop.value] = 2 if field == "quiet" and value else int(value)
         if field == "sleep":
             result[Props.SLEEP_MODE.value] = int(value)
-    if command.auxiliary_heat is not None:
-        # StHt is 8-degree frost protection, not the electric auxiliary heater.
-        raise HTTPException(422, "此机型的独立电辅热指令尚未确认")
+    if room.get("mode_constraints") == "kfr72lw":
+        # Quiet and Turbo share the fan-speed cycle; clear the opposite bit on activation
+        if command.quiet is True and command.turbo is None:
+            result[Props.TURBO.value] = 0
+        elif command.turbo is True and command.quiet is None:
+            result[Props.QUIET.value] = 0
+    if command.auxiliary_heat_mode is not None or command.auxiliary_heat is not None:
+        if not room.get("auxiliary_heat_tri_state"):
+            # StHt is 8-degree frost protection, not the electric auxiliary heater.
+            raise HTTPException(422, "此机型的独立电辅热指令尚未确认")
+        if command.auxiliary_heat_mode is not None:
+            result[ExtraProps.ASS_HEAT.value] = ASS_HEAT_MODES[command.auxiliary_heat_mode]
+        else:
+            result[ExtraProps.ASS_HEAT.value] = 1 if command.auxiliary_heat else 0
     if command.vertical_swing is not None and room.get("anti_direct") and command.anti_direct is None:
         result[ExtraProps.ANTI_DIRECT.value] = 0
     if not result:
@@ -518,7 +642,7 @@ class Registry:
                 if device is None:
                     continue
                 room = _room(device)
-                desired = _desired_properties(room, command)
+                _desired_properties(room, command)
                 try:
                     await _update_device_state(device)
                 except (OSError, TimeoutError) as exc:
@@ -527,6 +651,11 @@ class Registry:
                         continue
                     raise HTTPException(504, self._offline[device_id]) from exc
                 self._offline.pop(device_id, None)
+                desired = _desired_properties(
+                    room,
+                    command,
+                    current_mode=_enum_name(Mode, device.mode),
+                )
                 anti = ExtraProps.ANTI_DIRECT.value
                 if anti in desired and device.raw_properties.get(anti) is None:
                     if command.anti_direct is not None:

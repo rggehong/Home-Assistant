@@ -18,6 +18,7 @@ from app.automation.capabilities import (
     allowed_option_values,
     build_capability_registry,
     list_flat_capabilities,
+    validate_ac_mode_constraints,
     validate_action_against_registry,
 )
 
@@ -209,6 +210,11 @@ async def read_device_state(
                         "turbo": d.get("turbo"),
                         "xfan": d.get("xfan"),
                         "health": d.get("health"),
+                        "auxiliary_heat_mode": d.get("auxiliary_heat_mode"),
+                        "steady_heat": d.get("steady_heat"),
+                        "defrost": d.get("defrost"),
+                        "auto_clean": d.get("auto_clean"),
+                        "mode_constraints": bool((d.get("capabilities") or {}).get("mode_constraints")),
                     }
             return {"online": False}
     except Exception as exc:
@@ -442,12 +448,16 @@ async def execute_device_action(
                 elif prop == "target_temperature":
                     # BUG-2 FIX: main.Command uses `target_temperature`, not `temperature`
                     kwargs["target_temperature"] = float(value)
-                elif prop in ("fan_speed", "vertical_swing", "horizontal_swing"):
+                elif prop in ("fan_speed", "vertical_swing", "horizontal_swing", "auxiliary_heat_mode"):
                     kwargs[prop] = _norm_enum_val(value)
                 elif prop in ("power", "sleep", "light", "quiet", "lower_outlet", "anti_direct", "turbo", "xfan", "health"):
                     kwargs[prop] = bool(value)
                 else:
                     return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"空调不支持属性 {prop}"}
+                if state.get("mode_constraints") and prop:
+                    ok_m, err_m = validate_ac_mode_constraints(state.get("mode"), prop, kwargs.get(prop, value))
+                    if not ok_m:
+                        return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": err_m}
                 res = await asyncio.wait_for(
                     main_module.registry.command(ac_id, main_module.Command(**kwargs)),
                     timeout=timeout,
