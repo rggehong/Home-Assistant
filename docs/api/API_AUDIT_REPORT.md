@@ -128,3 +128,11 @@
 - **同批固件回包确认的其他隐藏字段**：`Defrost`（化霜，实测 `0`）、`AutoClean`（自动清洁，实测 `0`）、`TmrOn` / `TmrOff`（设备原生定时，实测 `0`）。
 - **明确被 `U-WB04MAV1.70.bin` 丢弃的候选字段**：`AssHeat`、`ELHeat`、`Clean`、`ClnPro`、`ErrType`、`Error`、`ErrCode`、`Fault`、`FaultCode`、`Lock`、`KeyLock`、`ChLock`、`LC`、`Tmr`、`Time`、`OutTem`、`RoomTem`、`IndoorTem`。
 - **关于 `StHt`**：本轮用户遥控长按 3 秒 `模式 + -` 触发遥控器锁键（`+` 与 `-` 3 秒可解锁），`StHt` 仍保持基线 `0`，暂保持只读暴露，待后续需要时验证。
+
+### AC-6 最终线上核验与收口（2026-12-27）
+- **状态**：`AC-0` ~ `AC-6` 全部完成（**199/199 Python 单测 + 全量 Node 安全/导航回归**全通）。
+- **线上只读核验通过**：
+  - `GET /h5` 确认加载 `h5_theme_v21.css?v=9` 与 `h5.js?v=79`，含 `#auxHeatRow`、`#acModeHint`、`#acDiagBadges`、`#acDiscoverButton`。
+  - `GET /api/devices?refresh=true` 客厅 `KFR-72LW` 实时返回 `mode=Heat`、`auxiliary_heat_mode=auto`、`steady_heat=false`、`defrost=false`、`auto_clean=false`、`timer_on=0`、`timer_off=0`；主卧/次卧 `KFR-35GW` 严格隔离（扩展能力位均为 `false` / 字段为 `null`）。
+  - `GET /api/capabilities` 返回 `version=1.0`、`16` 台设备实例、`92` 项能力（`70` 可写、`15` 支持定时）。
+- **手机端实操日志**：`192.168.0.110` 连续 7 次 `POST /api/devices/9424b8449f78/command` 全部返回 `200 OK`（均经 `t: "dat"` 回读确认，无 `422`/`502`/`504` 报错）。

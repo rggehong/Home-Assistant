@@ -2,6 +2,10 @@
 
 本文件记录每次可发布迭代的内容、影响与验证方式。今后的功能提交应在本文件顶部追加记录，且不得写入密码、令牌、私钥、摄像头验证码或家庭画面。
 
+## 2026-12-27 — A6-AC / AC-6：最终文档收口与线上核验
+- **线上只读核验通过**：`/h5` 加载 `v=9` / `v=79` 且 DOM 含 `#auxHeatRow`、`#acModeHint`、`#acDiagBadges`、`#acDiscoverButton`；`/api/devices?refresh=true` 客厅 `KFR-72LW` 全量新字段正常返回、卧室 `KFR-35GW` 严格隔离；`/api/capabilities` 输出 `16` 台设备 / `92` 项能力（`70` 可写、`15` 支持定时）；手机端（`192.168.0.110`）连续 7 次实操指令均 `200 OK`。
+- **文档收口**：同步更新 `docs/api/DEVICE_CAPABILITY_MATRIX.md`、`docs/api/API_AUDIT_REPORT.md` 与 `README.md` 变更记录（本地提交，未推送远端）。
+
 ## 2026-12-27 — A6-AC / AC-4：H5 客厅空调模式约束交互、三态电辅热与诊断徽章
 - **三态电辅热控件（`app/static/h5.html`、`h5_theme_v21.css`、`h5.js`）**：新增 `#auxHeatRow` 紧凑三态分段器（自动 / 开启 / 关闭），仅在具备 `auxiliary_heat_tri_state` 的客厅 `KFR-72LW` 上显示，非制热模式自动禁用并提示「仅制热」；主卧/次卧 `KFR-35GW` 保持隐藏不受影响。
 - **前端运行模式约束与互斥同步**：新增 `kfr72lwModeLocks()`，在 `auto` 模式禁用温度环与加减键及睡眠/静音/强劲/电辅热，在 `dry` 模式强制显示并锁定低风速且禁用睡眠/静音/强劲/电辅热，在 `fan` 模式禁用睡眠/静音/强劲/电辅热；`#acModeHint` 展示简短禁用原因；`quiet` 与 `turbo` 切换时乐观互斥清零；新增 `.is-mode-disabled` 虚线弱化态区分于普通关闭态。

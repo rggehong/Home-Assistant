@@ -132,6 +132,15 @@ node --test tests/*.cjs
 
 ## 迭代记录
 
+### 2026-12-27：A6 安全/可靠性/能力注册表与客厅空调专项优化（A6-1 ~ A7、A6-AC）
+
+- **API 安全加固（A6-1）**：严格 `(scheme, host, port)` 同源校验与可信代理白名单；全写接口统一挂载 `require_same_origin`；AliGenie `setup` 接口默认脱敏并强制 `Cache-Control: no-store`，`?reveal=true` 仅限 API Token 访问。
+- **华为 MQTT 状态可靠性（A6-2）**：新增协议时间戳/序号/事件分类解析、有界过期去重、乱序/重启/Retain 保护，以及零凭据泄露的 `mqtt_diagnostics` 与错误日志脱敏。
+- **统一设备能力注册中心（A6-3 / A6-4）**：建立 `app/automation/capabilities.py` 与 `GET /api/capabilities`（覆盖 13 类静态设备 + 动态格力空调，`ais-light` 如实标记 `unverified`），补齐 `tv` 扩展动作、`hotata`（`force=False`）、`ezviz`/`xiaomi-scale`（只读）、`ac:*`（`step=0.5`、`xfan`）。
+- **H5 体验与手动发现（A6-5）**：于空调「设备信息」弹层新增「重新发现空调」（`POST /api/discover`）；显式化 `scenes`/`automations` 轮询为 `0`。
+- **客厅格力空调 `KFR-72LW` 专项（A6-AC）**：实机只读对照定型电辅热三态 **`AssHt`**（`0`=关 / `1`=开 / `2`=自动）及隐藏可读字段（`Defrost`、`AutoClean`、`TmrOn`、`TmrOff`、`StHt`）；落地设备级模式约束（前后端与自动化引擎统一校验）、静音/强劲互斥、H5 三态分段器与只读诊断徽章；主卧/次卧 `KFR-35GW` 严格隔离不变。
+- **验证**：**199/199 Python 单测 + 全量 Node 安全/导航回归**通过，手机端连续 7 次客厅空调控制全部 `200 OK`。
+
 ### 2026-12-27：全局 UI 配色体系与现代极简 Design System V3.0 重构
 
 - **移除灰绿背景与统一中性基础色（`design_tokens.css`）**：全面移除旧版灰绿色画布与绿色网格渐变，建立以中性浅灰（`#F5F5F7`）为页面底色、纯白（`#FFFFFF`）为卡片表面、`#E5E7EB` 为分割线、`#007AFF` / `#0066CC` 为品牌主色、以及纯净炭黑（`#0B0C0E` / `#16181D` / `#0A84FF`）为深色模式的全局 Design Tokens 体系。
