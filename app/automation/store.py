@@ -417,8 +417,8 @@ class AutomationStore:
                 rows = conn.execute(
                     """
                     SELECT automation_id,
-                           COUNT(*) AS total,
-                           SUM(CASE WHEN status IN ('success', 'ok', 'completed') THEN 1 ELSE 0 END) AS ok_cnt,
+                           SUM(CASE WHEN status != 'running' THEN 1 ELSE 0 END) AS total,
+                           SUM(CASE WHEN status IN ('success', 'ok', 'completed', 'exited', 'waiting_delay') THEN 1 ELSE 0 END) AS ok_cnt,
                            SUM(CASE WHEN status IN ('failed', 'error', 'partial_success') THEN 1 ELSE 0 END) AS fail_cnt
                     FROM automation_executions
                     GROUP BY automation_id

@@ -808,6 +808,7 @@ class AutomationEngine:
             await self._run_action_list(follow_actions, ctx)
             final_st = "failed" if ctx["had_failure"] else "completed"
             self.store.mark_task_status(task_id, final_st)
+            self.store.finish_execution(task["execution_id"], final_st)
             self.store.add_log(
                 automation_id=aid,
                 automation_name=name,
