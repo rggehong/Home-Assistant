@@ -262,6 +262,23 @@ async def ezviz_live_mp4(camera_id: str, quality: str = "sub", audio: bool = Tru
     )
 
 
+@router.get(
+    "/api/ezviz/{camera_id}/live.mp3",
+    dependencies=[Depends(main.require_token)],
+)
+async def ezviz_live_mp3(camera_id: str) -> StreamingResponse:
+    try:
+        main.ezviz._get_camera(camera_id)
+        main.ezviz._assert_not_private(camera_id)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+    return StreamingResponse(
+        main.ezviz.audio_stream(camera_id),
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post(
     "/api/ezviz/{camera_id}/capture",
     dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],

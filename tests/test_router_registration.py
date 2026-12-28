@@ -44,6 +44,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/ezviz/stats'),
     ('GET', '/api/ezviz/templates'),
     ('GET', '/api/ezviz/{camera_id}/live.mjpeg'),
+    ('GET', '/api/ezviz/{camera_id}/live.mp3'),
     ('GET', '/api/ezviz/{camera_id}/live.mp4'),
     ('GET', '/api/ezviz/{camera_id}/presets'),
     ('GET', '/api/ezviz/{camera_id}/snapshot'),

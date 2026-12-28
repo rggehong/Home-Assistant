@@ -95,6 +95,7 @@ class EzvizService:
         self._snapshot_locks: dict[str, asyncio.Lock] = {}
         self._stream_cache: dict[tuple[str, str], tuple[float, str]] = {}
         self._active_streams: set[asyncio.subprocess.Process] = set()
+        self._active_by_key: dict[tuple[str, str], asyncio.subprocess.Process] = {}
         self._prev_online: dict[str, bool] = {}
         self._bg_task: asyncio.Task[object] | None = None
         self.cloud = EzvizCloudClient()
@@ -230,6 +231,19 @@ class EzvizService:
         if self.cloud.is_privacy_enabled(camera_id):
             raise PermissionError("镜头遮蔽已开启，已保护隐私并暂停视频画面")
 
+    def _register_stream(self, key: tuple[str, str], proc: asyncio.subprocess.Process) -> None:
+        old = self._active_by_key.get(key)
+        if old and old is not proc and old.returncode is None:
+            with contextlib.suppress(Exception):
+                old.terminate()
+        self._active_by_key[key] = proc
+        self._active_streams.add(proc)
+
+    def _unregister_stream(self, key: tuple[str, str], proc: asyncio.subprocess.Process) -> None:
+        if self._active_by_key.get(key) is proc:
+            self._active_by_key.pop(key, None)
+        self._active_streams.discard(proc)
+
     async def mjpeg_stream(self, camera_id: str, quality: str = "sub"):
         self._assert_not_private(camera_id)
         q = "hd" if str(quality).lower() == "hd" else "sub"
@@ -247,15 +261,56 @@ class EzvizService:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        self._active_streams.add(process)
+        skey = (camera_id, "video")
+        self._register_stream(skey, process)
         try:
             assert process.stdout is not None
-            while chunk := await process.stdout.read(128 * 1024):
+            while chunk := await process.stdout.read(64 * 1024):
                 if self.cloud.is_privacy_enabled(camera_id):
                     break
                 yield chunk
         finally:
-            self._active_streams.discard(process)
+            self._unregister_stream(skey, process)
+            if process.returncode is None:
+                process.terminate()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(process.wait(), timeout=5)
+
+    async def audio_stream(self, camera_id: str):
+        """Lightweight live MP3 audio stream from local RTSP /ch1/sub (iOS/Android/Desktop compatible)."""
+        self._assert_not_private(camera_id)
+        camera = await self._verified(self._get_camera(camera_id))
+        # Both C6CN and bedroom camera expose AAC 16kHz audio on /ch1/sub
+        raw_uri = f"rtsp://{camera.ip}:554/ch1/sub"
+        parsed = _endpoint(camera, raw_uri, {"rtsp"})
+        uri = urlunsplit(
+            (
+                "rtsp",
+                f"admin:{quote(camera.password, safe='')}@{parsed.hostname}:{parsed.port or 554}",
+                parsed.path,
+                "",
+                "",
+            )
+        )
+        process = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", "tcp", "-i", uri,
+            "-vn", "-c:a", "libmp3lame", "-ar", "16000", "-ac", "1", "-b:a", "48k",
+            "-f", "mp3", "pipe:1",
+            env=_direct_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        skey = (camera_id, "audio")
+        self._register_stream(skey, process)
+        try:
+            assert process.stdout is not None
+            while chunk := await process.stdout.read(16 * 1024):
+                if self.cloud.is_privacy_enabled(camera_id):
+                    break
+                yield chunk
+        finally:
+            self._unregister_stream(skey, process)
             if process.returncode is None:
                 process.terminate()
             with contextlib.suppress(Exception):

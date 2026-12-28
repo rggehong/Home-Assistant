@@ -12,6 +12,7 @@
     playing: false,
     quality: "sub", // "sub" | "hd"
     audio: false,
+    audioEl: null,
     ptzSpeed: 1,
     activePtzDir: null,
     captures: [],
@@ -59,11 +60,55 @@
     return state.cameras[0];
   }
 
+  function stopAudio() {
+    state.audio = false;
+    if (state.audioEl) {
+      try {
+        state.audioEl.pause();
+        state.audioEl.removeAttribute("src");
+        state.audioEl.load();
+      } catch (_) {}
+      state.audioEl = null;
+    }
+  }
+
+  function startAudio(cam) {
+    stopAudio();
+    if (!cam || !cam.online || cam.privacy_mask) return;
+    const a = new Audio();
+    a.preload = "none";
+    a.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mp3?t=${Date.now()}`;
+    state.audioEl = a;
+    state.audio = true;
+    a.onerror = () => {
+      if (state.audioEl === a) {
+        stopAudio();
+        toast("音频流连接中断，请重试");
+        const btn = document.getElementById("ezcAudioBtn");
+        if (btn) {
+          btn.classList.remove("is-on");
+          btn.textContent = "🔇 静音";
+        }
+      }
+    };
+    const p = a.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        if (state.audioEl === a) {
+          stopAudio();
+          toast("浏览器限制了自动播放声音，请再次点击开启声音");
+        }
+      });
+    }
+  }
+
   function stopLiveMedia() {
     state.playing = false;
+    stopAudio();
     const root = document.getElementById("ezvizGrid");
     if (!root) return;
     root.querySelectorAll("img[data-ezc-live], video[data-ezc-live]").forEach((node) => {
+      node.onerror = null;
       if (node.tagName === "VIDEO") {
         try {
           node.pause();
@@ -173,6 +218,14 @@
       parts.push(state.cloudConfigured ? "本地流+萤石云控制" : "本地局域网直连");
       summaryEl.textContent = parts.join(" · ");
     }
+    // Do NOT tear down active live video/audio DOM during 10s background polling
+    const activeCam = currentCamera();
+    if (state.playing && activeCam && activeCam.online && !activeCam.privacy_mask) {
+      return;
+    }
+    if (state.playing && activeCam && (activeCam.privacy_mask || !activeCam.online)) {
+      stopLiveMedia();
+    }
     render();
   }
 
@@ -229,31 +282,17 @@
     }
 
     if (!isMulti && state.playing) {
-      if (state.audio) {
-        const video = document.createElement("video");
-        video.dataset.ezcLive = "1";
-        video.autoplay = true;
-        video.playsInline = true;
-        video.controls = false;
-        video.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mp4?quality=${state.quality}&audio=1&t=${Date.now()}`;
-        video.onerror = () => {
-          toast("音频流中断，已自动切回流畅画质");
-          state.audio = false;
-          render();
-        };
-        stage.append(video);
-      } else {
-        const img = document.createElement("img");
-        img.dataset.ezcLive = "1";
-        img.alt = `${cam.name} 实时画面`;
-        img.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mjpeg?quality=${state.quality}&t=${Date.now()}`;
-        img.onerror = () => {
-          toast("实时画面连接中断，请点击重连");
-          state.playing = false;
-          render();
-        };
-        stage.append(img);
-      }
+      const img = document.createElement("img");
+      img.dataset.ezcLive = "1";
+      img.alt = `${cam.name} 实时画面`;
+      img.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mjpeg?quality=${state.quality}&t=${Date.now()}`;
+      img.onerror = () => {
+        if (!state.playing || !img.isConnected) return;
+        toast("实时画面连接中断，请点击重连");
+        stopLiveMedia();
+        render();
+      };
+      stage.append(img);
     } else {
       const img = document.createElement("img");
       img.alt = `${cam.name} 预览快照`;
@@ -308,13 +347,24 @@
       });
 
       const audioBtn = document.createElement("button");
+      audioBtn.id = "ezcAudioBtn";
       audioBtn.type = "button";
       audioBtn.className = `ezc-bar-btn${state.audio ? " is-on" : ""}`;
       audioBtn.textContent = state.audio ? "🔊 声音开" : "🔇 静音";
       audioBtn.addEventListener("click", () => {
-        state.audio = !state.audio;
-        if (!state.playing) state.playing = true;
-        render();
+        if (state.audio) {
+          stopAudio();
+          audioBtn.classList.remove("is-on");
+          audioBtn.textContent = "🔇 静音";
+        } else {
+          startAudio(cam);
+          audioBtn.classList.add("is-on");
+          audioBtn.textContent = "🔊 声音开";
+          if (!state.playing) {
+            state.playing = true;
+            render();
+          }
+        }
       });
 
       left.append(playToggle, qualBtn, audioBtn);
