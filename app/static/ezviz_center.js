@@ -309,21 +309,53 @@
     btn.textContent = active ? "✕ 退出全屏" : "⛶ 全屏";
   }
 
+  function syncLandscapeRotation() {
+    const stage = document.getElementById("ezcStage");
+    if (!stage) return;
+    if (state.fullscreenMode !== "app") {
+      stage.classList.remove("is-rotated-landscape");
+      return;
+    }
+    // Only apply 90-degree simulated landscape when the physical viewport is still portrait.
+    // If user physically rotates phone to landscape, auto-adapt without double rotation!
+    const isPortrait = window.innerHeight > window.innerWidth;
+    stage.classList.toggle("is-rotated-landscape", isPortrait);
+  }
+
+  function tryLockLandscape() {
+    try {
+      if (screen.orientation && typeof screen.orientation.lock === "function") {
+        const p = screen.orientation.lock("landscape");
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function tryUnlockOrientation() {
+    try {
+      if (screen.orientation && typeof screen.orientation.unlock === "function") {
+        screen.orientation.unlock();
+      }
+    } catch (_) {}
+  }
+
   function enterAppFullscreen(stage) {
     if (!stage) return;
     state.savedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     state.fullscreenMode = "app";
     stage.classList.add("is-app-fullscreen");
     document.body.classList.add("ezc-fullscreen-open");
+    syncLandscapeRotation();
     syncFullscreenButtonUI();
     scheduleFsControlsHide(stage);
-    logDiag("fullscreen_enter", "mode=app_immersive");
+    logDiag("fullscreen_enter", `mode=app_landscape rotated=${stage.classList.contains("is-rotated-landscape")}`);
   }
 
   function exitFullscreen() {
     clearFsControlsTimer();
     const stage = document.getElementById("ezcStage");
     const prevMode = state.fullscreenMode;
+    tryUnlockOrientation();
     if (prevMode === "native") {
       const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
       if (exitFn && (document.fullscreenElement || document.webkitFullscreenElement)) {
@@ -335,7 +367,7 @@
     }
     state.fullscreenMode = "none";
     if (stage) {
-      stage.classList.remove("is-app-fullscreen", "is-controls-hidden");
+      stage.classList.remove("is-app-fullscreen", "is-rotated-landscape", "is-controls-hidden");
     }
     document.body.classList.remove("ezc-fullscreen-open");
     if (prevMode === "app" && state.savedScrollY > 0) {
@@ -353,7 +385,8 @@
       exitFullscreen();
       return;
     }
-    // iPhone Safari & iOS PWA do not support Element.requestFullscreen on <div> -> use immersive in-app fullscreen immediately
+    // Tier 1: Native Fullscreen + Screen Orientation Landscape Lock (Android Chrome / Desktop)
+    // Tier 2: iPhone Safari / iOS PWA / fallback -> In-App Simulated 90deg Landscape Fullscreen
     const reqFn = !isIOSDevice() ? (stage.requestFullscreen || stage.webkitRequestFullscreen) : null;
     if (reqFn) {
       try {
@@ -361,18 +394,20 @@
         if (ret && typeof ret.then === "function") {
           ret.then(() => {
             state.fullscreenMode = "native";
+            tryLockLandscape();
             syncFullscreenButtonUI();
             scheduleFsControlsHide(stage);
-            logDiag("fullscreen_enter", "mode=native");
+            logDiag("fullscreen_enter", "mode=native_landscape");
           }).catch((err) => {
             logDiag("fullscreen_native_fallback", err && err.message ? err.message : "rejected");
             enterAppFullscreen(stage);
           });
         } else {
           state.fullscreenMode = "native";
+          tryLockLandscape();
           syncFullscreenButtonUI();
           scheduleFsControlsHide(stage);
-          logDiag("fullscreen_enter", "mode=native_webkit");
+          logDiag("fullscreen_enter", "mode=native_webkit_landscape");
         }
         return;
       } catch (err) {
@@ -387,6 +422,7 @@
     const stage = document.getElementById("ezcStage");
     if (!fsEl && state.fullscreenMode === "native") {
       clearFsControlsTimer();
+      tryUnlockOrientation();
       state.fullscreenMode = "none";
       if (stage) stage.classList.remove("is-controls-hidden");
       syncFullscreenButtonUI();
@@ -395,6 +431,8 @@
   }
   document.addEventListener("fullscreenchange", onNativeFullscreenChange);
   document.addEventListener("webkitfullscreenchange", onNativeFullscreenChange);
+  window.addEventListener("resize", syncLandscapeRotation);
+  window.addEventListener("orientationchange", syncLandscapeRotation);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.fullscreenMode === "app") {
       exitFullscreen();
@@ -907,10 +945,88 @@
         toggleFullscreen(stage);
       });
 
+      // Landscape Fullscreen Top Bar (Camera Name + Status + Prominent Exit Button)
+      const fsTop = document.createElement("div");
+      fsTop.className = "ezc-fs-topbar";
+      const fsTitle = document.createElement("div");
+      fsTitle.className = "ezc-fs-title";
+      fsTitle.innerHTML = `<span class="ezc-dot" style="width:8px;height:8px;border-radius:50%;background:${cam.online ? "#22c55e" : "#94a3b8"}"></span><span>${cam.name}</span><span class="ezc-fs-sub">${cam.online ? "在线" : "离线"}</span>`;
+      const fsExit = document.createElement("button");
+      fsExit.type = "button";
+      fsExit.className = "ezc-fs-exit-btn";
+      fsExit.textContent = "✕ 退出全屏";
+      fsExit.addEventListener("click", (e) => {
+        e.stopPropagation();
+        exitFullscreen();
+      });
+      fsTop.append(fsTitle, fsExit);
+      stage.append(fsTop);
+
+      // Right-side translucent floating PTZ pad in landscape fullscreen (only if camera supports PTZ)
+      if (cam.capabilities && cam.capabilities.ptz && !cam.privacy_mask) {
+        const fsPtz = document.createElement("div");
+        fsPtz.className = "ezc-fs-ptz";
+        const ptzCells = [
+          null, { dir: "up", label: "▲" }, null,
+          { dir: "left", label: "◀" }, { dir: "stop", label: "■" }, { dir: "right", label: "▶" },
+          null, { dir: "down", label: "▼" }, null,
+        ];
+        ptzCells.forEach((cell) => {
+          if (!cell) {
+            fsPtz.append(document.createElement("div"));
+            return;
+          }
+          const pb = document.createElement("button");
+          pb.type = "button";
+          pb.className = "ezc-fs-ptz-btn";
+          pb.textContent = cell.label;
+          if (cell.dir === "stop") {
+            pb.addEventListener("click", (e) => {
+              e.stopPropagation();
+              scheduleFsControlsHide(stage);
+              stopPtzIfActive();
+              apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/stop`, { method: "POST", body: "{}" }).catch(() => {});
+            });
+          } else {
+            const onStart = async (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              scheduleFsControlsHide(stage);
+              pb.classList.add("is-pressing");
+              state.activePtzDir = cell.dir;
+              try {
+                await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/start`, {
+                  method: "POST",
+                  body: JSON.stringify({ direction: cell.dir, speed: state.ptzSpeed, max_seconds: 3.0 }),
+                });
+              } catch (err) {
+                pb.classList.remove("is-pressing");
+                state.activePtzDir = null;
+                toast(err.message || "云台控制失败");
+              }
+            };
+            const onEnd = (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              pb.classList.remove("is-pressing");
+              stopPtzIfActive();
+            };
+            pb.addEventListener("pointerdown", onStart);
+            pb.addEventListener("pointerup", onEnd);
+            pb.addEventListener("pointercancel", onEnd);
+            pb.addEventListener("pointerleave", () => {
+              if (state.activePtzDir === cell.dir) stopPtzIfActive();
+            });
+          }
+          fsPtz.append(pb);
+        });
+        stage.append(fsPtz);
+      }
+
       // Tap video area in fullscreen to show/hide controls
       stage.addEventListener("click", (e) => {
         if (state.fullscreenMode === "none") return;
-        if (e.target.closest && e.target.closest(".ezc-player-bar, button")) {
+        if (e.target.closest && e.target.closest(".ezc-player-bar, .ezc-fs-topbar, .ezc-fs-ptz, button")) {
           scheduleFsControlsHide(stage);
           return;
         }

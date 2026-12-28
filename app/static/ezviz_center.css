@@ -654,7 +654,7 @@
   color: var(--text-secondary, #475569);
 }
 
-/* Native Fullscreen & iPhone/PWA In-App Immersive Fullscreen */
+/* Native Fullscreen & iPhone/PWA Landscape Immersive Fullscreen */
 .ezc-stage:fullscreen,
 .ezc-stage:-webkit-full-screen,
 .ezc-stage.is-app-fullscreen {
@@ -670,6 +670,19 @@
   background: #000000 !important;
   z-index: 9999 !important;
   margin: 0 !important;
+  overflow: hidden !important;
+}
+
+/* Simulated 90-degree Landscape on portrait phones without orientation lock (e.g. iPhone Safari / iOS PWA) */
+.ezc-stage.is-app-fullscreen.is-rotated-landscape {
+  inset: auto !important;
+  top: 50% !important;
+  left: 50% !important;
+  width: 100vh !important;
+  width: 100dvh !important;
+  height: 100vw !important;
+  transform: translate(-50%, -50%) rotate(90deg) !important;
+  transform-origin: center center !important;
 }
 
 .ezc-stage:fullscreen img,
@@ -680,31 +693,150 @@
   object-fit: contain !important;
 }
 
-.ezc-stage:fullscreen .ezc-stage-badge,
-.ezc-stage.is-app-fullscreen .ezc-stage-badge {
-  top: calc(12px + env(safe-area-inset-top, 0px));
-  left: calc(12px + env(safe-area-inset-left, 0px));
-}
-
-.ezc-stage:fullscreen .ezc-stage-status-right,
-.ezc-stage.is-app-fullscreen .ezc-stage-status-right {
-  top: calc(12px + env(safe-area-inset-top, 0px));
-  right: calc(12px + env(safe-area-inset-right, 0px));
-}
-
-.ezc-stage:fullscreen .ezc-player-bar,
-.ezc-stage.is-app-fullscreen .ezc-player-bar {
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  left: calc(12px + env(safe-area-inset-left, 0px));
-  right: calc(12px + env(safe-area-inset-right, 0px));
+/* Fullscreen Top Bar (Camera Name + Status + Exit Button) */
+.ezc-fs-topbar {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) 10px calc(14px + env(safe-area-inset-left, 0px));
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0) 100%);
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  z-index: 5;
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
+.ezc-stage:fullscreen .ezc-fs-topbar,
+.ezc-stage:-webkit-full-screen .ezc-fs-topbar,
+.ezc-stage.is-app-fullscreen .ezc-fs-topbar {
+  display: flex;
+}
+
+.ezc-stage.is-rotated-landscape .ezc-fs-topbar {
+  padding: 12px calc(16px + env(safe-area-inset-bottom, 0px)) 10px calc(16px + env(safe-area-inset-top, 0px));
+}
+
+.ezc-fs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.ezc-fs-title .ezc-fs-sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: #cbd5e1;
+}
+
+.ezc-fs-exit-btn {
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Hide normal inline top badges when fullscreen topbar is active */
+.ezc-stage:fullscreen .ezc-stage-badge,
+.ezc-stage:-webkit-full-screen .ezc-stage-badge,
+.ezc-stage.is-app-fullscreen .ezc-stage-badge,
+.ezc-stage:fullscreen .ezc-stage-status-right,
+.ezc-stage:-webkit-full-screen .ezc-stage-status-right,
+.ezc-stage.is-app-fullscreen .ezc-stage-status-right {
+  display: none;
+}
+
+.ezc-stage:fullscreen .ezc-player-bar,
+.ezc-stage:-webkit-full-screen .ezc-player-bar,
+.ezc-stage.is-app-fullscreen .ezc-player-bar {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  left: calc(14px + env(safe-area-inset-left, 0px));
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.ezc-stage.is-rotated-landscape .ezc-player-bar {
+  bottom: 12px;
+  left: calc(16px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Right-side translucent floating PTZ pad in landscape fullscreen */
+.ezc-fs-ptz {
+  display: none;
+  position: absolute;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  top: 50%;
+  transform: translateY(-50%);
+  grid-template-columns: repeat(3, 40px);
+  grid-template-rows: repeat(3, 40px);
+  gap: 5px;
+  padding: 8px;
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(8px);
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 0.25s ease;
+}
+
+.ezc-stage:fullscreen .ezc-fs-ptz,
+.ezc-stage:-webkit-full-screen .ezc-fs-ptz,
+.ezc-stage.is-app-fullscreen .ezc-fs-ptz {
+  display: grid;
+}
+
+.ezc-stage.is-rotated-landscape .ezc-fs-ptz {
+  right: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.ezc-fs-ptz-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ezc-fs-ptz-btn:active,
+.ezc-fs-ptz-btn.is-pressing {
+  background: var(--brand, #007aff);
+  border-color: var(--brand, #007aff);
+}
+
 .ezc-stage.is-controls-hidden .ezc-player-bar,
-.ezc-stage.is-controls-hidden .ezc-stage-status-right {
+.ezc-stage.is-controls-hidden .ezc-fs-topbar,
+.ezc-stage.is-controls-hidden .ezc-fs-ptz {
   opacity: 0;
   pointer-events: none;
-  transform: translateY(10px);
+}
+
+.ezc-stage.is-controls-hidden .ezc-player-bar {
+  transform: translateY(12px);
+}
+
+.ezc-stage.is-controls-hidden .ezc-fs-topbar {
+  transform: translateY(-12px);
 }
 
 body.ezc-fullscreen-open {
