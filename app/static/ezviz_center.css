@@ -654,6 +654,70 @@
   color: var(--text-secondary, #475569);
 }
 
+/* Native Fullscreen & iPhone/PWA In-App Immersive Fullscreen */
+.ezc-stage:fullscreen,
+.ezc-stage:-webkit-full-screen,
+.ezc-stage.is-app-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  border-radius: 0 !important;
+  background: #000000 !important;
+  z-index: 9999 !important;
+  margin: 0 !important;
+}
+
+.ezc-stage:fullscreen img,
+.ezc-stage:-webkit-full-screen img,
+.ezc-stage.is-app-fullscreen img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+}
+
+.ezc-stage:fullscreen .ezc-stage-badge,
+.ezc-stage.is-app-fullscreen .ezc-stage-badge {
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+}
+
+.ezc-stage:fullscreen .ezc-stage-status-right,
+.ezc-stage.is-app-fullscreen .ezc-stage-status-right {
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+}
+
+.ezc-stage:fullscreen .ezc-player-bar,
+.ezc-stage.is-app-fullscreen .ezc-player-bar {
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.ezc-stage.is-controls-hidden .ezc-player-bar,
+.ezc-stage.is-controls-hidden .ezc-stage-status-right {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+}
+
+body.ezc-fullscreen-open {
+  overflow: hidden !important;
+  touch-action: none;
+}
+
+body.ezc-fullscreen-open .view-nav,
+body.ezc-fullscreen-open .app-bar,
+body.ezc-fullscreen-open header.hero {
+  visibility: hidden !important;
+}
+
 /* Dark theme support */
 [data-theme="midnight"] .ezc-seg {
   background: rgba(255, 255, 255, 0.08);

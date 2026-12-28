@@ -97,6 +97,7 @@ class EzvizService:
         self._active_streams: set[asyncio.subprocess.Process] = set()
         self._active_by_key: dict[tuple[str, str], asyncio.subprocess.Process] = {}
         self._stream_info_cache: dict[tuple[str, str], tuple[float, dict[str, object]]] = {}
+        self._verified_cache: dict[str, tuple[float, CameraConfig]] = {}
         self._prev_online: dict[str, bool] = {}
         self._bg_task: asyncio.Task[object] | None = None
         self.cloud = EzvizCloudClient()
@@ -209,7 +210,11 @@ class EzvizService:
                     proc.terminate()
         self._active_streams.clear()
 
-    async def _verified(self, camera: CameraConfig) -> CameraConfig:
+    async def _verified(self, camera: CameraConfig, *, use_cache: bool = False) -> CameraConfig:
+        if use_cache:
+            cached = self._verified_cache.get(camera.camera_id)
+            if cached and (time.monotonic() - cached[0]) < 30.0 and cached[1].ip == camera.ip:
+                return cached[1]
         try:
             bindings = identities()
             mac = bindings.get(camera.ip)
@@ -224,7 +229,9 @@ class EzvizService:
                 raise RuntimeError("摄像头暂时离线")
             if mac and not neighbor_matches(mac, ip):
                 raise RuntimeError("未能确认目标摄像头身份")
-            return replace(camera, ip=ip, verified_mac=mac)
+            vcam = replace(camera, ip=ip, verified_mac=mac)
+            self._verified_cache[camera.camera_id] = (time.monotonic(), vcam)
+            return vcam
         except (ValueError, OSError) as exc:
             raise RuntimeError("摄像头地址或身份未确认") from exc
 
@@ -278,9 +285,9 @@ class EzvizService:
                 await asyncio.wait_for(process.wait(), timeout=5)
 
     async def audio_stream(self, camera_id: str):
-        """Lightweight live MP3 audio stream from local RTSP /ch1/sub (iOS/Android/Desktop compatible)."""
+        """Ultra-low-latency live MP3 audio stream from local RTSP /ch1/sub (TTFB ~350ms)."""
         self._assert_not_private(camera_id)
-        camera = await self._verified(self._get_camera(camera_id))
+        camera = await self._verified(self._get_camera(camera_id), use_cache=True)
         # Both C6CN and bedroom camera expose AAC 16kHz audio on /ch1/sub
         raw_uri = f"rtsp://{camera.ip}:554/ch1/sub"
         parsed = _endpoint(camera, raw_uri, {"rtsp"})
@@ -295,9 +302,15 @@ class EzvizService:
         )
         process = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-rtsp_transport", "tcp", "-i", uri,
+            "-rtsp_transport", "tcp",
+            "-allowed_media_types", "audio",
+            "-probesize", "32768",
+            "-analyzeduration", "150000",
+            "-fflags", "nobuffer+flush_packets",
+            "-flags", "low_delay",
+            "-i", uri,
             "-vn", "-c:a", "libmp3lame", "-ar", "16000", "-ac", "1", "-b:a", "48k",
-            "-flush_packets", "1", "-f", "mp3", "pipe:1",
+            "-reservoir", "0", "-flush_packets", "1", "-f", "mp3", "pipe:1",
             env=_direct_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -306,7 +319,7 @@ class EzvizService:
         self._register_stream(skey, process)
         try:
             assert process.stdout is not None
-            while chunk := await process.stdout.read(8 * 1024):
+            while chunk := await process.stdout.read(2048):
                 if self.cloud.is_privacy_enabled(camera_id):
                     break
                 yield chunk

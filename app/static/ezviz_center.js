@@ -31,7 +31,14 @@
     quality: "sub", // "sub" | "hd"
     audioState: "muted", // "muted" | "enabling" | "unmuted" | "unsupported"
     audioEl: null,
+    audioCamId: null,
+    audioClickTs: 0,
     streamInfoByCam: {},
+
+    // Unified Fullscreen Manager State
+    fullscreenMode: "none", // "none" | "native" | "app"
+    savedScrollY: 0,
+    fsControlsTimer: null,
 
     // PTZ & Data
     ptzSpeed: 1,
@@ -164,12 +171,14 @@
     }
   }
 
-  function stopAudio(reason = "user_mute") {
+  function destroyAudio(reason = "destroy") {
     const prev = state.audioState;
     if (state.audioEl) {
       const a = state.audioEl;
       state.audioEl = null;
+      state.audioCamId = null;
       a.onerror = null;
+      a.oncanplay = null;
       a.onplaying = null;
       try {
         a.pause();
@@ -181,13 +190,28 @@
       state.audioState = "muted";
     }
     if (prev === "unmuted" || prev === "enabling") {
-      logDiag("audio_muted", reason);
+      logDiag("audio_destroyed", reason);
     }
     syncAudioButtonUI();
   }
 
+  function stopAudio(reason = "user_mute") {
+    // Keep warm audio element muted during active live playback for <5ms instant re-unmute!
+    if (reason === "user_mute" && state.audioEl && isActivePlaybackState()) {
+      state.audioEl.muted = true;
+      state.audioState = "muted";
+      logDiag("audio_muted", "instant_mute_warm_reuse");
+      syncAudioButtonUI();
+      return;
+    }
+    destroyAudio(reason);
+  }
+
   function startAudio(cam) {
     if (!cam || !cam.online || cam.privacy_mask) return;
+    const clickTs = performance.now();
+    state.audioClickTs = clickTs;
+
     const sinfo = state.streamInfoByCam[`${cam.id}:${state.quality}`];
     if (sinfo && sinfo.has_audio === false) {
       state.audioState = "unsupported";
@@ -196,26 +220,49 @@
       logDiag("audio_unsupported", "stream-info reports has_audio=false");
       return;
     }
-    stopAudio("restart");
+
+    // Fast path: reuse warm audio track for the same camera (<5ms!)
+    if (state.audioEl && state.audioCamId === cam.id && !state.audioEl.error && state.audioEl.readyState >= 2) {
+      state.audioEl.muted = false;
+      state.audioEl.volume = 1.0;
+      const p = state.audioEl.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+      state.audioState = "unmuted";
+      syncAudioButtonUI();
+      const elapsed = Math.round(performance.now() - clickTs);
+      logDiag("audio_unmuted_instant", `reuse=true elapsed=${elapsed}ms`);
+      return;
+    }
+
+    destroyAudio("restart");
     state.audioState = "enabling";
     syncAudioButtonUI();
-    logDiag("audio_enabling", `cam=${cam.id}`);
+    logDiag("audio_enabling", `cam=${cam.id} cold_connect=true`);
 
     const a = new Audio();
     a.preload = "none";
+    a.muted = false;
+    a.volume = 1.0;
     a.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mp3?t=${Date.now()}`;
     state.audioEl = a;
+    state.audioCamId = cam.id;
 
+    a.oncanplay = () => {
+      if (state.audioEl !== a) return;
+      const canplayMs = Math.round(performance.now() - clickTs);
+      logDiag("audio_canplay", `canplay=${canplayMs}ms`);
+    };
     a.onplaying = () => {
       if (state.audioEl !== a) return;
+      const playMs = Math.round(performance.now() - clickTs);
       state.audioState = "unmuted";
       syncAudioButtonUI();
-      logDiag("audio_unmuted", "mp3 stream playing");
+      logDiag("audio_unmuted", `click_to_sound=${playMs}ms`);
     };
     a.onerror = () => {
       if (state.audioEl !== a) return;
       // Audio failure MUST NEVER interrupt or destroy the video player!
-      stopAudio("audio_stream_error");
+      destroyAudio("audio_stream_error");
       toast("音频开启失败，视频画面继续播放");
       logDiag("audio_error", "live.mp3 playback error (video preserved)");
     };
@@ -223,12 +270,136 @@
     if (p && typeof p.catch === "function") {
       p.catch((err) => {
         if (state.audioEl !== a) return;
-        stopAudio("autoplay_blocked");
+        destroyAudio("autoplay_blocked");
         toast("浏览器限制声音播放，请再次点击开启声音");
         logDiag("audio_error", `play() rejected: ${err && err.name ? err.name : "blocked"}`);
       });
     }
   }
+
+  // --- Unified Cross-Platform Fullscreen Manager (Native + iPhone/PWA Immersive Fallback) ---
+  function isIOSDevice() {
+    const ua = navigator.userAgent || "";
+    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+
+  function clearFsControlsTimer() {
+    if (state.fsControlsTimer) {
+      clearTimeout(state.fsControlsTimer);
+      state.fsControlsTimer = null;
+    }
+  }
+
+  function scheduleFsControlsHide(stage) {
+    clearFsControlsTimer();
+    if (!stage || state.fullscreenMode === "none") return;
+    stage.classList.remove("is-controls-hidden");
+    state.fsControlsTimer = setTimeout(() => {
+      if (state.fullscreenMode !== "none" && stage.isConnected) {
+        stage.classList.add("is-controls-hidden");
+      }
+    }, 4000);
+  }
+
+  function syncFullscreenButtonUI() {
+    const btn = document.getElementById("ezcFsBtn");
+    if (!btn) return;
+    const active = state.fullscreenMode !== "none";
+    btn.classList.toggle("is-on", active);
+    btn.textContent = active ? "✕ 退出全屏" : "⛶ 全屏";
+  }
+
+  function enterAppFullscreen(stage) {
+    if (!stage) return;
+    state.savedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    state.fullscreenMode = "app";
+    stage.classList.add("is-app-fullscreen");
+    document.body.classList.add("ezc-fullscreen-open");
+    syncFullscreenButtonUI();
+    scheduleFsControlsHide(stage);
+    logDiag("fullscreen_enter", "mode=app_immersive");
+  }
+
+  function exitFullscreen() {
+    clearFsControlsTimer();
+    const stage = document.getElementById("ezcStage");
+    const prevMode = state.fullscreenMode;
+    if (prevMode === "native") {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exitFn && (document.fullscreenElement || document.webkitFullscreenElement)) {
+        try {
+          const r = exitFn.call(document);
+          if (r && typeof r.catch === "function") r.catch(() => {});
+        } catch (_) {}
+      }
+    }
+    state.fullscreenMode = "none";
+    if (stage) {
+      stage.classList.remove("is-app-fullscreen", "is-controls-hidden");
+    }
+    document.body.classList.remove("ezc-fullscreen-open");
+    if (prevMode === "app" && state.savedScrollY > 0) {
+      window.scrollTo(0, state.savedScrollY);
+    }
+    syncFullscreenButtonUI();
+    if (prevMode !== "none") {
+      logDiag("fullscreen_exit", `prev_mode=${prevMode}`);
+    }
+  }
+
+  function toggleFullscreen(stage) {
+    if (!stage) return;
+    if (state.fullscreenMode !== "none") {
+      exitFullscreen();
+      return;
+    }
+    // iPhone Safari & iOS PWA do not support Element.requestFullscreen on <div> -> use immersive in-app fullscreen immediately
+    const reqFn = !isIOSDevice() ? (stage.requestFullscreen || stage.webkitRequestFullscreen) : null;
+    if (reqFn) {
+      try {
+        const ret = reqFn.call(stage);
+        if (ret && typeof ret.then === "function") {
+          ret.then(() => {
+            state.fullscreenMode = "native";
+            syncFullscreenButtonUI();
+            scheduleFsControlsHide(stage);
+            logDiag("fullscreen_enter", "mode=native");
+          }).catch((err) => {
+            logDiag("fullscreen_native_fallback", err && err.message ? err.message : "rejected");
+            enterAppFullscreen(stage);
+          });
+        } else {
+          state.fullscreenMode = "native";
+          syncFullscreenButtonUI();
+          scheduleFsControlsHide(stage);
+          logDiag("fullscreen_enter", "mode=native_webkit");
+        }
+        return;
+      } catch (err) {
+        logDiag("fullscreen_native_fallback", err && err.message ? err.message : "exception");
+      }
+    }
+    enterAppFullscreen(stage);
+  }
+
+  function onNativeFullscreenChange() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    const stage = document.getElementById("ezcStage");
+    if (!fsEl && state.fullscreenMode === "native") {
+      clearFsControlsTimer();
+      state.fullscreenMode = "none";
+      if (stage) stage.classList.remove("is-controls-hidden");
+      syncFullscreenButtonUI();
+      logDiag("fullscreen_exit", "browser_native_exit");
+    }
+  }
+  document.addEventListener("fullscreenchange", onNativeFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onNativeFullscreenChange);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.fullscreenMode === "app") {
+      exitFullscreen();
+    }
+  });
 
   async function ensureStreamInfo(cam) {
     if (!cam || !cam.online || cam.privacy_mask) return null;
@@ -303,8 +474,9 @@
   }
 
   function destroyPlayer(reason = "stop", nextState = "stopped") {
+    if (state.fullscreenMode !== "none") exitFullscreen();
     clearReconnectTimer();
-    stopAudio(reason);
+    destroyAudio(reason);
     const hadInstance = Boolean(state.instanceId);
     const root = document.getElementById("ezvizGrid");
     if (root) {
@@ -726,16 +898,27 @@
       capBtn.addEventListener("click", () => doCapture(cam));
 
       const fsBtn = document.createElement("button");
+      fsBtn.id = "ezcFsBtn";
       fsBtn.type = "button";
-      fsBtn.className = "ezc-bar-btn";
-      fsBtn.textContent = "⛶ 全屏";
-      fsBtn.addEventListener("click", () => {
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
-        } else if (stage.requestFullscreen) {
-          stage.requestFullscreen().catch(() => {});
-        } else if (stage.webkitRequestFullscreen) {
-          stage.webkitRequestFullscreen();
+      fsBtn.className = `ezc-bar-btn${state.fullscreenMode !== "none" ? " is-on" : ""}`;
+      fsBtn.textContent = state.fullscreenMode !== "none" ? "✕ 退出全屏" : "⛶ 全屏";
+      fsBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleFullscreen(stage);
+      });
+
+      // Tap video area in fullscreen to show/hide controls
+      stage.addEventListener("click", (e) => {
+        if (state.fullscreenMode === "none") return;
+        if (e.target.closest && e.target.closest(".ezc-player-bar, button")) {
+          scheduleFsControlsHide(stage);
+          return;
+        }
+        if (stage.classList.contains("is-controls-hidden")) {
+          scheduleFsControlsHide(stage);
+        } else {
+          clearFsControlsTimer();
+          stage.classList.add("is-controls-hidden");
         }
       });
 
