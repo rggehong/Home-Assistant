@@ -646,10 +646,12 @@ class AutomationEngine:
         name = rule["name"]
         exit_cfg = rule.get("exit_conditions") or {}
 
-        # Only meaningful if this rule actually has pending delayed tasks or owned resources
+        # Only skip if there are no pending delayed tasks, no owned resources, AND no unconditional exit actions
         pending_tasks = self.store.list_delayed_tasks(automation_id=aid, status="pending")
         owned = [o for o in self.store.list_ownership() if o.get("owner_type") == "automation" and o.get("automation_id") == aid]
-        if not pending_tasks and not owned:
+        exit_actions = exit_cfg.get("actions") or []
+        has_unconditional_action = any(not a.get("require_ownership") for a in exit_actions)
+        if not pending_tasks and not owned and not has_unconditional_action:
             return {"automation_id": aid, "status": "skipped", "reason": "no_active_task_or_ownership"}
 
         async with self._rule_lock(aid):
