@@ -182,6 +182,23 @@ async def read_device_state(
                 "total_count": total,
                 "all_online": total > 0 and online_cnt == total,
             }
+        if device_id.startswith("ezviz:"):
+            cam_id = device_id.split(":", 1)[1]
+            raw = await asyncio.wait_for(main_module.ezviz.status(force_cloud=force), timeout=timeout)
+            cams = raw.get("cameras") if isinstance(raw.get("cameras"), list) else []
+            target = next((c for c in cams if isinstance(c, dict) and c.get("id") == cam_id), None)
+            if not target:
+                return {"online": False}
+            evs = main_module.ezviz.cloud.store.list_events(camera_id=cam_id, limit=1)
+            last_ev_type = evs[0].get("event_type") if evs else None
+            return {
+                "online": bool(target.get("online")),
+                "privacy_mask": target.get("privacy_mask"),
+                "defence": target.get("defence"),
+                "indicator_light": target.get("indicator_light"),
+                "sd_card_ok": target.get("sd_card_ok"),
+                "last_event_type": last_ev_type,
+            }
         if device_id == "xiaomi-scale":
             raw = main_module.xiaomi_scale.summary()
             return {
@@ -435,6 +452,48 @@ async def execute_device_action(
                 )
                 ok = isinstance(res, dict) and not res.get("error")
                 return {"ok": ok, "confirmed": ok, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "晾衣机指令失败"}
+
+            if device_id.startswith("ezviz:"):
+                cam_id = device_id.split(":", 1)[1]
+                cam = main_module.ezviz._get_camera(cam_id)
+                await main_module.ezviz.cloud.sync(main_module.ezviz.cameras, force=False)
+                field = prop or ""
+                if field == "privacy_mask":
+                    res = await asyncio.wait_for(
+                        main_module.ezviz.cloud.set_privacy(cam_id, cam.name, bool(value)),
+                        timeout=timeout,
+                    )
+                    ok = bool(res.get("ok"))
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "镜头遮蔽设置失败"}
+                if field == "defence":
+                    res = await asyncio.wait_for(
+                        main_module.ezviz.cloud.set_defence(cam_id, cam.name, bool(value)),
+                        timeout=timeout,
+                    )
+                    ok = bool(res.get("ok"))
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "布撤防设置失败"}
+                if field == "indicator_light":
+                    res = await asyncio.wait_for(
+                        main_module.ezviz.cloud.set_indicator_light(cam_id, bool(value)),
+                        timeout=timeout,
+                    )
+                    ok = bool(res.get("ok"))
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "指示灯设置失败"}
+                if field == "preset_index":
+                    res = await asyncio.wait_for(
+                        main_module.ezviz.cloud.move_preset(cam_id, int(value)),
+                        timeout=timeout,
+                    )
+                    ok = bool(res.get("ok"))
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "云台预置点调用失败"}
+                if field == "capture":
+                    res = await asyncio.wait_for(
+                        main_module.ezviz.capture_and_save(cam_id, quality="hd", note="自动化/定时抓拍"),
+                        timeout=timeout,
+                    )
+                    ok = isinstance(res, dict) and bool(res.get("id"))
+                    return {"ok": ok, "confirmed": ok, "offline": False, "state": res if isinstance(res, dict) else {}, "error": "" if ok else "抓拍失败"}
+                return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"摄像头不支持属性 {field}"}
 
             if device_id in ("ezviz", "xiaomi-scale"):
                 return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"设备 {device_id} 为只读监测设备，不支持控制指令"}

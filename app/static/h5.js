@@ -491,64 +491,24 @@ function render() {
 }
 
 function renderEzviz() {
+  if (!model.ezviz) return;
+  if (window.EzvizCenter) {
+    window.EzvizCenter.init({
+      model,
+      api,
+      showToast,
+      onStatusUpdated: () => {
+        if (typeof renderHomeDashboard === "function") renderHomeDashboard();
+      },
+    });
+    window.EzvizCenter.render(model.ezviz);
+    return;
+  }
   const summary = el("#ezvizSummary");
-  const grid = el("#ezvizGrid");
-  if (!summary || !grid || !model.ezviz) return;
-  const cameras = model.ezviz.cameras || [];
-  const online = cameras.filter((camera) => camera.online).length;
-  summary.textContent = `${online}/${cameras.length} 路摄像头在线`;
-  grid.replaceChildren(...cameras.map((camera) => {
-    const card = document.createElement("article");
-    card.className = "ezviz-card";
-    const viewport = document.createElement("div");
-    viewport.className = "ezviz-viewport";
-    const badge = document.createElement("div");
-    badge.className = `ezviz-live-badge${camera.online ? " is-online" : ""}`;
-    badge.innerHTML = `<i></i><span>${camera.online ? "LIVE · 在线" : "设备离线"}</span>`;
-    let media;
-    if (camera.online) {
-      media = document.createElement("img");
-      media.alt = `${camera.name} 实时画面`;
-      media.loading = "lazy";
-      media.src = `${camera.snapshot_url}?t=${Date.now()}`;
-      media.onerror = () => {
-        const placeholder = document.createElement("div");
-        placeholder.className = "ezviz-placeholder";
-        placeholder.textContent = "视频接口可达，暂未取得画面";
-        media.replaceWith(placeholder);
-      };
-    } else {
-      media = document.createElement("div");
-      media.className = "ezviz-placeholder";
-      media.textContent = `${camera.protocol || "视频"} 设备当前离线`;
-    }
-    viewport.append(media, badge);
-    const footer = document.createElement("div");
-    footer.className = "ezviz-footer";
-    const header = document.createElement("div");
-    header.className = "ezviz-card-header";
-    header.innerHTML = `<strong></strong><span></span>`;
-    header.querySelector("strong").textContent = camera.name;
-    header.querySelector("span").textContent = `${camera.ip} · 本地局域网直连`;
-    const actions = document.createElement("div");
-    actions.className = "ezviz-actions";
-    const live = document.createElement("button");
-    live.type = "button";
-    live.textContent = "实时观看";
-    live.disabled = !camera.online;
-    live.addEventListener("click", () => openCameraViewer(camera));
-    actions.append(live);
-    footer.append(header, actions);
-    card.append(viewport, footer);
-    return card;
-  }));
-  if (!window.ezvizSnapshotTimer) {
-    window.ezvizSnapshotTimer = window.setInterval(() => {
-      document.querySelectorAll(".ezviz-card img").forEach((image) => {
-        const base = image.src.split("?")[0];
-        image.src = `${base}?t=${Date.now()}`;
-      });
-    }, 15000);
+  if (summary) {
+    const cameras = model.ezviz.cameras || [];
+    const online = cameras.filter((camera) => camera.online).length;
+    summary.textContent = `${online}/${cameras.length} 路摄像头在线`;
   }
 }
 
@@ -2352,6 +2312,7 @@ function syncAmbientForView(view) {
 
 async function activateView(view, { targetId = null } = {}) {
   if (view !== "tv") tvRefresh.suspend();
+  if (view !== "ezviz" && window.EzvizCenter) window.EzvizCenter.onLeave();
   if (view === "schedule" && targetId === MIJIA_PLUG_DEVICE_ID) {
     // A pending refresh from an earlier visit may predate a plug power change.
     viewLoads.delete("schedule");

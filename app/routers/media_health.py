@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app import main
+from app.ezviz_cloud import EzvizCloudError
 
 router = APIRouter()
 
@@ -63,19 +64,163 @@ async def xiaomi_scale_export(format: str = "csv", days: int = 3650) -> Response
     )
 
 
+def _handle_ezviz_error(exc: Exception) -> None:
+    if isinstance(exc, KeyError):
+        raise HTTPException(status_code=404, detail="camera not found") from exc
+    if isinstance(exc, PermissionError):
+        raise HTTPException(status_code=423, detail=str(exc)) from exc
+    if isinstance(exc, EzvizCloudError):
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    if isinstance(exc, ValueError):
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.get("/api/ezviz", dependencies=[Depends(main.require_token)])
-async def ezviz_status() -> dict[str, Any]:
-    return await main.ezviz.status()
+async def ezviz_status(force: bool = False) -> dict[str, Any]:
+    return await main.ezviz.status(force_cloud=force)
+
+
+@router.get("/api/ezviz/captures", dependencies=[Depends(main.require_token)])
+async def ezviz_list_captures(camera_id: str | None = None, limit: int = 30) -> dict[str, Any]:
+    return {"captures": main.ezviz.cloud.store.list_captures(camera_id=camera_id, limit=limit)}
+
+
+@router.get("/api/ezviz/captures/{capture_id}/image", dependencies=[Depends(main.require_token)])
+async def ezviz_capture_image(capture_id: str) -> Response:
+    path = main.ezviz.cloud.store.get_capture_file(capture_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="capture not found")
+    return Response(
+        content=path.read_bytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.delete(
+    "/api/ezviz/captures/{capture_id}",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_delete_capture(capture_id: str) -> dict[str, Any]:
+    deleted = main.ezviz.cloud.store.delete_capture(capture_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="capture not found")
+    return {"ok": True, "id": capture_id}
+
+
+@router.get("/api/ezviz/events", dependencies=[Depends(main.require_token)])
+async def ezviz_events(camera_id: str | None = None, limit: int = 40, sync: bool = False) -> dict[str, Any]:
+    if sync and main.ezviz.cloud.configured:
+        try:
+            await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+            await main.ezviz.cloud.sync_alarms(main.ezviz.cameras)
+        except Exception:
+            pass
+    events = main.ezviz.cloud.store.list_events(camera_id=camera_id, limit=limit)
+    unread = sum(1 for e in events if not e.get("acknowledged"))
+    return {"events": events, "unread_count": unread}
+
+
+@router.post(
+    "/api/ezviz/events/ack",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_ack_events(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    event_id = (payload or {}).get("event_id")
+    count = main.ezviz.cloud.store.ack_events(str(event_id) if event_id else None)
+    return {"ok": True, "acknowledged": count}
+
+
+@router.get("/api/ezviz/stats", dependencies=[Depends(main.require_token)])
+async def ezviz_api_stats(days: int = 7) -> dict[str, Any]:
+    return main.ezviz.cloud.store.get_api_stats(days=days)
+
+
+@router.get("/api/ezviz/templates", dependencies=[Depends(main.require_token)])
+async def ezviz_automation_templates() -> dict[str, Any]:
+    """Opt-in camera automation templates (never auto-enabled; user confirms before creation)."""
+    return {
+        "templates": [
+            {
+                "id": "tpl-home-privacy",
+                "name": "回家自动开启隐私遮蔽",
+                "description": "当客厅照明开启且当前在家时，自动开启客厅摄像头镜头遮蔽并撤防（默认关闭，需手动启用）。",
+                "tags": ["隐私保护", "客厅"],
+                "rule": {
+                    "name": "回家隐私保护（摄像头）",
+                    "description": "客厅开灯后自动开启客厅摄像头镜头遮蔽并撤防",
+                    "enabled": False,
+                    "triggers": [{"type": "device_state", "device_id": "opple", "property": "power", "op": "eq", "value": True}],
+                    "conditions": {"logic": "AND", "items": []},
+                    "actions": [
+                        {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "privacy_mask", "value": True},
+                        {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "defence", "value": False},
+                    ],
+                },
+            },
+            {
+                "id": "tpl-night-bedroom-led",
+                "name": "夜间自动关闭卧室摄像头指示灯",
+                "description": "每天 22:30 自动关闭卧室摄像头指示灯，避免夜间光污染。",
+                "tags": ["睡眠护眼", "卧室"],
+                "rule": {
+                    "name": "夜间关闭卧室摄像头指示灯",
+                    "description": "每晚 22:30 关闭卧室摄像头状态指示灯",
+                    "enabled": False,
+                    "triggers": [{"type": "schedule", "time": "22:30", "days": [0, 1, 2, 3, 4, 5, 6]}],
+                    "conditions": {"logic": "AND", "items": []},
+                    "actions": [
+                        {"type": "device_set_value", "device_id": "ezviz:cam-bedroom", "property": "indicator_light", "value": False},
+                    ],
+                },
+            },
+            {
+                "id": "tpl-night-living-alarm",
+                "name": "夜间客厅告警自动抓拍开灯",
+                "description": "23:00 至次日 06:00 客厅摄像头触发移动/人形告警时，自动高清抓拍留存并打开客厅照明。",
+                "tags": ["夜间安防", "跨设备联动"],
+                "rule": {
+                    "name": "夜间客厅告警联动抓拍",
+                    "description": "夜间 23:00-06:00 客厅检测到移动或人形时自动抓拍并开灯",
+                    "enabled": False,
+                    "triggers": [{"type": "device_state", "device_id": "ezviz:cam-living", "property": "last_event_type", "op": "in", "value": ["motion_detected", "human_detected"]}],
+                    "conditions": {
+                        "logic": "AND",
+                        "items": [{"type": "time_window", "start": "23:00", "end": "06:00", "days": [0, 1, 2, 3, 4, 5, 6]}],
+                    },
+                    "actions": [
+                        {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "capture", "value": True},
+                        {"type": "device_on", "device_id": "opple"},
+                    ],
+                },
+            },
+            {
+                "id": "tpl-daily-patrol-capture",
+                "name": "每日定时巡检抓拍",
+                "description": "每天 12:00 自动对客厅摄像头执行一次本地高清抓拍留存（零云端费用；隐私遮蔽开启时自动跳过）。",
+                "tags": ["定时巡检", "零流量费"],
+                "rule": {
+                    "name": "每日午间客厅安全抓拍",
+                    "description": "每天 12:00 本地抓拍客厅画面存档",
+                    "enabled": False,
+                    "triggers": [{"type": "schedule", "time": "12:00", "days": [0, 1, 2, 3, 4, 5, 6]}],
+                    "conditions": {"logic": "AND", "items": []},
+                    "actions": [
+                        {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "capture", "value": True},
+                    ],
+                },
+            },
+        ]
+    }
 
 
 @router.get("/api/ezviz/{camera_id}/snapshot", dependencies=[Depends(main.require_token)])
-async def ezviz_snapshot(camera_id: str) -> Response:
+async def ezviz_snapshot(camera_id: str, quality: str = "sub") -> Response:
     try:
-        image = await main.ezviz.snapshot(camera_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="camera not found") from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        image = await main.ezviz.snapshot(camera_id, quality=quality)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
     return Response(
         content=image,
         media_type="image/jpeg",
@@ -87,13 +232,211 @@ async def ezviz_snapshot(camera_id: str) -> Response:
     "/api/ezviz/{camera_id}/live.mjpeg",
     dependencies=[Depends(main.require_token)],
 )
-async def ezviz_live(camera_id: str) -> StreamingResponse:
+async def ezviz_live(camera_id: str, quality: str = "sub") -> StreamingResponse:
     try:
         main.ezviz._get_camera(camera_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="camera not found") from exc
+        main.ezviz._assert_not_private(camera_id)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
     return StreamingResponse(
-        main.ezviz.mjpeg_stream(camera_id),
+        main.ezviz.mjpeg_stream(camera_id, quality=quality),
         media_type="multipart/x-mixed-replace; boundary=camera",
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get(
+    "/api/ezviz/{camera_id}/live.mp4",
+    dependencies=[Depends(main.require_token)],
+)
+async def ezviz_live_mp4(camera_id: str, quality: str = "sub", audio: bool = True) -> StreamingResponse:
+    try:
+        main.ezviz._get_camera(camera_id)
+        main.ezviz._assert_not_private(camera_id)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+    return StreamingResponse(
+        main.ezviz.fmp4_stream(camera_id, quality=quality, audio=audio),
+        media_type="video/mp4",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/capture",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_capture(camera_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = payload or {}
+    quality = str(body.get("quality") or "hd")
+    source = str(body.get("source") or "local_rtsp")
+    note = str(body.get("note") or "")
+    try:
+        item = await main.ezviz.capture_and_save(camera_id, quality=quality, note=note, source=source)
+        return {"ok": True, "capture": item}
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/privacy",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_set_privacy(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        cam = main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.set_privacy(camera_id, cam.name, bool(payload.get("enabled")))
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/defence",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_set_defence(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        cam = main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.set_defence(camera_id, cam.name, bool(payload.get("enabled")))
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/indicator-light",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_set_light(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.set_indicator_light(camera_id, bool(payload.get("enabled")))
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/mirror",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_mirror(camera_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        cmd = (payload or {}).get("command", "center")
+        return await main.ezviz.cloud.mirror_flip(camera_id, cmd)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/ptz/start",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_ptz_start(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.ptz_start(
+            camera_id,
+            payload.get("direction", "left"),
+            speed=int(payload.get("speed", 1)),
+            max_seconds=float(payload.get("max_seconds", 3.0)),
+        )
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/ptz/stop",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_ptz_stop(camera_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        direction = (payload or {}).get("direction")
+        return await main.ezviz.cloud.ptz_stop(camera_id, direction=direction)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.get("/api/ezviz/{camera_id}/presets", dependencies=[Depends(main.require_token)])
+async def ezviz_list_presets(camera_id: str) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+    return {"presets": main.ezviz.cloud.store.list_presets(camera_id)}
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/presets",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_add_preset(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.add_preset(camera_id, str(payload.get("name") or ""))
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/presets/{index}/move",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_move_preset(camera_id: str, index: int) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.move_preset(camera_id, index)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.patch(
+    "/api/ezviz/{camera_id}/presets/{index}",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_rename_preset(camera_id: str, index: int, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        saved = main.ezviz.cloud.store.upsert_preset(camera_id, index, str(payload.get("name") or ""))
+        return {"ok": True, "preset": saved}
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.delete(
+    "/api/ezviz/{camera_id}/presets/{index}",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_delete_preset(camera_id: str, index: int) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        return await main.ezviz.cloud.delete_preset(camera_id, index)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/playback",
+    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+)
+async def ezviz_playback(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        main.ezviz._get_camera(camera_id)
+        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        start_time = str(payload.get("start_time") or "").strip()
+        stop_time = str(payload.get("stop_time") or "").strip()
+        if not start_time or not stop_time:
+            raise ValueError("start_time 和 stop_time 不能为空")
+        source = str(payload.get("source") or "local")
+        return await main.ezviz.cloud.get_playback_address(camera_id, start_time, stop_time, source=source)
+    except Exception as exc:
+        _handle_ezviz_error(exc)

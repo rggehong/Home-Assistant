@@ -16,6 +16,7 @@ from ipaddress import IPv4Address
 from urllib.parse import SplitResult, quote, urlsplit, urlunsplit
 from xml.sax.saxutils import escape
 
+from app.ezviz_cloud import EzvizCloudClient, EzvizCloudError
 from app.lan_addresses import bound_ip, identities, neighbor_matches
 
 
@@ -90,9 +91,13 @@ class EzvizService:
     def __init__(self) -> None:
         self.timeout = float(os.getenv("EZVIZ_LOCAL_TIMEOUT", "2.5"))
         self.snapshot_ttl = float(os.getenv("EZVIZ_SNAPSHOT_TTL", "10"))
-        self._snapshot_cache: dict[str, tuple[float, str, bytes]] = {}
+        self._snapshot_cache: dict[tuple[str, str], tuple[float, str, bytes]] = {}
         self._snapshot_locks: dict[str, asyncio.Lock] = {}
-        self._stream_cache: dict[str, tuple[float, str]] = {}
+        self._stream_cache: dict[tuple[str, str], tuple[float, str]] = {}
+        self._active_streams: set[asyncio.subprocess.Process] = set()
+        self._prev_online: dict[str, bool] = {}
+        self._bg_task: asyncio.Task[object] | None = None
+        self.cloud = EzvizCloudClient()
 
     @property
     def cameras(self) -> tuple[CameraConfig, ...]:
@@ -115,11 +120,30 @@ class EzvizService:
             online = True
         except RuntimeError:
             online = False
+        prev = self._prev_online.get(camera.camera_id)
+        if prev is not None and prev != online:
+            self.cloud.store.record_event(
+                event_key=f"online:{camera.camera_id}:{int(time.time())}:{int(online)}",
+                camera_id=camera.camera_id,
+                camera_name=camera.name,
+                event_type="camera_online" if online else "camera_offline",
+                severity="info" if online else "warning",
+                summary=f"{camera.name} {'已恢复在线' if online else '已离线'}",
+                source="lan_probe",
+                raw={"online": online},
+            )
+        self._prev_online[camera.camera_id] = online
+
         services: list[dict[str, object]] = []
         if online and camera.control_port == 554:
             services.append({"name": "RTSP", "port": 554})
         if online and camera.protocol == "onvif":
             services.append({"name": "ONVIF", "port": camera.control_port})
+
+        cloud_info = self.cloud.camera_cloud_info(
+            camera.camera_id,
+            has_onvif_events=(camera.protocol == "onvif"),
+        )
         return {
             "id": camera.camera_id,
             "name": camera.name,
@@ -130,21 +154,58 @@ class EzvizService:
             "services": services,
             "stream_path": "ONVIF auto" if camera.protocol == "onvif" else camera.stream_path,
             "snapshot_url": f"/api/ezviz/{camera.camera_id}/snapshot",
-            "live_url": f"/api/ezviz/{camera.camera_id}/live.mjpeg",
+            "live_url": f"/api/ezviz/{camera.camera_id}/live.mjpeg?quality=sub",
+            "live_hd_url": f"/api/ezviz/{camera.camera_id}/live.mjpeg?quality=hd",
+            "live_mp4_url": f"/api/ezviz/{camera.camera_id}/live.mp4",
+            **cloud_info,
         }
 
-    async def status(self) -> dict[str, object]:
+    async def status(self, *, force_cloud: bool = False) -> dict[str, object]:
         cameras = self.cameras
+        if self.cloud.configured and cameras:
+            try:
+                await self.cloud.sync(cameras, force=force_cloud)
+            except Exception:
+                pass
+        cam_list = await asyncio.gather(*(self._camera_status(camera) for camera in cameras))
+        stats = self.cloud.store.get_api_stats(days=1)
         return {
             "configured": bool(cameras),
-            "cameras": await asyncio.gather(*(self._camera_status(camera) for camera in cameras)),
+            "cloud_configured": self.cloud.configured,
+            "api_calls_today": stats["today_calls"],
+            "cameras": list(cam_list),
         }
 
+    async def _background_sync_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(90)
+                cams = self.cameras
+                if not cams or not self.cloud.configured:
+                    continue
+                await self.cloud.sync(cams, force=False)
+                await self.cloud.sync_alarms(cams)
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                pass
+
     async def start(self) -> None:
-        return
+        if self._bg_task is None or self._bg_task.done():
+            self._bg_task = asyncio.create_task(self._background_sync_loop())
 
     async def stop(self) -> None:
-        return
+        if self._bg_task and not self._bg_task.done():
+            self._bg_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._bg_task
+        self._bg_task = None
+        await self.cloud.stop_all_watchdogs()
+        for proc in list(self._active_streams):
+            if proc.returncode is None:
+                with contextlib.suppress(Exception):
+                    proc.terminate()
+        self._active_streams.clear()
 
     async def _verified(self, camera: CameraConfig) -> CameraConfig:
         try:
@@ -165,24 +226,82 @@ class EzvizService:
         except (ValueError, OSError) as exc:
             raise RuntimeError("摄像头地址或身份未确认") from exc
 
-    async def mjpeg_stream(self, camera_id: str):
+    def _assert_not_private(self, camera_id: str) -> None:
+        if self.cloud.is_privacy_enabled(camera_id):
+            raise PermissionError("镜头遮蔽已开启，已保护隐私并暂停视频画面")
+
+    async def mjpeg_stream(self, camera_id: str, quality: str = "sub"):
+        self._assert_not_private(camera_id)
+        q = "hd" if str(quality).lower() == "hd" else "sub"
         camera = await self._verified(self._get_camera(camera_id))
-        uri = await self._stream_uri(camera)
+        uri = await self._stream_uri(camera, quality=q)
+        vf = "fps=8,scale='min(1280,iw)':-2" if q == "hd" else "fps=6,scale='min(800,iw)':-2"
+        qv = "4" if q == "hd" else "5"
         process = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-rtsp_transport", "tcp", "-i", uri,
-            "-an", "-vf", "fps=5,scale='min(960,iw)':-2",
-            "-q:v", "5", "-f", "mpjpeg", "-boundary_tag", "camera",
+            "-an", "-vf", vf,
+            "-q:v", qv, "-f", "mpjpeg", "-boundary_tag", "camera",
             "pipe:1",
             env=_direct_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
+        self._active_streams.add(process)
         try:
             assert process.stdout is not None
             while chunk := await process.stdout.read(128 * 1024):
+                if self.cloud.is_privacy_enabled(camera_id):
+                    break
                 yield chunk
         finally:
+            self._active_streams.discard(process)
+            if process.returncode is None:
+                process.terminate()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(process.wait(), timeout=5)
+
+    async def fmp4_stream(self, camera_id: str, quality: str = "sub", audio: bool = True):
+        """Real-time local fragmented MP4 stream (H.264 + optional AAC audio, zero cloud cost)."""
+        self._assert_not_private(camera_id)
+        q = "hd" if str(quality).lower() == "hd" else "sub"
+        camera = await self._verified(self._get_camera(camera_id))
+        uri = await self._stream_uri(camera, quality=q)
+        vf = "scale='min(1280,iw)':-2" if q == "hd" else "scale='min(768,iw)':-2"
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", "tcp",
+            "-fflags", "nobuffer", "-flags", "low_delay",
+            "-i", uri,
+            "-vf", vf,
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+            "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-g", "25",
+            "-b:v", "1400k" if q == "hd" else "600k",
+        ]
+        if audio:
+            cmd += ["-c:a", "aac", "-ar", "16000", "-ac", "1", "-b:a", "48k"]
+        else:
+            cmd += ["-an"]
+        cmd += [
+            "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ]
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            env=_direct_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        self._active_streams.add(process)
+        try:
+            assert process.stdout is not None
+            while chunk := await process.stdout.read(64 * 1024):
+                if self.cloud.is_privacy_enabled(camera_id):
+                    break
+                yield chunk
+        finally:
+            self._active_streams.discard(process)
             if process.returncode is None:
                 process.terminate()
             with contextlib.suppress(Exception):
@@ -254,8 +373,10 @@ class EzvizService:
         except (urllib.error.URLError, OSError):
             raise RuntimeError("摄像头 ONVIF 请求失败") from None
 
-    async def _onvif_stream_uri(self, camera: CameraConfig) -> str:
-        cached = self._stream_cache.get(camera.camera_id)
+    async def _onvif_stream_uri(self, camera: CameraConfig, quality: str = "sub") -> str:
+        q = "hd" if str(quality).lower() == "hd" else "sub"
+        cache_key = (camera.camera_id, q)
+        cached = self._stream_cache.get(cache_key)
         if cached and time.monotonic() - cached[0] < 3600 and urlsplit(cached[1]).hostname == camera.ip:
             return cached[1]
         device_url = f"http://{camera.ip}:{camera.control_port}/onvif/device_service"
@@ -292,7 +413,10 @@ class EzvizService:
                 return 0
 
         profiles_with_size = [profile for profile in profiles if profile_pixels(profile) > 0]
-        profile = min(profiles_with_size, key=profile_pixels) if profiles_with_size else profiles[-1]
+        if profiles_with_size:
+            profile = max(profiles_with_size, key=profile_pixels) if q == "hd" else min(profiles_with_size, key=profile_pixels)
+        else:
+            profile = profiles[0] if q == "hd" else profiles[-1]
         token = profile.attrib.get("token")
         if not token:
             raise RuntimeError("ONVIF media profile has no token")
@@ -318,22 +442,26 @@ class EzvizService:
         )
         if not uri:
             raise RuntimeError("ONVIF stream URI was not returned")
-        # Some cameras include obsolete credentials in their RTSP response.
-        # Discard those and always use the locally configured account instead.
         try:
             parsed = urlsplit(uri)
             uri = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
         except ValueError:
             raise RuntimeError("摄像头返回的服务地址无效") from None
         _endpoint(camera, uri, {"rtsp"})
-        self._stream_cache[camera.camera_id] = (time.monotonic(), uri)
+        self._stream_cache[cache_key] = (time.monotonic(), uri)
         return uri
 
-    async def _stream_uri(self, camera: CameraConfig) -> str:
+    async def _stream_uri(self, camera: CameraConfig, quality: str = "sub") -> str:
+        q = "hd" if str(quality).lower() == "hd" else "sub"
         if camera.protocol == "onvif":
-            uri = await self._onvif_stream_uri(camera)
+            uri = await self._onvif_stream_uri(camera, quality=q)
         else:
-            uri = f"rtsp://{camera.ip}:554{camera.stream_path}"
+            path = camera.stream_path
+            if q == "hd" and path.endswith("/sub"):
+                path = path[:-4] + "/main"
+            elif q == "sub" and path.endswith("/main"):
+                path = path[:-5] + "/sub"
+            uri = f"rtsp://{camera.ip}:554{path}"
         parsed = _endpoint(camera, uri, {"rtsp"})
         return urlunsplit(
             (
@@ -345,14 +473,22 @@ class EzvizService:
             )
         )
 
-    async def snapshot(self, camera_id: str) -> bytes:
+    async def snapshot(self, camera_id: str, quality: str = "sub", *, bypass_cache: bool = False) -> bytes:
+        self._assert_not_private(camera_id)
+        q = "hd" if str(quality).lower() == "hd" else "sub"
         camera = await self._verified(self._get_camera(camera_id))
         lock = self._snapshot_locks.setdefault(camera_id, asyncio.Lock())
+        cache_key = (camera_id, q)
         async with lock:
-            cached = self._snapshot_cache.get(camera_id)
-            if cached and cached[1] == camera.ip and time.monotonic() - cached[0] < self.snapshot_ttl:
+            cached = self._snapshot_cache.get(cache_key)
+            if (
+                not bypass_cache
+                and cached
+                and cached[1] == camera.ip
+                and time.monotonic() - cached[0] < self.snapshot_ttl
+            ):
                 return cached[2]
-            url = await self._stream_uri(camera)
+            url = await self._stream_uri(camera, quality=q)
             process = await asyncio.create_subprocess_exec(
                 "ffmpeg",
                 "-hide_banner",
@@ -381,8 +517,29 @@ class EzvizService:
                 raise RuntimeError("camera snapshot timed out") from None
             if process.returncode != 0 or not stdout:
                 raise RuntimeError("摄像头未返回有效画面")
-            self._snapshot_cache[camera_id] = (time.monotonic(), camera.ip, stdout)
+            self._snapshot_cache[cache_key] = (time.monotonic(), camera.ip, stdout)
             return stdout
+
+    async def capture_and_save(
+        self,
+        camera_id: str,
+        *,
+        quality: str = "hd",
+        note: str = "",
+        source: str = "local_rtsp",
+    ) -> dict[str, object]:
+        camera = self._get_camera(camera_id)
+        if source == "cloud":
+            pic_url = await self.cloud.cloud_capture_url(camera_id)
+            def _fetch(url: str) -> bytes:
+                with urllib.request.urlopen(url, timeout=10) as r:
+                    return r.read()
+            jpeg = await asyncio.to_thread(_fetch, pic_url)
+            if not jpeg:
+                raise EzvizCloudError("云端抓拍图片下载失败", code="CAPTURE_DL_ERR", status_code=502)
+            return self.cloud.store.save_capture(camera_id, camera.name, jpeg, source="cloud", quality="hd", note=note)
+        jpeg = await self.snapshot(camera_id, quality=quality, bypass_cache=True)
+        return self.cloud.store.save_capture(camera_id, camera.name, jpeg, source="local_rtsp", quality=quality, note=note)
 
 
 ezviz = EzvizService()

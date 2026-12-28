@@ -177,8 +177,13 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
       const total = data.cameras.length;
       const onlineCnt = data.cameras.filter((c) => c && c.online !== false).length;
       if (onlineCnt === 0) return { text: "全部离线", alert: true };
-      if (onlineCnt < total) return { text: `${onlineCnt}/${total}路在线`, alert: true };
-      return { text: `${onlineCnt}路在线`, alert: false };
+      const privCnt = data.cameras.filter((c) => c && c.privacy_mask === true).length;
+      const armedCnt = data.cameras.filter((c) => c && c.defence === true).length;
+      const parts = [onlineCnt < total ? `${onlineCnt}/${total}路在线` : `${onlineCnt}路在线`];
+      if (privCnt === total) parts.push("隐私遮蔽中");
+      else if (privCnt > 0) parts.push(`${privCnt}路隐私遮蔽`);
+      if (armedCnt > 0) parts.push(armedCnt === total ? "全部布防" : `${armedCnt}路布防`);
+      return { text: joinSummaryParts(parts, 3), alert: onlineCnt < total };
     }
     case "xiaomi-scale": {
       if (data && data.history_count != null && Number(data.history_count) > 0) {

@@ -1192,12 +1192,136 @@ def build_ac_device_spec(dev: dict[str, Any]) -> DeviceSpec:
     )
 
 
+def build_ezviz_camera_spec(cam: Any, cloud_info: dict[str, Any]) -> DeviceSpec:
+    """Build per-camera capability spec from verified LAN + Ezviz Open Platform capabilities."""
+    cid = f"ezviz:{cam.camera_id}"
+    caps_map = cloud_info.get("capabilities") if isinstance(cloud_info.get("capabilities"), dict) else {}
+    caps: list[CapabilitySpec] = [
+        CapabilitySpec(
+            device_type="camera",
+            capability="online",
+            display_name="在线状态",
+            property="online",
+            data_type="bool",
+            writable=False,
+            availability="read_only",
+        ),
+        CapabilitySpec(
+            device_type="camera",
+            capability="last_event_type",
+            display_name="最近告警事件",
+            property="last_event_type",
+            data_type="enum",
+            allowed_values=(
+                {"value": "motion_detected", "label": "移动侦测告警"},
+                {"value": "human_detected", "label": "人形检测告警"},
+                {"value": "camera_offline", "label": "设备离线"},
+                {"value": "camera_online", "label": "设备恢复在线"},
+                {"value": "privacy_changed", "label": "镜头遮蔽变化"},
+                {"value": "defence_changed", "label": "布撤防变化"},
+            ),
+            writable=False,
+            availability="read_only",
+        ),
+        CapabilitySpec(
+            device_type="camera",
+            capability="capture",
+            display_name="本地抓拍留存",
+            property="capture",
+            data_type="bool",
+            action="device_set_value",
+            writable=True,
+            action_supported=True,
+            schedule_supported=True,
+        ),
+    ]
+    actions = ["device_set_value"]
+    if caps_map.get("privacy_mask"):
+        caps.append(
+            CapabilitySpec(
+                device_type="camera",
+                capability="privacy_mask",
+                display_name="镜头遮蔽(隐私)",
+                property="privacy_mask",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            )
+        )
+    if caps_map.get("defence"):
+        caps.append(
+            CapabilitySpec(
+                device_type="camera",
+                capability="defence",
+                display_name="布防开关",
+                property="defence",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            )
+        )
+    if caps_map.get("indicator_light"):
+        caps.append(
+            CapabilitySpec(
+                device_type="camera",
+                capability="indicator_light",
+                display_name="指示灯",
+                property="indicator_light",
+                data_type="bool",
+                action="device_set_value",
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            )
+        )
+    if caps_map.get("ptz_presets"):
+        caps.append(
+            CapabilitySpec(
+                device_type="camera",
+                capability="preset_index",
+                display_name="云台预置点",
+                property="preset_index",
+                data_type="number",
+                action="device_set_value",
+                min_value=1,
+                max_value=12,
+                step=1,
+                writable=True,
+                action_supported=True,
+                schedule_supported=True,
+            )
+        )
+    room = "客厅" if "客厅" in cam.name else ("卧室" if ("卧" in cam.name) else "安防")
+    return DeviceSpec(
+        device_id=cid,
+        device_type="camera",
+        name=cam.name,
+        room=room,
+        protocol="RTSP/ONVIF + Ezviz Open API",
+        actions=tuple(actions),
+        capabilities=tuple(caps),
+        schedule_supported=True,
+    )
+
+
 def build_capability_registry(main_module: Any) -> list[DeviceSpec]:
-    """Return all registered device specs including dynamically discovered ACs."""
+    """Return all registered device specs including dynamically discovered ACs and Ezviz cameras."""
     specs = list(STATIC_DEVICE_SPECS)
     try:
         for dev in main_module.registry.cached():
             specs.append(build_ac_device_spec(dev))
+    except Exception:
+        pass
+    try:
+        ez = getattr(main_module, "ezviz", None)
+        if ez is not None:
+            for cam in ez.cameras:
+                cinfo = ez.cloud.camera_cloud_info(cam.camera_id, has_onvif_events=(cam.protocol == "onvif"))
+                specs.append(build_ezviz_camera_spec(cam, cinfo))
     except Exception:
         pass
     return specs
