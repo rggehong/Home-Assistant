@@ -23,24 +23,31 @@
   };
 
   function apiCall(path, options = {}) {
-    if (state.deps && typeof state.deps.api === "function") {
-      return state.deps.api(path, options);
-    }
-    const headers = Object.assign(
-      { "Content-Type": "application/json" },
+    const mergedHeaders = Object.assign(
+      options.body !== undefined ? { "Content-Type": "application/json" } : {},
       options.headers || {}
     );
-    return fetch(path, Object.assign({}, options, { headers, credentials: "same-origin" }))
+    const mergedOptions = Object.assign({}, options, { headers: mergedHeaders });
+    if (state.deps && typeof state.deps.api === "function") {
+      return state.deps.api(path, mergedOptions);
+    }
+    return fetch(path, Object.assign({}, mergedOptions, { credentials: "same-origin" }))
       .then(async (r) => {
         const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data.detail || `请求失败 (${r.status})`);
+        if (!r.ok) {
+          const detail = Array.isArray(data.detail)
+            ? data.detail.map((d) => d.msg || JSON.stringify(d)).join("; ")
+            : (typeof data.detail === "string" ? data.detail : `请求失败 (${r.status})`);
+          throw new Error(detail);
+        }
         return data;
       });
   }
 
   function toast(msg) {
     if (state.deps && typeof state.deps.showToast === "function") {
-      state.deps.showToast(msg);
+      const text = typeof msg === "string" ? msg : (msg && msg.message ? String(msg.message) : JSON.stringify(msg));
+      state.deps.showToast(text);
     }
   }
 
