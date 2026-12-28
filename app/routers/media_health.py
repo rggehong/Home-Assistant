@@ -228,6 +228,21 @@ async def ezviz_snapshot(camera_id: str, quality: str = "sub") -> Response:
     )
 
 
+STREAM_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Pragma": "no-cache",
+    "X-Accel-Buffering": "no",
+}
+
+
+@router.get("/api/ezviz/{camera_id}/stream-info", dependencies=[Depends(main.require_token)])
+async def ezviz_stream_info(camera_id: str, quality: str = "sub") -> dict[str, Any]:
+    try:
+        return await main.ezviz.probe_stream_info(camera_id, quality=quality)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
 @router.get(
     "/api/ezviz/{camera_id}/live.mjpeg",
     dependencies=[Depends(main.require_token)],
@@ -241,7 +256,7 @@ async def ezviz_live(camera_id: str, quality: str = "sub") -> StreamingResponse:
     return StreamingResponse(
         main.ezviz.mjpeg_stream(camera_id, quality=quality),
         media_type="multipart/x-mixed-replace; boundary=camera",
-        headers={"Cache-Control": "no-store"},
+        headers=STREAM_HEADERS,
     )
 
 
@@ -258,7 +273,7 @@ async def ezviz_live_mp4(camera_id: str, quality: str = "sub", audio: bool = Tru
     return StreamingResponse(
         main.ezviz.fmp4_stream(camera_id, quality=quality, audio=audio),
         media_type="video/mp4",
-        headers={"Cache-Control": "no-store"},
+        headers=STREAM_HEADERS,
     )
 
 
@@ -275,7 +290,7 @@ async def ezviz_live_mp3(camera_id: str) -> StreamingResponse:
     return StreamingResponse(
         main.ezviz.audio_stream(camera_id),
         media_type="audio/mpeg",
-        headers={"Cache-Control": "no-store"},
+        headers=STREAM_HEADERS,
     )
 
 

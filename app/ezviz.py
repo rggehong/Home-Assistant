@@ -96,6 +96,7 @@ class EzvizService:
         self._stream_cache: dict[tuple[str, str], tuple[float, str]] = {}
         self._active_streams: set[asyncio.subprocess.Process] = set()
         self._active_by_key: dict[tuple[str, str], asyncio.subprocess.Process] = {}
+        self._stream_info_cache: dict[tuple[str, str], tuple[float, dict[str, object]]] = {}
         self._prev_online: dict[str, bool] = {}
         self._bg_task: asyncio.Task[object] | None = None
         self.cloud = EzvizCloudClient()
@@ -296,7 +297,7 @@ class EzvizService:
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-rtsp_transport", "tcp", "-i", uri,
             "-vn", "-c:a", "libmp3lame", "-ar", "16000", "-ac", "1", "-b:a", "48k",
-            "-f", "mp3", "pipe:1",
+            "-flush_packets", "1", "-f", "mp3", "pipe:1",
             env=_direct_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -305,7 +306,7 @@ class EzvizService:
         self._register_stream(skey, process)
         try:
             assert process.stdout is not None
-            while chunk := await process.stdout.read(16 * 1024):
+            while chunk := await process.stdout.read(8 * 1024):
                 if self.cloud.is_privacy_enabled(camera_id):
                     break
                 yield chunk
@@ -315,6 +316,60 @@ class EzvizService:
                 process.terminate()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(process.wait(), timeout=5)
+
+    async def probe_stream_info(self, camera_id: str, quality: str = "sub") -> dict[str, object]:
+        """Read-only ffprobe of real video/audio codec & resolution (cached 5 min, zero credentials leaked)."""
+        q = "hd" if str(quality).lower() == "hd" else "sub"
+        ckey = (camera_id, q)
+        cached = self._stream_info_cache.get(ckey)
+        if cached and time.monotonic() - cached[0] < 300.0:
+            return cached[1]
+        camera = await self._verified(self._get_camera(camera_id))
+        path = "/ch1/main" if q == "hd" else "/ch1/sub"
+        raw_uri = f"rtsp://{camera.ip}:554{path}"
+        parsed = _endpoint(camera, raw_uri, {"rtsp"})
+        uri = urlunsplit(
+            (
+                "rtsp",
+                f"admin:{quote(camera.password, safe='')}@{parsed.hostname}:{parsed.port or 554}",
+                parsed.path,
+                "",
+                "",
+            )
+        )
+        proc = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "error", "-rtsp_transport", "tcp",
+            "-show_entries", "stream=codec_type,codec_name,width,height,sample_rate,channels",
+            "-of", "json", uri,
+            env=_direct_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=8)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.communicate()
+            raise RuntimeError("流媒体探测超时") from None
+        import json as _json
+        data = _json.loads((stdout or b"{}").decode("utf-8", errors="ignore")) if proc.returncode == 0 else {}
+        streams = data.get("streams") if isinstance(data.get("streams"), list) else []
+        vid = next((s for s in streams if s.get("codec_type") == "video"), None)
+        aud = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        info: dict[str, object] = {
+            "camera_id": camera_id,
+            "quality": q,
+            "protocol": "RTSP/LAN -> MJPEG + MP3",
+            "video_codec": (vid or {}).get("codec_name") or "unknown",
+            "resolution": f"{vid.get('width')}x{vid.get('height')}" if (vid and vid.get("width") and vid.get("height")) else "unknown",
+            "has_audio": bool(aud),
+            "audio_codec": (aud or {}).get("codec_name") if aud else None,
+            "audio_sample_rate": int(aud["sample_rate"]) if (aud and aud.get("sample_rate")) else None,
+            "audio_channels": int(aud["channels"]) if (aud and aud.get("channels")) else None,
+            "audio_output_format": "audio/mpeg (MP3 16kHz 48kbps)" if aud else None,
+        }
+        self._stream_info_cache[ckey] = (time.monotonic(), info)
+        return info
 
     async def fmp4_stream(self, camera_id: str, quality: str = "sub", audio: bool = True):
         """Real-time local fragmented MP4 stream (H.264 + optional AAC audio, zero cloud cost)."""
@@ -554,6 +609,8 @@ class EzvizService:
                 "-i",
                 url,
                 "-frames:v",
+                "1",
+                "-update",
                 "1",
                 "-f",
                 "image2",

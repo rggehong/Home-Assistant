@@ -1,6 +1,10 @@
-/* Ezviz Smart Camera Center — P1..P5 Unified Mobile Control Panel */
+/* Ezviz Smart Camera Center — P1..P6 + Player Lifecycle State Machine, Independent Audio & Exponential Backoff */
 (function () {
   "use strict";
+
+  const BACKOFF_MS = [1000, 2000, 4000, 8000];
+  const MAX_DIAG_LOGS = 80;
+  const PLAYER_SDK_VERSION = "ezc-hybrid-mjpeg-mp3/2.0";
 
   const state = {
     cameras: [],
@@ -9,10 +13,27 @@
     activeCameraId: null,
     viewMode: "single", // "single" | "multi"
     subTab: "ptz", // "ptz" | "captures" | "events" | "more"
-    playing: false,
+
+    // Player Lifecycle State Machine:
+    // uninitialized | connecting | buffering | playing | reconnecting | paused | offline | network_error | auth_error | unsupported | stopped
+    playerState: "uninitialized",
+    playerErrorText: "",
+    instanceId: null,
+    initCount: 0,
+    playStartedAt: 0,
+    firstFrameMs: null,
+    reconnectAttempt: 0,
+    reconnectTimer: null,
+    stallTimer: null,
+    wasPlayingBeforeHide: false,
+
+    // Video & Independent Audio State
     quality: "sub", // "sub" | "hd"
-    audio: false,
+    audioState: "muted", // "muted" | "enabling" | "unmuted" | "unsupported"
     audioEl: null,
+    streamInfoByCam: {},
+
+    // PTZ & Data
     ptzSpeed: 1,
     activePtzDir: null,
     captures: [],
@@ -20,8 +41,50 @@
     unreadEvents: 0,
     templates: [],
     loadingAction: false,
+    diagLogs: [],
     deps: null,
   };
+
+  function scrubText(v) {
+    return String(v == null ? "" : v)
+      .replace(/(accessToken|appSecret|password|token|authorization)=([^&\s]+)/gi, "$1=***")
+      .replace(/rtsp:\/\/[^@\s]+@/gi, "rtsp://***@");
+  }
+
+  function logDiag(event, detail = "") {
+    const cam = currentCamera();
+    const sinfo = cam ? state.streamInfoByCam[`${cam.id}:${state.quality}`] : null;
+    const entry = {
+      ts: new Date().toISOString().slice(11, 23),
+      cameraId: cam ? cam.id : "-",
+      instanceId: state.instanceId || "-",
+      initCount: state.initCount,
+      sdk: PLAYER_SDK_VERSION,
+      protocol: sinfo ? sinfo.protocol : "RTSP/LAN -> MJPEG + MP3",
+      video: sinfo ? `${sinfo.video_codec} ${sinfo.resolution}` : state.quality,
+      audio: sinfo ? (sinfo.has_audio ? `${sinfo.audio_codec}->mp3` : "none") : "pending",
+      state: state.playerState,
+      audioState: state.audioState,
+      firstFrameMs: state.firstFrameMs,
+      reconnectAttempt: state.reconnectAttempt,
+      event,
+      detail: scrubText(detail),
+    };
+    state.diagLogs.push(entry);
+    if (state.diagLogs.length > MAX_DIAG_LOGS) {
+      state.diagLogs.splice(0, state.diagLogs.length - MAX_DIAG_LOGS);
+    }
+    const pre = document.getElementById("ezcDiagPre");
+    if (pre) pre.textContent = formatDiagText();
+  }
+
+  function formatDiagText() {
+    return state.diagLogs
+      .slice(-30)
+      .reverse()
+      .map((e) => `[${e.ts}] #${e.initCount} ${e.cameraId} (${e.state}/${e.audioState}) ${e.event}${e.firstFrameMs != null ? ` ttff=${e.firstFrameMs}ms` : ""}${e.detail ? ` — ${e.detail}` : ""}`)
+      .join("\n");
+  }
 
   function apiCall(path, options = {}) {
     const mergedHeaders = Object.assign(
@@ -39,7 +102,9 @@
           const detail = Array.isArray(data.detail)
             ? data.detail.map((d) => d.msg || JSON.stringify(d)).join("; ")
             : (typeof data.detail === "string" ? data.detail : `请求失败 (${r.status})`);
-          throw new Error(detail);
+          const err = new Error(detail);
+          err.status = r.status;
+          throw err;
         }
         return data;
       });
@@ -60,65 +125,315 @@
     return state.cameras[0];
   }
 
-  function stopAudio() {
-    state.audio = false;
-    if (state.audioEl) {
-      try {
-        state.audioEl.pause();
-        state.audioEl.removeAttribute("src");
-        state.audioEl.load();
-      } catch (_) {}
-      state.audioEl = null;
+  function isActivePlaybackState() {
+    return state.playerState === "connecting" || state.playerState === "buffering" || state.playerState === "playing" || state.playerState === "reconnecting";
+  }
+
+  function clearReconnectTimer() {
+    if (state.reconnectTimer) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+    }
+    if (state.stallTimer) {
+      clearTimeout(state.stallTimer);
+      state.stallTimer = null;
     }
   }
 
+  // --- Independent Audio Controller (NEVER touches video <img> or player lifecycle!) ---
+  function syncAudioButtonUI() {
+    const btn = document.getElementById("ezcAudioBtn");
+    if (!btn) return;
+    if (state.audioState === "unsupported") {
+      btn.classList.remove("is-on");
+      btn.disabled = true;
+      btn.textContent = "🔇 无音频";
+      btn.title = "当前视频流不包含音频";
+    } else if (state.audioState === "enabling") {
+      btn.classList.add("is-on");
+      btn.disabled = false;
+      btn.textContent = "🔉 开启中…";
+    } else if (state.audioState === "unmuted") {
+      btn.classList.add("is-on");
+      btn.disabled = false;
+      btn.textContent = "🔊 声音开";
+    } else {
+      btn.classList.remove("is-on");
+      btn.disabled = false;
+      btn.textContent = "🔇 静音";
+    }
+  }
+
+  function stopAudio(reason = "user_mute") {
+    const prev = state.audioState;
+    if (state.audioEl) {
+      const a = state.audioEl;
+      state.audioEl = null;
+      a.onerror = null;
+      a.onplaying = null;
+      try {
+        a.pause();
+        a.removeAttribute("src");
+        a.load();
+      } catch (_) {}
+    }
+    if (state.audioState !== "unsupported") {
+      state.audioState = "muted";
+    }
+    if (prev === "unmuted" || prev === "enabling") {
+      logDiag("audio_muted", reason);
+    }
+    syncAudioButtonUI();
+  }
+
   function startAudio(cam) {
-    stopAudio();
     if (!cam || !cam.online || cam.privacy_mask) return;
+    const sinfo = state.streamInfoByCam[`${cam.id}:${state.quality}`];
+    if (sinfo && sinfo.has_audio === false) {
+      state.audioState = "unsupported";
+      syncAudioButtonUI();
+      toast("当前视频流不包含音频");
+      logDiag("audio_unsupported", "stream-info reports has_audio=false");
+      return;
+    }
+    stopAudio("restart");
+    state.audioState = "enabling";
+    syncAudioButtonUI();
+    logDiag("audio_enabling", `cam=${cam.id}`);
+
     const a = new Audio();
     a.preload = "none";
     a.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mp3?t=${Date.now()}`;
     state.audioEl = a;
-    state.audio = true;
+
+    a.onplaying = () => {
+      if (state.audioEl !== a) return;
+      state.audioState = "unmuted";
+      syncAudioButtonUI();
+      logDiag("audio_unmuted", "mp3 stream playing");
+    };
     a.onerror = () => {
-      if (state.audioEl === a) {
-        stopAudio();
-        toast("音频流连接中断，请重试");
-        const btn = document.getElementById("ezcAudioBtn");
-        if (btn) {
-          btn.classList.remove("is-on");
-          btn.textContent = "🔇 静音";
-        }
-      }
+      if (state.audioEl !== a) return;
+      // Audio failure MUST NEVER interrupt or destroy the video player!
+      stopAudio("audio_stream_error");
+      toast("音频开启失败，视频画面继续播放");
+      logDiag("audio_error", "live.mp3 playback error (video preserved)");
     };
     const p = a.play();
     if (p && typeof p.catch === "function") {
-      p.catch(() => {
-        if (state.audioEl === a) {
-          stopAudio();
-          toast("浏览器限制了自动播放声音，请再次点击开启声音");
-        }
+      p.catch((err) => {
+        if (state.audioEl !== a) return;
+        stopAudio("autoplay_blocked");
+        toast("浏览器限制声音播放，请再次点击开启声音");
+        logDiag("audio_error", `play() rejected: ${err && err.name ? err.name : "blocked"}`);
       });
     }
   }
 
-  function stopLiveMedia() {
-    state.playing = false;
-    stopAudio();
-    const root = document.getElementById("ezvizGrid");
-    if (!root) return;
-    root.querySelectorAll("img[data-ezc-live], video[data-ezc-live]").forEach((node) => {
-      node.onerror = null;
-      if (node.tagName === "VIDEO") {
-        try {
-          node.pause();
-          node.removeAttribute("src");
-          node.load();
-        } catch (_) {}
-      } else {
-        node.removeAttribute("src");
+  async function ensureStreamInfo(cam) {
+    if (!cam || !cam.online || cam.privacy_mask) return null;
+    const key = `${cam.id}:${state.quality}`;
+    if (state.streamInfoByCam[key]) return state.streamInfoByCam[key];
+    try {
+      const info = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/stream-info?quality=${state.quality}`);
+      state.streamInfoByCam[key] = info;
+      if (info && info.has_audio === false) {
+        state.audioState = "unsupported";
+        syncAudioButtonUI();
+      } else if (state.audioState === "unsupported") {
+        state.audioState = "muted";
+        syncAudioButtonUI();
       }
-    });
+      logDiag("stream_info", `${info.video_codec} ${info.resolution} audio=${info.has_audio ? info.audio_codec : "none"}`);
+      return info;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // --- In-place Player Status Overlay & Badge Patching (zero DOM teardown!) ---
+  function syncPlayerOverlayUI() {
+    const badge = document.getElementById("ezcLiveBadge");
+    const overlay = document.getElementById("ezcStatusOverlay");
+    const playBtn = document.getElementById("ezcPlayToggleBtn");
+    const cam = currentCamera();
+
+    if (badge && cam) {
+      const isPriv = cam.privacy_mask === true;
+      badge.className = `ezc-stage-badge${isPriv ? " is-privacy" : (state.playerState === "playing" ? " is-live" : "")}`;
+      let txt = "在线";
+      if (isPriv) txt = "隐私遮蔽中";
+      else if (!cam.online) txt = "设备离线";
+      else if (state.playerState === "playing") txt = `LIVE · ${state.quality === "hd" ? "2.5K高清" : "流畅"}`;
+      else if (state.playerState === "connecting" || state.playerState === "buffering") txt = "连接中…";
+      else if (state.playerState === "reconnecting") txt = `恢复连接 (${state.reconnectAttempt}/${BACKOFF_MS.length})`;
+      else if (state.playerState === "network_error") txt = "连接中断";
+      else if (state.playerState === "auth_error") txt = "鉴权失败";
+      badge.innerHTML = `<span class="ezc-dot"></span><span>${txt}</span>`;
+    }
+
+    if (playBtn) {
+      const active = isActivePlaybackState();
+      playBtn.className = `ezc-bar-btn${active ? " is-on" : ""}`;
+      playBtn.textContent = active ? "⏸ 停止" : "▶ 直播";
+    }
+
+    if (!overlay) return;
+    if (state.playerState === "connecting" || state.playerState === "buffering") {
+      overlay.hidden = false;
+      overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在建立实时视频连接…</span>`;
+    } else if (state.playerState === "reconnecting") {
+      overlay.hidden = false;
+      overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在恢复连接（第 ${state.reconnectAttempt}/${BACKOFF_MS.length} 次）…</span>`;
+    } else if (state.playerState === "network_error" || state.playerState === "auth_error" || state.playerState === "unsupported") {
+      overlay.hidden = false;
+      overlay.innerHTML = `<div>${state.playerErrorText || "实时画面连接异常"}</div>`;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "ezc-shield-btn";
+      retry.textContent = "重新连接";
+      retry.addEventListener("click", () => {
+        const c = currentCamera();
+        if (c) startLivePlayback(c, { resetBackoff: true });
+      });
+      overlay.append(retry);
+    } else {
+      overlay.hidden = true;
+    }
+  }
+
+  function destroyPlayer(reason = "stop", nextState = "stopped") {
+    clearReconnectTimer();
+    stopAudio(reason);
+    const hadInstance = Boolean(state.instanceId);
+    const root = document.getElementById("ezvizGrid");
+    if (root) {
+      root.querySelectorAll("img[data-ezc-live]").forEach((node) => {
+        node.onload = null;
+        node.onerror = null;
+        node.removeAttribute("src");
+      });
+    }
+    state.playerState = nextState;
+    state.reconnectAttempt = 0;
+    if (hadInstance) {
+      logDiag("destroy", `reason=${reason} next=${nextState}`);
+    }
+    state.instanceId = null;
+    syncPlayerOverlayUI();
+  }
+
+  function scheduleReconnect(cam, reason) {
+    if (!cam || !cam.online || cam.privacy_mask) {
+      destroyPlayer("non_recoverable", cam && !cam.online ? "offline" : "stopped");
+      render();
+      return;
+    }
+    if (document.hidden || document.body.dataset.view !== "ezviz") {
+      destroyPlayer("background_stop", "paused");
+      return;
+    }
+    if (state.reconnectTimer) return; // Prevent concurrent reconnect tasks!
+
+    if (state.reconnectAttempt >= BACKOFF_MS.length) {
+      state.playerState = "network_error";
+      state.playerErrorText = `多次重连未恢复（${reason}），请检查摄像头网络后手动重连`;
+      logDiag("reconnect_exhausted", reason);
+      syncPlayerOverlayUI();
+      return;
+    }
+
+    const delay = BACKOFF_MS[state.reconnectAttempt];
+    state.reconnectAttempt += 1;
+    state.playerState = "reconnecting";
+    logDiag("reconnect_scheduled", `attempt=${state.reconnectAttempt}/${BACKOFF_MS.length} delay=${delay}ms reason=${reason}`);
+    syncPlayerOverlayUI();
+
+    state.reconnectTimer = setTimeout(() => {
+      state.reconnectTimer = null;
+      const latest = currentCamera();
+      if (!latest || latest.id !== cam.id || !latest.online || latest.privacy_mask) return;
+      if (state.playerState !== "reconnecting") return;
+      attachLiveVideoStream(latest, /* isReconnect */ true);
+    }, delay);
+  }
+
+  function attachLiveVideoStream(cam, isReconnect = false) {
+    const img = document.getElementById("ezcLiveImg");
+    if (!img) {
+      render();
+      return;
+    }
+    clearReconnectTimer();
+    if (!isReconnect) {
+      state.initCount += 1;
+      state.instanceId = `ezp-${cam.id}-${state.initCount}`;
+      state.firstFrameMs = null;
+      state.playerState = "connecting";
+    }
+    state.playStartedAt = performance.now();
+    const myInstance = state.instanceId;
+    logDiag(isReconnect ? "reconnect_try" : "init", `quality=${state.quality}`);
+    syncPlayerOverlayUI();
+
+    // Timeout guard if no first frame arrives within 12s
+    state.stallTimer = setTimeout(() => {
+      if (state.instanceId !== myInstance) return;
+      if (state.playerState === "connecting" || state.playerState === "buffering" || state.playerState === "reconnecting") {
+        logDiag("connect_timeout", "12s without first frame");
+        scheduleReconnect(cam, "首帧加载超时");
+      }
+    }, 12000);
+
+    img.onload = () => {
+      if (state.instanceId !== myInstance || !img.isConnected) return;
+      if (state.stallTimer) {
+        clearTimeout(state.stallTimer);
+        state.stallTimer = null;
+      }
+      if (state.firstFrameMs === null) {
+        state.firstFrameMs = Math.round(performance.now() - state.playStartedAt);
+        logDiag("first_frame", `ttff=${state.firstFrameMs}ms`);
+      }
+      state.playerState = "playing";
+      state.reconnectAttempt = 0;
+      state.playerErrorText = "";
+      syncPlayerOverlayUI();
+    };
+
+    img.onerror = () => {
+      if (state.instanceId !== myInstance || !img.isConnected) return;
+      if (state.stallTimer) {
+        clearTimeout(state.stallTimer);
+        state.stallTimer = null;
+      }
+      scheduleReconnect(cam, "视频流连接中断");
+    };
+
+    img.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mjpeg?quality=${state.quality}&t=${Date.now()}`;
+  }
+
+  function startLivePlayback(cam, { resetBackoff = true } = {}) {
+    if (!cam) return;
+    if (cam.privacy_mask === true) {
+      toast("镜头遮蔽已开启，请先关闭隐私遮蔽");
+      return;
+    }
+    if (!cam.online) {
+      state.playerState = "offline";
+      syncPlayerOverlayUI();
+      toast(`${cam.name} 当前离线`);
+      return;
+    }
+    clearReconnectTimer();
+    if (resetBackoff) {
+      state.reconnectAttempt = 0;
+      state.playerErrorText = "";
+    }
+    state.playerState = "connecting";
+    ensureStreamInfo(cam);
+    render();
+    attachLiveVideoStream(cam, false);
   }
 
   async function stopPtzIfActive() {
@@ -136,19 +451,36 @@
     } catch (_) {}
   }
 
-  // Always release media and stop PTZ when tab hidden / page hidden / window blur
+  // Page visibility / network online lifecycle hooks
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopPtzIfActive();
-      if (state.playing) {
-        stopLiveMedia();
-        render();
+      state.wasPlayingBeforeHide = isActivePlaybackState();
+      if (state.wasPlayingBeforeHide) {
+        destroyPlayer("page_hidden", "paused");
+      }
+    } else if (state.wasPlayingBeforeHide && document.body.dataset.view === "ezviz") {
+      state.wasPlayingBeforeHide = false;
+      const cam = currentCamera();
+      if (cam && cam.online && !cam.privacy_mask) {
+        logDiag("foreground_resume", "resuming live playback");
+        startLivePlayback(cam, { resetBackoff: true });
+      }
+    }
+  });
+  window.addEventListener("online", () => {
+    if (document.body.dataset.view !== "ezviz") return;
+    if (state.playerState === "network_error" || state.playerState === "reconnecting") {
+      const cam = currentCamera();
+      if (cam && cam.online && !cam.privacy_mask) {
+        logDiag("network_online", "auto-reconnecting");
+        startLivePlayback(cam, { resetBackoff: true });
       }
     }
   });
   window.addEventListener("pagehide", () => {
     stopPtzIfActive();
-    stopLiveMedia();
+    destroyPlayer("pagehide", "stopped");
   });
   window.addEventListener("blur", () => {
     stopPtzIfActive();
@@ -175,7 +507,8 @@
     try {
       const data = await apiCall(`/api/ezviz/captures?camera_id=${encodeURIComponent(cam.id)}&limit=24`);
       state.captures = Array.isArray(data.captures) ? data.captures : [];
-      render();
+      if (!isActivePlaybackState()) render();
+      else patchSubPanel();
     } catch (_) {}
   }
 
@@ -186,7 +519,8 @@
       const data = await apiCall(`/api/ezviz/events?camera_id=${encodeURIComponent(cam.id)}&limit=30&sync=${sync ? 1 : 0}`);
       state.events = Array.isArray(data.events) ? data.events : [];
       state.unreadEvents = Number(data.unread_count || 0);
-      render();
+      if (!isActivePlaybackState()) render();
+      else patchSubPanel();
     } catch (_) {}
   }
 
@@ -195,7 +529,8 @@
     try {
       const data = await apiCall("/api/ezviz/templates");
       state.templates = Array.isArray(data.templates) ? data.templates : [];
-      render();
+      if (!isActivePlaybackState()) render();
+      else patchSubPanel();
     } catch (_) {}
   }
 
@@ -218,13 +553,14 @@
       parts.push(state.cloudConfigured ? "本地流+萤石云控制" : "本地局域网直连");
       summaryEl.textContent = parts.join(" · ");
     }
-    // Do NOT tear down active live video/audio DOM during 10s background polling
     const activeCam = currentCamera();
-    if (state.playing && activeCam && activeCam.online && !activeCam.privacy_mask) {
+    if (isActivePlaybackState() && activeCam && activeCam.online && !activeCam.privacy_mask) {
+      // NEVER destroy active live player DOM during 10s background poll!
+      syncPlayerOverlayUI();
       return;
     }
-    if (state.playing && activeCam && (activeCam.privacy_mask || !activeCam.online)) {
-      stopLiveMedia();
+    if (isActivePlaybackState() && activeCam && (activeCam.privacy_mask || !activeCam.online)) {
+      destroyPlayer(activeCam.privacy_mask ? "privacy_enabled" : "device_offline", activeCam.privacy_mask ? "stopped" : "offline");
     }
     render();
   }
@@ -232,12 +568,14 @@
   function buildStage(cam, isMulti = false) {
     const stage = document.createElement("div");
     stage.className = "ezc-stage";
+    stage.id = isMulti ? "" : "ezcStage";
 
     const badge = document.createElement("div");
+    if (!isMulti) badge.id = "ezcLiveBadge";
     const isPriv = cam.privacy_mask === true;
     badge.className = `ezc-stage-badge${isPriv ? " is-privacy" : (cam.online ? " is-live" : "")}`;
     badge.innerHTML = `<span class="ezc-dot"></span><span>${
-      isPriv ? "隐私遮蔽中" : (cam.online ? (state.playing && !isMulti ? `LIVE · ${state.quality === "hd" ? "2.5K高清" : "流畅"}` : "在线") : "离线")
+      isPriv ? "隐私遮蔽中" : (cam.online ? (state.playerState === "playing" && !isMulti ? `LIVE · ${state.quality === "hd" ? "2.5K高清" : "流畅"}` : "在线") : "离线")
     }</span>`;
     stage.append(badge);
 
@@ -281,18 +619,18 @@
       return stage;
     }
 
-    if (!isMulti && state.playing) {
+    if (!isMulti && isActivePlaybackState()) {
       const img = document.createElement("img");
+      img.id = "ezcLiveImg";
       img.dataset.ezcLive = "1";
       img.alt = `${cam.name} 实时画面`;
-      img.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mjpeg?quality=${state.quality}&t=${Date.now()}`;
-      img.onerror = () => {
-        if (!state.playing || !img.isConnected) return;
-        toast("实时画面连接中断，请点击重连");
-        stopLiveMedia();
-        render();
-      };
       stage.append(img);
+
+      const overlay = document.createElement("div");
+      overlay.id = "ezcStatusOverlay";
+      overlay.className = "ezc-status-overlay";
+      overlay.hidden = true;
+      stage.append(overlay);
     } else {
       const img = document.createElement("img");
       img.alt = `${cam.name} 预览快照`;
@@ -310,10 +648,7 @@
         playBtn.type = "button";
         playBtn.className = "ezc-play-btn";
         playBtn.textContent = "▶ 实时观看";
-        playBtn.addEventListener("click", () => {
-          state.playing = true;
-          render();
-        });
+        playBtn.addEventListener("click", () => startLivePlayback(cam, { resetBackoff: true }));
         ov.append(playBtn);
         stage.append(ov);
       }
@@ -327,13 +662,17 @@
       left.className = "ezc-bar-group";
 
       const playToggle = document.createElement("button");
+      playToggle.id = "ezcPlayToggleBtn";
       playToggle.type = "button";
-      playToggle.className = `ezc-bar-btn${state.playing ? " is-on" : ""}`;
-      playToggle.textContent = state.playing ? "⏸ 停止" : "▶ 直播";
+      playToggle.className = `ezc-bar-btn${isActivePlaybackState() ? " is-on" : ""}`;
+      playToggle.textContent = isActivePlaybackState() ? "⏸ 停止" : "▶ 直播";
       playToggle.addEventListener("click", () => {
-        if (state.playing) stopLiveMedia();
-        else state.playing = true;
-        render();
+        if (isActivePlaybackState()) {
+          destroyPlayer("user_stop", "stopped");
+          render();
+        } else {
+          startLivePlayback(cam, { resetBackoff: true });
+        }
       });
 
       const qualBtn = document.createElement("button");
@@ -342,28 +681,36 @@
       qualBtn.textContent = state.quality === "hd" ? "2.5K 高清" : "流畅";
       qualBtn.addEventListener("click", () => {
         state.quality = state.quality === "hd" ? "sub" : "hd";
-        if (state.playing) render();
-        else toast(`已切换默认画质：${state.quality === "hd" ? "2.5K 高清" : "流畅"}`);
+        if (isActivePlaybackState()) {
+          // Explicit source change: keep audio untouched, only switch video stream quality
+          qualBtn.className = `ezc-bar-btn${state.quality === "hd" ? " is-on" : ""}`;
+          qualBtn.textContent = state.quality === "hd" ? "2.5K 高清" : "流畅";
+          ensureStreamInfo(cam);
+          attachLiveVideoStream(cam, false);
+        } else {
+          toast(`已切换默认画质：${state.quality === "hd" ? "2.5K 高清" : "流畅"}`);
+          render();
+        }
       });
 
       const audioBtn = document.createElement("button");
       audioBtn.id = "ezcAudioBtn";
       audioBtn.type = "button";
-      audioBtn.className = `ezc-bar-btn${state.audio ? " is-on" : ""}`;
-      audioBtn.textContent = state.audio ? "🔊 声音开" : "🔇 静音";
+      audioBtn.className = `ezc-bar-btn${state.audioState === "unmuted" || state.audioState === "enabling" ? " is-on" : ""}`;
+      audioBtn.textContent =
+        state.audioState === "unsupported" ? "🔇 无音频"
+          : (state.audioState === "enabling" ? "🔉 开启中…"
+            : (state.audioState === "unmuted" ? "🔊 声音开" : "🔇 静音"));
       audioBtn.addEventListener("click", () => {
-        if (state.audio) {
-          stopAudio();
-          audioBtn.classList.remove("is-on");
-          audioBtn.textContent = "🔇 静音";
+        // STRICTLY DECOUPLED FROM VIDEO PLAYER LIFECYCLE!
+        if (state.audioState === "unsupported") {
+          toast("当前视频流不包含音频");
+          return;
+        }
+        if (state.audioState === "unmuted" || state.audioState === "enabling") {
+          stopAudio("user_mute");
         } else {
           startAudio(cam);
-          audioBtn.classList.add("is-on");
-          audioBtn.textContent = "🔊 声音开";
-          if (!state.playing) {
-            state.playing = true;
-            render();
-          }
         }
       });
 
@@ -404,7 +751,7 @@
     if (state.loadingAction) return;
     state.loadingAction = true;
     try {
-      if (enabled) stopLiveMedia();
+      if (enabled) destroyPlayer("privacy_toggle_on", "stopped");
       await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/privacy`, {
         method: "POST",
         body: JSON.stringify({ enabled: Boolean(enabled) }),
@@ -430,7 +777,8 @@
       });
       cam.defence = Boolean(enabled);
       toast(enabled ? `${cam.name} 已开启布防` : `${cam.name} 已撤防`);
-      render();
+      if (!isActivePlaybackState()) render();
+      else patchQuickControls();
     } catch (err) {
       toast(err.message || "布撤防设置失败");
     } finally {
@@ -448,7 +796,8 @@
       });
       cam.indicator_light = Boolean(enabled);
       toast(enabled ? "已开启指示灯" : "已关闭指示灯");
-      render();
+      if (!isActivePlaybackState()) render();
+      else patchQuickControls();
     } catch (err) {
       toast(err.message || "指示灯设置失败");
     } finally {
@@ -489,6 +838,7 @@
   function buildQuickControls(cam) {
     const caps = cam.capabilities || {};
     const grid = document.createElement("div");
+    grid.id = "ezcQuickGrid";
     grid.className = "ezc-quick-grid";
 
     const items = [
@@ -536,6 +886,25 @@
       grid.append(btn);
     });
     return grid;
+  }
+
+  function patchQuickControls() {
+    const old = document.getElementById("ezcQuickGrid");
+    const cam = currentCamera();
+    if (!old || !cam) return;
+    const next = buildQuickControls(cam);
+    if (next) old.replaceWith(next);
+  }
+
+  function patchSubPanel() {
+    const host = document.getElementById("ezcSubPanelHost");
+    const cam = currentCamera();
+    if (!host || !cam) return;
+    host.innerHTML = "";
+    if (state.subTab === "ptz") host.append(buildPtzPanel(cam));
+    else if (state.subTab === "captures") host.append(buildCapturesPanel(cam));
+    else if (state.subTab === "events") host.append(buildEventsPanel(cam));
+    else host.append(buildMorePanel(cam));
   }
 
   function buildPtzPanel(cam) {
@@ -622,7 +991,7 @@
       b.textContent = s.t;
       b.addEventListener("click", () => {
         state.ptzSpeed = s.v;
-        render();
+        patchSubPanel();
       });
       spdRow.append(b);
     });
@@ -653,7 +1022,7 @@
           });
           cam.presets = (cam.presets || []).filter((p) => p.preset_index !== res.preset.preset_index).concat([res.preset]);
           toast(`已保存预置点「${res.preset.name}」`);
-          render();
+          patchSubPanel();
         } catch (err) {
           toast(err.message || "保存预置点失败");
         }
@@ -691,7 +1060,7 @@
               await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/presets/${p.preset_index}`, { method: "DELETE" });
               cam.presets = (cam.presets || []).filter((x) => x.preset_index !== p.preset_index);
               toast(`已删除预置点「${p.name}」`);
-              render();
+              patchSubPanel();
             } catch (err) {
               toast(err.message || "删除预置点失败");
             }
@@ -753,7 +1122,7 @@
         try {
           await apiCall(`/api/ezviz/captures/${encodeURIComponent(cap.id)}`, { method: "DELETE" });
           state.captures = state.captures.filter((x) => x.id !== cap.id);
-          render();
+          patchSubPanel();
         } catch (err) {
           toast(err.message || "删除失败");
         }
@@ -823,7 +1192,6 @@
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
 
-    // Storage & Playback status
     const stBox = document.createElement("div");
     stBox.className = "ezc-row-card";
     stBox.innerHTML = `
@@ -834,7 +1202,6 @@
     `;
     panel.append(stBox);
 
-    // Opt-in Automation Templates
     const tplHead = document.createElement("div");
     tplHead.innerHTML = `<strong style="font-size:13px">推荐安防自动化模板（默认关闭，需手动启用）</strong>`;
     panel.append(tplHead);
@@ -873,7 +1240,28 @@
     }
     panel.append(list);
 
-    // Device Info & API stats strip
+    // Sanitized Player Diagnostics Box
+    const diag = document.createElement("details");
+    diag.className = "ezc-diag-box";
+    diag.innerHTML = `<summary>播放器诊断日志（已脱敏，共 ${state.diagLogs.length} 条）</summary>`;
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "ezc-action-sm";
+    copyBtn.style.marginTop = "6px";
+    copyBtn.textContent = "复制诊断日志";
+    copyBtn.addEventListener("click", () => {
+      const txt = formatDiagText() || "暂无日志";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => toast("已复制脱敏诊断日志")).catch(() => toast("复制失败"));
+      }
+    });
+    const pre = document.createElement("pre");
+    pre.id = "ezcDiagPre";
+    pre.className = "ezc-diag-pre";
+    pre.textContent = formatDiagText() || "暂无播放日志";
+    diag.append(copyBtn, pre);
+    panel.append(diag);
+
     const meta = document.createElement("div");
     meta.className = "ezc-meta-strip";
     meta.innerHTML = [
@@ -900,7 +1288,6 @@
       return;
     }
 
-    // Top camera switcher + multi-view + refresh
     const top = document.createElement("div");
     top.className = "ezc-topbar";
     const seg = document.createElement("div");
@@ -914,7 +1301,7 @@
       btn.addEventListener("click", () => {
         if (state.activeCameraId !== c.id || state.viewMode !== "single") {
           stopPtzIfActive();
-          stopLiveMedia();
+          destroyPlayer("switch_camera", "stopped");
           state.viewMode = "single";
           state.activeCameraId = c.id;
           render();
@@ -932,7 +1319,7 @@
       multiBtn.textContent = "双画面";
       multiBtn.addEventListener("click", () => {
         stopPtzIfActive();
-        stopLiveMedia();
+        destroyPlayer("enter_multi_view", "stopped");
         state.viewMode = "multi";
         render();
       });
@@ -990,7 +1377,6 @@
     const quick = buildQuickControls(cam);
     if (quick) root.append(quick);
 
-    // Sub-tabs
     const subtabs = document.createElement("div");
     subtabs.className = "ezc-subtabs";
     const tabs = [
@@ -1006,7 +1392,10 @@
       b.textContent = t.label;
       b.addEventListener("click", () => {
         state.subTab = t.id;
-        render();
+        subtabs.querySelectorAll(".ezc-subtab").forEach((elBtn) => elBtn.classList.remove("is-active"));
+        b.classList.add("is-active");
+        // Patch ONLY sub-panel so active live video/audio is NEVER disturbed!
+        patchSubPanel();
         if (t.id === "captures") loadCaptures();
         if (t.id === "events") loadEvents(false);
         if (t.id === "more") loadTemplates();
@@ -1015,12 +1404,17 @@
     });
     root.append(subtabs);
 
-    if (state.subTab === "ptz") root.append(buildPtzPanel(cam));
-    else if (state.subTab === "captures") root.append(buildCapturesPanel(cam));
-    else if (state.subTab === "events") root.append(buildEventsPanel(cam));
-    else root.append(buildMorePanel(cam));
+    const subHost = document.createElement("div");
+    subHost.id = "ezcSubPanelHost";
+    if (state.subTab === "ptz") subHost.append(buildPtzPanel(cam));
+    else if (state.subTab === "captures") subHost.append(buildCapturesPanel(cam));
+    else if (state.subTab === "events") subHost.append(buildEventsPanel(cam));
+    else subHost.append(buildMorePanel(cam));
+    root.append(subHost);
 
     container.append(root);
+    syncPlayerOverlayUI();
+    syncAudioButtonUI();
   }
 
   window.EzvizCenter = {
@@ -1033,10 +1427,21 @@
     },
     onLeave() {
       stopPtzIfActive();
-      if (state.playing) {
-        stopLiveMedia();
+      if (isActivePlaybackState() || state.audioEl) {
+        destroyPlayer("leave_view", "stopped");
       }
     },
     refresh: refreshStatus,
+    getDiagnostics() {
+      return {
+        playerState: state.playerState,
+        audioState: state.audioState,
+        instanceId: state.instanceId,
+        initCount: state.initCount,
+        firstFrameMs: state.firstFrameMs,
+        reconnectAttempt: state.reconnectAttempt,
+        logs: state.diagLogs.slice(),
+      };
+    },
   };
 })();

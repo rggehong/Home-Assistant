@@ -48,6 +48,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/ezviz/{camera_id}/live.mp4'),
     ('GET', '/api/ezviz/{camera_id}/presets'),
     ('GET', '/api/ezviz/{camera_id}/snapshot'),
+    ('GET', '/api/ezviz/{camera_id}/stream-info'),
     ('GET', '/api/hood'),
     ('GET', '/api/hotata'),
     ('GET', '/api/opple'),
