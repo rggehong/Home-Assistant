@@ -5,17 +5,29 @@
 (function (global) {
   "use strict";
 
-  const CATEGORIES = ["全部", "卫浴", "温控", "照明", "影音", "安防", "通用"];
-  const RULE_CATEGORIES = ["卫浴", "温控", "照明", "影音", "安防", "通用"];
+  const DEFAULT_RULE_CATEGORIES = [
+    "回家", "离家", "起床", "睡眠", "洗澡", "观影",
+    "饮水", "舒适环境", "节能", "家庭安防", "设备维护", "自定义场景",
+  ];
+  const LEGACY_CAT_MAP = {
+    "卫浴": "洗澡",
+    "温控": "舒适环境",
+    "照明": "回家",
+    "影音": "观影",
+    "安防": "家庭安防",
+    "通用": "自定义场景",
+  };
   const WEEKDAYS_SHORT = ["一", "二", "三", "四", "五", "六", "日"];
 
   const STATUS_META = {
-    success: { label: "成功", cls: "is-ok" },
-    ok: { label: "成功", cls: "is-ok" },
-    completed: { label: "成功", cls: "is-ok" },
-    partial_success: { label: "部分成功", cls: "is-warn" },
-    failed: { label: "失败", cls: "is-err" },
-    error: { label: "失败", cls: "is-err" },
+    success: { label: "执行成功", cls: "is-ok" },
+    ok: { label: "执行成功", cls: "is-ok" },
+    completed: { label: "执行成功", cls: "is-ok" },
+    exited: { label: "已提前结束", cls: "is-ok" },
+    waiting_delay: { label: "延时等待中", cls: "is-brand" },
+    partial_success: { label: "部分完成", cls: "is-warn" },
+    failed: { label: "执行失败", cls: "is-err" },
+    error: { label: "执行失败", cls: "is-err" },
     skipped: { label: "已跳过", cls: "" },
     cancelled: { label: "已取消", cls: "" },
     running: { label: "执行中", cls: "is-brand" },
@@ -23,28 +35,46 @@
   };
 
   const PHASE_LABELS = {
-    trigger: "触发事件",
-    condition: "条件判断",
-    action: "下发动作",
-    readback: "状态回读",
+    trigger: "场景触发",
+    condition: "条件检查",
+    action: "设备操作",
+    readback: "结果确认",
     delay: "延时任务",
-    exit: "退出联动",
-    manual_override: "手动优先",
-    notify: "通知推送",
+    delay_create: "创建延时",
+    delay_fire: "延时到期",
+    delay_cancel: "取消延时",
+    exit: "提前结束",
+    manual_override: "保留手动",
+    notify: "消息提醒",
   };
 
-  const OP_LABELS = {
-    EQ: "等于",
-    NE: "不等于",
-    GT: "大于",
-    GTE: "大于等于",
-    LT: "小于",
-    LTE: "小于等于",
-    IN: "属于任一",
-    NOT_IN: "不属于",
-    BETWEEN: "位于区间",
-    STATE_DURATION: "持续满足",
+  const OP_EVENT_LABELS = {
+    EQ: "变为",
+    NE: "变为不是",
+    GT: "升高超过",
+    GTE: "达到或超过",
+    LT: "降低低于",
+    LTE: "降至不超过",
+    IN: "切换为以下任一",
+    NOT_IN: "退出以下状态",
+    BETWEEN: "进入区间",
+    STATE_DURATION: "持续保持超过",
   };
+
+  const OP_STATE_LABELS = {
+    EQ: "当前是",
+    NE: "当前不是",
+    GT: "当前高于",
+    GTE: "当前不低于",
+    LT: "当前低于",
+    LTE: "当前不高于",
+    IN: "当前处于以下任一",
+    NOT_IN: "当前不处于以下状态",
+    BETWEEN: "当前位于区间",
+    STATE_DURATION: "已持续保持",
+  };
+
+  const OP_LABELS = OP_EVENT_LABELS;
 
   function esc(v) {
     return String(v == null ? "" : v)
@@ -125,6 +155,71 @@
     function sceneName(sid) {
       const s = (capabilities.scenes || []).find((x) => x.id === sid);
       return s ? s.name : sid || "场景";
+    }
+
+    function ruleCategories() {
+      const fromApi = capabilities.semantics && Array.isArray(capabilities.semantics.categories)
+        ? capabilities.semantics.categories : DEFAULT_RULE_CATEGORIES;
+      return fromApi;
+    }
+
+    function normalizeCategory(cat) {
+      if (!cat) return "自定义场景";
+      const map = (capabilities.semantics && capabilities.semantics.legacy_category_map) || LEGACY_CAT_MAP;
+      return map[cat] || cat;
+    }
+
+    function semProp(did, propKey) {
+      const propsDict = (capabilities.semantics && capabilities.semantics.properties) || {};
+      const dev = deviceObj(did);
+      const dtype = dev ? dev.device_type : (
+        String(did || "").startsWith("ac:") ? "ac" : (
+          String(did || "").startsWith("ezviz") ? "camera" : (
+            did === "water-heater" ? "water_heater" : (did === "aupu" ? "bath_heater" : (did === "opple" ? "light" : ""))
+          )
+        )
+      );
+      return propsDict[`${dtype}.${propKey}`] || propsDict[`*.${propKey}`] || null;
+    }
+
+    function propLabel(did, propKey) {
+      const sem = semProp(did, propKey);
+      if (sem && sem.label) return sem.label;
+      const pdef = propDefFor(did, propKey);
+      return pdef ? pdef.label : propKey || "状态";
+    }
+
+    function opLabelFor(op, kind = "event") {
+      const apiOps = (capabilities.semantics && capabilities.semantics.operators) || {};
+      if (apiOps[op]) {
+        return kind === "state" ? (apiOps[op].state_label || OP_STATE_LABELS[op] || op) : (apiOps[op].event_label || OP_EVENT_LABELS[op] || op);
+      }
+      return kind === "state" ? (OP_STATE_LABELS[op] || op) : (OP_EVENT_LABELS[op] || op);
+    }
+
+    function formatActionHuman(a) {
+      if (!a) return "执行操作";
+      if (a.type === "execute_scene") return `启动场景「${sceneName(a.scene_id)}」`;
+      if (a.type === "notify") return `发送提醒「${a.title || "智能家居提醒"}」`;
+      if (a.type === "device_on") return `打开${deviceName(a.device_id)}`;
+      if (a.type === "device_off") return `关闭${deviceName(a.device_id)}`;
+      const sem = semProp(a.device_id, a.property);
+      const dname = deviceName(a.device_id);
+      if (sem && (a.value === true || a.value === "true") && sem.on_action) return `${dname}${sem.on_action}`;
+      if (sem && (a.value === false || a.value === "false") && sem.off_action) return `${dname}${sem.off_action}`;
+      const verb = (sem && sem.set_verb) || "调至";
+      return `${dname}${propLabel(a.device_id, a.property)}${verb}${formatValueHuman(a.device_id, a.property, a.value)}`;
+    }
+
+    function humanizeFailureText(summaryText) {
+      const errs = (capabilities.semantics && Array.isArray(capabilities.semantics.errors)) ? capabilities.semantics.errors : [];
+      const low = String(summaryText || "").toLowerCase();
+      for (const item of errs) {
+        if ((item.keywords || []).some((kw) => low.includes(String(kw).toLowerCase()))) {
+          return { title: item.title, reason: item.reason, suggestion: item.suggestion };
+        }
+      }
+      return null;
     }
 
     function formatValueHuman(did, propKey, val) {
@@ -241,7 +336,7 @@
       return "custom";
     }
 
-    /* ---------------- Natural Language Summary Builder ---------------- */
+    /* ---------------- Natural Language Summary Builder (Deterministic & Life-Oriented) ---------------- */
     function describeRuleNatural(ruleOrDraft, isDraft = false) {
       const trigs = isDraft ? ruleOrDraft.triggers : ruleOrDraft.triggers || [];
       const trigStrs = trigs.map((t) => {
@@ -251,31 +346,50 @@
             : "每天";
           return `${wds} ${t.at_time || "07:00"}`;
         }
-        if (t.type === "device_online") return `${deviceName(t.device_id)}上线`;
-        if (t.type === "device_offline") return `${deviceName(t.device_id)}离线`;
-        const pdef = propDefFor(t.device_id, t.property);
-        const plabel = pdef ? pdef.label : t.property || "状态";
+        if (t.type === "device_online") return `${deviceName(t.device_id)}恢复在线时`;
+        if (t.type === "device_offline") return `${deviceName(t.device_id)}掉线离线时`;
+        const dname = deviceName(t.device_id);
+        const sem = semProp(t.device_id, t.property);
+        const plabel = propLabel(t.device_id, t.property);
         const vlabel = formatValueHuman(t.device_id, t.property, t.value);
         const op = t.operator || "EQ";
-        const prefix = t.on_enter_only === false ? "处于" : "进入";
-        if (op === "IN") return `${deviceName(t.device_id)}${prefix}${vlabel}`;
-        if (op === "NOT_IN") return `${deviceName(t.device_id)}离开${vlabel}`;
-        if (op === "BETWEEN" && Array.isArray(t.value)) return `${deviceName(t.device_id)}${plabel}在${t.value[0]}~${t.value[1]}`;
-        return `${deviceName(t.device_id)}${plabel}${OP_LABELS[op] || op}${vlabel}`;
+        const isStateHold = t.on_enter_only === false;
+        if (op === "EQ" && sem && (t.value === true || t.value === "true")) {
+          const phrase = isStateHold ? (sem.on_state || `${plabel}已开启`) : (sem.on_event || `开启${plabel}`);
+          return `${dname}${phrase}`;
+        }
+        if (op === "EQ" && sem && (t.value === false || t.value === "false")) {
+          const phrase = isStateHold ? (sem.off_state || `${plabel}已关闭`) : (sem.off_event || `关闭${plabel}`);
+          return `${dname}${phrase}`;
+        }
+        if (op === "IN") return `${dname}${isStateHold ? "处于" : "开启或切换为"}${vlabel}`;
+        if (op === "NOT_IN") return `${dname}${isStateHold ? "不在" : "退出"}${vlabel}`;
+        if (op === "BETWEEN" && Array.isArray(t.value)) return `${dname}${plabel}处于${t.value[0]}~${t.value[1]}`;
+        return `${dname}${plabel}${opLabelFor(op, isStateHold ? "state" : "event")}${vlabel}`;
       });
 
+      const timeParts = [];
       const condParts = [];
+      const formatCondLeaf = (c) => {
+        const dname = deviceName(c.device_id);
+        const sem = semProp(c.device_id, c.property);
+        if (c.operator === "EQ" && sem && (c.value === true || c.value === "true") && sem.on_state) {
+          return `${dname}${sem.on_state}`;
+        }
+        if (c.operator === "EQ" && sem && (c.value === false || c.value === "false") && sem.off_state) {
+          return `${dname}${sem.off_state}`;
+        }
+        return `${dname}${propLabel(c.device_id, c.property)}${opLabelFor(c.operator, "state")}${formatValueHuman(c.device_id, c.property, c.value)}`;
+      };
+
       if (isDraft) {
         if (ruleOrDraft.useTimeRange) {
           const ws = ruleOrDraft.timeWindows || [];
           const en = ws.filter((w) => w.enabled !== false);
-          if (ws.length && !en.length) condParts.push("所有生效时段均已停用");
-          else if (en.length) condParts.push(`时间在 ${en.map(formatWindowShort).join(" 或 ")}`);
+          if (ws.length && !en.length) timeParts.push("所有生效时段均已停用");
+          else if (en.length) timeParts.push(en.map(formatWindowShort).join(" 或 "));
         }
-        for (const c of ruleOrDraft.extraConditions || []) {
-          const pdef = propDefFor(c.device_id, c.property);
-          condParts.push(`${deviceName(c.device_id)}${pdef ? pdef.label : c.property}${OP_LABELS[c.operator] || c.operator}${formatValueHuman(c.device_id, c.property, c.value)}`);
-        }
+        for (const c of ruleOrDraft.extraConditions || []) condParts.push(formatCondLeaf(c));
       } else if (ruleOrDraft.conditions) {
         const walkC = (n) => {
           if (!n) return;
@@ -286,16 +400,15 @@
           if (n.operator === "TIME_RANGE") {
             if (Array.isArray(n.time_windows) && n.time_windows.length) {
               const en = n.time_windows.filter((w) => w.enabled !== false);
-              if (!en.length) condParts.push("所有生效时段均已停用");
-              else condParts.push(`时间 ${en.map(formatWindowShort).join(" 或 ")}`);
+              if (!en.length) timeParts.push("所有生效时段均已停用");
+              else timeParts.push(en.map(formatWindowShort).join(" 或 "));
             } else {
               const cross = (n.start_time || "") > (n.end_time || "") ? "次日" : "";
-              condParts.push(`时间 ${n.start_time}–${cross}${n.end_time}`);
+              timeParts.push(`${n.start_time}–${cross}${n.end_time}`);
             }
             return;
           }
-          const pdef = propDefFor(n.device_id, n.property);
-          condParts.push(`${deviceName(n.device_id)}${pdef ? pdef.label : n.property}${OP_LABELS[n.operator] || n.operator}${formatValueHuman(n.device_id, n.property, n.value)}`);
+          condParts.push(formatCondLeaf(n));
         };
         walkC(ruleOrDraft.conditions);
       }
@@ -308,22 +421,13 @@
           } else if (a.type === "delay") {
             const mins = Math.round(Number(a.delay_seconds || 0) / 60);
             const tStr = Number(a.delay_seconds || 0) >= 60 && Number(a.delay_seconds) % 60 === 0 ? `${mins}分钟` : `${a.delay_seconds}秒`;
-            const sub = (a.then_actions || []).map((sa) => `${deviceName(sa.device_id)}${formatValueHuman(sa.device_id, sa.property, sa.value)}`).join("、");
-            actParts.push(`${tStr}后${sub || "执行后续动作"}`);
+            const sub = (a.then_actions || []).map((sa) => formatActionHuman(sa)).join("、");
+            actParts.push(`${tStr}后自动${sub || "执行后续操作"}`);
           } else if (a.type === "parallel") {
-            const subs = (a.actions || []).map((sa) => `${deviceName(sa.device_id)}${sa.type === "device_off" ? "关闭" : sa.type === "device_on" ? "开启" : formatValueHuman(sa.device_id, sa.property, sa.value)}`);
-            actParts.push(`并行[${subs.join(" + ")}]`);
-          } else if (a.type === "execute_scene") {
-            actParts.push(`执行场景「${sceneName(a.scene_id)}」`);
-          } else if (a.type === "notify") {
-            actParts.push(`飞书通知「${a.title || "自动化通知"}」`);
-          } else if (a.type === "device_on") {
-            actParts.push(`开启${deviceName(a.device_id)}`);
-          } else if (a.type === "device_off") {
-            actParts.push(`关闭${deviceName(a.device_id)}`);
+            const subs = (a.actions || []).map((sa) => formatActionHuman(sa));
+            actParts.push(`同时执行：${subs.join("、")}`);
           } else {
-            const pdef = propDefFor(a.device_id, a.property);
-            actParts.push(`${deviceName(a.device_id)}${pdef ? pdef.label : a.property}设为${formatValueHuman(a.device_id, a.property, a.value)}`);
+            actParts.push(formatActionHuman(a));
           }
         }
       };
@@ -331,15 +435,25 @@
       if (isDraft && ruleOrDraft.delayEnabled) {
         const sec = Number(ruleOrDraft.delaySeconds || 300);
         const tStr = sec >= 60 && sec % 60 === 0 ? `${sec / 60}分钟` : `${sec}秒`;
-        actParts.push(`${tStr}后${deviceName(ruleOrDraft.delayDeviceId)}${formatValueHuman(ruleOrDraft.delayDeviceId, ruleOrDraft.delayProperty, ruleOrDraft.delayValue)}`);
+        actParts.push(`${tStr}后自动${formatActionHuman({ type: "device_set_value", device_id: ruleOrDraft.delayDeviceId, property: ruleOrDraft.delayProperty, value: ruleOrDraft.delayValue })}`);
       }
 
       const logicWord = (isDraft ? ruleOrDraft.conditionLogic : (ruleOrDraft.conditions && ruleOrDraft.conditions.operator)) === "OR" ? " 或 " : " 且 ";
-      let text = `当${trigStrs.join(" 或 ") || "条件触发"}`;
-      if (condParts.length) text += `，同时满足${condParts.join(logicWord)}`;
-      text += `时，${actParts.join(" → ") || "执行设定动作"}`;
-      const hasExit = isDraft ? ruleOrDraft.exitEnabled : Boolean(ruleOrDraft.exit_conditions && ruleOrDraft.exit_conditions.enabled);
-      if (hasExit) text += "；退出触发状态时自动恢复并取消延时";
+      let text = "";
+      if (timeParts.length) text += `在 ${timeParts.join(" / ")} 内，`;
+      text += `当${trigStrs.join(" 或 ") || "满足触发条件"}`;
+      if (condParts.length) text += `，且${condParts.join(logicWord)}`;
+      text += `时，自动${actParts.join("，随后") || "执行设定操作"}`;
+
+      const exitObj = !isDraft ? ruleOrDraft.exit_conditions : null;
+      const hasExit = isDraft ? ruleOrDraft.exitEnabled : Boolean(exitObj && exitObj.enabled);
+      if (hasExit) {
+        const exAct = isDraft
+          ? formatActionHuman({ type: "device_set_value", device_id: ruleOrDraft.exitActionDeviceId, property: ruleOrDraft.exitActionProperty, value: ruleOrDraft.exitActionValue })
+          : ((exitObj.actions || []).map((ea) => formatActionHuman(ea)).join("、") || "恢复设备状态");
+        const ownOnly = isDraft ? Boolean(ruleOrDraft.ownershipTracking) : Boolean((exitObj.actions || []).some((ea) => ea.require_ownership));
+        text += `；如提前结束触发状态，则${ownOnly ? "提前结束由本场景开启的" : "自动"}${exAct}`;
+      }
       return text + "。";
     }
 
@@ -722,8 +836,9 @@
     /* ---------------- Views ---------------- */
     function renderListView() {
       const q = searchQuery.trim().toLowerCase();
+      const allCats = ["全部", ...ruleCategories()];
       const filtered = rules.filter((r) => {
-        if (filterCategory !== "全部" && (r.category || "通用") !== filterCategory) return false;
+        if (filterCategory !== "全部" && normalizeCategory(r.category) !== filterCategory) return false;
         if (q) {
           const hay = `${r.name} ${r.description} ${collectInvolvedDevices(r).join(" ")}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -731,23 +846,44 @@
         return true;
       });
       const pendingTasks = summary.pending_tasks || [];
+      const lifeTemplates = (capabilities.semantics && Array.isArray(capabilities.semantics.templates))
+        ? capabilities.semantics.templates : [];
 
       let html = `
         <div class="auto-stats-strip">
-          <div class="auto-stat"><strong>${summary.total_rules || rules.length}</strong><span>全部规则</span></div>
+          <div class="auto-stat"><strong>${summary.total_rules || rules.length}</strong><span>全部场景</span></div>
           <div class="auto-stat"><strong class="is-brand">${summary.enabled_rules ?? rules.filter((r) => r.enabled).length}</strong><span>已启用</span></div>
           <div class="auto-stat"><strong>${pendingTasks.length}</strong><span>运行中延时</span></div>
         </div>
 
         <div class="auto-search-row">
-          <input type="search" class="auto-input" data-auto-search value="${esc(searchQuery)}" placeholder="搜索规则名称或设备...">
+          <input type="search" class="auto-input" data-auto-search value="${esc(searchQuery)}" placeholder="搜索场景名称或设备...">
           <button type="button" class="auto-btn-ghost" data-auto-act="refresh" style="min-height:40px">刷新</button>
         </div>
 
         <div class="auto-cat-strip">
-          ${CATEGORIES.map((c) => `<button type="button" class="auto-cat-pill${filterCategory === c ? " is-active" : ""}" data-auto-cat="${esc(c)}">${esc(c)}</button>`).join("")}
+          ${allCats.map((c) => `<button type="button" class="auto-cat-pill${filterCategory === c ? " is-active" : ""}" data-auto-cat="${esc(c)}">${esc(c)}</button>`).join("")}
         </div>
       `;
+
+      if (lifeTemplates.length > 0) {
+        html += `
+          <details class="auto-details" style="margin-bottom:8px">
+            <summary>生活场景模板推荐（点击套用编辑，默认不启用）</summary>
+            <div class="auto-details-body" style="display:flex;flex-direction:column;gap:8px">
+              ${lifeTemplates.map((tpl) => `
+                <div class="auto-subcard" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:13px;font-weight:700">${esc(tpl.name)} <span class="auto-badge">${esc(tpl.category || "推荐")}</span></div>
+                    <div class="auto-hint" style="margin-top:2px">${esc(tpl.summary || "")}</div>
+                  </div>
+                  <button type="button" class="auto-btn-ghost is-brand" data-auto-tpl="${esc(tpl.id)}" style="white-space:nowrap">套用</button>
+                </div>
+              `).join("")}
+            </div>
+          </details>
+        `;
+      }
 
       if (merges.length > 0) {
         html += `
@@ -957,39 +1093,40 @@
 
           <div class="auto-section">
             <div class="auto-section-head">
-              <span class="auto-section-title">基本信息</span>
+              <span class="auto-section-title">场景名称与分类</span>
             </div>
-            <input type="text" class="auto-input" data-ed-field="name" value="${esc(d.name)}" placeholder="规则名称（留空自动生成）" maxlength="80">
+            <input type="text" class="auto-input" data-ed-field="name" value="${esc(d.name)}" placeholder="给场景起个生活化名称（如 洗澡前自动准备热水）" maxlength="80">
             <div class="auto-row-2">
               <select class="auto-select" data-ed-field="category">
-                ${RULE_CATEGORIES.map((c) => `<option value="${esc(c)}"${d.category === c ? " selected" : ""}>分类：${esc(c)}</option>`).join("")}
+                ${ruleCategories().map((c) => `<option value="${esc(c)}"${normalizeCategory(d.category) === c ? " selected" : ""}>场景分类：${esc(c)}</option>`).join("")}
               </select>
               <select class="auto-select" data-ed-field="priority">
-                <option value="90"${Number(d.priority) >= 80 ? " selected" : ""}>优先级：高 (90)</option>
-                <option value="50"${Number(d.priority) >= 30 && Number(d.priority) < 80 ? " selected" : ""}>优先级：普通 (50)</option>
-                <option value="10"${Number(d.priority) < 30 ? " selected" : ""}>优先级：低 (10)</option>
+                <option value="90"${Number(d.priority) >= 80 ? " selected" : ""}>优先级：高</option>
+                <option value="50"${Number(d.priority) >= 30 && Number(d.priority) < 80 ? " selected" : ""}>优先级：普通</option>
+                <option value="10"${Number(d.priority) < 30 ? " selected" : ""}>优先级：低</option>
               </select>
             </div>
           </div>
 
-          <!-- 1. 当发生 -->
+          <!-- 1. 什么时候执行 -->
           <div class="auto-section">
             <div class="auto-section-head">
-              <span class="auto-section-title"><span class="auto-step-tag">当发生</span>触发事件</span>
+              <span class="auto-section-title"><span class="auto-step-tag">第1步</span>什么时候执行</span>
               <button type="button" class="auto-btn-ghost" data-ed-act="add-trig">+ 添加触发</button>
             </div>
             ${d.triggers
               .map((t, idx) => {
                 const pdef = propDefFor(t.device_id, t.property);
+                const sem = semProp(t.device_id, t.property);
                 const ops = operatorsForProp(pdef);
                 return `
                   <div class="auto-subcard">
                     <div class="auto-card-head">
                       <select class="auto-select" data-trig-field="${idx}:type" style="flex:1">
-                        <option value="device_state"${t.type === "device_state" ? " selected" : ""}>设备状态变化</option>
-                        <option value="time"${t.type === "time" || t.type === "schedule" ? " selected" : ""}>指定时间触发</option>
-                        <option value="device_online"${t.type === "device_online" ? " selected" : ""}>设备上线</option>
-                        <option value="device_offline"${t.type === "device_offline" ? " selected" : ""}>设备离线</option>
+                        <option value="device_state"${t.type === "device_state" ? " selected" : ""}>当设备状态或模式变化时</option>
+                        <option value="time"${t.type === "time" || t.type === "schedule" ? " selected" : ""}>到指定时间点时</option>
+                        <option value="device_online"${t.type === "device_online" ? " selected" : ""}>当设备恢复在线时</option>
+                        <option value="device_offline"${t.type === "device_offline" ? " selected" : ""}>当设备掉线离线时</option>
                       </select>
                       ${d.triggers.length > 1 ? `<button type="button" class="auto-btn-ghost is-danger" data-ed-act="del-trig" data-idx="${idx}">删除</button>` : ""}
                     </div>
@@ -1011,14 +1148,15 @@
                            </div>
                            <div class="auto-row-2">
                              <select class="auto-select" data-trig-field="${idx}:operator">
-                               ${ops.map((op) => `<option value="${op}"${t.operator === op ? " selected" : ""}>${OP_LABELS[op] || op}</option>`).join("")}
+                               ${ops.map((op) => `<option value="${op}"${t.operator === op ? " selected" : ""}>${esc(opLabelFor(op, t.on_enter_only === false ? "state" : "event"))}</option>`).join("")}
                              </select>
                              <select class="auto-select" data-trig-field="${idx}:on_enter_only">
-                               <option value="true"${t.on_enter_only !== false ? " selected" : ""}>仅状态进入时触发</option>
-                               <option value="false"${t.on_enter_only === false ? " selected" : ""}>每次满足均触发</option>
+                               <option value="true"${t.on_enter_only !== false ? " selected" : ""}>刚变为该状态时触发（推荐）</option>
+                               <option value="false"${t.on_enter_only === false ? " selected" : ""}>只要处于该状态就触发</option>
                              </select>
                            </div>
-                           ${renderSmartValueControl(`trig.${idx}`, t.device_id, t.property, t.operator, t.value)}`
+                           ${renderSmartValueControl(`trig.${idx}`, t.device_id, t.property, t.operator, t.value)}
+                           ${sem && sem.hint ? `<span class="auto-hint">💡 ${esc(sem.hint)}</span>` : ""}`
                     }
                   </div>
                 `;
@@ -1026,17 +1164,17 @@
               .join("")}
           </div>
 
-          <!-- 2. 同时满足 -->
+          <!-- 2. 在哪些时间生效 & 还需要满足什么条件 -->
           <div class="auto-section">
             <div class="auto-section-head">
-              <span class="auto-section-title"><span class="auto-step-tag is-cond">同时满足</span>附加条件（可选）</span>
+              <span class="auto-section-title"><span class="auto-step-tag is-cond">第2步</span>生效时间与附加条件（可选）</span>
               <div style="display:flex;gap:5px">
-                <button type="button" class="auto-enum-pill${d.conditionLogic === "AND" ? " is-active" : ""}" data-ed-logic="AND" style="min-height:30px;padding:0 8px">全部(AND)</button>
-                <button type="button" class="auto-enum-pill${d.conditionLogic === "OR" ? " is-active" : ""}" data-ed-logic="OR" style="min-height:30px;padding:0 8px">任一(OR)</button>
+                <button type="button" class="auto-enum-pill${d.conditionLogic === "AND" ? " is-active" : ""}" data-ed-logic="AND" style="min-height:30px;padding:0 8px">全部满足</button>
+                <button type="button" class="auto-enum-pill${d.conditionLogic === "OR" ? " is-active" : ""}" data-ed-logic="OR" style="min-height:30px;padding:0 8px">满足任一</button>
               </div>
             </div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
-              <span>限制生效时间段（多时段 OR · Asia/Shanghai）</span>
+              <span>仅在指定时间段内生效（支持多时段）</span>
               <input type="checkbox" data-ed-check="useTimeRange"${d.useTimeRange ? " checked" : ""} style="width:19px;height:19px;accent-color:var(--ds-brand-fill,#0066cc)">
             </label>
             ${
@@ -1101,7 +1239,7 @@
                     </div>
                     <div class="auto-card-head">
                       <select class="auto-select" data-cond-field="${cidx}:operator" style="flex:1">
-                        ${ops.map((op) => `<option value="${op}"${c.operator === op ? " selected" : ""}>${OP_LABELS[op] || op}</option>`).join("")}
+                        ${ops.map((op) => `<option value="${op}"${c.operator === op ? " selected" : ""}>${esc(opLabelFor(op, "state"))}</option>`).join("")}
                       </select>
                       <button type="button" class="auto-btn-ghost is-danger" data-ed-act="del-cond" data-idx="${cidx}">删除</button>
                     </div>
@@ -1113,10 +1251,10 @@
             <button type="button" class="auto-btn-ghost" data-ed-act="add-cond">+ 添加设备状态条件</button>
           </div>
 
-          <!-- 3. 执行操作 -->
+          <!-- 3. 自动帮我做什么 -->
           <div class="auto-section">
             <div class="auto-section-head">
-              <span class="auto-section-title"><span class="auto-step-tag">执行操作</span>设备联动动作</span>
+              <span class="auto-section-title"><span class="auto-step-tag">第3步</span>自动帮我做什么</span>
               <button type="button" class="auto-btn-ghost" data-ed-act="add-act">+ 添加动作</button>
             </div>
             ${d.actions
@@ -1162,10 +1300,10 @@
               .join("")}
           </div>
 
-          <!-- 4. 完成后 -->
+          <!-- 4. 什么时候结束或提前停止 -->
           <div class="auto-section">
             <div class="auto-section-head">
-              <span class="auto-section-title"><span class="auto-step-tag is-delay">完成后</span>延时恢复与退出联动（可选）</span>
+              <span class="auto-section-title"><span class="auto-step-tag is-delay">第4步</span>什么时候结束或提前停止（可选）</span>
             </div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600">
               <span>执行后自动延时关闭/恢复</span>
@@ -1252,6 +1390,7 @@
             ? `<div class="auto-list">${filtered
                 .map((l) => {
                   const st = STATUS_META[l.status] || { label: l.status || "记录", cls: "" };
+                  const friendly = (l.status === "failed" || l.status === "skipped") ? humanizeFailureText(l.summary) : null;
                   return `
                     <article class="auto-card" style="padding:11px 13px;gap:5px">
                       <div class="auto-card-head">
@@ -1263,7 +1402,10 @@
                         ${l.device_id ? `<span class="auto-badge">${esc(deviceName(l.device_id))}</span>` : ""}
                         <span class="auto-hint">${esc(fmtTime(l.created_at))}</span>
                       </div>
-                      <div class="auto-nl-summary" style="font-size:12px">${esc(l.summary)}</div>
+                      <div class="auto-nl-summary" style="font-size:12px">
+                        ${friendly ? `<strong>${esc(friendly.title)}</strong>：${esc(friendly.reason)}<div class="auto-hint" style="margin-top:3px">建议：${esc(friendly.suggestion)}</div>` : esc(l.summary)}
+                      </div>
+                      ${friendly ? `<details style="font-size:11px;color:var(--text-secondary,#64748b)"><summary style="cursor:pointer">查看技术诊断原文</summary><div style="margin-top:3px;word-break:break-all">${esc(l.summary)}</div></details>` : ""}
                     </article>
                   `;
                 })
@@ -1329,6 +1471,23 @@
       }
       const catBtn = ev.target.closest("[data-auto-cat]");
       if (catBtn) { filterCategory = catBtn.dataset.autoCat; render(); return; }
+
+      const tplBtn = ev.target.closest("[data-auto-tpl]");
+      if (tplBtn) {
+        const tid = tplBtn.dataset.autoTpl;
+        const list = (capabilities.semantics && Array.isArray(capabilities.semantics.templates)) ? capabilities.semantics.templates : [];
+        const tpl = list.find((x) => x.id === tid);
+        if (tpl && tpl.rule) {
+          editingId = null;
+          validationFeedback = null;
+          draft = ruleToDraft(tpl.rule);
+          draft.enabled = false;
+          mode = "editor";
+          render();
+          if (showToast) showToast(`已套用「${tpl.name}」模板（默认停用，请确认后保存）`);
+        }
+        return;
+      }
 
       const actBtn = ev.target.closest("[data-auto-act]");
       if (actBtn) {

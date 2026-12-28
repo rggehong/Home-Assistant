@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from app import main
 from app.automation.capabilities import REGISTRY_VERSION, build_capability_registry
 from app.automation.device_hub import get_capability_registry, list_capabilities
+from app.automation.semantics import get_semantic_catalog
 from app.automation.engine import automation_engine
 from app.automation.validator import analyze_rule_relationships, build_merge_preview, detect_all_rule_conflicts, validate_rule_integrity
 from app.automation.models import (
@@ -50,6 +51,7 @@ async def get_automation_capabilities() -> dict[str, Any]:
         "registry_version": REGISTRY_VERSION,
         "devices": list_capabilities(main),
         "scenes": main.scene_manager.list_scenes(),
+        "semantics": get_semantic_catalog(),
         "operators": [
             {"id": "EQ", "label": "等于"},
             {"id": "NE", "label": "不等于"},

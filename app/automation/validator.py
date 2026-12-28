@@ -7,6 +7,8 @@ import math
 from typing import Any
 import uuid
 
+from app.automation.semantics import humanize_device_name, humanize_property_name
+
 WEEK_MINUTES = 7 * 1440  # 10080
 
 
@@ -318,7 +320,7 @@ def analyze_rule_relationships(rules: list[dict[str, Any]]) -> dict[str, list[di
             spill_overlap = _intervals_overlap(iv1_spill, iv2_strict) or _intervals_overlap(iv1_strict, iv2_spill)
 
             equiv, _ = rules_are_merge_equivalent(r1, r2)
-            dev_prop_label = f"{shared_props[0][0]}.{shared_props[0][1]}"
+            dev_prop_label = f"{humanize_device_name(shared_props[0][0])}的{humanize_property_name(shared_props[0][0], shared_props[0][1])}"
             has_contradictory_val = any(diff for _, _, diff in shared_props)
 
             if equiv:
@@ -329,7 +331,7 @@ def analyze_rule_relationships(rules: list[dict[str, Any]]) -> dict[str, list[di
                         "other_id": id2,
                         "other_name": name2,
                         "mergeable": True,
-                        "message": f"与「{name2}」逻辑一致且生效时段重叠（重复规则，可合并去重）",
+                        "message": f"与「{name2}」做的事情完全相同且生效时间重叠，建议合并为一条场景以免重复执行",
                     })
                 else:
                     out.setdefault(id1, []).append({
@@ -338,7 +340,7 @@ def analyze_rule_relationships(rules: list[dict[str, Any]]) -> dict[str, list[di
                         "other_id": id2,
                         "other_name": name2,
                         "mergeable": True,
-                        "message": f"与「{name2}」触发与执行逻辑完全一致，仅生效时段不同，建议合并为一条多时段规则",
+                        "message": f"与「{name2}」逻辑一致但生效时间不同，建议合并为一条多时段场景方便管理",
                     })
             elif not strict_overlap and not spill_overlap:
                 out.setdefault(id1, []).append({
@@ -346,7 +348,7 @@ def analyze_rule_relationships(rules: list[dict[str, Any]]) -> dict[str, list[di
                     "severity": "info",
                     "other_id": id2,
                     "other_name": name2,
-                    "message": f"与「{name2}」共同控制 {dev_prop_label}，但生效时段及延时窗口互不重叠（互不干扰）",
+                    "message": f"与「{name2}」都会控制{dev_prop_label}，但生效时间互不重叠，目前不会同时触发",
                 })
             elif strict_overlap and has_contradictory_val:
                 out.setdefault(id1, []).append({
@@ -354,16 +356,16 @@ def analyze_rule_relationships(rules: list[dict[str, Any]]) -> dict[str, list[di
                     "severity": "error",
                     "other_id": id2,
                     "other_name": name2,
-                    "message": f"与「{name2}」在重叠时段内对 {dev_prop_label} 下发相反指令（明确冲突）",
+                    "message": f"与「{name2}」在同一时段内可能对{dev_prop_label}执行相反操作，请检查生效时间或优先级",
                 })
             else:
-                reason = "延时恢复可能跨时段影响" if (spill_overlap and not strict_overlap) else "生效时段存在重叠"
+                reason = "延时关闭动作可能跨时段影响对方" if (spill_overlap and not strict_overlap) else "生效时间存在重叠"
                 out.setdefault(id1, []).append({
                     "type": "potential_conflict",
                     "severity": "warning",
                     "other_id": id2,
                     "other_name": name2,
-                    "message": f"与「{name2}」同时控制 {dev_prop_label} 且{reason}（潜在冲突，按优先级与手动优先协调）",
+                    "message": f"与「{name2}」都会控制{dev_prop_label}，且{reason}（将按优先级与手动优先协调）",
                 })
 
     return out
