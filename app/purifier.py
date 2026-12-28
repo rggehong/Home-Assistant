@@ -613,14 +613,14 @@ class PurifierController:
     def _owner(config: dict) -> tuple:
         return tuple(config.get(k) for k in ("token", "user_id", "family_id", "bound_at"))
 
-    async def _status_locked(self, config: dict, refresh: bool = True) -> dict:
+    async def _status_locked(self, config: dict, refresh: bool = True, force: bool = False) -> dict:
         if self._owner(config) != self._cache_owner:
             self._reset_cache()
         if not config.get("token"):
             return self._base("unconfigured", configured=False)
         if not config.get("user_id") or not config.get("family_id"):
             return self._base("family_required")
-        if self._cache and time.monotonic() < self._cache_until:
+        if not force and self._cache and time.monotonic() < self._cache_until:
             return self._control_status(self._cache)
         if not refresh:
             return self._base("unknown")
@@ -651,11 +651,11 @@ class PurifierController:
         self._cache = result
         return result
 
-    async def status(self, refresh: bool = True) -> dict[str, Any]:
+    async def status(self, refresh: bool = True, force: bool = False) -> dict[str, Any]:
         # Serialize cloud reads with login and token replacement. Waiting readers
         # reuse the first response rather than refreshing for every open page.
         async with self.lock:
-            return await self._status_locked(self._load_config(), refresh)
+            return await self._status_locked(self._load_config(), refresh, force=force)
 
 
 purifier = PurifierController()

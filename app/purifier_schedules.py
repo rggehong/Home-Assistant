@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
 import re
 import tempfile
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -71,6 +73,65 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def _extract_heating(st_obj: Any) -> bool | None:
+    """Extract heating boolean from either nested status['control']['heating'] or flat status['heating']."""
+    if not isinstance(st_obj, dict):
+        return None
+    ctrl = st_obj.get("control")
+    if isinstance(ctrl, dict) and isinstance(ctrl.get("heating"), bool):
+        return ctrl["heating"]
+    if isinstance(st_obj.get("heating"), bool):
+        return st_obj["heating"]
+    return None
+
+
+def _compute_next_run(item: dict[str, Any], now_cn: datetime) -> tuple[str | None, str | None]:
+    """Compute next scheduled (ISO time, action) in Asia/Shanghai for an enabled range rule."""
+    if not item.get("enabled", True):
+        return None, None
+    repeat = str(item.get("repeat") or "")
+    st = str(item.get("start_time") or "")
+    et = str(item.get("end_time") or "")
+    if not (re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", st) and re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", et)):
+        return None, None
+    sh, sm = int(st[:2]), int(st[3:])
+    eh, em = int(et[:2]), int(et[3:])
+    cross = (eh * 60 + em) < (sh * 60 + sm)
+    candidates: list[tuple[datetime, str]] = []
+    for day_offset in range(0, 8):
+        d = (now_cn + timedelta(days=day_offset)).date()
+        wd = d.weekday()
+        if matches_weekday(repeat, wd):
+            dt_on = datetime(d.year, d.month, d.day, sh, sm, tzinfo=CHINA_TZ)
+            if dt_on > now_cn:
+                candidates.append((dt_on, "on"))
+        end_wd = (d - timedelta(days=1)).weekday() if cross else wd
+        if matches_weekday(repeat, end_wd):
+            dt_off = datetime(d.year, d.month, d.day, eh, em, tzinfo=CHINA_TZ)
+            if dt_off > now_cn:
+                candidates.append((dt_off, "off"))
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda pair: pair[0])
+    nxt_dt, nxt_act = candidates[0]
+    return nxt_dt.isoformat(timespec="minutes"), nxt_act
+
+
+async def _read_controller_status(controller: Any) -> dict[str, Any] | None:
+    if not hasattr(controller, "status"):
+        return None
+    fn = controller.status
+    try:
+        sig = inspect.signature(fn)
+        if "force" in sig.parameters:
+            res = await fn(refresh=True, force=True)
+        else:
+            res = await fn(refresh=True)
+        return res if isinstance(res, dict) else None
+    except Exception:
+        return None
+
+
 class PurifierScheduleStore:
     """Persists and executes recurring heating time-range schedules for DR1600HF2."""
 
@@ -91,17 +152,31 @@ class PurifierScheduleStore:
     def _save(self, items: list[dict[str, Any]]) -> None:
         _atomic_write_json(self._path(), {"items": items})
 
-    def _enrich(self, item: dict[str, Any]) -> dict[str, Any]:
+    def _enrich(self, item: dict[str, Any], *, now_cn: datetime | None = None, all_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        now = (now_cn or datetime.now(CHINA_TZ)).astimezone(CHINA_TZ)
+        next_at, next_act = _compute_next_run(item, now)
+        conflict_note = None
+        if all_items and item.get("enabled", True):
+            et = item.get("end_time")
+            for other in all_items:
+                if other.get("id") != item.get("id") and other.get("enabled", True) and other.get("start_time") == et:
+                    conflict_note = f"结束时间 {et} 与 {other.get('start_time')}~{other.get('end_time')} 衔接，届时将跳过关闭以保持加热连续"
+                    break
         return {
             **item,
             "is_range": True,
             "repeat_label": REPEAT_LABELS.get(item.get("repeat", ""), item.get("repeat", "")),
+            "next_run_at": next_at,
+            "next_action": next_act,
+            "conflict_note": conflict_note,
+            "history": item.get("history") if isinstance(item.get("history"), list) else [],
         }
 
     def list_rules(self) -> list[dict[str, Any]]:
         items = self._load()
         items.sort(key=lambda x: (x.get("start_time") or "", x.get("end_time") or ""))
-        return [self._enrich(x) for x in items]
+        now = datetime.now(CHINA_TZ)
+        return [self._enrich(x, now_cn=now, all_items=items) for x in items]
 
     def add_rule(self, payload: PurifierScheduleCreate) -> dict[str, Any]:
         items = self._load()
@@ -200,31 +275,78 @@ class PurifierScheduleStore:
             self._save(items)
 
             due.sort(key=lambda pair: 1 if pair[1] == "off" else 0)
+            has_due_on = any(act == "on" for _, act in due)
             for item, action in due:
                 want_on = action == "on"
-                try:
-                    reply = await controller.set_heating(want_on)
-                    res = reply.get("result") if isinstance(reply, dict) else "confirmed"
-                    if res in ("confirmed", "unchanged"):
-                        status_val, err_val = "ok", None
-                    elif res == "rejected":
-                        status_val, err_val = "failed", "设备拒绝操作"
-                    else:
+                t0 = time.monotonic()
+                confirmed_heating: bool | None = None
+
+                # Contiguous heating window guard: if another enabled rule turns ON in the same tick,
+                # skip turning OFF so heating remains continuous instead of colliding ON -> OFF.
+                if not want_on and has_due_on:
+                    status_val = "skipped"
+                    err_val = "与同时间开启时段衔接，已跳过关闭"
+                    dur_ms = int((time.monotonic() - t0) * 1000)
+                else:
+                    try:
+                        reply = await controller.set_heating(want_on)
+                        res = reply.get("result") if isinstance(reply, dict) else "confirmed"
                         st_obj = reply.get("status") if isinstance(reply, dict) else None
-                        if isinstance(st_obj, dict) and st_obj.get("heating") is want_on:
+                        if res in ("confirmed", "unchanged"):
                             status_val, err_val = "ok", None
-                        elif hasattr(controller, "status"):
-                            await asyncio.sleep(3)
-                            latest = await controller.status(refresh=True)
-                            if isinstance(latest, dict) and latest.get("heating") is want_on:
-                                status_val, err_val = "ok", None
+                            confirmed_heating = want_on
+                        elif res == "rejected":
+                            st_state = st_obj.get("state") if isinstance(st_obj, dict) else None
+                            if st_state == "auth_expired":
+                                status_val, err_val = "failed", "AI-LiNK 授权已过期"
                             else:
-                                status_val, err_val = "failed", "等待设备上报确认"
+                                status_val, err_val = "failed", "设备拒绝操作"
                         else:
-                            status_val, err_val = "failed", "等待设备上报确认"
-                except Exception as exc:
-                    status_val = "failed"
-                    err_val = str(exc) or type(exc).__name__
+                            # Fix: read nested status['control']['heating'] instead of non-existent top-level status['heating']
+                            obs = _extract_heating(st_obj)
+                            if obs is want_on:
+                                status_val, err_val = "ok", None
+                                confirmed_heating = obs
+                            else:
+                                # Bounded fresh cloud readback (bypass stale cache)
+                                status_val, err_val = "unconfirmed", "指令已下发，等待设备上报确认"
+                                for wait_s in (3.0, 4.0):
+                                    await asyncio.sleep(wait_s)
+                                    latest = await _read_controller_status(controller)
+                                    if not latest:
+                                        continue
+                                    if latest.get("state") == "auth_expired":
+                                        status_val, err_val = "failed", "AI-LiNK 授权已过期"
+                                        break
+                                    if latest.get("online") is False or latest.get("state") == "offline":
+                                        status_val, err_val = "offline", "净水机当前离线"
+                                        break
+                                    obs_latest = _extract_heating(latest)
+                                    if obs_latest is want_on:
+                                        status_val, err_val = "ok", None
+                                        confirmed_heating = obs_latest
+                                        break
+                    except Exception as exc:
+                        msg = str(exc) or type(exc).__name__
+                        if "离线" in msg:
+                            status_val, err_val = "offline", msg
+                        else:
+                            status_val, err_val = "failed", msg
+                    dur_ms = int((time.monotonic() - t0) * 1000)
+
+                now_iso = datetime.now(CHINA_TZ).isoformat(timespec="seconds")
+                item["last_run_at"] = now_iso
+                item["last_duration_ms"] = dur_ms
+                hist = item.get("history") if isinstance(item.get("history"), list) else []
+                hist.insert(0, {
+                    "at": now_iso,
+                    "action": action,
+                    "status": status_val,
+                    "duration_ms": dur_ms,
+                    "error": err_val,
+                    "confirmed_heating": confirmed_heating,
+                })
+                item["history"] = hist[:10]
 
                 if want_on:
                     item["last_on_status"] = status_val
@@ -232,11 +354,11 @@ class PurifierScheduleStore:
                 else:
                     item["last_off_status"] = status_val
                     item["last_off_error"] = err_val
-                if status_val == "ok":
-                    logger.info("purifier heating schedule executed id=%s action=%s", item["id"], action)
+                if status_val in ("ok", "skipped"):
+                    logger.info("purifier heating schedule executed id=%s action=%s status=%s ms=%s", item["id"], action, status_val, dur_ms)
                 else:
-                    logger.warning("purifier heating schedule failed id=%s action=%s error=%s", item["id"], action, err_val)
-                executed.append({"id": item["id"], "action": action, **self._enrich(item)})
+                    logger.warning("purifier heating schedule failed id=%s action=%s status=%s error=%s ms=%s", item["id"], action, status_val, err_val, dur_ms)
+                executed.append({"id": item["id"], "action": action, **self._enrich(item, now_cn=now, all_items=items)})
             self._save(items)
         return executed
 

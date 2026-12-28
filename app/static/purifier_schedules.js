@@ -30,14 +30,61 @@ function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
     return mount;
   }
 
+  const STATUS_MAP = {
+    ok: { label: "执行成功", cls: "is-ok" },
+    running: { label: "执行中", cls: "is-running" },
+    failed: { label: "执行失败", cls: "is-fail" },
+    offline: { label: "设备离线", cls: "is-fail" },
+    unconfirmed: { label: "状态待确认", cls: "is-warn" },
+    skipped: { label: "已跳过", cls: "is-skip" },
+  };
+
+  function statusLabel(st) {
+    return (STATUS_MAP[st] && STATUS_MAP[st].label) || "等待执行";
+  }
+
+  function formatNextRun(item) {
+    if (!item.enabled) return "已暂停";
+    if (!item.next_run_at) return "等待调度";
+    const s = String(item.next_run_at).replace("T", " ").slice(5, 16);
+    return `下次：${s} ${item.next_action === "off" ? "关闭" : "开启"}`;
+  }
+
   function formatNote(item) {
     if (!item.enabled) return "已暂停";
-    const parts = [];
-    if (item.last_on_status === "ok") parts.push("开:已执行");
-    else if (item.last_on_status === "failed") parts.push(`开:失败(${item.last_on_error || ""})`);
-    if (item.last_off_status === "ok") parts.push("关:已执行");
-    else if (item.last_off_status === "failed") parts.push(`关:失败(${item.last_off_error || ""})`);
-    return parts.length ? parts.join(" · ") : "到点自动开加热 · 结束自动关";
+    const parts = [formatNextRun(item)];
+    if (item.last_on_status) {
+      parts.push(`开:${statusLabel(item.last_on_status)}${item.last_on_error ? `(${item.last_on_error})` : ""}`);
+    }
+    if (item.last_off_status) {
+      parts.push(`关:${statusLabel(item.last_off_status)}${item.last_off_error ? `(${item.last_off_error})` : ""}`);
+    }
+    if (item.last_duration_ms != null) {
+      parts.push(`耗时 ${(item.last_duration_ms / 1000).toFixed(1)}s`);
+    }
+    return parts.join(" · ");
+  }
+
+  function renderHistory(item) {
+    const hist = Array.isArray(item.history) ? item.history : [];
+    const hasWarn = item.last_on_status === "failed" || item.last_off_status === "failed"
+      || item.last_on_status === "unconfirmed" || item.last_off_status === "unconfirmed"
+      || Boolean(item.conflict_note);
+    if (!hist.length && !hasWarn) return "";
+    const rows = hist.slice(0, 6).map((h) => {
+      const t = String(h.at || "").replace("T", " ").slice(5, 16);
+      const act = h.action === "off" ? "关加热" : "开加热";
+      const dur = h.duration_ms != null ? ` (${(h.duration_ms / 1000).toFixed(1)}s)` : "";
+      const err = h.error ? ` — ${esc(h.error)}` : "";
+      return `<div>${esc(t)} · ${act} · ${esc(statusLabel(h.status))}${dur}${err}</div>`;
+    }).join("");
+    const warnLine = item.conflict_note ? `<div style="color:#b45309">⚠ ${esc(item.conflict_note)}</div>` : "";
+    return `
+      <details style="margin-top:6px;font-size:11px;color:var(--text-secondary,#64748b)">
+        <summary style="cursor:pointer;font-weight:600">诊断与执行历史${hist.length ? ` (${hist.length})` : ""}</summary>
+        <div style="margin-top:4px;display:flex;flex-direction:column;gap:3px">${warnLine}${rows || "<div>暂无历史记录</div>"}</div>
+      </details>
+    `;
   }
 
   function render() {
@@ -52,6 +99,7 @@ function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
               <span class="wh-sched-time">${esc(item.start_time)} ~ ${esc(item.end_time)}</span>
               <span class="wh-sched-tag">${esc(item.repeat_label)}</span>
               <span class="wh-sched-sub">${esc(formatNote(item))}</span>
+              ${renderHistory(item)}
             </div>
             <div class="wh-sched-actions">
               <button type="button" class="wh-btn secondary sm" data-pf-sched-toggle="${esc(item.id)}" data-pf-sched-next="${item.enabled ? "0" : "1"}">${item.enabled ? "暂停" : "启用"}</button>
