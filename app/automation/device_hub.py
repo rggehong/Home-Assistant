@@ -8,6 +8,7 @@ from typing import Any
 from app.core.logging import get_logger
 from app.domain.models import ActionCommand
 from app.automation.capabilities import (
+    STATIC_DEVICE_SPECS,
     DREAME_ACTIONS,
     HORIZONTAL_SWING_LABELS,
     OVEN_ACTIONS,
@@ -31,6 +32,10 @@ def is_lan_device(device_id: str) -> bool:
 
 
 def resource_key_for(device_id: str, prop: str | None, action_type: str) -> str:
+    if action_type in ("device_on", "device_off"):
+        for spec in STATIC_DEVICE_SPECS:
+            if spec.device_id == device_id and spec.switch_property != "power":
+                return f"{device_id}:{spec.switch_property}"
     if prop:
         return f"{device_id}:{prop}"
     if action_type in ("device_on", "device_off"):

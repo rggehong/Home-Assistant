@@ -57,7 +57,11 @@ async def verify_scheduled_heating(controller: Any, device_id: str, want_on: boo
         if result == "rejected":
             return ActionResult(False, False, device_id, code="REJECTED", error="设备拒绝操作")
         observed = _extract_heating(status)
-        if observed is want_on or (observed is None and not delay and result in ("confirmed", "unchanged")):
+        matched = observed is want_on or (observed is None and not delay and result in ("confirmed", "unchanged"))
+        if matched and not status.get("stale") and not status.get("report_delayed"):
+            if result == "unconfirmed" and reply.get("command_id"):
+                if not delay or not controller.verify_heating(reply["command_id"], status):
+                    continue
             return ActionResult(True, True, device_id, state=status)
         if observed is not None:
             last_observed = observed

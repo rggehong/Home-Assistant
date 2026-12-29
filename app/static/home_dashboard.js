@@ -14,23 +14,9 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
   }
   switch (kind) {
     case "purifier": {
-      if (!data.online) return { text: data.configured ? "离线" : "待授权", alert: false };
-      const heating = Boolean(data.control?.heating ?? data.heating);
-      const metrics = Array.isArray(data.metrics) ? data.metrics : [];
-      const tdsM = metrics.find((m) => m.key === "clean_tds");
-      const tempM = metrics.find((m) => m.key === "hot_water_temperature");
-      const keepWarm = data.control?.keep_warm?.value;
-      const tempText = tempM && tempM.value != null
-        ? `${tempM.value}℃`
-        : (keepWarm != null ? `设定${keepWarm}℃` : "");
-      const tdsText = tdsM && tdsM.value != null ? `TDS ${tdsM.value}` : "";
-      if (data.stale) {
-        return { text: joinSummaryParts([heating ? "加热中" : "待机", "数据待更新"]), alert: false };
-      }
-      return {
-        text: joinSummaryParts([heating ? "加热中" : "待机", tempText, tdsText], 3),
-        alert: false,
-      };
+      const telemetry = typeof module !== "undefined" && module.exports
+        ? require("./purifier.js").purifierTelemetry : purifierTelemetry;
+      return { text: telemetry(data).text, alert: false };
     }
     case "ac": {
       if (data.online === false) return { text: "离线", alert: false };
@@ -196,7 +182,7 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
   }
 }
 
-function createHomeDashboard({ model, api, headers, showToast, switchView, selectAcRoom, onWaterHeaterUpdate }) {
+function createHomeDashboard({ model, api, headers, showToast, purifierPanel, switchView, selectAcRoom, onWaterHeaterUpdate }) {
   const container = document.querySelector("#homeView");
   if (!container || typeof container.querySelectorAll !== "function") {
     return { load: async () => {}, render: () => {}, updateHeader: () => {}, syncWaterHeater: () => {} };
@@ -246,7 +232,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     plug: null,
     aupu: null,
     tv: null,
-    purifier: null,
     waterHeater: null,
     hood: null,
     oven: null,
@@ -438,25 +423,13 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     });
 
     // 4. A.O. Smith Purifier (real hot_water_temperature + clean_tds + heating)
-    const pf = snapshot.purifier || model.purifier;
-    const pfOnline = Boolean(pf && pf.online);
-    const pfHeating = pfOnline && Boolean(pf.control?.heating ?? pf.heating);
-    const pfCanHeat = Boolean(pfOnline && pf?.control?.writable !== false);
-    const pfSum = buildDeviceTelemetrySummary("purifier", pf);
     tiles.push({
       key: "purifier",
       name: "史密斯净水机",
       roomLabel: "厨房",
       roomGroup: "bath_kitchen",
       icon: "purifier",
-      tone: pfHeating ? "warm" : (pfOnline ? "sage" : "neutral"),
-      online: pf ? pfOnline : true,
-      on: pfHeating,
-      quickOn: pfHeating,
-      quickLabel: "加热",
-      stateText: pfSum.text,
-      alert: pfSum.alert,
-      canQuickToggle: pfCanHeat,
+      ...(purifierPanel?.tile() ?? { online: false, tone: "neutral", stateText: "状态未知" }),
       actionView: "purifier",
     });
 
@@ -676,6 +649,7 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   }
 
   async function quickToggle(tile) {
+    if (tile.key === "purifier") return tile.toggle?.();
     if (busyKeys.has(tile.key)) return;
     busyKeys.add(tile.key);
     render();
@@ -732,20 +706,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
           model.tv = updated;
         }
         showToast(`索尼电视${nextPower ? "已唤醒开机" : "已切至待机"}`);
-      } else if (tile.key === "purifier") {
-        const nextHeat = !tile.quickOn;
-        const reply = await api("/api/purifier/command", {
-          method: "POST",
-          headers: headers(true),
-          body: JSON.stringify({ heating: nextHeat }),
-        });
-        const status = reply?.status || reply;
-        if (status && typeof status === "object") {
-          snapshot.purifier = status;
-          model.purifier = status;
-        }
-        const confirmed = reply?.result === "confirmed" || Boolean(status?.control?.heating) === nextHeat;
-        showToast(confirmed ? `净水机加热${nextHeat ? "已开启" : "已关闭"}` : "净水机指令已下发，请以设备回读为准");
       } else if (tile.key === "water-heater") {
         const nextPre = !tile.quickOn;
         if (whFollowUpTimer) {
@@ -997,18 +957,18 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     const whLoadSeq = whSeq;
     // Load primary devices first (serialized miIO devices are cached 3s server-side),
     // then fetch /api/overview so it hits warm caches instead of causing UDP contention.
-    const [scenesData, oppleData, plugData, aupuData, tvData, purifierData, whData, hoodData, ovenData, dreameData, ezvizData] = await Promise.all([
+    const [scenesData, oppleData, plugData, aupuData, tvData, whData, hoodData, ovenData, dreameData, ezvizData] = await Promise.all([
       safeGet("/api/scenes"),
       safeGet("/api/opple"),
       safeGet("/api/plug"),
       safeGet("/api/aupu"),
       safeGet("/api/tv"),
-      safeGet("/api/purifier"),
       safeGet(force ? "/api/water-heater?refresh=1" : "/api/water-heater"),
       safeGet("/api/hood"),
       safeGet("/api/oven"),
       safeGet("/api/dreame"),
       safeGet("/api/ezviz"),
+      purifierPanel?.refresh(),
     ]);
     loading = false;
     if (Array.isArray(scenesData)) scenes = scenesData;
@@ -1016,7 +976,6 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
     if (plugData) { snapshot.plug = plugData; model.plug = plugData; }
     if (aupuData) { snapshot.aupu = aupuData; model.aupu = aupuData; }
     if (tvData) snapshot.tv = tvData;
-    if (purifierData) { snapshot.purifier = purifierData; model.purifier = purifierData; }
     if (whData && whLoadSeq === whSeq) {
       snapshot.waterHeater = whData;
       model.waterHeater = whData;

@@ -19,7 +19,10 @@ async function page(mobile) {
       dataset: {}, value: '', textContent: '', children: [],
       addEventListener(type, callback) { this[type + 'Event'] = callback; },
       showModal() { this.open = true; },
-      close() { this.open = false; this.closeEvent?.(); },
+      close(value) { this.returnValue = value; this.open = false; this.closeEvent?.(); },
+      setAttribute(attr, value) { this[attr] = value; },
+      getAttribute(attr) { return this[attr]; },
+      remove() { this.removed = true; },
       append(...elements) { this.children.push(...elements); },
       replaceChildren(...elements) { this.children = elements; },
       querySelector: find,
@@ -32,7 +35,7 @@ async function page(mobile) {
   const ctx = vm.createContext({
     document: {
       querySelector: find, querySelectorAll: () => [], createElement: node,
-      body: { dataset: { view: 'purifier' } }, addEventListener() {},
+      body: { ...node(), dataset: { view: 'purifier' } }, addEventListener() {},
     },
     sessionStorage: { getItem() {} }, setTimeout() {}, clearTimeout() {}, addEventListener() {},
   });
@@ -45,16 +48,28 @@ async function page(mobile) {
   const toasts = [];
   const responses = {};
   const calls = [];
+  const surfaces = [];
   const confirmations = [];
   let confirmed = true;
   ctx.window.confirm = message => { confirmations.push(message); return confirmed; };
   ctx.api = async (route, options = {}) => {
+    if (route === '/api/purifier/command') surfaces.push(options.headers['X-Control-Surface']);
     calls.push({ route, method: options.method || "GET", body: options.body && JSON.parse(options.body) });
     if (responses[route] instanceof Error) throw responses[route];
     return responses[route];
   };
   ctx.showToast = msg => toasts.push(msg);
   ctx.loadAll = ctx.startDesktopRealtimeRefresh = ctx.scheduleRealtimeRefresh = () => {};
+  const dashboard = find(mobile ? '#homeView' : '#desktopOverview');
+  const toggle = mobile ? 'hd' : 'do';
+  dashboard.querySelectorAll = selector => {
+    if (selector !== '[data-' + toggle + '-toggle]') return [];
+    dashboard.button = null;
+    if (!dashboard.innerHTML.includes('data-' + toggle + '-toggle="purifier"')) return [];
+    dashboard.button = node();
+    dashboard.button.dataset[toggle + 'Toggle'] = 'purifier';
+    return [dashboard.button];
+  };
   responses['/api/purifier'] = { state: 'unconfigured' };
   await ctx.bootstrap();
   const part = name => {
@@ -65,7 +80,7 @@ async function page(mobile) {
   async function read(value) {
     responses['/api/purifier'] = value;
     if (mobile) await ctx.loadViewData('purifier');
-    else await ctx.loadSecondaryData(['purifier']);
+    else await ctx.loadSecondaryData(['purifier', 'purifier-schedules']);
   }
   async function login(value) {
     responses['/api/purifier/login'] = value;
@@ -75,7 +90,7 @@ async function page(mobile) {
     await part('SetupForm').submitEvent({ preventDefault() {} });
   }
   return {
-    part, read, login, toasts, calls, confirmations, responses,
+    ctx, find, node, dashboard, surfaces, part, read, login, toasts, calls, confirmations, responses,
     confirm: answer => { confirmed = answer; },
     setClock: now => { ctx.Date = class extends Date { static now() { return now; } }; },
   };
@@ -133,6 +148,115 @@ for (const mobile of [true, false]) {
     keep_warm: { value: 80, can_write: true }, refill: { value: "smart", can_write: true },
   } };
 
+  test(prefix + ': dashboard checks live permission, rejects old taps and ignores pre-command GETs', async () => {
+    const { read, part, dashboard, responses, surfaces, calls, toasts } = await page(mobile);
+    const click = btn => btn.clickEvent({ stopPropagation() {} });
+    await read(ready);
+    const oldButton = dashboard.button;
+    assert.ok(oldButton);
+    for (const blocked of [
+      { ...ready, online: false }, { ...ready, stale: true },
+      { ...ready, control: { heating: true, writable: true } },
+      { ...ready, control: { heating: true, can_write: false } },
+      { ...ready, control: { heating: true, can_write: true, pending: true } },
+      { ...ready, heating: true, control: { can_write: true } },
+      { ...ready, control: { heating: '0', can_write: true } },
+    ]) {
+      await read(blocked);
+      assert.equal(dashboard.button, null);
+    }
+    await read({ ...heated, power: false, control: { heating: true, can_write: false } });
+    assert.match(dashboard.innerHTML, /允许加热 · 整机关闭/);
+    assert.equal(dashboard.button, null);
+    await read({ ...heated, power: true });
+    part('Heating').pointerdownEvent();
+    await read(ready);
+    await part('Heating').clickEvent();
+    assert.equal(surfaces.length, 0);
+    await read(heated);
+    click(oldButton);
+    assert.equal(surfaces.length, 0);
+    let finish;
+    const late = read(new Promise(resolve => { finish = resolve; }));
+    responses['/api/purifier/command'] = { result: 'confirmed', status: ready };
+    click(dashboard.button);
+    assert.equal(part('Heating').disabled, true);
+    await part('Heating').clickEvent();
+    await new Promise(resolve => setImmediate(resolve));
+    finish(heated);
+    await late;
+    assert.deepEqual(surfaces, [mobile ? 'home' : 'desktop']);
+    assert.deepEqual(calls.find(c => c.method === 'POST').body, { heating: false });
+    assert.equal(part('Heating').textContent, '开启加热');
+    assert.match(dashboard.innerHTML, /加热关闭/);
+    responses['/api/purifier/command'] = { result: 'unconfirmed', status: heated };
+    click(dashboard.button);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(toasts.at(-1), /待确认/);
+    assert.equal(dashboard.button, null);
+    assert.match(dashboard.innerHTML, /加热待确认/);
+    await read(ready);
+    assert.ok(dashboard.button);
+    assert.doesNotMatch(part('HeatingHint').textContent, /待确认/);
+  });
+
+  test(prefix + ': protected schedule choice requires explicit stop and reports separate outcomes', async () => {
+    const { ctx, node, find, read, responses, calls, confirmations, toasts } = await page(mobile);
+    const mount = find('.purifier-sched-mount');
+    const endpoint = '/api/purifier/schedules';
+    const route = endpoint + '/abc';
+    const rule = { id: 'abc', enabled: true, start_time: '07:00', end_time: '19:00' };
+    const pause = node(), del = node();
+    pause['data-pf-sched-toggle'] = del['data-pf-sched-del'] = rule.id;
+    pause['data-pf-sched-next'] = '0';
+    mount.querySelectorAll = selector => selector === '[data-pf-sched-toggle]' ? [pause] : [del];
+    const writes = () => calls.filter(c => c.method !== 'GET');
+    const modal = () => ctx.document.body.children.at(-1);
+    const stack = ctx.SmartHomeUI.backStack;
+    for (const field of ['heating_owned', 'protection_pending']) {
+      responses[endpoint] = [{ ...rule, [field]: true }];
+      await read(heated);
+      const count = writes().length;
+      const cancelled = pause.clickEvent();
+      assert.equal(stack.popTop(), true);
+      await cancelled;
+      assert.equal(writes().length, count);
+      responses[route] = { deleted: true };
+      const keep = del.clickEvent();
+      modal().children.find(b => b.textContent.startsWith('仅删除')).clickEvent();
+      await keep;
+      assert.equal(writes().at(-1).route, route);
+      assert.equal(writes().at(-1).method, 'DELETE');
+      assert.match(toasts.at(-1), /已删除.*保留到期保护/);
+      assert.equal(stack.size(), 0);
+      const stopDelete = del.clickEvent();
+      responses[route + '?stop_heating=true'] = { deleted: true };
+      modal().children.find(b => b.textContent === '删除并关闭加热').clickEvent();
+      await stopDelete;
+      assert.equal(writes().at(-1).route, route + '?stop_heating=true');
+      assert.equal(writes().at(-1).method, 'DELETE');
+      assert.match(toasts.at(-1), /已删除.*关闭加热未确认/);
+      for (const [status, text] of [['skipped', /跳过/], ['failed', /失败/],
+        ['unconfirmed', /未确认/], ['confirmed', /设备已确认关闭加热/]]) {
+        const stop = pause.clickEvent();
+        responses[route + '?stop_heating=true'] = { ...rule, enabled: false, heating_stop: { status } };
+        modal().children.find(b => b.textContent === '暂停并关闭加热').clickEvent();
+        await stop;
+        assert.deepEqual(writes().at(-1), { route: route + '?stop_heating=true', method: 'PUT', body: { enabled: false } });
+        assert.match(toasts.at(-1), text);
+        assert.match(toasts.at(-1), /已暂停/);
+        assert.equal(stack.size(), 0);
+      }
+    }
+    assert.equal(confirmations.length, 0);
+    responses[endpoint] = [rule];
+    responses[route] = { ...rule, enabled: false };
+    await read(heated);
+    await pause.clickEvent();
+    assert.match(confirmations.at(-1), /不会关闭当前加热/);
+    assert.equal(writes().at(-1).route, route);
+  });
+
   test(prefix + ': heating is hidden without capability and disabled when not writable', async () => {
     const { part, read, calls } = await page(mobile);
     assert.equal(part('Heating').disabled, true);
@@ -141,6 +265,8 @@ for (const mobile of [true, false]) {
     for (const blocked of [
       { ...ready, stale: true }, { ...ready, online: false }, { ...ready, error: 'failed' },
       { ...ready, control: { ...ready.control, pending: true } },
+      { ...ready, control: { heating: "false", can_write: true } },
+      { ...ready, control: { heating: false, writable: true } },
       { ...ready, control: { ...ready.control, can_write: false, reason: '权限不足' } },
     ]) {
       await read(blocked);
@@ -152,7 +278,7 @@ for (const mobile of [true, false]) {
   });
 
   test(prefix + ': enabling heating sends directly without confirm popup; only one command and real readback', async () => {
-    const { part, read, calls, confirmations, responses } = await page(mobile);
+    const { part, read, calls, confirmations, responses, surfaces } = await page(mobile);
     const button = part('Heating');
     await read(ready);
     assert.equal(part('Control').hidden, false);
@@ -170,6 +296,7 @@ for (const mobile of [true, false]) {
       { route: '/api/purifier/command', method: 'POST', body: { heating: true } },
     ]);
     assert.equal(confirmations.length, 0);
+    assert.deepEqual(surfaces, ['detail']);
     finishCommand({ result: 'confirmed', status: heated });
     await writing;
     finishRead(ready);
@@ -190,6 +317,14 @@ for (const mobile of [true, false]) {
     assert.equal(calls.filter(c => c.method === 'POST').length, posts);
     await read(heated);
     assert.equal(button.disabled, false);
+    assert.doesNotMatch(part('HeatingHint').textContent, /待确认|设备已确认/);
+    responses['/api/purifier/command'] = { result: 'confirmed', status: { ...ready,
+      control: { ...ready.control, pending: true } } };
+    await button.clickEvent();
+    assert.match(part('HeatingHint').textContent, /待确认/);
+    await read({ ...heated, power: false, control: { heating: true, can_write: false } });
+    assert.match(part('Status').textContent, /整机关闭/);
+    assert.doesNotMatch(part('HeatingHint').textContent, /待确认|设备已确认/);
   });
 
   test(prefix + ': network error triggers only a read; old page data cannot trigger a command', async () => {

@@ -169,7 +169,8 @@ class AOSmithPurifierAdapter(BaseDeviceAdapter):
         norm = {
             "online": online,
             "heating": ctrl.get("heating"),
-            "power": ctrl.get("heating"),
+            "power": raw.get("power") if type(raw.get("power")) is bool else None,
+            "heater_running": None,
             "keep_warm": kw.get("value") if isinstance(kw, dict) else kw,
             "refill": rf.get("value") if isinstance(rf, dict) else rf,
             "tds": tds_val,
@@ -192,11 +193,14 @@ class AOSmithPurifierAdapter(BaseDeviceAdapter):
         expected_val: Any = None
         try:
             if field == "heating" or command.action_type in ("device_on", "device_off"):
-                expected_val = (
-                    True
-                    if command.action_type == "device_on"
-                    else (False if command.action_type == "device_off" else bool(command.value))
-                )
+                # Legacy on/off actions are heater aliases, never whole-unit power.
+                if command.action_type in ("device_on", "device_off"):
+                    expected_val = command.action_type == "device_on"
+                elif command.action_type == "device_set_value" and type(command.value) is bool:
+                    expected_val = command.value
+                else:
+                    return ActionResult(False, False, command.device_id, code="INVALID_VALUE",
+                                        error="加热开关需要明确的布尔值")
                 res = await self.controller.set_heating(expected_val)
                 if isinstance(command, ClaimedScheduleCommand):
                     return await verify_scheduled_heating(self.controller, command.device_id, expected_val, res)
@@ -231,7 +235,9 @@ class AOSmithPurifierAdapter(BaseDeviceAdapter):
                     ctrl = latest.get("control") if isinstance(latest.get("control"), dict) else {}
                     if field == "heating" or command.action_type in ("device_on", "device_off"):
                         obs = ctrl.get("heating") if "heating" in ctrl else latest.get("heating")
-                        ok = obs is expected_val
+                        ok = obs is expected_val and not latest.get("stale") and latest.get("online") is not False
+                        if ok and res.get("command_id"):
+                            ok = self.controller.verify_heating(res["command_id"], latest)
                     elif field in ("keep_warm", "refill"):
                         sub = ctrl.get(field)
                         obs = sub.get("value") if isinstance(sub, dict) else sub

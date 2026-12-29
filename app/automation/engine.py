@@ -18,6 +18,7 @@ from app.automation.evaluator import evaluate_condition, trigger_matches
 from app.automation.store import AutomationStore
 from app.automation.validator import validate_rule_integrity
 from app.domain.scene_result import scene_result
+from app.control_context import control_context
 from app.core.logging import get_logger
 
 logger = get_logger("automation.engine")
@@ -294,7 +295,8 @@ class AutomationEngine:
                 "now_mono": mono,
             }
             try:
-                await self._run_action_list(rule.get("actions") or [], ctx)
+                with control_context("automation", automation_id=aid, execution_id=exec_id):
+                    await self._run_action_list(rule.get("actions") or [], ctx)
                 final_status = "failed" if ctx["had_failure"] else ("waiting_delay" if ctx["had_delay"] else "completed")
                 self.store.finish_execution(exec_id, final_status, owned_resources=ctx["owned_resources"])
                 self.store.record_rule_run(aid, "failed" if ctx["had_failure"] else "ok")
@@ -583,7 +585,8 @@ class AutomationEngine:
                 if act.get("skip_if_already_active") and self._main:
                     live = await read_device_state(dev_id, self._main, force=True)
                     self._device_states[dev_id] = live
-                    check_prop = prop or "power"
+                    check_prop = (rk.rsplit(":", 1)[-1] if atype in ("device_on", "device_off")
+                                  else prop or "power")
                     expected_val = True if atype == "device_on" else (False if atype == "device_off" else val)
                     if live.get("online") and live.get(check_prop) == expected_val:
                         self.store.add_log(
@@ -726,7 +729,8 @@ class AutomationEngine:
                 "now_local": now_local,
                 "now_mono": now_mono,
             }
-            await self._run_action_list(exit_cfg.get("actions") or [], ctx)
+            with control_context("automation_exit", automation_id=aid, execution_id=exec_id):
+                await self._run_action_list(exit_cfg.get("actions") or [], ctx)
             status = "failed" if ctx["had_failure"] else "exited"
             self.store.finish_execution(exec_id, status)
             self.store.add_log(
@@ -820,7 +824,8 @@ class AutomationEngine:
             "now_mono": time.monotonic(),
         }
         try:
-            await self._run_action_list(follow_actions, ctx)
+            with control_context("delay", automation_id=aid, execution_id=task["execution_id"], task_id=task_id):
+                await self._run_action_list(follow_actions, ctx)
             final_st = "failed" if ctx["had_failure"] else "completed"
             self.store.mark_task_status(task_id, final_st)
             self.store.finish_execution(task["execution_id"], final_st)

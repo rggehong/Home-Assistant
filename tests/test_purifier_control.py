@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import tempfile
+from pathlib import Path
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -21,6 +23,7 @@ MODEL = "DR1600HF2"
 class PurifierControlTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ctrl = PurifierController()
+        self.ctrl.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "purifier.json"
         self.cloud = self.ctrl._request = AsyncMock()
         self.auth = {"user_id": "mock-user", "family_id": "mock-family", "token": "mock-auth"}
         self.config = self.enterContext(patch.object(self.ctrl, "_load_config", return_value=self.auth))

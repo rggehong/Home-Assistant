@@ -68,3 +68,12 @@
 - **环境变量加载**：优先读取 `SMARTHOME_*`，未设置时自动回退 `GREE_*`（见 `config.example.env`）；所有真实密钥仅保存在 `/opt/smarthome/.env`（权限 `0600`）与 `data/` 受保护状态文件中。
 - **备份与恢复**：停服或使用 `sqlite3 <db> ".backup <dest>"` 在线热备 `data/*.db` + `data/*.json` + `.env`；恢复后务必 `chown -R gree-home:gree-home /opt/smarthome/data` 并运行 `scripts/health_check.py`。
 - **服务重启注意事项**：重启后约需 3–5 秒完成格力空调局域网 UDP 发现与自动化启动恢复；严禁同时启动 `gree-ac-control.service` 与 `smarthome.service`。
+
+## T-14 净水机控制安全及审计
+
+2026-12-29，基于 main `f1e6f75`，分支 `codex/t14-purifier-safety`，提交 `8129641` 与 T-18.1 `4acac37` 纳入 main。排查背景：09:00 旧时段开加热、09:47 暂停不是关闭、12:53 用户手动关；未证明发热元件实际通电。
+
+- 前端 H5/桌面共用净水控制面板。整机 `powerStatus` 独立于加热许可 `heating`，`heater_running` 未验证保持 null，不根据温度推断。定时旧开关动作仍为加热别名。新写入必须是明确目标，拒绝布尔字符串，旧回报不确认。手动入口标注家庭会话/API 及客户端自报页面，不代表具体个人。
+- 旧时段首次真实开启前记录原截止点、设备指纹；跨午夜、暂停/删除后独立保留。可选 PUT/DELETE `?stop_heating=true` 仅用于暂停/删除；先看规则结果，再看 `heating_stop.status`，重叠或无归属时跳过。默认不立即写设备。按原结束时间，5 分钟内最多尝试一次，错过只告警；手动接管、其他来源确认控制或检测到关闭后释放。旧版无归属数据不追认，不修改已有规则、原有独立 OFF 或 V2 定时。服务仍须单进程。
+- `data/purifier_safety.json` 0600 原子替换；最近 256 条 commands、512 条 history 与 windows 独立。按 command_id 核查 source、关联 ID、method/code、vendor、before/after、result；initial_result 表示延迟确认。中断/不确定不重发；状态查询只追加本地观测，无法覆盖两次采样间的厂商端操作。告警复用现有概览与已配置飞书通道、冷却及检查周期，非实时保证。异常记录不可读时保留文件，禁止新开，手动关仍需通过原设备校验。
+- 复验：临时数据断网跑 `python -m unittest tests.test_t14_safety`、全量 unittest 和 `node --test tests/*.cjs`。上线前核对旧时段及当前开关；上线后只读观察自然触发、06:00、回读和真实告警，勿自动复现。回退前先人工确认所有 pending/owned/closing，回退到旧代码会失去独立保护；保留数据，禁止补发。

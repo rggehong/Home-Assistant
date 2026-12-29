@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from app.control_context import control_context
 from app.core import auth
 from app.core.container import container
 from app.ais_light import AisLightCommand, AisLightError
@@ -184,10 +185,15 @@ async def create_purifier_schedule(payload: PurifierScheduleCreate, response: Re
 
 
 @router.put("/api/purifier/schedules/{rule_id}", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
-async def update_purifier_schedule(rule_id: str, payload: PurifierScheduleUpdate, response: Response) -> dict[str, Any]:
+async def update_purifier_schedule(rule_id: str, payload: PurifierScheduleUpdate, response: Response,
+                                   stop_heating: bool = False) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
-        return container.purifier_schedules.update_rule(rule_id, payload)
+        return await container.purifier_schedules.change_rule(
+            rule_id, payload, stop_heating=stop_heating,
+            executor=container.device_executor, controller=container.purifier)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="定时规则不存在") from exc
     except OSError as exc:
@@ -195,11 +201,12 @@ async def update_purifier_schedule(rule_id: str, payload: PurifierScheduleUpdate
 
 
 @router.delete("/api/purifier/schedules/{rule_id}", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
-async def delete_purifier_schedule(rule_id: str, response: Response) -> dict[str, bool]:
+async def delete_purifier_schedule(rule_id: str, response: Response, stop_heating: bool = False) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     try:
-        container.purifier_schedules.delete_rule(rule_id)
-        return {"deleted": True}
+        return await container.purifier_schedules.change_rule(
+            rule_id, None, stop_heating=stop_heating,
+            executor=container.device_executor, controller=container.purifier)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="定时规则不存在") from exc
 
@@ -227,7 +234,13 @@ async def purifier_command(payload: PurifierCommand, request: Request, response:
     auth.require_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
-        res = await container.purifier.set_control(payload)
+        surface = request.headers.get("X-Control-Surface")
+        actor = "api_token" if auth._has_valid_api_token_header(request) else "household_session"
+        with control_context("manual", actor=actor,
+                             surface=surface if surface in ("home", "desktop", "detail") else "api"):
+            res = await container.purifier.set_control(payload)
+        if res.get("result") == "rejected":
+            return res
         try:
             container.automation_engine.on_manual_control("purifier", payload.model_dump(exclude_none=True))
         except Exception as fallback_error:

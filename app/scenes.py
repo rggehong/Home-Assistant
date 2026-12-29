@@ -15,6 +15,7 @@ from app.aupu import AupuCommand
 from app.dreame import DreameCommand
 from app.opple import OppleCommand
 from app.water_heater import WaterHeaterCommand
+from app.control_context import control_context
 from app.core.logging import get_logger
 
 logger = get_logger("scenes")
@@ -159,22 +160,23 @@ class SceneManager:
         async with self._lock:
             scene = SCENE_MAP[scene_id]
             started_at = _now_iso()
-            if scene_id == "away":
-                results = await self._run_away(main_module)
-            elif scene_id == "sleep":
-                results = await self._run_sleep(main_module)
-            elif scene_id == "home_cool":
-                results = await self._run_home(main_module, mode="cool", temp=26.0, warm_water=False)
-            elif scene_id == "home_heat":
-                results = await self._run_home(main_module, mode="heat", temp=22.0, warm_water=True)
-            elif scene_id == "bath_prep":
-                results = await self._run_bath_prep(main_module)
-            elif scene_id == "cooking":
-                results = await self._run_cooking(main_module)
-            elif scene_id == "kitchen_clear":
-                results = await self._run_kitchen_clear(main_module)
-            else:
-                results = await self._run_cinema(main_module)
+            with control_context("scene", scene_id=scene_id):
+                if scene_id == "away":
+                    results = await self._run_away(main_module)
+                elif scene_id == "sleep":
+                    results = await self._run_sleep(main_module)
+                elif scene_id == "home_cool":
+                    results = await self._run_home(main_module, mode="cool", temp=26.0, warm_water=False)
+                elif scene_id == "home_heat":
+                    results = await self._run_home(main_module, mode="heat", temp=22.0, warm_water=True)
+                elif scene_id == "bath_prep":
+                    results = await self._run_bath_prep(main_module)
+                elif scene_id == "cooking":
+                    results = await self._run_cooking(main_module)
+                elif scene_id == "kitchen_clear":
+                    results = await self._run_kitchen_clear(main_module)
+                else:
+                    results = await self._run_cinema(main_module)
 
             ok_count = sum(1 for r in results if r["status"] == "ok")
             skipped_count = sum(1 for r in results if r["status"] == "skipped")

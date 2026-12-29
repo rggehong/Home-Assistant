@@ -3,7 +3,7 @@
 // Persistent left sidebar + Overview tab (env KPIs, 8 quick scenes, room-filtered
 // 4-column live device control tiles with 1-tap toggles) + focused device workspaces.
 
-function createDesktopDashboard({ state, api, headers, showToast, onWaterHeaterUpdate }) {
+function createDesktopDashboard({ state, api, headers, showToast, purifierPanel, onWaterHeaterUpdate }) {
   const overviewRoot = document.querySelector("#desktopOverview");
   if (!overviewRoot || typeof overviewRoot.querySelectorAll !== "function") {
     return { load: async () => {}, render: () => {}, switchTab: () => {}, syncWaterHeater: () => {} };
@@ -255,23 +255,12 @@ function createDesktopDashboard({ state, api, headers, showToast, onWaterHeaterU
     });
 
     // 4. A.O. Smith Purifier
-    const pf = state.purifier;
-    const pfOnline = Boolean(pf && pf.online);
-    const pfHeating = pfOnline && Boolean(pf.control?.heating ?? pf.heating);
-    const pfCanHeat = Boolean(pfOnline && pf?.control?.writable !== false);
-    const tds = pf && Array.isArray(pf.metrics) ? pf.metrics.find((m) => m.key === "clean_tds") : null;
     tiles.push({
       key: "purifier",
       name: "史密斯净水机",
       roomGroup: "bath_kitchen",
       icon: "purifier",
-      tone: pfHeating ? "warm" : (pfOnline ? "sage" : "neutral"),
-      online: pf ? pfOnline : true,
-      on: pfHeating,
-      quickOn: pfHeating,
-      quickLabel: "加热",
-      stateText: pf ? (pfOnline ? [pfHeating ? "加热中" : "待机中", tds?.value != null ? `TDS ${tds.value}` : ""].filter(Boolean).join(" · ") : "离线") : "读取中…",
-      canQuickToggle: pfCanHeat,
+      ...(purifierPanel?.tile() ?? { online: false, tone: "neutral", stateText: "状态未知" }),
       targetTab: "kitchen",
       focusSel: "#desktopPurifier",
     });
@@ -429,6 +418,7 @@ function createDesktopDashboard({ state, api, headers, showToast, onWaterHeaterU
   }
 
   async function quickToggle(tile) {
+    if (tile.key === "purifier") return tile.toggle?.();
     if (busyKeys.has(tile.key)) return;
     busyKeys.add(tile.key);
     render();
@@ -480,17 +470,6 @@ function createDesktopDashboard({ state, api, headers, showToast, onWaterHeaterU
           state.tv = updated;
         }
         showToast(`索尼电视${nextPower ? "已唤醒开机" : "已切至待机"}`);
-      } else if (tile.key === "purifier") {
-        const nextHeat = !tile.quickOn;
-        const reply = await api("/api/purifier/command", {
-          method: "POST",
-          headers: headers(true),
-          body: JSON.stringify({ heating: nextHeat }),
-        });
-        const status = reply?.status || reply;
-        if (status && typeof status === "object") state.purifier = status;
-        const confirmed = reply?.result === "confirmed" || Boolean(status?.control?.heating) === nextHeat;
-        showToast(confirmed ? `净水机加热${nextHeat ? "已开启" : "已关闭"}` : "净水机指令已下发，请以设备回读为准");
       } else if (tile.key === "water-heater") {
         const nextPre = !tile.quickOn;
         if (whFollowUpTimer) {
