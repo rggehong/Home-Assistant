@@ -852,8 +852,9 @@ class AutomationEngine:
         return updated
 
     def recover_pending_tasks(self, *, now_utc: datetime | None = None) -> dict[str, int]:
-        """Restore valid unexpired pending delayed tasks after service restart."""
+        """Restore valid unexpired pending delayed tasks and finalize orphaned running executions after restart."""
         now = now_utc or datetime.now(timezone.utc)
+        stale_closed = self.store.finalize_stale_running_executions("服务重启导致执行中断")
         pending = self.store.list_delayed_tasks(status="pending", limit=500)
         recovered = 0
         expired = 0

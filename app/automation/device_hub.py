@@ -320,17 +320,40 @@ async def execute_device_action(
             if device_id == "purifier":
                 from app.purifier import PurifierCommand
                 field = prop or "heating"
+                expected_val: Any = None
                 if field == "heating" or action_type in ("device_on", "device_off"):
-                    val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
-                    res = await asyncio.wait_for(main_module.purifier.set_heating(val), timeout=timeout)
+                    expected_val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
+                    res = await asyncio.wait_for(main_module.purifier.set_heating(expected_val), timeout=timeout)
                 elif field == "keep_warm":
-                    res = await asyncio.wait_for(main_module.purifier.set_control(PurifierCommand(keep_warm=int(value))), timeout=timeout)
+                    expected_val = int(value)
+                    res = await asyncio.wait_for(main_module.purifier.set_control(PurifierCommand(keep_warm=expected_val)), timeout=timeout)
                 elif field == "refill":
-                    res = await asyncio.wait_for(main_module.purifier.set_control(PurifierCommand(refill=str(value))), timeout=timeout)
+                    expected_val = str(value)
+                    res = await asyncio.wait_for(main_module.purifier.set_control(PurifierCommand(refill=expected_val)), timeout=timeout)
                 else:
                     return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": f"净水机不支持属性 {field}"}
                 status = res.get("status") if isinstance(res, dict) else {}
-                ok = (res.get("result") in ("confirmed", "unchanged")) if isinstance(res, dict) else False
+                r_code = res.get("result") if isinstance(res, dict) else None
+                ok = r_code in ("confirmed", "unchanged")
+                # AUD-01 FIX: align with purifier_schedules.py — on unconfirmed, do a fresh force=True cloud readback of nested control.*
+                if not ok and r_code == "unconfirmed" and hasattr(main_module.purifier, "status"):
+                    import inspect as _inspect
+                    await asyncio.sleep(3.0)
+                    st_fn = main_module.purifier.status
+                    if "force" in _inspect.signature(st_fn).parameters:
+                        latest = await asyncio.wait_for(st_fn(refresh=True, force=True), timeout=min(timeout, 8.0))
+                    else:
+                        latest = await asyncio.wait_for(st_fn(refresh=True), timeout=min(timeout, 8.0))
+                    if isinstance(latest, dict):
+                        status = latest
+                        ctrl = latest.get("control") if isinstance(latest.get("control"), dict) else {}
+                        if field == "heating" or action_type in ("device_on", "device_off"):
+                            obs = ctrl.get("heating") if "heating" in ctrl else latest.get("heating")
+                            ok = obs is expected_val
+                        elif field in ("keep_warm", "refill"):
+                            sub = ctrl.get(field)
+                            obs = sub.get("value") if isinstance(sub, dict) else sub
+                            ok = _matches_expected(obs, expected_val)
                 return {"ok": ok, "confirmed": ok, "offline": False, "state": status, "error": "" if ok else "净水机回读未确认"}
 
             if device_id == "opple":

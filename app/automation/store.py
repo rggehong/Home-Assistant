@@ -437,6 +437,21 @@ class AutomationStore:
                     }
                 return out
 
+    def finalize_stale_running_executions(self, reason: str = "服务重启导致执行中断") -> int:
+        """Mark orphaned status='running' executions from a prior process as failed (preserves all history)."""
+        now = utc_now_iso()
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE automation_executions
+                    SET status = 'failed', finished_at = COALESCE(finished_at, ?), error_message = COALESCE(error_message, ?)
+                    WHERE status = 'running'
+                    """,
+                    (now, reason),
+                )
+                return cur.rowcount
+
     def list_merges(self, *, active_only: bool = True) -> list[dict[str, Any]]:
         with self._lock:
             with self._connect() as conn:

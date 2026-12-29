@@ -52,6 +52,15 @@
     deps: null,
   };
 
+  function esc(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function scrubText(v) {
     return String(v == null ? "" : v)
       .replace(/(accessToken|appSecret|password|token|authorization)=([^&\s]+)/gi, "$1=***")
@@ -496,7 +505,7 @@
       overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在恢复连接（第 ${state.reconnectAttempt}/${BACKOFF_MS.length} 次）…</span>`;
     } else if (state.playerState === "network_error" || state.playerState === "auth_error" || state.playerState === "unsupported") {
       overlay.hidden = false;
-      overlay.innerHTML = `<div>${state.playerErrorText || "实时画面连接异常"}</div>`;
+      overlay.innerHTML = `<div>${esc(state.playerErrorText || "实时画面连接异常")}</div>`;
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "ezc-shield-btn";
@@ -824,7 +833,7 @@
     if (!cam.online) {
       const off = document.createElement("div");
       off.className = "ezc-offline-shield";
-      off.innerHTML = `<div style="font-size:26px">📡</div><strong>${cam.name} 当前离线</strong><span>请检查设备供电或局域网连接 (${cam.ip})</span>`;
+      off.innerHTML = `<div style="font-size:26px">📡</div><strong>${esc(cam.name)} 当前离线</strong><span>请检查设备供电或局域网连接 (${esc(cam.ip)})</span>`;
       stage.append(off);
       return stage;
     }
@@ -950,7 +959,7 @@
       fsTop.className = "ezc-fs-topbar";
       const fsTitle = document.createElement("div");
       fsTitle.className = "ezc-fs-title";
-      fsTitle.innerHTML = `<span class="ezc-dot" style="width:8px;height:8px;border-radius:50%;background:${cam.online ? "#22c55e" : "#94a3b8"}"></span><span>${cam.name}</span><span class="ezc-fs-sub">${cam.online ? "在线" : "离线"}</span>`;
+      fsTitle.innerHTML = `<span class="ezc-dot" style="width:8px;height:8px;border-radius:50%;background:${cam.online ? "#22c55e" : "#94a3b8"}"></span><span>${esc(cam.name)}</span><span class="ezc-fs-sub">${cam.online ? "在线" : "离线"}</span>`;
       const fsExit = document.createElement("button");
       fsExit.type = "button";
       fsExit.className = "ezc-fs-exit-btn";
@@ -1564,11 +1573,11 @@
     const meta = document.createElement("div");
     meta.className = "ezc-meta-strip";
     meta.innerHTML = [
-      `<span>设备：${cam.name}</span>`,
-      cam.serial_masked ? `<span>序列号：${cam.serial_masked}</span>` : "",
-      cam.firmware ? `<span>固件：${cam.firmware}</span>` : "",
-      cam.signal != null ? `<span>Wi-Fi：${cam.signal}%</span>` : "",
-      `<span>今日云API调用：${state.apiCallsToday}次</span>`,
+      `<span>设备：${esc(cam.name)}</span>`,
+      cam.serial_masked ? `<span>序列号：${esc(cam.serial_masked)}</span>` : "",
+      cam.firmware ? `<span>固件：${esc(cam.firmware)}</span>` : "",
+      cam.signal != null ? `<span>Wi-Fi：${esc(cam.signal)}%</span>` : "",
+      `<span>今日云API调用：${esc(state.apiCallsToday)}次</span>`,
     ].filter(Boolean).join("");
     panel.append(meta);
     return panel;
@@ -1648,7 +1657,7 @@
         const foot = document.createElement("div");
         foot.className = "ezc-multi-foot";
         const info = document.createElement("div");
-        info.innerHTML = `<strong style="display:block;font-size:14px">${c.name}</strong><small style="font-size:11px;color:var(--text-secondary,#64748b)">${
+        info.innerHTML = `<strong style="display:block;font-size:14px">${esc(c.name)}</strong><small style="font-size:11px;color:var(--text-secondary,#64748b)">${
           c.privacy_mask ? "隐私遮蔽中" : (c.online ? (c.defence ? "在线 · 布防中" : "在线 · 已撤防") : "离线")
         }</small>`;
         const enter = document.createElement("button");
