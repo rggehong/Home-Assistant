@@ -432,6 +432,8 @@ async def lifespan(_: FastAPI):
     except Exception as exc:
         # Service remains healthy so discovery can be retried explicitly.
         scheduler_logger.debug("initial AC discovery deferred: %s", exc)
+    from app import telemetry
+    collector = telemetry.start()
     schedule_coordinator.start(container)
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
@@ -442,6 +444,7 @@ async def lifespan(_: FastAPI):
         await ezviz.start()
         yield
     finally:
+        await telemetry.stop(collector)
         await schedule_coordinator.stop()
         water_heater.cancel_auto_off()
         await water_heater.stop_mqtt()
@@ -500,10 +503,12 @@ from app.routers import automations as _automations_router
 from app.routers import timers as _timers_router
 from app.routers import web_auth as _web_auth_router
 from app.routers import resources as _resources_router
+from app.routers import analytics as _analytics_router
 
 for _router_module in (
     _web_auth_router,
     _resources_router,
+    _analytics_router,
     _ac_schedules_router,
     _tv_router,
     _appliances_router,

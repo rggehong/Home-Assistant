@@ -32,8 +32,9 @@
     ["设备中心",[["devices","全部设备","device"],["ledger","设备台账","server"],["brands","品牌管理","grid"],["onboarding","接入管理","signal"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
     ["自动化中心",[["scenes","智能场景","scene"],["rules","自动化规则","flow"],["schedules","定时任务","clock"],["workflows","工作流管理","flow"],["plans","专属计划","clock"],["executions","执行记录","pulse"]]],
     ["视频监控",[["video","实时监控","camera"],["playback","录像回放","clock"],["gallery","抓拍相册","grid"],["events","监控事件","bell"]]],
+    ["数据中心",[["realtime","实时数据","pulse"],["history","历史数据","clock"],["energy","能耗分析","grid"],["performance","运行统计","server"]]],
     ["告警中心",[["alerts","当前告警","alert"],["notifications","通知设置","bell"]]],
-    ["系统运维",[["system","系统状态","server"],["diagnostics","设备诊断","pulse"],["operations","操作记录","clock"],["analysis","运行分析","grid"]]],
+    ["系统运维",[["system","系统状态","server"],["diagnostics","设备诊断","pulse"],["operations","操作记录","clock"],["analysis","执行分析","grid"]]],
   ];
   const names=new Map(groups.flatMap(([group,links])=>links.map(([key,title])=>[key,{title,group}])));
   const read=k=>{try{return localStorage.getItem("pc."+k)==="true"}catch{return false}};

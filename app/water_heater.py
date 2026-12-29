@@ -681,6 +681,8 @@ class WaterHeaterController:
             from app.automation.engine import automation_engine
             loop_ref = self._state_loop
             if loop_ref is not None and not loop_ref.is_closed():
+                from app.telemetry import observe
+                loop_ref.call_soon_threadsafe(observe, "water-heater", rebuilt, "cache" if retained else "event")
                 loop_ref.call_soon_threadsafe(
                     lambda r=rebuilt: asyncio.create_task(
                         automation_engine.on_device_state_event("water-heater", r, source="mqtt")

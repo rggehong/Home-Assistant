@@ -11,3 +11,11 @@
 ## v11
 
 admin_devices 用 device_id 作为不可改主键，仅覆盖名称、类别、房间、排序、启用、收藏、备注、隐藏及本地移除标记；admin_rooms 预留 household/residence/floor，逻辑删除后不重新生成历史归属；admin_categories 与类型解耦，admin_brand_aliases 只存别名。首次读取虚拟映射不写入，房间默认 UUID 由原房间名确定；修改时固化。未迁移时原管理入口继续工作，新页面提示不可用。
+
+## v12
+
+在 v11 之后添加 samples（设备+指标+UTC 秒唯一，时间索引）、rollups（小时/日及首末值）、analytics_config（电价默认未设、下游排除、保留天数）、retention_state（不可回填的封存线）。不扫描生产历史回填。旧库须升级，禁止手改 user_version。tests/test_pc_migrations.py 构造无身份的 v11 副本，保留房间、校验旧快照与配置默认值。
+
+按 16 个设备、每台 6 个指标、每 5 分钟一次上限基线估算每日约 2.76 万行，90 天约 249 万行；变化和事件可能更多。按每行含索引约 200 B 粗估原始 0.50 GB，另预留聚合、备份、临时空间；应以实际 page_count × page_size、增量和可用空间修订保留策略。保留期不是自动删除授权。
+
+清理独立执行，默认 python scripts/telemetry_retention.py preview；先停止写入、复核预览，授权后执行 apply --offline-confirm --confirm 预览确认值 --save 新备份路径。预览变化、汇总不完整、复用备份等拒绝。先核验备份再清理，恢复时用上述 rollback 并校验备份截止点以后新增数据的差异。

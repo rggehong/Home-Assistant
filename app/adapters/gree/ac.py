@@ -574,7 +574,10 @@ class Registry:
                 self._offline[key] = str(exc) or "状态读取超时"
             else:
                 self._offline.pop(key, None)
-            return self._snapshot(key, device)
+            state = self._snapshot(key, device)
+            from app.telemetry import observe
+            observe(f"ac:{key}", state)
+            return state
 
     async def refresh(self, device_id: str | None = None) -> list[dict[str, Any]]:
         if device_id is not None:

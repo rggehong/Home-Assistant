@@ -16,3 +16,7 @@
 |PATCH /brands/{brand_id}|Alias → ok,id|
 
 既有 GET /api/scenes 增加 device_ids，用执行端原始 ID 关联，既有字段保留。PC-10 未另建厂商控制路径。
+
+## PC-12 · /api/admin/analytics
+
+GET /catalog → devices、rooms、capabilities；GET /latest → items；GET /history → items、grain、start、end、more；GET /history.csv 返回 UTF-8 CSV（另需导出权）。GET /energy → 分期、分房间、排行、趋势、当前功率及质量；GET /performance → devices、daily、operations。设备选择器 device_ids 逗号分隔、room_id；时间 start/end 为 UTC 秒左闭右开，实时/历史可选 capability；历史支持 grain=raw/hour/day/week/month，JSON 另有 offset、limit。GET /config 与 PUT /config 仅管理员，写入完整 {price:number|null, raw_days:int, hour_days:int, day_days:int, excluded:string[]}；有限值、有序校验，返回配置。校验错误 422；无授权 401/403；无库 503。

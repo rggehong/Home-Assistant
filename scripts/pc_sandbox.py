@@ -17,6 +17,17 @@ from app.main import app
 migrate(database())
 
 
+def samples():
+    from app.telemetry import extract, persist
+    import time
+    now = int(time.time())
+    batch = []
+    for i in range(31):
+        batch.extend(extract("plug", dict(online=True, on=True, temperature=26+i%3, electric_power=25+i%7,
+                                          energy_kwh=4+i*.0025), "lan", now-9010+i*300))
+    persist(batch)
+
+
 @app.middleware("http")
 async def isolate(request, call_next):
     url = request.url.path
@@ -33,6 +44,7 @@ if __name__ == "__main__":
         secret = sys.stdin.readline().strip()
         if secret:
             os.environ["SMARTHOME_WEB_PASSWORD"] = secret
+    samples()
     import socket
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", int(sys.argv[1])))

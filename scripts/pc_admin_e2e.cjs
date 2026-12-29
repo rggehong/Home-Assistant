@@ -47,12 +47,18 @@ const out=process.env.PC_EVIDENCE_DIR||".venv/admin-integration";
     for(const [width,height] of [[1366,768],[1440,900],[1920,1080],[2560,1440]]){
       await page.setViewportSize({width,height});
       fs.mkdirSync(path.join(out,String(width)),{recursive:true});
-      for(const key of ["ledger","rooms","categories","brands","onboarding","capabilities"]){
+      for(const key of ["ledger","rooms","categories","brands","onboarding","capabilities","realtime","history","energy","performance"]){
         await go(key);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key);
         await page.screenshot({path:path.join(out,String(width),key+".png"),animations:"disabled"});
       }
     }
+    await go("history");
+    const [csv]=await Promise.all([page.waitForEvent("download"),page.locator("[data-an=export]").click()]);
+    assert.equal(await csv.failure(),null);
+    assert.match(fs.readFileSync(await csv.path(),"utf8"),/electric_power/);
+    await go("energy");
+    assert.match(await page.locator("#workspace").innerText(),/已接入设备用电量/);
     assert.deepEqual(errors,[]);
     console.log("ASGI isolated room write/read and 4 widths OK");
   } finally {if(browser)await browser.close();server.kill()}

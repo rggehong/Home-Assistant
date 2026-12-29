@@ -176,7 +176,7 @@
   }
   function links(ctx,d){
     const suffix="?device="+encodeURIComponent(d.device_id);
-    return [...(d.meta?[["ledger","设备台账"]]:[]),["scenes","关联场景"],["rules","关联规则"],["schedules","关联定时"],["workflows","工作流"],["operations","操作记录"],["diagnostics","设备诊断"],
+    return [...(d.meta?[["ledger","设备台账"]]:[]),["realtime","实时数据"],["history","历史数据"],["scenes","关联场景"],["rules","关联规则"],["schedules","关联定时"],["workflows","工作流"],["operations","操作记录"],["diagnostics","设备诊断"],
       ...(["water-heater","purifier","oven"].includes(d.device_id)?[["plans","专属计划"]]:[])]
       .map(([k,v])=>`<a class="pc-btn" href="/admin/${k}${suffix}">${v}</a>`).join("");
   }

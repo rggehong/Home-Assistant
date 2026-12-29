@@ -31,3 +31,21 @@ class MigrationTests(unittest.TestCase):
             rollback(path, root / "offline.db")
             self.assertFalse(path.exists())
             self.assertEqual(inspect(root/"offline.db"), inspect(dest))
+
+    def test_upgrade_backup_preserves_resources(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "admin.db"
+            with patch("app.admin_db.VERSION", 11):
+                migrate(path)
+            with open_db(path, "rw") as db:
+                db.execute("INSERT INTO admin_rooms(id,name,icon,sort_order,notes,enabled) VALUES ('r','测试','home',1,'',1)")
+                db.commit()
+            save = path.with_suffix(".v11")
+            with self.assertRaises(ValueError):
+                migrate(path)
+            self.assertEqual(migrate(path, save)["version"], VERSION)
+            self.assertEqual(inspect(save)["version"], 11)
+            with open_db(path, "ro") as db:
+                self.assertEqual(db.execute("SELECT name FROM admin_rooms").fetchone()[0], "测试")
+                self.assertEqual(db.execute("SELECT raw_days FROM analytics_config").fetchone()[0], 90)

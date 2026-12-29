@@ -58,6 +58,13 @@ function sampleData(){
   const brandNames=["格力","格力","格力","索尼","奥普","华为","史密斯","好太太","米家","欧普","追觅","史密斯","史密斯","小米","AIS","萤石","萤石","天猫精灵"];
   const brands=[...new Set(brandNames)].map(name=>({id:"b"+brandNames.indexOf(name),name,connection:"unknown",authorization:"unknown",protocol:"示例协议",setup:"configured",count:brandNames.filter(x=>x===name).length,alias:"",adapter:"测试适配器"}));
   data["/api/admin/resources"]={rooms,categories,brands,devices:devices.map((d,i)=>({...d,enabled:true,registered:true,sort_order:i,notes:"",room_id:rooms.find(r=>r.name===d.room).id,category_id:d.device_type,brand_id:"b"+brandNames.indexOf(brandNames[i]),brand:brandNames[i],available:true,setup:"configured",connection:"unknown"}))};
+  const base="/api/admin/analytics/",end=Math.floor(Date.now()/1000),start=end-86400;
+  const items=[{device_id:"plug",capability:"electric_power",value:25,unit:"W",observed_at:end-60,received_at:end-60,quality:"measured",source:"lan"}];
+  data[base+"catalog"]={rooms,devices:data["/api/admin/resources"].devices,capabilities:["electric_power"]};
+  data[base+"latest"]=data[base+"history"]={items,grain:"raw",start,end};
+  const empty={quality:"missing",kwh:null};
+  data[base+"energy"]={start,end,devices:[],trend:[],rooms:[],today:empty,yesterday:empty,week:empty,month:empty,selected:empty};
+  data[base+"performance"]={start,end,daily:[],devices:[],operations:{}};
   return {data,devices};
 }
 

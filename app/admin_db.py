@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from app.core.config import settings
 
-VERSION = 11
+VERSION = 12
 
 
 def database() -> Path:
@@ -81,7 +81,8 @@ def exclusive(path):
 
 def migrate(path: Path, save: Path | None = None):
     from app.admin_resources import SCHEMA
-    migrations = {11: SCHEMA}
+    from app.telemetry import SCHEMA as metrics
+    migrations = {11: SCHEMA, 12: metrics}
     before = inspect(path)
     if path.exists():
         if before["version"] == VERSION:
