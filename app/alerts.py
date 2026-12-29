@@ -6,7 +6,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import os
 import tempfile
 import time
@@ -19,7 +18,9 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
 
-logger = logging.getLogger("gree_home.alerts")
+from app.core.logging import get_logger
+
+logger = get_logger("alerts")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "enabled": True,
@@ -85,8 +86,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     except Exception:
         try:
             os.unlink(tmp_name)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
         raise
 
 
@@ -149,6 +150,7 @@ class AlertMonitor:
     """Tracks whole-home device health, evaluates alert rules, and pushes to Feishu."""
 
     def __init__(self) -> None:
+        self._connectivity: dict[str, tuple[float, bool | None]] = {}
         self._ac_on_since: dict[str, float] = {}
         self._ac_offline_strikes: dict[str, int] = {}
         self._aupu_active_since: float | None = None
@@ -157,6 +159,22 @@ class AlertMonitor:
         self._last_check_at: str | None = None
         self._last_push_at: str | None = None
         self._last_push_error: str | None = None
+
+    def observe_connectivity(self, key: str, state: Any, *, now_mono: float | None = None) -> None:
+        """Retain only reachability, never a vendor payload or its credentials."""
+        now = time.monotonic() if now_mono is None else now_mono
+        if key in self._connectivity and now < self._connectivity[key][0]:
+            return
+        value = None
+        if isinstance(state, dict) and state.get("configured") is not False:
+            value = state.get("online")
+        self._connectivity[key] = (now, value if isinstance(value, bool) else None)
+
+    def cached_connectivity(self) -> dict[str, bool]:
+        # Two normal monitor periods; stale is unknown, not offline.
+        now = time.monotonic()
+        return {key: online for key, (stamp, online) in self._connectivity.items()
+                if online is not None and 0 <= now - stamp < 600}
 
     def _config_path(self) -> Path:
         return _data_dir() / "alerts_config.json"
@@ -176,8 +194,8 @@ class AlertMonitor:
                 for key in DEFAULT_CONFIG:
                     if key in stored and stored[key] is not None:
                         cfg[key] = stored[key]
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
-            pass
+        except (FileNotFoundError, json.JSONDecodeError, OSError) as fallback_error:
+            logger.debug("configuration load; using defaults: %s", type(fallback_error).__name__)
         return cfg
 
     def public_config(self) -> dict[str, Any]:
@@ -286,6 +304,12 @@ class AlertMonitor:
             self._safe_call(hood_coro) if hood_coro is not None else asyncio.sleep(0, result=None),
             self._safe_call(oven_coro) if oven_coro is not None else asyncio.sleep(0, result=None),
         )
+
+        for key, state in (
+            ("tv", tv_state), ("aupu", aupu_state), ("plug", plug_state), ("opple", opple_state),
+            ("purifier", purifier_state), ("water-heater", wh_state), ("hood", hood_state), ("oven", oven_state),
+        ):
+            self.observe_connectivity(key, state, now_mono=now)
 
         alerts: list[dict[str, Any]] = []
         active_devices: list[dict[str, str]] = []

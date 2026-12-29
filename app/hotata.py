@@ -25,6 +25,10 @@ from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from pydantic import BaseModel, Field
 
+from app.core.logging import get_logger
+
+logger = get_logger("hotata")
+
 
 HOTATA_IP = os.getenv("HOTATA_AIRER_IP", "192.168.0.107")
 HOTATA_MAC = "40:2A:8F:56:45:28"
@@ -169,13 +173,13 @@ class HotataController:
         temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
             os.chmod(temporary, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file permissions: %s", type(fallback_error).__name__)
         temporary.replace(self.path)
         try:
             os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("saved file permissions: %s", type(fallback_error).__name__)
 
     @staticmethod
     def _post(url: str, payload: dict[str, Any], token: str = "") -> dict[str, Any]:

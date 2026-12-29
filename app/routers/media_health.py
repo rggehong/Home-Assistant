@@ -11,6 +11,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from app.core import auth
 from app.core.container import container
 from app.ezviz_cloud import EzvizCloudError
+from app.core.logging import get_logger
+
+logger = get_logger("routers.media_health")
 
 router = APIRouter()
 
@@ -79,7 +82,11 @@ def _handle_ezviz_error(exc: Exception) -> None:
 
 @router.get("/api/ezviz", dependencies=[Depends(auth.require_token)])
 async def ezviz_status(force: bool = False) -> dict[str, Any]:
-    return await container.ezviz.status(force_cloud=force)
+    state = await container.ezviz.status(force_cloud=force)
+    for camera in state.get("cameras") or ():
+        if isinstance(camera, dict) and camera.get("id"):
+            container.alert_monitor.observe_connectivity(f"ezviz:{camera['id']}", camera)
+    return state
 
 
 @router.get("/api/ezviz/captures", dependencies=[Depends(auth.require_token)])
@@ -116,8 +123,8 @@ async def ezviz_events(camera_id: str | None = None, limit: int = 40, sync: bool
         try:
             await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
             await container.ezviz.cloud.sync_alarms(container.ezviz.cameras)
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("camera alarm sync: %s", type(fallback_error).__name__)
     events = container.ezviz.cloud.store.list_events(camera_id=camera_id, limit=limit)
     unread = sum(1 for e in events if not e.get("acknowledged"))
     return {"events": events, "unread_count": unread}

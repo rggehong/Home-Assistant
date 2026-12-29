@@ -10,7 +10,6 @@ import asyncio
 import contextlib
 from datetime import datetime, timedelta, timezone
 import json
-import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -23,6 +22,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.automation.capabilities import is_timer_action_allowed
 from app.automation.device_hub import execute_device_action
+from app.domain.scene_result import scene_result
 from app.timer_workflow import (
     WorkflowConditionGroup,
     evaluate_workflow_condition,
@@ -30,8 +30,9 @@ from app.timer_workflow import (
     is_workflow_protective_off,
     validate_workflow_safety,
 )
+from app.core.logging import get_logger
 
-logger = logging.getLogger("gree_home.timers_v2")
+logger = get_logger("timers_v2")
 
 DEFAULT_TIMEZONE = (os.getenv("SMARTHOME_TIMEZONE") or os.getenv("GREE_TIMEZONE", "Asia/Shanghai"))
 MAX_RUN_HISTORY = 500
@@ -400,8 +401,8 @@ class TimerCenter:
         scene_ids = set()
         try:
             scene_ids = {s["id"] for s in main_module.scene_manager.list_scenes()}
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("scene catalog lookup: %s", type(fallback_error).__name__)
         all_items = list(actions) + ([followup.action] if followup else [])
         for act in all_items:
             if act.kind == "scene":
@@ -832,20 +833,16 @@ class TimerCenter:
             if act.get("kind") == "scene":
                 sid = str(act.get("scene_id") or "")
                 try:
-                    sc_res = await main_module.scene_manager.execute_scene(sid, main_module)
-                    sc_ok = bool(sc_res.get("ok", True)) if isinstance(sc_res, dict) else True
+                    outcome = scene_result(await main_module.scene_manager.run_scene(sid, main_module))
                     results.append({
-                        "kind": "scene",
-                        "scene_id": sid,
-                        "ok": sc_ok,
-                        "confirmed": sc_ok,
-                        "error": "" if sc_ok else str(sc_res.get("error") or "场景部分或全部失败"),
+                        "kind": "scene", "scene_id": sid, "ok": outcome.ok,
+                        "confirmed": outcome.confirmed, "partial": outcome.partial, "error": outcome.error,
                     })
-                    if sc_ok:
+                    confirmed_all &= outcome.confirmed
+                    if outcome.ok:
                         ok_count += 1
                     else:
-                        confirmed_all = False
-                        errors.append(f"场景 {sid}: 失败")
+                        errors.append(f"场景 {sid}: {outcome.error}")
                 except Exception as exc:
                     confirmed_all = False
                     err_s = str(exc) or type(exc).__name__
@@ -884,7 +881,7 @@ class TimerCenter:
                 })
         if ok_count == len(actions) and len(actions) > 0:
             status = "success"
-        elif ok_count > 0:
+        elif ok_count > 0 or any(r.get("partial") for r in results):
             status = "partial_success"
         else:
             status = "failed"
@@ -1275,8 +1272,8 @@ class TimerCenter:
             while True:
                 try:
                     await self.tick_once(main_module)
-                except Exception:
-                    logger.exception("timer center v2 tick failed")
+                except Exception as exc:
+                    logger.error("timer center v2 tick failed: %s", type(exc).__name__)
                 await asyncio.sleep(interval_seconds)
         except asyncio.CancelledError:
             raise

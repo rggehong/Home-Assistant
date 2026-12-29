@@ -14,6 +14,9 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.lan_addresses import bound_ip, identities, neighbor_matches
+from app.core.logging import get_logger
+
+logger = get_logger("sony")
 
 REMOTE_CODES = {
     "tv": "AAAAAQAAAAEAAAAkAw==",
@@ -564,8 +567,8 @@ class SonyTV:
                 )
                 try:
                     result["volume"] = int(speaker.get("volume"))
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as fallback_error:
+                    logger.debug("speaker volume conversion: %s", type(fallback_error).__name__)
                 result["mute"] = speaker.get("mute")
             if not isinstance(playing, Exception) and playing:
                 current = playing[0]

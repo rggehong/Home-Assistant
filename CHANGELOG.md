@@ -2,6 +2,11 @@
 
 All notable changes to the SmartHome Platform are documented in this file.
 
+## 2026-12-29 — T-11, T-12, T-06
+- Dispatch scheduled scenes via run_scene. Check actual outcomes in timers, resumed workflows and automations. Do not count a delay or an acknowledgement as a confirmed device operation.
+- Keep legacy AC totals, expose cached platform reachability (including unknown), and calculate total/enabled rules via read-only SQLite. No new polling.
+- Replace 53 silent exception handlers and nine legacy loggers; redact credentials after formatting. Add 16 regression tests. No schema migration.
+
 ## 2026-12-29 — T-01
 ### Unified automation and timer dispatch (T-01)
 - Route rule, timer and workflow device actions through the container's DeviceExecutor and publish one final result via EventBus. Reuse registered adapter snapshots for rule evaluation.

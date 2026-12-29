@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from app.core.logging import get_logger
+
+logger = get_logger("aligenie")
+
 
 PUBLIC_BASE_URL = os.getenv(
     "GREE_PUBLIC_URL",
@@ -50,13 +54,13 @@ class AliGenieOAuth:
         )
         try:
             os.chmod(temporary, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file permissions: %s", type(fallback_error).__name__)
         temporary.replace(self.path)
         try:
             os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("saved file permissions: %s", type(fallback_error).__name__)
 
     @property
     def configured(self) -> bool:

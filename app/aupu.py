@@ -18,6 +18,9 @@ from pydantic import BaseModel, Field
 import requests
 
 from app.miio_identity import AupuError, MIIO_PORT, handshake, reachable_ip, read_properties, select_device
+from app.core.logging import get_logger
+
+logger = get_logger("aupu")
 
 
 AUPU_IP = os.getenv("AUPU_IP", "192.168.0.144")
@@ -94,13 +97,13 @@ class AupuController:
         )
         try:
             os.chmod(temporary, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file permissions: %s", type(fallback_error).__name__)
         temporary.replace(self.path)
         try:
             os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("saved file permissions: %s", type(fallback_error).__name__)
 
     def _select_cloud_device(
         self,

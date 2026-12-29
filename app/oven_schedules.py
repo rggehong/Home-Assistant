@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import re
 import tempfile
@@ -16,8 +15,9 @@ from pydantic import BaseModel, Field, StrictInt, field_validator, model_validat
 
 from app.ailink_kitchen import OVEN_MODES, SteamOvenCommand
 from app.water_heater_schedules import CHINA_TZ, _hhmm_to_sec, _valid_hhmm, matches_weekday
+from app.core.logging import get_logger
 
-logger = logging.getLogger("gree_home.oven_scheduler")
+logger = get_logger("oven_scheduler")
 
 OVEN_REPEAT_LABELS: dict[str, str] = {
     "once": "仅一次",
@@ -84,8 +84,8 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         if os.path.exists(tmp_name):
             try:
                 os.unlink(tmp_name)
-            except OSError:
-                pass
+            except OSError as fallback_error:
+                logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
 
 
 class OvenScheduleStore:
@@ -105,8 +105,8 @@ class OvenScheduleStore:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, list):
                 return [item for item in raw if isinstance(item, dict) and item.get("id")]
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as fallback_error:
+            logger.debug("schedule load; using empty list: %s", type(fallback_error).__name__)
         return []
 
     def _save(self, items: list[dict[str, Any]]) -> None:

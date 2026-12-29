@@ -10,6 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.logging import get_logger
+
+logger = get_logger("automation.capabilities")
+
 REGISTRY_VERSION = "1.0"
 
 VERTICAL_SWING_LABELS: dict[str, str] = {
@@ -1314,16 +1318,16 @@ def build_capability_registry(main_module: Any) -> list[DeviceSpec]:
     try:
         for dev in main_module.registry.cached():
             specs.append(build_ac_device_spec(dev))
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        logger.debug("AC capabilities: %s", type(fallback_error).__name__)
     try:
         ez = getattr(main_module, "ezviz", None)
         if ez is not None:
             for cam in ez.cameras:
                 cinfo = ez.cloud.camera_cloud_info(cam.camera_id, has_onvif_events=(cam.protocol == "onvif"))
                 specs.append(build_ezviz_camera_spec(cam, cinfo))
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        logger.debug("camera capabilities: %s", type(fallback_error).__name__)
     return specs
 
 
@@ -1467,8 +1471,8 @@ def build_timer_catalog(main_module: Any) -> dict[str, Any]:
                 for inp in cached_tv["inputs"]
                 if isinstance(inp, dict) and inp.get("uri")
             ]
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        logger.debug("TV input catalog: %s", type(fallback_error).__name__)
 
     devices_out: list[dict[str, Any]] = []
     for spec in specs:
@@ -1503,8 +1507,8 @@ def build_timer_catalog(main_module: Any) -> dict[str, Any]:
     scenes_out = []
     try:
         scenes_out = main_module.scene_manager.list_scenes()
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        logger.debug("scene catalog: %s", type(fallback_error).__name__)
 
     condition_devices: list[dict[str, Any]] = []
     for spec in specs:

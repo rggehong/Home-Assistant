@@ -10,7 +10,6 @@ import asyncio
 from collections import OrderedDict
 import hashlib
 import json
-import logging
 import os
 import secrets
 import tempfile
@@ -45,8 +44,9 @@ from app.huawei_cloud.errors import HuaweiSmartHomeError
 from app.huawei_cloud.mqtt.commands import HuaweiCommandGateway, HuaweiCommandRejectedError
 from app.huawei_cloud.mqtt.protocol import decode_message
 from app.huawei_cloud.mqtt_client import HuaweiMqttClient
+from app.core.logging import get_logger
 
-logger = logging.getLogger("gree_home.water_heater")
+logger = get_logger("water_heater")
 
 WATER_HEATER_IP = os.getenv("WATER_HEATER_IP", "192.168.0.108")
 WATER_HEATER_MODEL = os.getenv("WATER_HEATER_MODEL", "JSQ31-VJSAi")
@@ -125,8 +125,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     except Exception:
         try:
             os.unlink(tmp_name)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
         raise
 
 
@@ -686,15 +686,15 @@ class WaterHeaterController:
                         automation_engine.on_device_state_event("water-heater", r, source="mqtt")
                     )
                 )
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("automation notification: %s", type(fallback_error).__name__)
         event = self._state_event
         loop = self._state_loop
         if event is not None and loop is not None and not loop.is_closed():
             try:
                 loop.call_soon_threadsafe(event.set)
-            except RuntimeError:
-                pass
+            except RuntimeError as fallback_error:
+                logger.debug("MQTT event notification: %s", type(fallback_error).__name__)
 
     def _store_path(self) -> Path:
         return _data_dir() / "huawei_water_heater.json"
@@ -825,8 +825,8 @@ class WaterHeaterController:
             self.cancel_auto_off()
             try:
                 await self._mqtt.async_stop()
-            except Exception:
-                pass
+            except Exception as fallback_error:
+                logger.debug("MQTT logout cleanup: %s", type(fallback_error).__name__)
         return await self.status(force=True)
 
     async def select_device(self, dev_id: str) -> dict[str, Any]:
@@ -896,8 +896,8 @@ class WaterHeaterController:
         try:
             if cache_file.is_file():
                 return json.loads(cache_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as fallback_error:
+            logger.debug("profile cache decode: %s", type(fallback_error).__name__)
         url = f"{PROFILE_CDN_BASE_URL}{PROFILE_CDN_PATH.format(prod_id=prod_id)}"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "SmartHome/1.0.842"})
@@ -906,8 +906,8 @@ class WaterHeaterController:
             if isinstance(data, dict):
                 _atomic_write_json(cache_file, data)
                 return data
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("profile lookup: %s", type(fallback_error).__name__)
         return {}
 
     def _base_unconfigured(self, *, error: str | None = None, auth_expired: bool = False) -> dict[str, Any]:
@@ -1283,8 +1283,8 @@ class WaterHeaterController:
                     self._mqtt_stats["last_command_phase"] = "failed"
                     try:
                         await self._mqtt.async_stop()
-                    except Exception:
-                        pass
+                    except Exception as fallback_error:
+                        logger.debug("MQTT command cleanup: %s", type(fallback_error).__name__)
                     detail = "等待华为云端确认超时" if isinstance(exc, TimeoutError) else (str(exc) or type(exc).__name__)
                     raise WaterHeaterError(f"指令发送失败：{detail}") from exc
 

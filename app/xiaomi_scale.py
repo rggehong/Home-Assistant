@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.core.logging import get_logger
+
+logger = get_logger("xiaomi_scale")
+
 class XiaomiScaleError(RuntimeError):
     pass
 
@@ -284,8 +288,8 @@ class XiaomiScale:
             loaded = json.loads(self.preferences_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 result.update(loaded)
-        except (FileNotFoundError, OSError, json.JSONDecodeError):
-            pass
+        except (FileNotFoundError, OSError, json.JSONDecodeError) as fallback_error:
+            logger.debug("preference load; using defaults: %s", type(fallback_error).__name__)
         if result.get("display_unit") not in DISPLAY_UNITS:
             result["display_unit"] = "jin"
         if result.get("target_weight_kg") is not None:

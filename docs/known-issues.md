@@ -1,21 +1,22 @@
 # SmartHome Platform 已知问题、技术债务与遗留限制 (`docs/known-issues.md`)
 
-> 本清单如实记录T-01 及此前版本中**尚未彻底解决的 Bug、暂未实机验证的修复及架构遗留债务**，严禁掩盖或将未实机验证项标为完全正常。
+> 本清单如实记录 T-11 / T-12 / T-06 及此前版本中**尚未彻底解决的 Bug、暂未实机验证的修复及架构遗留债务**，严禁掩盖或将未实机验证项标为完全正常。
 
 ## 一、尚未彻底解决的问题（Active Issues）
 
 | 编号 | 级别 | 模块与位置 | 现象与根因 | 当前状态与建议处理 |
 | :--- | :---: | :--- | :--- | :--- |
 | **KI-01** | **P1** | `app/automation/device_hub.py`、`app/adapters/platform.py` | T-01 已让自动化与定时设备动作经 `DeviceExecutor` / `EventBus`，手动控制与场景不在本次范围 | 隔离回归通过，待授权实机验证 |
-| **KI-02** | **P1** | `app/routers/web_auth.py`（`GET /health`） | `/health` 中的 `device_count` / `online_count` 仅统计格力空调注册表（3 台），未涵盖其余 12 台多品牌设备 | 保留字段向后兼容；详细全平台健康请使用鉴权接口 `GET /api/system/diagnostics` |
 | **KI-03** | **P2** | `app/purifier_schedules.py` | 实机 `06:00` 净水机关机任务偶发 `12.82s` 后仍返回 `unconfirmed` | **T-04 已修复**（OFF 分段回读扩至 +20s 并记录原始观测态），待实机定时复核 |
-| **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 MQTT 未自动启动 | **T-03 已修复**（`lifespan` 启动期异步调用 `start_mqtt_if_authorized()`），待重启实机复核 |
-| **KI-05** | **P2** | 全项目 49 处（见 `docs/technical-debt.md`） | 仍存在 49 处裸 `except ...: pass` 静默异常与 10 个 `gree_home.*` 历史日志器 | 纳入 **T-06** 逐步补齐 `debug` 日志并切换 `smarthome.*` |
+| **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 MQTT 未自动启动 | **T-03 已修复**（`lifespan` 启动期异步调用 `start_mqtt_if_authorized()`），2026-12-29 T-01 上线后已确认启动连接，不代表持续在线 |
 | **KI-06** | **P2** | 5 套定时调度器并存 | `main.ScheduleStore`（`schedules.json`）、`purifier_schedules.py`、`water_heater_schedules.py`、`oven_schedules.py`、`timers.py`（`timers.db`）并存 | 保持数据与 API 兼容，后续统一委托 `DeviceExecutor` |
 | **KI-07** | **P3** | `app/static/` | H5 端叠加 6 份 CSS（共 10,771 行），`ui_utils.js` 尚未替代旧脚本中的重复工具函数 | 纳入 **T-07** 渐进收敛 |
 | **KI-08** | **P3** | `app/ais_light.py` | 天猫精灵蓝牙灯硬件未绑定/不可达，暂不开放自动化与定时控制 | 等待硬件替换（如米家开关）或真机绑定后再评估 |
-| **KI-09** | **P1** | `app/timers.py`、`app/scenes.py` | 普通定时动作调用 `execute_scene`，当前场景管理器只有 `run_scene`；非工作流场景可能执行失败 | 单独核对结果契约与存量任务，获确认后再改执行语义，不补发过期任务 |
-| **KI-10** | **P2** | `app/routers/web_auth.py` | 诊断接口调用不存在的 `list_automations()`，异常被捕获，规则数可能误报 0 | 单独用非空规则集回归，核对 `AutomationStore.list_rules()` |
+
+### 本次销项（隔离回归，真实设备操作仍待授权）
+- **KI-09 / T-11**：普通定时改用 `run_scene`；普通定时、工作流和自动化均检查场景的成功、失败、跳过计数。部分失败不再报成功，等待节点不计为动作成功。
+- **KI-02、KI-10 / T-12**：顶层计数仍为 AC，新增 `platform` 汇总（未知不等于离线）。诊断只读查询规则总数和启用数，数据库不可用时为 null。
+- **KI-05 / T-06**：按发布基线 AST 实测 53 处仅 pass 异常处理、9 处旧日志器，已处理并增加回归检查。
 
 ## 二、已修复但尚待实机验证的问题
 1. **米家插座自动化控制（BUG-P9-02，Commit `764870f`）**：已修复 `PlugCommand(on=val)` 及 `on`/`electric_power` 回读并通过真实负载契约测试，但尚未在实机触发一次自动化写控制验证。

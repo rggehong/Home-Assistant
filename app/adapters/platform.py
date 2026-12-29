@@ -917,6 +917,24 @@ def register_platform_adapters(container: Any, *, controllers: Any = None) -> No
         reg.register(XiaomiScaleAdapter(ctrl), device_ids=("xiaomi-scale",))
 
 
+def platform_health(container: Any, ac_total: int, ac_online: int) -> dict[str, int]:
+    """Count registered endpoints, not adapters. No polling or vendor payloads."""
+    keys = container.adapter_registry.registered_device_ids(exclude=container.gree_adapter)
+    if "ezviz" in keys:
+        keys.remove("ezviz")
+        keys.update(f"ezviz:{cam.camera_id}" for cam in container.ezviz.cameras)
+    if container.range_hood is None:
+        keys.discard("hood")
+    if container.steam_oven is None:
+        keys.discard("oven")
+    samples = container.alert_monitor.cached_connectivity()
+    online = ac_online + sum(samples.get(key) is True for key in keys)
+    offline = ac_total - ac_online + sum(samples.get(key) is False for key in keys)
+    total = ac_total + len(keys)
+    return {"device_count": total, "online_count": online, "offline_count": offline,
+            "unknown_count": total - online - offline}
+
+
 def isolated_executor(controllers: Any):
     """Compatibility for callers supplying just controllers; never use live singletons."""
     from app.adapters.gree.ac import GreeACAdapter

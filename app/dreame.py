@@ -14,6 +14,10 @@ from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field
 
+from app.core.logging import get_logger
+
+logger = get_logger("dreame")
+
 
 DREAME_IP = os.getenv("DREAME_VACUUM_IP", "192.168.0.106")
 API_SUFFIX = ".iot.dreame.tech:13267"
@@ -202,13 +206,13 @@ class DreameController:
         )
         try:
             os.chmod(temporary, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file permissions: %s", type(fallback_error).__name__)
         temporary.replace(self.path)
         try:
             os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("saved file permissions: %s", type(fallback_error).__name__)
 
     @staticmethod
     def _base_url(country: str) -> str:

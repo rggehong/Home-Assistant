@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import logging
 import os
 import secrets
 import subprocess
@@ -11,8 +10,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.logging import get_logger
 
-logger = logging.getLogger("gree_home.ais_light")
+
+logger = get_logger("ais_light")
 
 
 class AisLightError(RuntimeError):
@@ -119,8 +120,8 @@ class AisLight:
                 )
                 if "WriteValue" in out:
                     return
-            except AisLightError:
-                pass
+            except AisLightError as fallback_error:
+                logger.debug("connection check: %s", type(fallback_error).__name__)
             await asyncio.sleep(0.5)
         raise AisLightError("BlueZ 尚未完成 AIS GATT 服务发现")
 
@@ -278,8 +279,8 @@ class AisLight:
         cipher = b""
         try:
             cipher = await self._read_value(self.paths.indicate)
-        except AisLightError:
-            pass
+        except AisLightError as fallback_error:
+            logger.debug("binding challenge read: %s", type(fallback_error).__name__)
         cipher_payload = self._bind_payload(cipher, 0x11)
         pid = os.getenv("AIS_LIGHT_PID", "").strip()
         secret = os.getenv("AIS_LIGHT_SECRET", "").strip()
@@ -306,8 +307,8 @@ class AisLight:
         key_result = b""
         try:
             key_result = await self._read_value(self.paths.indicate)
-        except AisLightError:
-            pass
+        except AisLightError as fallback_error:
+            logger.debug("binding key response: %s", type(fallback_error).__name__)
         key_payload = self._bind_payload(key_result, 0x13)
         if not verified or key_payload != b"\x00":
             return {
@@ -323,8 +324,8 @@ class AisLight:
         bind_result = b""
         try:
             bind_result = await self._read_value(self.paths.indicate)
-        except AisLightError:
-            pass
+        except AisLightError as fallback_error:
+            logger.debug("binding result read: %s", type(fallback_error).__name__)
         bind_payload = self._bind_payload(bind_result, 0x15)
         return {
             "ok": bind_payload == b"\x01",

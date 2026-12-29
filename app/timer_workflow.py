@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.automation.capabilities import is_timer_action_allowed
 from app.automation.device_hub import execute_device_action, read_device_state
 from app.automation.evaluator import _compare_leaf
+from app.domain.scene_result import scene_result
 
 MAX_WORKFLOW_NODES = 24
 MAX_PARALLEL_ACTIONS = 4
@@ -335,7 +336,12 @@ async def execute_workflow_nodes(
     """Execute workflow nodes sequentially; yields a persistent checkpoint on long delays."""
     results: list[dict[str, Any]] = list(prior_results or [])
     seen_scenes = set(visited_scenes or set())
-    any_ok = any(r.get("ok") for r in results)
+    # Delay/branch/notification bookkeeping isn't a successful device action.
+    # A failed scene must still trigger on_failure after resuming a checkpoint.
+    any_ok = any(
+        r.get("partial") or (r.get("ok") and r.get("node_type") not in ("delay", "branch", "condition", "notify"))
+        for r in results
+    )
     any_fail = any(r.get("ok") is False for r in results)
     all_confirmed = all(r.get("confirmed", True) for r in results if r.get("ok"))
     errors: list[str] = [r["error"] for r in results if r.get("error")]
@@ -367,20 +373,17 @@ async def execute_workflow_nodes(
                 continue
             seen_scenes.add(sid)
             try:
-                res = await main_module.scene_manager.run_scene(sid, main_module)
-                s_ok = bool(res.get("ok", True)) if isinstance(res, dict) else True
+                outcome = scene_result(await main_module.scene_manager.run_scene(sid, main_module))
                 results.append({
-                    "node_type": "scene",
-                    "action": node,
-                    "ok": s_ok,
-                    "confirmed": s_ok,
-                    "detail": f"场景 {sid} 已执行" if s_ok else "场景部分失败",
+                    "node_type": "scene", "action": node, "ok": outcome.ok,
+                    "confirmed": outcome.confirmed, "partial": outcome.partial,
+                    "detail": outcome.error or f"场景 {sid} 已执行", "error": outcome.error,
                 })
-                if s_ok:
-                    any_ok = True
-                else:
+                any_ok |= outcome.ok or outcome.partial
+                all_confirmed &= outcome.confirmed
+                if not outcome.ok:
                     any_fail = True
-                    all_confirmed = False
+                    errors.append(outcome.error)
             except Exception as exc:
                 results.append({"node_type": "scene", "action": node, "ok": False, "confirmed": False, "error": str(exc)})
                 any_fail = True
@@ -549,6 +552,7 @@ async def execute_workflow_nodes(
                 "node_type": "parallel",
                 "action": node,
                 "ok": grp_ok,
+                "partial": 0 < ok_cnt < len(sub_recs),
                 "confirmed": grp_conf,
                 "detail": f"并行执行完成：成功 {ok_cnt}/{len(sub_recs)}",
                 "sub_results": sub_recs,

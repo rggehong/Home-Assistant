@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 import time
 from zoneinfo import ZoneInfo
@@ -18,8 +17,10 @@ from app.automation.device_hub import (
 from app.automation.evaluator import evaluate_condition, trigger_matches
 from app.automation.store import AutomationStore
 from app.automation.validator import validate_rule_integrity
+from app.domain.scene_result import scene_result
+from app.core.logging import get_logger
 
-logger = logging.getLogger("gree_home.automation.engine")
+logger = get_logger("automation.engine")
 
 # Expired delayed tasks older than this grace window on restart are marked expired instead of firing late.
 RECOVERY_GRACE_SECONDS = 120.0
@@ -492,16 +493,26 @@ class AutomationEngine:
 
             if atype == "execute_scene":
                 scene_id = act.get("scene_id")
-                if scene_id and self._main:
+                if not scene_id or not self._main:
+                    ctx["had_failure"] = True
+                    self.store.add_log(
+                        automation_id=aid, automation_name=name, execution_id=exec_id,
+                        phase="action", status="failed", summary="场景或执行环境缺失",
+                    )
+                else:
                     try:
                         res = await self._main.scene_manager.run_scene(scene_id, self._main)
+                        outcome = scene_result(res)
+                        if not outcome.ok:
+                            ctx["had_failure"] = True
+                        receipt = outcome.error or ("已确认" if outcome.confirmed else "已执行，未全部确认")
                         self.store.add_log(
                             automation_id=aid,
                             automation_name=name,
                             execution_id=exec_id,
                             phase="action",
-                            status="ok",
-                            summary=f"执行联动场景「{scene_id}」完成",
+                            status="ok" if outcome.ok else "failed",
+                            summary=f"执行联动场景「{scene_id}」{receipt}",
                             detail=res if isinstance(res, dict) else None,
                         )
                     except Exception as exc:
@@ -739,8 +750,8 @@ class AutomationEngine:
         try:
             loop = asyncio.get_running_loop()
             self._delay_handles[tid] = loop.create_task(self._wait_and_fire_task(tid))
-        except RuntimeError:
-            pass
+        except RuntimeError as fallback_error:
+            logger.debug("delay timer scheduling: %s", type(fallback_error).__name__)
 
     async def _wait_and_fire_task(self, task_id: str) -> None:
         try:
@@ -997,8 +1008,8 @@ class AutomationEngine:
                     st = await read_device_state(did, self._main, force=True)
                     snapshots[did] = st if isinstance(st, dict) else {"online": False}
                     continue
-                except Exception:
-                    pass
+                except Exception as fallback_error:
+                    logger.debug("simulation read; using cached state: %s", type(fallback_error).__name__)
             snapshots[did] = dict(self._device_states.get(did) or {"online": False})
 
         # Evaluate triggers against current real state

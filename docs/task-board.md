@@ -8,14 +8,17 @@
 | :---: | :---: | :--- | :--- | :---: | :---: |
 | **P1** | **T-01** | **统一执行器真实接管 `device_hub.py`**：消除 `device_hub.py` 与 `app/adapters/platform.py` 的 400 行重复分发逻辑，让 `automation_engine` 与 `timer_center` 真正经由 `container.device_executor` 执行并触发 `EventBus` | `app/automation/device_hub.py`、`app/adapters/platform.py`、`app/domain/executor.py` | **Codex** | ✅ T-01 交付（Python 335/335，Node 69/69） |
 | **P1** | **T-02** | **9 个 Router 解除对 `app.main` 的反向依赖**：直接使用 `core.auth` 与 `core.container`，保留入口兼容导出 | `app/routers/`、`app/main.py`、`app/core/container.py`、`app/legacy_schedules.py`、编排调用与测试 | **Codex** | ✅ 已上线 `f66b486`（Python 312/312，Node 69/69） |
-| **P1** | **T-03** | **排查华为燃气热水器重启后 MQTT `connection_state=stopped` 问题**：已新增 `start_mqtt_if_authorized()` 并在 `lifespan` 异步启动 + 停服关闭 | `app/water_heater.py`、`app/main.py` | **Antigravity** | ✅ 已完成（待重启实机复核） |
+| **P1** | **T-03** | **排查华为燃气热水器重启后 MQTT `connection_state=stopped` 问题**：已新增 `start_mqtt_if_authorized()` 并在 `lifespan` 异步启动 + 停服关闭 | `app/water_heater.py`、`app/main.py` | **Antigravity** | ✅ 已完成（T-01 重启日志确认 MQTT 已连接） |
 | **P1** | **T-04** | **优化净水机定时关机（OFF）云端延迟确认**：已扩展 OFF 分段回读窗口 `(3,4,6,7)s` 并记录原始回读状态，单测通过 | `app/purifier_schedules.py` | **Antigravity** | ✅ 已完成（待次日 06:00 实机观察） |
 | **P2** | **T-05** | **ASGI 集成与驱动契约测试**：定时中心、场景告警、电视、媒体健康、追觅、小米秤；新增 33 项，含导入期存储隔离回归 | `tests/` | **Codex** | ✅ 已完成（Python 304/304，Node 69/69） |
-| **P2** | **T-06** | **治理剩余 49 处裸 `except ...: pass` 与 10 个 `gree_home.*` 历史日志器**：按模块补齐 `logger.debug(...)` 并统一使用 `app.core.logging.get_logger()` | `app/*.py`、`app/routers/*.py` | **Codex** | 待认领 |
+| **P2** | **T-06** | **治理 53 处仅 pass 的异常处理与 9 个历史日志器**：按模块补齐 `logger.debug(...)` 并统一使用 `app.core.logging.get_logger()` | `app/*.py`、`app/routers/*.py` | **Codex** | ✅ 已完成（静态检查与脱敏回归通过） |
 | **P2** | **T-07** | **前端复用 `window.SmartHomeUI`**：5 个核心前端模块（`automations`/`timers_v2`/`ezviz_center`/`scenes_alerts`/`home_dashboard`）已统一委托 `window.SmartHomeUI.escHtml` | `app/static/` | **Antigravity** | ✅ JS 收敛完成（CSS 保持零视觉回归） |
 | **P2** | **T-08** | **配置 `scripts/monitor_stability.py --once` 定时采样**：已部署 `smarthome-monitor.timer`（每 5 分钟采样写入 `data/stability_metrics.jsonl`） | `/etc/systemd/system/smarthome-monitor.*` | **Antigravity** | ✅ 已完成并生效 |
 | **P3** | **T-09** | **真实 iPhone Safari / PWA 人工实机验收**：按 `docs/p11-iphone-acceptance-checklist.md` 核验摄像头音视频、90° 全屏与电视开机同步 | 人工实机 | **用户 + Antigravity** | ✅ 已完成（2026-12-29 实机销项） |
 | **P3** | **T-10** | **观察 7 天稳定后清理冷备旧目录 `/opt/gree-ac-control` 与旧 `gree-ac-control.service`** | 生产运维 | **用户确认后执行** | 等待观察 |
+| **P1** | **T-11** | 定时、工作流、自动化场景调用与结果判定 | 场景与调度 | **Codex** | ✅ 已完成（隔离回归通过） |
+| **P1** | **T-12** | 自动化诊断计数、平台缓存健康指标 | 诊断与告警 | **Codex** | ✅ 已完成（隔离回归通过） |
 
 ## 二、当前任务与交接
-- T-01：Codex，`codex/t01-device-executor`，基于 `f66b486`；自动化、单步定时和工作流设备动作已完成隔离回归。2026-12-29 获准合并发布；设备写操作未实机验收。复验、交接及回退说明见 [项目状态](project-status.md#测试覆盖率与门禁现状)。
+- T-11 / T-12 / T-06：Codex，`codex/t11-t12-t06`，基于 T-01 正式提交 `3ed94a9`。Python 351/351、Node 69/69。仅断网模拟场景，不补发旧任务；验收和回退见 [项目状态](project-status.md#测试覆盖率与门禁现状)。
+- T-01：Codex，`codex/t01-device-executor`，基于 `f66b486`；自动化、单步定时和工作流设备动作已完成隔离回归。2026-12-29 已上线 `3ed94a9`；设备写操作未实机验收。复验、交接及回退说明见 [项目状态](project-status.md#测试覆盖率与门禁现状)。

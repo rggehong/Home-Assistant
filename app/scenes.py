@@ -15,6 +15,9 @@ from app.aupu import AupuCommand
 from app.dreame import DreameCommand
 from app.opple import OppleCommand
 from app.water_heater import WaterHeaterCommand
+from app.core.logging import get_logger
+
+logger = get_logger("scenes")
 
 SCENE_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -108,8 +111,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         if os.path.exists(tmp_name):
             try:
                 os.unlink(tmp_name)
-            except OSError:
-                pass
+            except OSError as fallback_error:
+                logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
 
 
 class SceneManager:
@@ -343,7 +346,7 @@ class SceneManager:
             if not is_cleaning:
                 return {"target": label, "action": action, "status": "skipped", "detail": f"当前{status_text or '未在清扫'}"}
             await dreame.command(DreameCommand(action="charge"))
-            return {"target": label, "action": action, "status": "ok", "detail": "已发送回充指令"}
+            return {"target": label, "action": action, "status": "ok", "confirmed": False, "detail": "已发送回充指令"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
 

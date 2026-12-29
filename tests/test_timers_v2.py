@@ -53,7 +53,7 @@ def _fake_main() -> SimpleNamespace:
         ),
         scene_manager=SimpleNamespace(
             list_scenes=lambda: [{"id": "away", "name": "离家全关"}],
-            execute_scene=AsyncMock(return_value={"ok": True}),
+            run_scene=AsyncMock(return_value={"ok_count": 1, "failed_count": 0, "skipped_count": 0, "results": [{"status": "ok"}]}),
         ),
     )
 
