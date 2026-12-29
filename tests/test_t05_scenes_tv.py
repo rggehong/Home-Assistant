@@ -6,7 +6,7 @@ import secrets
 from unittest.mock import create_autospec, patch
 
 from tests._t05_asgi import RouteCase
-from app import main
+from app.core.container import container
 from app.alerts import AlertMonitor
 from app.scenes import SceneManager
 from app.sony import SonyError, SonyTV, TVCommand, TV_APP_PACKAGES
@@ -15,8 +15,8 @@ from app.sony import SonyError, SonyTV, TVCommand, TV_APP_PACKAGES
 class SceneAlertRoutes(RouteCase):
     def setUp(self):
         super().setUp()
-        self.scenes = self.enterContext(patch.object(main, "scene_manager", SceneManager()))
-        self.alerts = self.enterContext(patch.object(main, "alert_monitor", AlertMonitor()))
+        self.scenes = self.enterContext(patch.object(container, "scene_manager", SceneManager()))
+        self.alerts = self.enterContext(patch.object(container, "alert_monitor", AlertMonitor()))
         self.away = self.enterContext(patch.object(self.scenes, "_run_away"))
         self.post = self.enterContext(patch("app.alerts._post_feishu_sync"))
 
@@ -29,8 +29,8 @@ class SceneAlertRoutes(RouteCase):
         self.assertIn("no-store", headers["cache-control"])
         record = json.loads(raw)
         self.assertEqual([record[k] for k in ("ok_count", "skipped_count", "failed_count")], [1, 1, 1])
-        self.away.assert_awaited_once_with(main)
-        with patch.object(main, "scene_manager", SceneManager()):
+        self.away.assert_awaited_once_with(container)
+        with patch.object(container, "scene_manager", SceneManager()):
             scenes = await self.api("GET", "/api/scenes")
         self.assertEqual(next(s for s in scenes if s["id"] == "away")["last_run"], record)
 
@@ -50,7 +50,7 @@ class SceneAlertRoutes(RouteCase):
         self.assertNotIn(secret.encode(), raw)
         self.assertTrue(json.loads(raw)["secret_configured"])
         await self.api("PUT", path, {"cooldown_minutes": 4}, status=422)
-        with patch.object(main, "alert_monitor", AlertMonitor()):
+        with patch.object(container, "alert_monitor", AlertMonitor()):
             public = await self.api("GET", path)
         self.assertEqual(public, json.loads(raw))
         self.assertFalse(public["enabled"])
@@ -86,7 +86,7 @@ class SonyRoutes(RouteCase):
     def setUp(self):
         super().setUp()
         self.tv = create_autospec(SonyTV, instance=True, spec_set=True)
-        self.enterContext(patch.object(main, "sony_tv", self.tv))
+        self.enterContext(patch.object(container, "sony_tv", self.tv))
 
     async def test_standby_and_foreground_are_distinct_from_disconnection(self):
         self.tv.status.return_value = {"online": True, "power": False}

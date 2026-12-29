@@ -4,8 +4,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 from tests._t05_asgi import RouteCase
-from app import main
-from app.routers import timers
+from app.core.container import container
 from app.timers import TimerCenter
 
 
@@ -13,10 +12,10 @@ class TimerRoutes(RouteCase):
     def setUp(self):
         super().setUp()
         self.db = self.root / "timers.db"
-        self.enterContext(patch.object(timers, "timer_center", TimerCenter(self.db)))
+        self.enterContext(patch.object(container, "timer_center", TimerCenter(self.db)))
         self.execute = self.enterContext(patch("app.timers.execute_device_action", new_callable=AsyncMock))
         self.execute.return_value = {"ok": True, "confirmed": True}
-        self.enterContext(patch.object(main.plug, "command", side_effect=AssertionError("unexpected I/O")))
+        self.enterContext(patch.object(container.plug, "command", side_effect=AssertionError("unexpected I/O")))
         self.payload = {
             "name": "晚间关闭插座", "schedule_kind": "daily", "time_of_day": "21:00",
             "actions": [{"device_id": "plug", "action_type": "device_off"}],

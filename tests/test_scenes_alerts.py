@@ -17,9 +17,6 @@ from app.scenes import SceneManager
 
 def _fake_main_module():
     mod = MagicMock()
-    mod.Command = main.Command
-    mod.AupuCommand = main.AupuCommand
-    mod.OppleCommand = main.OppleCommand
     mod.registry = MagicMock()
     mod.registry.cached.return_value = [
         {"id": "living", "room": "客厅", "online": True, "power": True, "mode": "cool", "target_temperature": 26},
@@ -33,7 +30,7 @@ def _fake_main_module():
     mod.sony_tv.set_power_verified = AsyncMock(return_value={})
     mod.aupu = MagicMock()
     mod.aupu.status = AsyncMock(return_value={"configured": True, "online": True, "mode": 2})
-    mod._change_aupu = AsyncMock(return_value={})
+    mod.change_aupu = AsyncMock(return_value={})
     mod.opple_light = MagicMock()
     mod.opple_light.status = AsyncMock(return_value={"online": True, "power": True})
     mod.opple_light.command = AsyncMock(return_value={})
@@ -63,7 +60,6 @@ def _fake_main_module():
     mod.dreame = MagicMock()
     mod.dreame.status = AsyncMock(return_value={"configured": True, "online": True, "status_text": "清扫中"})
     mod.dreame.command = AsyncMock(return_value={"online": True})
-    mod.DreameCommand = main.DreameCommand
     mod.range_hood = MagicMock()
     mod.range_hood.status = AsyncMock(return_value={"configured": True, "online": True, "can_write": True, "power": True, "wind_speed": 2, "light": True})
     mod.range_hood.command = AsyncMock(return_value={"online": True})
@@ -121,7 +117,7 @@ class SceneManagerTests(unittest.IsolatedAsyncioTestCase):
         bath = await self.manager.run_scene("bath_prep", mod)
         self.assertEqual(bath["ok_count"], 2)
         mod.water_heater.command.assert_awaited_once()
-        mod._change_aupu.assert_awaited_once_with(main.AupuCommand(mode=2, light=True))
+        mod.change_aupu.assert_awaited_once_with(main.AupuCommand(mode=2, light=True))
 
         mod.sony_tv.status = AsyncMock(return_value={"online": True, "power": False})
         mod.opple_light.status = AsyncMock(return_value={"online": True, "power": False})

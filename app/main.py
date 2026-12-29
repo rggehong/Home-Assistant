@@ -2,8 +2,8 @@
 
 Phase P3 refactored Gree AC protocol/registry logic into ``app.adapters.gree.ac``,
 authentication & CSRF guards into ``app.core.auth``, and platform service wiring
-into ``app.core.container``. All legacy symbols remain re-exported here for
-100% backward compatibility with existing routers and test suites.
+into ``app.core.container``. Routers no longer depend on this entrypoint;
+legacy symbols remain re-exported for direct callers and test suites.
 """
 from __future__ import annotations
 
@@ -101,6 +101,15 @@ from app.core.auth import (
     require_token,
 )
 from app.core.container import container, get_container
+from app.legacy_schedules import (
+    AUPU_DEVICE_ID,
+    MIJIA_PLUG_DEVICE_ID,
+    SONY_TV_DEVICE_ID,
+    AupuTimedMode,
+    ScheduleCreate,
+    change_aupu,
+    _standby_command,
+)
 
 from app.alerts import AlertMonitor
 from app.scenes import SceneManager
@@ -157,31 +166,6 @@ from app.aligenie_personal import (
 logging.getLogger().setLevel(logging.INFO)
 logging.getLogger("greeclimate").setLevel(logging.WARNING)
 scheduler_logger = logging.getLogger("smarthome.scheduler")
-
-SONY_TV_DEVICE_ID = "sony-living-tv"
-MIJIA_PLUG_DEVICE_ID = "mijia-plug-3"
-AUPU_DEVICE_ID = "aupu-q360a-pro"
-
-
-class ScheduleCreate(BaseModel):
-    device_id: str
-    action: Literal["on", "off"]
-    run_at: datetime
-    label: str | None = Field(default=None, max_length=60)
-    command: dict[str, Any] | None = None
-
-
-class AupuTimedMode(BaseModel):
-    mode: int = Field(strict=True, ge=1, le=6)
-
-
-def _standby_command(action: str, command: dict[str, Any] | None) -> AupuCommand:
-    # Legacy H5 supplied only "off". Never turn an empty or contradictory
-    # schedule into a heating command, including after a restart.
-    if action != "off" or (command and command != {"mode": 0}):
-        raise ValueError("浴霸仅支持定时关机，请在浴霸面板选择具体模式开启")
-    return AupuCommand(mode=0)
-
 
 # Serialize mode changes, the associated timer changes, and due standby jobs.
 # AupuController.lock alone covers just the individual device request.
@@ -412,6 +396,9 @@ from app.timers import timer_center
 
 gree_adapter = GreeACAdapter(registry)
 container.bind_platform_services(
+    aligenie_oauth=aligenie_oauth,
+    tmall_status=tmall_status,
+    change_aupu=change_aupu,
     registry=registry,
     gree_adapter=gree_adapter,
     aupu=aupu,
@@ -449,13 +436,13 @@ async def lifespan(_: FastAPI):
     schedule_task = asyncio.create_task(schedules.run())
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
-    alert_task = asyncio.create_task(alert_monitor.run_monitor(sys.modules[__name__]))
+    alert_task = asyncio.create_task(alert_monitor.run_monitor(container))
     wh_mqtt_task = asyncio.create_task(water_heater.start_mqtt_if_authorized())
     wh_sched_task = asyncio.create_task(zero_cold_schedules.run_loop(water_heater))
     purifier_sched_task = asyncio.create_task(purifier_schedules.run_loop(purifier))
     oven_sched_task = asyncio.create_task(oven_schedules.run_loop(steam_oven))
-    auto_engine_task = asyncio.create_task(automation_engine.run_loop(sys.modules[__name__]))
-    timer_v2_task = asyncio.create_task(timer_center.run_loop(sys.modules[__name__]))
+    auto_engine_task = asyncio.create_task(automation_engine.run_loop(container))
+    timer_v2_task = asyncio.create_task(timer_center.run_loop(container))
     await ezviz.start()
     try:
         yield
@@ -512,7 +499,9 @@ app = FastAPI(
     description="Unified multi-brand smart home management platform.",
     lifespan=lifespan,
 )
+container.app_version = app.version
 STATIC_DIR = Path(__file__).with_name("static")
+container.static_dir = STATIC_DIR
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 from app.routers import ac_schedules as _ac_schedules_router
@@ -542,7 +531,7 @@ for _router_module in (
 create_schedule = _ac_schedules_router.create_schedule
 delete_schedule = _ac_schedules_router.delete_schedule
 list_schedules = _ac_schedules_router.list_schedules
-_change_aupu = _appliances_router._change_aupu
+_change_aupu = change_aupu
 aupu_command = _appliances_router.aupu_command
 aupu_timed_mode = _appliances_router.aupu_timed_mode
 _run_personal_command = _aligenie_router._run_personal_command

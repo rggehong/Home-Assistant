@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from app.domain.adapter import AdapterRegistry
@@ -42,6 +43,11 @@ class AppContainer:
     ais_light: Any = None
 
     # Application services / orchestrators
+    app_version: str = ""
+    static_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parents[1] / "static")
+    aligenie_oauth: Any = None
+    tmall_status: Any = None
+    change_aupu: Any = None
     schedules: Any = None
     scene_manager: Any = None
     alert_monitor: Any = None
@@ -85,7 +91,13 @@ class AppContainer:
         zero_cold_schedules: Any,
         purifier_schedules: Any,
         oven_schedules: Any,
+        aligenie_oauth: Any = None,
+        tmall_status: Any = None,
+        change_aupu: Any = None,
     ) -> "AppContainer":
+        self.aligenie_oauth = aligenie_oauth
+        self.tmall_status = tmall_status
+        self.change_aupu = change_aupu
         self.registry = registry
         self.gree_adapter = gree_adapter
         self.aupu = aupu

@@ -3,6 +3,10 @@
 All notable changes to the SmartHome Platform are documented in this file.
 
 ## [Unreleased]
+### Router dependencies (T-02)
+- Decoupled all nine router modules from the application entrypoint. Requests and background workers share the existing container; legacy entrypoint exports and API contracts are preserved.
+- Added eight offline checks covering import isolation, route guards, compatibility exports, sessions, skill secrets, origin checks, manual automation runs and worker wiring.
+
 ### Tests (T-05)
 - Added 33 offline tests for timers, scenes and alerts, Sony TV, camera and scale APIs, Dreame and Xiaomi driver contracts, and import-time data isolation.
 - Isolated vendor stores before application import and restored browser globals in three Node VM fixtures. No production code changes.

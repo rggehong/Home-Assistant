@@ -9,7 +9,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.adapters.gree.ac import Command
 from app.ailink_kitchen import RangeHoodCommand, SteamOvenCommand
+from app.aupu import AupuCommand
+from app.dreame import DreameCommand
+from app.opple import OppleCommand
 from app.water_heater import WaterHeaterCommand
 
 SCENE_DEFINITIONS: list[dict[str, Any]] = [
@@ -192,7 +196,7 @@ class SceneManager:
         if not device.get("power"):
             return {"target": label, "action": "关机", "status": "skipped", "detail": "已处于关机状态"}
         try:
-            await main_module.registry.command(device["id"], main_module.Command(power=False))
+            await main_module.registry.command(device["id"], Command(power=False))
             return {"target": label, "action": "关机", "status": "ok", "detail": "已确认关机"}
         except Exception as exc:
             return {"target": label, "action": "关机", "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -207,7 +211,7 @@ class SceneManager:
         try:
             await main_module.registry.command(
                 living["id"],
-                main_module.Command(power=True, mode=mode, target_temperature=temp, fan_speed="auto"),
+                Command(power=True, mode=mode, target_temperature=temp, fan_speed="auto"),
             )
             mode_label = "制冷" if mode == "cool" else "制热"
             return {"target": "客厅空调", "action": f"{mode_label} {temp:g}℃", "status": "ok", "detail": "已回读确认"}
@@ -250,7 +254,7 @@ class SceneManager:
             cmd_kwargs: dict[str, Any] = {"mode": mode}
             if light is not None:
                 cmd_kwargs["light"] = light
-            await main_module._change_aupu(main_module.AupuCommand(**cmd_kwargs))
+            await main_module.change_aupu(AupuCommand(**cmd_kwargs))
             return {"target": label, "action": action_label, "status": "ok", "detail": f"已确认{action_label}"}
         except Exception as exc:
             return {"target": label, "action": action_label, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -279,7 +283,7 @@ class SceneManager:
                 kwargs["brightness"] = brightness
             if color_temperature is not None:
                 kwargs["color_temperature"] = color_temperature
-            await main_module.opple_light.command(main_module.OppleCommand(**kwargs))
+            await main_module.opple_light.command(OppleCommand(**kwargs))
             return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -338,7 +342,7 @@ class SceneManager:
             is_cleaning = any(word in status_text for word in ("清扫", "扫拖", "拖地", "工作"))
             if not is_cleaning:
                 return {"target": label, "action": action, "status": "skipped", "detail": f"当前{status_text or '未在清扫'}"}
-            await dreame.command(main_module.DreameCommand(action="charge"))
+            await dreame.command(DreameCommand(action="charge"))
             return {"target": label, "action": action, "status": "ok", "detail": "已发送回充指令"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}

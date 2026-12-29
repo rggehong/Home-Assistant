@@ -8,7 +8,7 @@ import secrets
 from unittest.mock import AsyncMock, patch
 
 from tests._t05_asgi import RouteCase
-from app import main
+from app.core.container import container
 from app.dreame import DreameController, DreameError
 from app.xiaomi_scale import XiaomiScale, XiaomiScaleError
 
@@ -16,7 +16,7 @@ from app.xiaomi_scale import XiaomiScale, XiaomiScaleError
 class DreameRoutes(RouteCase):
     def setUp(self):
         super().setUp()
-        self.robot = self.enterContext(patch.object(main, "dreame", DreameController()))
+        self.robot = self.enterContext(patch.object(container, "dreame", DreameController()))
         self.config = {"did": "fixture", "refresh_token": secrets.token_urlsafe()}
         self.load = self.enterContext(patch.object(self.robot, "_load", return_value=self.config))
         self.send = self.enterContext(patch.object(self.robot, "_send", side_effect=AssertionError("unexpected I/O")))
@@ -88,7 +88,7 @@ class DreameRoutes(RouteCase):
 class ScaleRoutes(RouteCase):
     def setUp(self):
         super().setUp()
-        self.scale = self.enterContext(patch.object(main, "xiaomi_scale", XiaomiScale()))
+        self.scale = self.enterContext(patch.object(container, "xiaomi_scale", XiaomiScale()))
         self.scale.mac = "00:00:00:00:00:00"
         self.scale.history_path = self.root / "weights.jsonl"
         self.scale.preferences_path = self.root / "preferences.json"

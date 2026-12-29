@@ -8,43 +8,44 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app import main
+from app.core import auth
+from app.core.container import container
 from app.ezviz_cloud import EzvizCloudError
 
 router = APIRouter()
 
 
-@router.get("/api/xiaomi-scale", dependencies=[Depends(main.require_token)])
+@router.get("/api/xiaomi-scale", dependencies=[Depends(auth.require_token)])
 async def xiaomi_scale_status(scan_seconds: int = 0) -> dict[str, Any]:
-    return await main.xiaomi_scale.status(scan_seconds=scan_seconds)
+    return await container.xiaomi_scale.status(scan_seconds=scan_seconds)
 
 
-@router.get("/api/xiaomi-scale/history", dependencies=[Depends(main.require_token)])
+@router.get("/api/xiaomi-scale/history", dependencies=[Depends(auth.require_token)])
 async def xiaomi_scale_history(limit: int = 50) -> list[dict[str, Any]]:
-    return main.xiaomi_scale.history(limit)
+    return container.xiaomi_scale.history(limit)
 
 
-@router.get("/api/xiaomi-scale/summary", dependencies=[Depends(main.require_token)])
+@router.get("/api/xiaomi-scale/summary", dependencies=[Depends(auth.require_token)])
 async def xiaomi_scale_summary(days: int = 90) -> dict[str, Any]:
-    return main.xiaomi_scale.summary(days)
+    return container.xiaomi_scale.summary(days)
 
 
-@router.get("/api/xiaomi-scale/preferences", dependencies=[Depends(main.require_token)])
+@router.get("/api/xiaomi-scale/preferences", dependencies=[Depends(auth.require_token)])
 async def xiaomi_scale_preferences() -> dict[str, Any]:
-    return main.xiaomi_scale.preferences()
+    return container.xiaomi_scale.preferences()
 
 
-@router.put("/api/xiaomi-scale/preferences", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.put("/api/xiaomi-scale/preferences", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def update_xiaomi_scale_preferences(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        return main.xiaomi_scale.update_preferences(payload)
+        return container.xiaomi_scale.update_preferences(payload)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/api/xiaomi-scale/export", dependencies=[Depends(main.require_token)])
+@router.get("/api/xiaomi-scale/export", dependencies=[Depends(auth.require_token)])
 async def xiaomi_scale_export(format: str = "csv", days: int = 3650) -> Response:
-    rows = main.xiaomi_scale.export_rows(days)
+    rows = container.xiaomi_scale.export_rows(days)
     if format.lower() == "json":
         return JSONResponse(rows, headers={"Content-Disposition": "attachment; filename=xiaomi-scale-history.json"})
     if format.lower() != "csv":
@@ -76,19 +77,19 @@ def _handle_ezviz_error(exc: Exception) -> None:
     raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.get("/api/ezviz", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz", dependencies=[Depends(auth.require_token)])
 async def ezviz_status(force: bool = False) -> dict[str, Any]:
-    return await main.ezviz.status(force_cloud=force)
+    return await container.ezviz.status(force_cloud=force)
 
 
-@router.get("/api/ezviz/captures", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/captures", dependencies=[Depends(auth.require_token)])
 async def ezviz_list_captures(camera_id: str | None = None, limit: int = 30) -> dict[str, Any]:
-    return {"captures": main.ezviz.cloud.store.list_captures(camera_id=camera_id, limit=limit)}
+    return {"captures": container.ezviz.cloud.store.list_captures(camera_id=camera_id, limit=limit)}
 
 
-@router.get("/api/ezviz/captures/{capture_id}/image", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/captures/{capture_id}/image", dependencies=[Depends(auth.require_token)])
 async def ezviz_capture_image(capture_id: str) -> Response:
-    path = main.ezviz.cloud.store.get_capture_file(capture_id)
+    path = container.ezviz.cloud.store.get_capture_file(capture_id)
     if not path:
         raise HTTPException(status_code=404, detail="capture not found")
     return Response(
@@ -100,44 +101,44 @@ async def ezviz_capture_image(capture_id: str) -> Response:
 
 @router.delete(
     "/api/ezviz/captures/{capture_id}",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_delete_capture(capture_id: str) -> dict[str, Any]:
-    deleted = main.ezviz.cloud.store.delete_capture(capture_id)
+    deleted = container.ezviz.cloud.store.delete_capture(capture_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="capture not found")
     return {"ok": True, "id": capture_id}
 
 
-@router.get("/api/ezviz/events", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/events", dependencies=[Depends(auth.require_token)])
 async def ezviz_events(camera_id: str | None = None, limit: int = 40, sync: bool = False) -> dict[str, Any]:
-    if sync and main.ezviz.cloud.configured:
+    if sync and container.ezviz.cloud.configured:
         try:
-            await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-            await main.ezviz.cloud.sync_alarms(main.ezviz.cameras)
+            await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+            await container.ezviz.cloud.sync_alarms(container.ezviz.cameras)
         except Exception:
             pass
-    events = main.ezviz.cloud.store.list_events(camera_id=camera_id, limit=limit)
+    events = container.ezviz.cloud.store.list_events(camera_id=camera_id, limit=limit)
     unread = sum(1 for e in events if not e.get("acknowledged"))
     return {"events": events, "unread_count": unread}
 
 
 @router.post(
     "/api/ezviz/events/ack",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_ack_events(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     event_id = (payload or {}).get("event_id")
-    count = main.ezviz.cloud.store.ack_events(str(event_id) if event_id else None)
+    count = container.ezviz.cloud.store.ack_events(str(event_id) if event_id else None)
     return {"ok": True, "acknowledged": count}
 
 
-@router.get("/api/ezviz/stats", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/stats", dependencies=[Depends(auth.require_token)])
 async def ezviz_api_stats(days: int = 7) -> dict[str, Any]:
-    return main.ezviz.cloud.store.get_api_stats(days=days)
+    return container.ezviz.cloud.store.get_api_stats(days=days)
 
 
-@router.get("/api/ezviz/templates", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/templates", dependencies=[Depends(auth.require_token)])
 async def ezviz_automation_templates() -> dict[str, Any]:
     """Opt-in camera automation templates (never auto-enabled; user confirms before creation)."""
     return {
@@ -215,10 +216,10 @@ async def ezviz_automation_templates() -> dict[str, Any]:
     }
 
 
-@router.get("/api/ezviz/{camera_id}/snapshot", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/{camera_id}/snapshot", dependencies=[Depends(auth.require_token)])
 async def ezviz_snapshot(camera_id: str, quality: str = "sub") -> Response:
     try:
-        image = await main.ezviz.snapshot(camera_id, quality=quality)
+        image = await container.ezviz.snapshot(camera_id, quality=quality)
     except Exception as exc:
         _handle_ezviz_error(exc)
     return Response(
@@ -235,26 +236,26 @@ STREAM_HEADERS = {
 }
 
 
-@router.get("/api/ezviz/{camera_id}/stream-info", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/{camera_id}/stream-info", dependencies=[Depends(auth.require_token)])
 async def ezviz_stream_info(camera_id: str, quality: str = "sub") -> dict[str, Any]:
     try:
-        return await main.ezviz.probe_stream_info(camera_id, quality=quality)
+        return await container.ezviz.probe_stream_info(camera_id, quality=quality)
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.get(
     "/api/ezviz/{camera_id}/live.mjpeg",
-    dependencies=[Depends(main.require_token)],
+    dependencies=[Depends(auth.require_token)],
 )
 async def ezviz_live(camera_id: str, quality: str = "sub") -> StreamingResponse:
     try:
-        main.ezviz._get_camera(camera_id)
-        main.ezviz._assert_not_private(camera_id)
+        container.ezviz._get_camera(camera_id)
+        container.ezviz._assert_not_private(camera_id)
     except Exception as exc:
         _handle_ezviz_error(exc)
     return StreamingResponse(
-        main.ezviz.mjpeg_stream(camera_id, quality=quality),
+        container.ezviz.mjpeg_stream(camera_id, quality=quality),
         media_type="multipart/x-mixed-replace; boundary=camera",
         headers=STREAM_HEADERS,
     )
@@ -262,16 +263,16 @@ async def ezviz_live(camera_id: str, quality: str = "sub") -> StreamingResponse:
 
 @router.get(
     "/api/ezviz/{camera_id}/live.mp4",
-    dependencies=[Depends(main.require_token)],
+    dependencies=[Depends(auth.require_token)],
 )
 async def ezviz_live_mp4(camera_id: str, quality: str = "sub", audio: bool = True) -> StreamingResponse:
     try:
-        main.ezviz._get_camera(camera_id)
-        main.ezviz._assert_not_private(camera_id)
+        container.ezviz._get_camera(camera_id)
+        container.ezviz._assert_not_private(camera_id)
     except Exception as exc:
         _handle_ezviz_error(exc)
     return StreamingResponse(
-        main.ezviz.fmp4_stream(camera_id, quality=quality, audio=audio),
+        container.ezviz.fmp4_stream(camera_id, quality=quality, audio=audio),
         media_type="video/mp4",
         headers=STREAM_HEADERS,
     )
@@ -279,16 +280,16 @@ async def ezviz_live_mp4(camera_id: str, quality: str = "sub", audio: bool = Tru
 
 @router.get(
     "/api/ezviz/{camera_id}/live.mp3",
-    dependencies=[Depends(main.require_token)],
+    dependencies=[Depends(auth.require_token)],
 )
 async def ezviz_live_mp3(camera_id: str) -> StreamingResponse:
     try:
-        main.ezviz._get_camera(camera_id)
-        main.ezviz._assert_not_private(camera_id)
+        container.ezviz._get_camera(camera_id)
+        container.ezviz._assert_not_private(camera_id)
     except Exception as exc:
         _handle_ezviz_error(exc)
     return StreamingResponse(
-        main.ezviz.audio_stream(camera_id),
+        container.ezviz.audio_stream(camera_id),
         media_type="audio/mpeg",
         headers=STREAM_HEADERS,
     )
@@ -296,7 +297,7 @@ async def ezviz_live_mp3(camera_id: str) -> StreamingResponse:
 
 @router.post(
     "/api/ezviz/{camera_id}/capture",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_capture(camera_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     body = payload or {}
@@ -304,7 +305,7 @@ async def ezviz_capture(camera_id: str, payload: dict[str, Any] | None = None) -
     source = str(body.get("source") or "local_rtsp")
     note = str(body.get("note") or "")
     try:
-        item = await main.ezviz.capture_and_save(camera_id, quality=quality, note=note, source=source)
+        item = await container.ezviz.capture_and_save(camera_id, quality=quality, note=note, source=source)
         return {"ok": True, "capture": item}
     except Exception as exc:
         _handle_ezviz_error(exc)
@@ -312,66 +313,66 @@ async def ezviz_capture(camera_id: str, payload: dict[str, Any] | None = None) -
 
 @router.post(
     "/api/ezviz/{camera_id}/privacy",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_set_privacy(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        cam = main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.set_privacy(camera_id, cam.name, bool(payload.get("enabled")))
+        cam = container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.set_privacy(camera_id, cam.name, bool(payload.get("enabled")))
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.post(
     "/api/ezviz/{camera_id}/defence",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_set_defence(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        cam = main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.set_defence(camera_id, cam.name, bool(payload.get("enabled")))
+        cam = container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.set_defence(camera_id, cam.name, bool(payload.get("enabled")))
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.post(
     "/api/ezviz/{camera_id}/indicator-light",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_set_light(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.set_indicator_light(camera_id, bool(payload.get("enabled")))
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.set_indicator_light(camera_id, bool(payload.get("enabled")))
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.post(
     "/api/ezviz/{camera_id}/mirror",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_mirror(camera_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
         cmd = (payload or {}).get("command", "center")
-        return await main.ezviz.cloud.mirror_flip(camera_id, cmd)
+        return await container.ezviz.cloud.mirror_flip(camera_id, cmd)
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.post(
     "/api/ezviz/{camera_id}/ptz/start",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_ptz_start(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.ptz_start(
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.ptz_start(
             camera_id,
             payload.get("direction", "left"),
             speed=int(payload.get("speed", 1)),
@@ -383,61 +384,61 @@ async def ezviz_ptz_start(camera_id: str, payload: dict[str, Any]) -> dict[str, 
 
 @router.post(
     "/api/ezviz/{camera_id}/ptz/stop",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_ptz_stop(camera_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
         direction = (payload or {}).get("direction")
-        return await main.ezviz.cloud.ptz_stop(camera_id, direction=direction)
+        return await container.ezviz.cloud.ptz_stop(camera_id, direction=direction)
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
-@router.get("/api/ezviz/{camera_id}/presets", dependencies=[Depends(main.require_token)])
+@router.get("/api/ezviz/{camera_id}/presets", dependencies=[Depends(auth.require_token)])
 async def ezviz_list_presets(camera_id: str) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
+        container.ezviz._get_camera(camera_id)
     except Exception as exc:
         _handle_ezviz_error(exc)
-    return {"presets": main.ezviz.cloud.store.list_presets(camera_id)}
+    return {"presets": container.ezviz.cloud.store.list_presets(camera_id)}
 
 
 @router.post(
     "/api/ezviz/{camera_id}/presets",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_add_preset(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.add_preset(camera_id, str(payload.get("name") or ""))
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.add_preset(camera_id, str(payload.get("name") or ""))
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.post(
     "/api/ezviz/{camera_id}/presets/{index}/move",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_move_preset(camera_id: str, index: int) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.move_preset(camera_id, index)
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.move_preset(camera_id, index)
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.patch(
     "/api/ezviz/{camera_id}/presets/{index}",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_rename_preset(camera_id: str, index: int, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        saved = main.ezviz.cloud.store.upsert_preset(camera_id, index, str(payload.get("name") or ""))
+        container.ezviz._get_camera(camera_id)
+        saved = container.ezviz.cloud.store.upsert_preset(camera_id, index, str(payload.get("name") or ""))
         return {"ok": True, "preset": saved}
     except Exception as exc:
         _handle_ezviz_error(exc)
@@ -445,30 +446,30 @@ async def ezviz_rename_preset(camera_id: str, index: int, payload: dict[str, Any
 
 @router.delete(
     "/api/ezviz/{camera_id}/presets/{index}",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_delete_preset(camera_id: str, index: int) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
-        return await main.ezviz.cloud.delete_preset(camera_id, index)
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        return await container.ezviz.cloud.delete_preset(camera_id, index)
     except Exception as exc:
         _handle_ezviz_error(exc)
 
 
 @router.post(
     "/api/ezviz/{camera_id}/playback",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def ezviz_playback(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        main.ezviz._get_camera(camera_id)
-        await main.ezviz.cloud.sync(main.ezviz.cameras, force=False)
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
         start_time = str(payload.get("start_time") or "").strip()
         stop_time = str(payload.get("stop_time") or "").strip()
         if not start_time or not stop_time:
             raise ValueError("start_time 和 stop_time 不能为空")
         source = str(payload.get("source") or "local")
-        return await main.ezviz.cloud.get_playback_address(camera_id, start_time, stop_time, source=source)
+        return await container.ezviz.cloud.get_playback_address(camera_id, start_time, stop_time, source=source)
     except Exception as exc:
         _handle_ezviz_error(exc)

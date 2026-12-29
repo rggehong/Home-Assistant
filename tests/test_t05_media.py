@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tests._env import ensure_isolated_data_dir
 from tests._t05_asgi import RouteCase
-from app import main
+from app.core.container import container
 from app.ezviz import CameraConfig, EzvizService
 from app.ezviz_cloud import EzvizCloudClient, EzvizStore
 
@@ -15,9 +15,9 @@ from app.ezviz_cloud import EzvizCloudClient, EzvizStore
 class VendorStorageIsolation(unittest.TestCase):
     def test_import_time_singletons_use_the_test_directory(self):
         root = Path(ensure_isolated_data_dir()).resolve()
-        store = main.ezviz.cloud.store
-        for path in (store.db_path, store.capture_dir, main.xiaomi_scale.history_path,
-                     main.xiaomi_scale.preferences_path):
+        store = container.ezviz.cloud.store
+        for path in (store.db_path, store.capture_dir, container.xiaomi_scale.history_path,
+                     container.xiaomi_scale.preferences_path):
             with self.subTest(name=path.name):
                 self.assertTrue(path.resolve().is_relative_to(root))
 
@@ -31,7 +31,7 @@ class CameraRoutes(RouteCase):
             self.camera = EzvizService()
         config = CameraConfig("test", "门口", "192.0.2.1", "")
         self.enterContext(patch("app.ezviz._camera_config", return_value=(config,)))
-        self.enterContext(patch.object(main, "ezviz", self.camera))
+        self.enterContext(patch.object(container, "ezviz", self.camera))
         self.sync = self.enterContext(patch.object(self.cloud, "sync"))
         self.call = self.enterContext(patch.object(self.cloud, "api_call", side_effect=AssertionError("unexpected cloud I/O")))
         self.verify = self.enterContext(patch.object(self.camera, "_verified", side_effect=AssertionError("unexpected camera I/O")))

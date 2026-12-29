@@ -1,8 +1,14 @@
 """Verify all domain routers register the complete expected route table."""
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+
+from fastapi.routing import APIRoute
 
 import tests._env  # noqa: F401
 from app import main
+from app.core import auth
 
 EXPECTED_ROUTES = [
     ('DELETE', '/api/automations/{automation_id}'),
@@ -175,3 +181,34 @@ class RouterRegistrationTests(unittest.TestCase):
             if method not in ("HEAD", "OPTIONS")
         )
         self.assertEqual(actual, EXPECTED_ROUTES)
+
+    def test_routers_import_without_bootstrapping_application(self):
+        # In-process imports would be hidden by the already initialized app.
+        check = """
+import importlib, pkgutil, sys
+import tests._env
+import app.routers
+for info in pkgutil.iter_modules(app.routers.__path__, 'app.routers.'):
+    importlib.import_module(info.name)
+    if 'app.main' in sys.modules:
+        raise RuntimeError(f'{info.name} loaded the application entrypoint')
+"""
+        subprocess.run(
+            [sys.executable, "-B", "-c", check],
+            cwd=Path(__file__).resolve().parents[1], check=True, timeout=20,
+        )
+
+    def test_api_authentication_dependency_contract(self):
+        setup = {"/api/aligenie/setup", "/api/aligenie/personal/setup"}
+        for route in main.app.routes:
+            if not isinstance(route, APIRoute) or not route.path.startswith("/api/"):
+                continue
+            with self.subTest(path=route.path, methods=route.methods):
+                guards = [dep.call for dep in route.dependant.dependencies]
+                expected = []
+                if route.path not in {"/api/auth/login", "/api/auth/status"}:
+                    if route.path != "/api/auth/logout":
+                        expected.append(auth.require_token)
+                    if route.path in setup or "GET" not in route.methods:
+                        expected.append(auth.require_same_origin)
+                self.assertEqual(guards, expected)

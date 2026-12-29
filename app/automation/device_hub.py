@@ -550,6 +550,8 @@ async def execute_device_action(
                 return {"ok": False, "confirmed": False, "offline": False, "state": {}, "error": "蓝牙灯具(ais-light)尚未完成实机绑定验证，暂不开放自动化控制"}
 
             if device_id.startswith("ac:"):
+                from app.adapters.gree.ac import Command
+
                 ac_id = device_id.split(":", 1)[1]
                 kwargs: dict[str, Any] = {}
                 if action_type == "device_on":
@@ -560,7 +562,7 @@ async def execute_device_action(
                     kwargs["power"] = True
                     kwargs["mode"] = _norm_enum_val(value)
                 elif prop == "target_temperature":
-                    # BUG-2 FIX: main.Command uses `target_temperature`, not `temperature`
+                    # BUG-2 FIX: Command uses `target_temperature`, not `temperature`
                     kwargs["target_temperature"] = float(value)
                 elif prop in ("fan_speed", "vertical_swing", "horizontal_swing", "auxiliary_heat_mode"):
                     kwargs[prop] = _norm_enum_val(value)
@@ -573,7 +575,7 @@ async def execute_device_action(
                     if not ok_m:
                         return {"ok": False, "confirmed": False, "offline": False, "state": state, "error": err_m}
                 res = await asyncio.wait_for(
-                    main_module.registry.command(ac_id, main_module.Command(**kwargs)),
+                    main_module.registry.command(ac_id, Command(**kwargs)),
                     timeout=timeout,
                 )
                 # BUG-3 FIX: verify readback matches every requested field

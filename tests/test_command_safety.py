@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 import tests._env  # noqa: F401
 from app import main
+from app.core.container import container
 from app.aupu import AupuController
 
 
@@ -20,8 +21,9 @@ class CommandSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.store = main.ScheduleStore.__new__(main.ScheduleStore)
         self.store.path = Path(folder) / "schedules.json"
         self.store.items = {}
-        self.enterContext(patch.object(main, "schedules", self.store))
+        self.enterContext(patch.object(container, "schedules", self.store))
         self.enterContext(patch.object(main, "aupu_mode_lock", asyncio.Lock()))
+        self.enterContext(patch.object(container, "aupu_mode_lock", main.aupu_mode_lock))
         self.enterContext(patch.object(main.aupu, "status", AsyncMock(
             return_value={"configured": True, "online": True, "mode": 0})))
         self.write = self.enterContext(patch.object(main.aupu, "command", AsyncMock(
