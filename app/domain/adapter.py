@@ -79,6 +79,10 @@ class AdapterRegistry:
                 return self._adapters[paid]
         return None
 
+    def registered_device_ids(self, *, exclude: BaseDeviceAdapter | None = None) -> set[str]:
+        """Explicit IDs only; prefixes and adapter counts are not device counts."""
+        return {key for key, aid in self._device_map.items() if self._adapters.get(aid) is not exclude}
+
     def list_adapters(self) -> list[dict[str, Any]]:
         return [
             {

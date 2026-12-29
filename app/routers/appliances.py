@@ -27,6 +27,9 @@ from app.water_heater import (
     WaterHeaterError,
     WaterHeaterSelectRequest,
 )
+from app.core.logging import get_logger
+
+logger = get_logger("routers.appliances")
 
 router = APIRouter()
 
@@ -58,8 +61,8 @@ async def aupu_command(payload: AupuCommand) -> dict[str, Any]:
         res = await container.change_aupu(payload)
         try:
             container.automation_engine.on_manual_control("aupu", payload.model_dump(exclude_none=True))
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("manual mode notification: %s", type(fallback_error).__name__)
         return res
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -75,7 +78,9 @@ async def aupu_timed_mode(payload: AupuTimedMode) -> dict[str, Any]:
 
 @router.get("/api/hotata", dependencies=[Depends(auth.require_token)])
 async def hotata_status() -> dict[str, Any]:
-    return await container.hotata.status()
+    state = await container.hotata.status()
+    container.alert_monitor.observe_connectivity("hotata", state)
+    return state
 
 
 @router.post("/api/hotata/login", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
@@ -113,8 +118,8 @@ async def plug_command(payload: PlugCommand) -> dict[str, Any]:
         res = await container.plug.command(payload)
         try:
             container.automation_engine.on_manual_control("plug", payload.model_dump(exclude_none=True))
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("manual plug notification: %s", type(fallback_error).__name__)
         return res
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -131,8 +136,8 @@ async def opple_command(payload: OppleCommand) -> dict[str, Any]:
         res = await container.opple_light.command(payload)
         try:
             container.automation_engine.on_manual_control("opple", payload.model_dump(exclude_none=True))
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("manual light notification: %s", type(fallback_error).__name__)
         return res
     except OppleError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -225,8 +230,8 @@ async def purifier_command(payload: PurifierCommand, request: Request, response:
         res = await container.purifier.set_control(payload)
         try:
             container.automation_engine.on_manual_control("purifier", payload.model_dump(exclude_none=True))
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            logger.debug("manual purifier notification: %s", type(fallback_error).__name__)
         return res
     except PurifierControlError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -407,7 +412,9 @@ async def tmall_devices_status() -> dict[str, Any]:
 
 @router.get("/api/dreame", dependencies=[Depends(auth.require_token)])
 async def dreame_status() -> dict[str, Any]:
-    return await container.dreame.status()
+    state = await container.dreame.status()
+    container.alert_monitor.observe_connectivity("dreame", state)
+    return state
 
 
 @router.post("/api/dreame/login", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])

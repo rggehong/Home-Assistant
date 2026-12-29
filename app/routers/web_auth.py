@@ -10,8 +10,12 @@ from typing import Any
 from fastapi import Depends, APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
+from app.adapters.platform import platform_health
 from app.core import auth
 from app.core.container import container
+from app.core.logging import get_logger
+
+logger = get_logger("routers.web_auth")
 
 router = APIRouter()
 _PROCESS_STARTED_AT = time.monotonic()
@@ -62,6 +66,8 @@ async def health() -> dict[str, Any]:
         "ok": True,
         "version": container.app_version,
         "uptime_seconds": int(max(0.0, time.monotonic() - _PROCESS_STARTED_AT)),
+        "device_count_scope": "ac_registry",
+        "platform": platform_health(container, ac_total, ac_online),
         "device_count": ac_total,
         "online_count": ac_online,
         "adapter_count": len(adapters),
@@ -80,16 +86,16 @@ async def system_diagnostics() -> dict[str, Any]:
     fd_count = None
     try:
         fd_count = len(_os.listdir(f"/proc/{pid}/fd"))
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        logger.debug("file descriptor count: %s", type(fallback_error).__name__)
     rss_mb = None
     try:
         for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.startswith("VmRSS:"):
                 rss_mb = round(int(line.split()[1]) / 1024.0, 2)
                 break
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        logger.debug("resident memory size: %s", type(fallback_error).__name__)
 
     adapters = container.adapter_registry.list_adapters()
     ac_cached = container.registry.cached()
@@ -99,14 +105,14 @@ async def system_diagnostics() -> dict[str, Any]:
     # Timer & automation runtime summaries (read-only, non-blocking)
     timer_summary: dict[str, Any] = {}
     try:
-        timer_summary = container.timer_center.summary()
-    except Exception:
-        pass
-    auto_count = 0
+        timer_summary = await asyncio.to_thread(container.timer_center.summary)
+    except Exception as fallback_error:
+        logger.debug("timer summary: %s", type(fallback_error).__name__)
+    auto_count = auto_enabled = None
     try:
-        auto_count = len(container.automation_engine.store.list_automations())
-    except Exception:
-        pass
+        auto_count, auto_enabled = await asyncio.to_thread(container.automation_engine.store.rule_counts)
+    except Exception as fallback_error:
+        logger.debug("automation counts: %s", type(fallback_error).__name__)
 
     # SQLite DB presence & size
     data_dir = Path(_os.getenv("SMARTHOME_DATA_DIR") or _os.getenv("GREE_DATA_DIR") or str(Path(__file__).resolve().parents[2] / "data"))
@@ -130,6 +136,7 @@ async def system_diagnostics() -> dict[str, Any]:
             "count": len(adapters),
             "items": adapters,
         },
+        "platform": platform_health(container, len(ac_cached), ac_online),
         "ac_registry": {
             "discovered": len(ac_cached),
             "online": ac_online,
@@ -138,6 +145,7 @@ async def system_diagnostics() -> dict[str, Any]:
         "schedulers": {
             "timers_v2": timer_summary,
             "automation_rules": auto_count,
+            "automation_enabled": auto_enabled,
             "legacy_schedules": len(container.schedules.items),
         },
         "databases": dbs,

@@ -8,7 +8,7 @@
 | TD-04 | P1/必须 | 工程文档与约束 | 缺少 `AGENTS.md` / `CHANGELOG.md` / `docs/` | 完整工程规范体系 | **P1 已完成** |
 | TD-05 | P2/建议 | 多调度器并存 | 5 套定时存储并存 | 保持 API/数据兼容，内部收敛复用统一执行器 | 规划中（P4/P6） |
 | TD-06 | P2/建议 | 前端 CSS 叠加 | H5 端 6 份 CSS 叠加超 1 万行 | 抽取公共组件与 Design Tokens 清理冗余覆盖 | 规划中（P5） |
-| TD-07 | P3/建议 | 静默异常 | 19 处 `except Exception: pass` 缺少 debug 日志 | 补齐 `logger.debug` 与结构化错误 | 规划中（P7） |
+| TD-07 | P3/建议 | 静默异常 | 53 处仅 pass 的异常处理、9 个旧日志器 | 仅记录操作与异常类型；统一使用 `get_logger` | T-06 已完成，新增 AST 守卫 |
 | TD-08 | P2/后续 | 线上路径/服务名 | `/opt/gree-ac-control` 与 `gree-ac-control.service` | 窗口期按 `docs/deployment.md` 平滑迁至 `/opt/smarthome` + `smarthome.service` | 方案已就绪，待窗口期执行 |
 
 ## P7 治理收口记录 (2026-12-29)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import re
 import tempfile
@@ -14,7 +13,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-logger = logging.getLogger("gree_home.wh_scheduler")
+from app.core.logging import get_logger
+
+logger = get_logger("wh_scheduler")
 
 CHINA_TZ = timezone(timedelta(hours=8))
 
@@ -84,8 +85,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     except Exception:
         try:
             os.unlink(tmp_name)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
         raise
 
 

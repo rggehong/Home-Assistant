@@ -5,7 +5,9 @@ import logging
 import re
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(accessToken|appSecret|client_secret|password|token|authorization)([=:\s]+)([^\s,&\"'}]+)", re.I), r"\1\2***"),
+    # Redact complete quoted values (dict/JSON), then ordinary key=value fields.
+    (re.compile(r"""((?:access_?token|refresh_?token|app_?secret|client_secret|password|token|authorization|x-api-token)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:Bearer\s+|Basic\s+)?[^\s,&"'}]+)""", re.I), r"\1***"),
+    (re.compile(r"(accessToken|appSecret|client_secret|password|token|authorization)(\s+)([^\s,&\"'}]+)", re.I), r"\1\2***"),
     (re.compile(r"(rtsp://)([^:@/\s]+):([^@/\s]+)@", re.I), r"\1\2:***@"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.I), r"\1***"),
 )
@@ -21,13 +23,13 @@ def scrub_secrets(text: str) -> str:
 
 class SecretScrubFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = scrub_secrets(record.msg)
-        if record.args:
-            if isinstance(record.args, tuple):
-                record.args = tuple(scrub_secrets(a) if isinstance(a, str) else a for a in record.args)
-            elif isinstance(record.args, dict):
-                record.args = {k: (scrub_secrets(v) if isinstance(v, str) else v) for k, v in record.args.items()}
+        # Render once. Scrubbing a format string before interpolation can erase
+        # placeholders or leave a credential split across message and arguments.
+        try:
+            record.msg = scrub_secrets(record.getMessage())
+        except (TypeError, ValueError, KeyError):
+            record.msg = "Invalid log format; arguments omitted"
+        record.args = ()
         return True
 
 

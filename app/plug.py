@@ -12,6 +12,9 @@ from pydantic import BaseModel, Field
 
 from app.aupu import AupuController
 from app.miio_identity import AupuError, reachable_ip, read_properties, select_device
+from app.core.logging import get_logger
+
+logger = get_logger("plug")
 
 
 PLUG_IP = os.getenv("MIJIA_PLUG_IP", "192.168.0.145")
@@ -124,13 +127,13 @@ class PlugController:
         )
         try:
             os.chmod(temporary, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file permissions: %s", type(fallback_error).__name__)
         temporary.replace(self.path)
         try:
             os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("saved file permissions: %s", type(fallback_error).__name__)
 
     def bind_from_cloud(self, devices: Any, locale: str) -> bool:
         selected = select_device(devices, locale, PLUG_MAC, PLUG_MODEL, self._load_config())

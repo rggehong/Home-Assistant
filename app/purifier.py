@@ -17,6 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 
 from app import purifier_data as readings
 
+from app.core.logging import get_logger
+
+logger = get_logger("purifier")
+
 
 PURIFIER_IP = os.getenv("AOS_PURIFIER_IP", "192.168.0.138")
 PURIFIER_MODEL = readings.MODEL
@@ -185,8 +189,8 @@ class PurifierController:
                     elif isinstance(value, str) and value[:1] in ("{", "["):
                         try:
                             stack.append(json.loads(value))
-                        except json.JSONDecodeError:
-                            pass
+                        except json.JSONDecodeError as fallback_error:
+                            logger.debug("nested reading decode: %s", type(fallback_error).__name__)
             elif isinstance(item, list):
                 stack.extend(item)
         return ""
@@ -340,8 +344,8 @@ class PurifierController:
             if isinstance(node, str) and node.lstrip().startswith("["):
                 try:
                     stack.append(json.loads(node))
-                except (ValueError, RecursionError):
-                    pass
+                except (ValueError, RecursionError) as fallback_error:
+                    logger.debug("login metadata decode: %s", type(fallback_error).__name__)
                 continue
             record = readings.obj(node)
             if not record:
@@ -568,10 +572,10 @@ class PurifierController:
         except AuthorizationExpired:
             self._control_wait_until = 0
             return {"result": "rejected", "status": self._base("auth_expired")}
-        except (PurifierError, OSError, ValueError):
+        except (PurifierError, OSError, ValueError) as fallback_error:
             # Timeouts can still have changed the device. Only re-read;
             # never repeat an attempted vendor write.
-            pass
+            logger.debug("control response; verifying without resend: %s", type(fallback_error).__name__)
 
         observed = previous
         deadline = time.monotonic() + 9

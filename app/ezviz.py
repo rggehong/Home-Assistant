@@ -18,6 +18,9 @@ from xml.sax.saxutils import escape
 
 from app.ezviz_cloud import EzvizCloudClient, EzvizCloudError
 from app.lan_addresses import bound_ip, identities, neighbor_matches
+from app.core.logging import get_logger
+
+logger = get_logger("ezviz")
 
 
 @dataclass(frozen=True)
@@ -168,8 +171,8 @@ class EzvizService:
         if self.cloud.configured and cameras:
             try:
                 await self.cloud.sync(cameras, force=force_cloud)
-            except Exception:
-                pass
+            except Exception as fallback_error:
+                logger.debug("cloud status refresh; using local probe: %s", type(fallback_error).__name__)
         cam_list = await asyncio.gather(*(self._camera_status(camera) for camera in cameras))
         stats = self.cloud.store.get_api_stats(days=1)
         return {
@@ -190,8 +193,8 @@ class EzvizService:
                 await self.cloud.sync_alarms(cams)
             except asyncio.CancelledError:
                 return
-            except Exception:
-                pass
+            except Exception as fallback_error:
+                logger.debug("background camera sync: %s", type(fallback_error).__name__)
 
     async def start(self) -> None:
         if self._bg_task is None or self._bg_task.done():

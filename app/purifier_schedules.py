@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import logging
 import os
 import re
 import tempfile
@@ -17,8 +16,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.water_heater_schedules import CHINA_TZ, REPEAT_LABELS, _hhmm_to_sec, _valid_hhmm, matches_weekday
+from app.core.logging import get_logger
 
-logger = logging.getLogger("gree_home.purifier_scheduler")
+logger = get_logger("purifier_scheduler")
 
 
 class PurifierScheduleCreate(BaseModel):
@@ -68,8 +68,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     except Exception:
         try:
             os.unlink(tmp_name)
-        except OSError:
-            pass
+        except OSError as fallback_error:
+            logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
         raise
 
 

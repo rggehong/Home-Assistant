@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import sqlite3
 import time
@@ -25,7 +24,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger("gree_home.ezviz_cloud")
+from app.core.logging import get_logger
+
+logger = get_logger("ezviz_cloud")
 
 OPEN_YS7_BASE = "https://open.ys7.com"
 SHANGHAI_TZ = timezone(timedelta(hours=8))
@@ -303,8 +304,8 @@ class EzvizStore:
             for r in old_rows:
                 try:
                     Path(r["file_path"]).unlink(missing_ok=True)
-                except OSError:
-                    pass
+                except OSError as fallback_error:
+                    logger.debug("expired capture cleanup: %s", type(fallback_error).__name__)
                 conn.execute("DELETE FROM ezviz_captures WHERE id = ?", (r["id"],))
         return {
             "id": cap_id,
@@ -353,8 +354,8 @@ class EzvizStore:
                 return False
             try:
                 Path(row["file_path"]).unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as fallback_error:
+                logger.debug("capture file removal: %s", type(fallback_error).__name__)
             conn.execute("DELETE FROM ezviz_captures WHERE id = ?", (capture_id,))
             return True
 

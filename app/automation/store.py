@@ -158,6 +158,21 @@ class AutomationStore:
         return self._explicit_path or _default_db_path()
 
     @contextmanager
+    def _readonly(self):
+        # Diagnostics must not create, migrate, or seed a missing database.
+        conn = sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def rule_counts(self) -> tuple[int, int]:
+        with self._readonly() as conn:
+            return conn.execute(
+                "SELECT COUNT(*), COUNT(CASE WHEN enabled = 1 THEN 1 END) FROM automations"
+            ).fetchone()
+
+    @contextmanager
     def _connect(self):
         path = self.db_path
         path.parent.mkdir(parents=True, exist_ok=True)
