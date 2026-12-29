@@ -282,14 +282,15 @@ window.AdminControls = async function AdminControls(ctx, spec) {
         numeric("volume","指定音量","%",0,100)+button("一键清理",()=>command({},"将结束前台应用，继续吗？","/cleanup"),!ready,false,"danger"));
   }
   function aupu(){
+    const ownsTimers=!ctx.principal||ctx.principal.id==="legacy";
     const modes=list(d.modes),active=timers.find(x=>x.status==="pending"&&x.device_id==="aupu-q360a-pro"&&x.command?.mode===0);
     const modeBtns=modes.map(m=>{
       const timed=!!active&&d.mode===m.value&&m.value!==0;
       return `<div>${button(m.label||m.name,()=>change("mode",m.value),!ready,m.value===d.mode)}
-      ${m.value&&can("device.control")?button("30 分钟",()=>command({mode:m.value},"","/timed-mode"),!ready,timed):""}</div>`;
+      ${m.value&&ownsTimers&&can("device.control")?button("30 分钟",()=>command({mode:m.value},"","/timed-mode"),!ready,timed):""}</div>`;
     }).join("");
     return section("工作模式",`<div class="pc-domodes">${modeBtns}</div>`+
-      note("切换模式或待机会取消当前定时；右侧按钮仅为对应模式启用 30 分钟。"))+
+      note(ownsTimers?"切换模式或待机会取消当前定时；右侧按钮仅为对应模式启用 30 分钟。":"切换模式不会取消原家庭管理员已设置的自动关断。"))+
       section("设备状态",stats([["运行模式",d.mode_name],["定时关闭",active?.run_at?new Date(active.run_at).toLocaleString("zh-CN"):null]])+
         toggle("light","主照明")+(typeof d.external_light==="boolean"?toggle("external_light","外接照明"):""))+miSetup();
   }

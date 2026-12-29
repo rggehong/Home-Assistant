@@ -1,13 +1,15 @@
 # SmartHome Platform 双智能体任务看板 (`docs/task-board.md`)
 
-## 2026-12-30 · Codex 本地分支，未合入生产
+## 2026-12-30 · PC-10～13 发布复核
+
+发布分支 codex/pc13-release-safety 在 e37ee5d 上补充关断保护、遮蔽和延期授权防护，断网 Linux Python 446、Node 87 通过。以下为开发阶段基线；发布状态以生产 HEAD 与服务核验为准。
 
 |任务|状态|验收入口|
 |---|---|---|
 |PC-10 功能与反馈|隔离通过|[设备矩阵](pc/10-feature-completion.md)|
 |PC-11 资源管理|隔离通过|[台账](pc/11-device-management.md)|
 |PC-12 数据中心|隔离通过|[计算口径](pc/12-data-analytics.md)|
-|PC-13 权限与审计|隔离通过，待独立复审|[权限与追踪](pc/13-rbac-audit.md)|
+|PC-13 权限与审计|隔离通过，独立复审及针对性修正已完成|[权限与追踪](pc/13-rbac-audit.md)|
 
 PC-09、PC-14、ThingsPanel 不在本轮。请按 [交接与发布门禁](pc/acceptance-report.md) 核对基线，未获得明确授权不得推送、迁移或发布。
 

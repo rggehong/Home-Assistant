@@ -79,6 +79,49 @@ class AccessTests(RouteCase):
             self.assertFalse(admin_policy.permit_action("plug","device_on",None,None))
             self.assertTrue(admin_policy.permit_action("plug","device_off",None,None))
 
+    async def test_bath_member_cannot_replace_legacy_shutoff(self):
+        _, headers = await self.user("member", ["aupu"])
+        with patch.object(container.aupu, "status", return_value={"online": True, "configured": True}), \
+             patch.object(container.aupu, "command", return_value={"online": True}) as send, \
+             patch.object(container.schedules, "add", return_value={"id": "test"}) as create, \
+             patch.object(container.schedules, "cancel_aupu_timers") as cancel:
+            await self.api("POST", "/api/aupu/timed-mode", {"mode": 1}, headers=headers, status=403)
+            create.assert_not_called()
+            send.assert_not_awaited()
+            await self.api("POST", "/api/aupu/command", {"mode": 1}, headers=headers)
+            cancel.assert_not_called()
+            await self.api("POST", "/api/aupu/command", {"mode": 0})
+            cancel.assert_called_once()
+
+    async def test_revoked_resume_cannot_notify_or_cancel(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from app.automation.engine import AutomationEngine
+        from app.timer_workflow import execute_workflow_nodes
+        uid, _ = await self.user("manager")
+        with admin_db.connection(write=True) as db:
+            for kind in ("automation", "timer"):
+                db.execute("INSERT INTO job_grants VALUES (?, 'job', ?)", (kind, uid))
+        await self.api("PATCH", "/api/admin/users/"+uid, {"enabled": False})
+        notice = AsyncMock(return_value={"ok": True})
+        system = SimpleNamespace(alert_monitor=SimpleNamespace(send_notice=notice))
+        engine = AutomationEngine(store=Mock())
+        engine.bind_main(system)
+        engine.store.create_delayed_task.return_value = {"task_id": "isolated", "scheduled_at": "2030-01-01T00:00:00Z"}
+        ctx = dict(rule={"automation_id": "job", "name": "test"}, execution_id="e", execution_version=1)
+        msg = {"type": "notify", "title": "test", "message": "test"}
+        with patch.object(engine, "cancel_tasks_for_automation") as cancel, \
+             patch.object(engine, "_arm_delay_timer") as arm, control_context("delay", automation_id="job"):
+            await engine._run_action_list([msg, {"type": "cancel_task"}, {"type": "delay"}], ctx)
+            cancel.assert_not_called()
+            arm.assert_not_called()
+            self.assertTrue(ctx["had_failure"])
+            self.assertTrue(admin_policy.permit_action("plug", "device_off", None, None))
+        with control_context("workflow_resume", timer_id="job"):
+            result = await execute_workflow_nodes([msg], system)
+            self.assertEqual(result["status"], "failed")
+        notice.assert_not_awaited()
+
     async def test_camera_policy_audio_and_scope(self):
         actor = dict(id="x", role="member", all_devices=False, permissions=["device.view","video.live"])
         def camera(leaf, query=b"", cid="a"):

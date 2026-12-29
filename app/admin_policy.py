@@ -167,6 +167,8 @@ def authorize(request, principal):
             require("video.capture")
         if write:
             check(available({did}))
+            if path == "aupu/timed-mode":
+                check(actor["id"] == "legacy")
             if path.endswith("/command") or path == "aupu/timed-mode" or path.startswith("tv/apps/") or path == "tv/cleanup":
                 require("device.control")
             else:
@@ -310,6 +312,25 @@ def executable(kind, job_id, nodes=None):
         return True
     except Exception:
         return False
+
+
+def may_replace_legacy_timer():
+    actor = principal()
+    if actor and actor["id"] != "legacy":
+        return False
+    refs = provenance()
+    for kind in ("timer", "automation"):
+        job_id = refs.get(kind + "_id")
+        if job_id and admin_db.database().is_file():
+            with admin_db.connection() as db:
+                named = db.execute(
+                    "SELECT 1 FROM job_grants WHERE kind=? AND job_id=? AND user_id!='legacy' "
+                    "UNION ALL SELECT 1 FROM job_editors WHERE kind=? AND job_id=? AND user_id!='legacy'",
+                    (kind, job_id, kind, job_id),
+                ).fetchone()
+            if named:
+                return False
+    return True
 
 
 def permit_action(device_id, action_type, prop, value):

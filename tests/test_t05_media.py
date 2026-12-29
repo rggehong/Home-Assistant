@@ -49,6 +49,15 @@ class CameraRoutes(RouteCase):
         self.call.assert_not_awaited()
         self.assertEqual(self.store.list_captures(), [])
 
+    async def test_privacy_status_also_blocks_stream_metadata(self):
+        with patch.object(self.cloud, "serial_for", return_value="test"):
+            self.cloud._status_by_serial["test"] = {"privacyStatus": 1}
+            self.assertTrue(self.cloud.is_privacy_enabled("test"))
+            await self.api("GET", "/api/ezviz/test/stream-info", status=423)
+            self.verify.assert_not_awaited()
+            self.cloud._status_by_serial["test"] = {"privacyStatus": 0}
+            self.assertFalse(self.cloud.is_privacy_enabled("test"))
+
     async def test_snapshot_and_capture_lifecycle_in_private_store(self):
         jpeg = b"\xff\xd8\xff\xd9"
         with patch.object(self.camera, "snapshot", return_value=jpeg) as snapshot:

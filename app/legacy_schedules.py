@@ -51,6 +51,10 @@ async def change_aupu(payload: AupuCommand, *, timed: bool = False) -> dict[str,
     if payload.mode is None:
         return await container.aupu.command(payload)
     async with container.aupu_mode_lock:
+        from app.admin_policy import check, may_replace_legacy_timer
+        replace_timer = may_replace_legacy_timer()
+        if timed:
+            check(replace_timer)
         timer = None
         if timed:
             status = await container.aupu.status()
@@ -74,7 +78,8 @@ async def change_aupu(payload: AupuCommand, *, timed: bool = False) -> dict[str,
                 raise AupuError("未确认浴霸是否启动，已保留自动关闭任务，请检查实际状态") from exc
             raise
         try:
-            container.schedules.cancel_aupu_timers(keep=timer["id"] if timer else None)
+            if replace_timer:
+                container.schedules.cancel_aupu_timers(keep=timer["id"] if timer else None)
         except OSError as exc:
             raise AupuError("浴霸模式已切换，但旧定时未能取消，请检查定时任务") from exc
         return {"device": result, "schedule": timer} if timer else result
