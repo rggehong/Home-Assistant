@@ -18,8 +18,8 @@
 ## 二、已修复但尚待实机验证的问题
 1. **米家插座自动化控制（BUG-P9-02，Commit `764870f`）**：已修复 `PlugCommand(on=val)` 及 `on`/`electric_power` 回读并通过真实负载契约测试，但尚未在实机触发一次自动化写控制验证。
 2. **净水机经 `device_hub` 自动化读写（BUG-P9-01，Commit `764870f`）**：已修复 `metrics` `list` 解析并通过真实负载契约测试，待后续启用夜间关灯关净水规则时实机复核。
-3. **萤石摄像头音视频延迟与 90° 横屏全屏（Commits `934fcab`, `a5dcd6a`）**：Headless Chrome E2E 已通过，但 **真实 iPhone Safari / PWA 实机体验** 仍标记为 **[等待实机验证]**（见 `docs/p11-iphone-acceptance-checklist.md`）。
-4. **索尼电视开机态电源按钮颜色同步（Commit `70a80e7`）**：实机探测时电视处于深度待机，需电视开机时实机复核。
+3. ~~**萤石摄像头音视频延迟与 90° 横屏全屏（Commits `934fcab`, `a5dcd6a`）**~~：**已于 2026-12-29 完成真实 iPhone 实机验收并销项（T-09）**。
+4. ~~**索尼电视开机态电源按钮颜色同步（Commit `70a80e7`）**~~：**已于 2026-12-29 随 T-09 实机验收销项**。
 
 ## 三、需要特别注意的高危代码区域
 - **`app/main.py` 兼容导出**：38+ 份旧单元测试直接 `patch.object(main, ...)`，在解除路由对 `app.main` 的依赖前，**严禁删除 `app/main.py` 中的向后兼容 re-export**。

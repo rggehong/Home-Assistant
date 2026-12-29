@@ -17,7 +17,7 @@
 | **P0–P8 架构升级与文档基建** | ✅ 已完成并上线 | `fd010d6`–`a855835` | 分层目录落地、12 类适配器注册、全量文档补齐 |
 | **P9 独立架构审计 + P9-Fix** | ✅ 已完成并上线 | `764870f` | 发现并修复 2 个 P0 实机 Bug（净水机 `metrics`、插座 `on`）+ 3 个 P1 问题；补齐 ASGI 集成测试 |
 | **P10 全设备只读实机验收** | ✅ 已完成 | — | 输出全设备验收矩阵，定位 `/health` 口径与净水机 OFF 延迟、热水器 MQTT 停止等问题 |
-| **P11 前端 E2E 验收** | ✅ Chrome E2E 通过 / ⏳ 真机待核验 | `2dcdc80` | `scripts/e2e_browser_check.py` 3 视口全过；iPhone Safari/PWA 音视频待真机逐项核验 |
+| **P11 前端 E2E 验收** | ✅ 已完成 | `2dcdc80` | `scripts/e2e_browser_check.py` 3 视口全过 + 2026-12-29 真实 iPhone Safari/PWA 实机验收已销项 |
 | **P12 可观测性与持续监控** | ✅ 已完成并上线 | `84aee95` | `/api/system/diagnostics` + `scripts/monitor_stability.py` 上线（待按需挂接定时采样） |
 | **P13 生产路径标准化迁移** | ✅ 已完成并上线 | `2ab9d21` | `/opt/smarthome` + `smarthome.service` 严格单实例运行，旧目录保留冷备 |
 

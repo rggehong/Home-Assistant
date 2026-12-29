@@ -14,7 +14,7 @@
 | **P2** | **T-06** | **治理剩余 49 处裸 `except ...: pass` 与 10 个 `gree_home.*` 历史日志器**：按模块补齐 `logger.debug(...)` 并统一使用 `app.core.logging.get_logger()` | `app/*.py`、`app/routers/*.py` | **Codex** | 待认领 |
 | **P2** | **T-07** | **前端复用 `window.SmartHomeUI`**：5 个核心前端模块（`automations`/`timers_v2`/`ezviz_center`/`scenes_alerts`/`home_dashboard`）已统一委托 `window.SmartHomeUI.escHtml` | `app/static/` | **Antigravity** | ✅ JS 收敛完成（CSS 保持零视觉回归） |
 | **P2** | **T-08** | **配置 `scripts/monitor_stability.py --once` 定时采样**：已部署 `smarthome-monitor.timer`（每 5 分钟采样写入 `data/stability_metrics.jsonl`） | `/etc/systemd/system/smarthome-monitor.*` | **Antigravity** | ✅ 已完成并生效 |
-| **P3** | **T-09** | **真实 iPhone Safari / PWA 人工实机验收**：按 `docs/p11-iphone-acceptance-checklist.md` 核验摄像头音视频、90° 全屏与电视开机同步 | 人工实机 | **用户 + Antigravity** | 等待实机 |
+| **P3** | **T-09** | **真实 iPhone Safari / PWA 人工实机验收**：按 `docs/p11-iphone-acceptance-checklist.md` 核验摄像头音视频、90° 全屏与电视开机同步 | 人工实机 | **用户 + Antigravity** | ✅ 已完成（2026-12-29 实机销项） |
 | **P3** | **T-10** | **观察 7 天稳定后清理冷备旧目录 `/opt/gree-ac-control` 与旧 `gree-ac-control.service`** | 生产运维 | **用户确认后执行** | 等待观察 |
 
 ## 二、当前进行中任务
