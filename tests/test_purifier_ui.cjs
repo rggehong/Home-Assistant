@@ -34,8 +34,9 @@ async function page(mobile) {
       querySelector: find, querySelectorAll: () => [], createElement: node,
       body: { dataset: { view: 'purifier' } }, addEventListener() {},
     },
-    sessionStorage: { getItem() {} }, setTimeout() {}, clearTimeout() {},
+    sessionStorage: { getItem() {} }, setTimeout() {}, clearTimeout() {}, addEventListener() {},
   });
+  ctx.window = ctx;
   const html = source(mobile ? 'h5.html' : 'index.html');
   assert.doesNotMatch(html, /192\.168\.0\.138|[Pp]urifierDetail/);
   for (const [, file] of html.matchAll(/<script src="\/static\/(\w+\.js)\?v=/g)) {
@@ -46,7 +47,7 @@ async function page(mobile) {
   const calls = [];
   const confirmations = [];
   let confirmed = true;
-  ctx.window = { confirm: message => { confirmations.push(message); return confirmed; } };
+  ctx.window.confirm = message => { confirmations.push(message); return confirmed; };
   ctx.api = async (route, options = {}) => {
     calls.push({ route, method: options.method || "GET", body: options.body && JSON.parse(options.body) });
     if (responses[route] instanceof Error) throw responses[route];

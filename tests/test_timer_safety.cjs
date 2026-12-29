@@ -47,6 +47,7 @@ function setup() {
   const context = vm.createContext({
     document, sessionStorage: { getItem() {} }, setTimeout() {}, clearTimeout() {},
   });
+  context.window = context;
   vm.runInContext(read('request.js'), context);
   vm.runInContext(read('h5.js').replace(/^bootstrap\(\);$/m, ''), context);
   const model = vm.runInContext('model', context);

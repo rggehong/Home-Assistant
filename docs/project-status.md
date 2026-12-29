@@ -1,8 +1,8 @@
 # SmartHome Platform 当前版本与项目状态 (`docs/project-status.md`)
 
 - **更新时间**：2026-12-29
-- **当前分支**：`main`（无未合并特性分支，工作区干净）
-- **当前生产版本**：`2ab9d21`（已与 `origin/main` 同步）
+- **集成分支**：`main`。T-05 基于 `2371ed5` 完成，未更改应用版本或设备控制逻辑。
+- **生产版本记录**：以下为 P13（`2ab9d21`）实机基线；不能由 Git HEAD 推断服务已加载后续提交。
 - **生产部署路径**：`/opt/smarthome`（Systemd 服务 `smarthome.service`，`active`）
 - **最近实机运行基线**：
   - 进程 PID：`491955` ｜ FD：`18` ｜ RSS：`93.85 MB` ｜ Threads：`13`
@@ -22,9 +22,10 @@
 | **P13 生产路径标准化迁移** | ✅ 已完成并上线 | `2ab9d21` | `/opt/smarthome` + `smarthome.service` 严格单实例运行，旧目录保留冷备 |
 
 ## 测试覆盖率与门禁现状
-- **自动化测试总数**：**267 / 267 通过**（46 个测试文件，运行耗时 ~9.0s）。
-- **实测代码行覆盖率**：约 **42–44%**（P9 审计基线 41.5% + 新增 P9-Fix/P12 集成测试）。
-- **主要盲区**：`app/dreame.py`、`app/ais_light.py`、`app/routers/scenes_alerts.py`、`app/routers/tv.py` 等仍缺自动化测试；真实 iPhone Safari 音视频/横屏全屏需人工真机验收。
+- **T-05 回归**：基于 `2371ed5`，含 T-03/T-04 的 4 项测试和 T-05 新增的 33 项。Python 3.14.4 全量 **304/304**，Node 22 全量 **69/69**。仅测试与文档改动，回归不向真实设备发送控制指令。
+- **验证范围**：在断网工作树通过真实 ASGI 路由、临时 SQLite 和模拟外部传输，命中定时 15/15、场景告警 7/7、电视 6/6、媒体健康 32/32 个路由处理函数；追觅和小米秤覆盖到驱动契约。处理函数命中不等于行或分支全覆盖，本次未重新计算项目行覆盖率。
+- **复验**：`python -m unittest discover -s tests -p 'test_t05*.py'`；全量见下，另跑 `node --test tests/*.cjs`。Node 测试补齐 VM 的浏览器全局对象和事件注册，未修改业务脚本与断言。
+- **主要盲区**：设备云端、BLE、ADB 和实际音视频未实机验证；`app/ais_light.py` 仍待跟进。T-09 的 iPhone 验收已单独销项。
 - **发布前强制检查清单**：
   1. `cd /opt/smarthome && sudo .venv/bin/python -m unittest discover -s tests`（100% 通过）
   2. `sudo -u gree-home /opt/smarthome/.venv/bin/python /opt/smarthome/scripts/health_check.py`（HTTP + SQLite 全 `ok`）

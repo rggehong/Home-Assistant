@@ -22,6 +22,7 @@
 4. ~~**索尼电视开机态电源按钮颜色同步（Commit `70a80e7`）**~~：**已于 2026-12-29 随 T-09 实机验收销项**。
 
 ## 三、需要特别注意的高危代码区域
+- **测试导入期存储隔离（T-05）**：萤石 Store 在导入时建表，未配置 `EZVIZ_DATA_DIR` 时默认指向旧目录；小米秤也有独立路径。测试必须在导入应用前加载 `tests._env`，用 `python -m unittest tests.test_t05_media` 等包名运行单文件。T-05 已将这些测试路径隔离并增加回归；未改变生产路径或迁移数据。
 - **`app/main.py` 兼容导出**：38+ 份旧单元测试直接 `patch.object(main, ...)`，在解除路由对 `app.main` 的依赖前，**严禁删除 `app/main.py` 中的向后兼容 re-export**。
 - **`app/adapters/gree/ac.py` 的 `_hook()`**：用于无循环导入地兼容旧测试对 `main._serialize` / `main._update_device_state` / `main.identities` 的 monkeypatch，重构测试前切勿移除。
 - **所有 SQLite Store（`ezviz_cloud.py` / `automation/store.py` / `timers.py`）**：严禁使用裸 `with sqlite3.connect(...) as conn:`（不关 FD，曾导致 1024 FD 耗尽瘫痪）。

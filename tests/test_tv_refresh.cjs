@@ -41,6 +41,7 @@ function page(name) {
     setTimeout(fn) { timers.add(fn); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
   });
+  context.window = context;
   vm.runInContext(source('request.js'), context);
   vm.runInContext(source(name + '.js').replace(/^initializeScheduleTime\(\);|^bootstrap\(\);/gm, ''), context);
   const data = vm.runInContext(mobile ? 'model' : 'state', context);

@@ -10,7 +10,7 @@
 | **P1** | **T-02** | **解除 9 个 Router 对 `app.main` 的反向循环依赖**：逐个将 `app/routers/*.py` 迁移为依赖 `app.core.auth` 与 `app.core.container`（同时保持 267 项单测零破坏） | `app/routers/*.py`、`app/core/container.py` | **Codex** | 待认领 |
 | **P1** | **T-03** | **排查华为燃气热水器重启后 MQTT `connection_state=stopped` 问题**：已新增 `start_mqtt_if_authorized()` 并在 `lifespan` 异步启动 + 停服关闭 | `app/water_heater.py`、`app/main.py` | **Antigravity** | ✅ 已完成（待重启实机复核） |
 | **P1** | **T-04** | **优化净水机定时关机（OFF）云端延迟确认**：已扩展 OFF 分段回读窗口 `(3,4,6,7)s` 并记录原始回读状态，单测通过 | `app/purifier_schedules.py` | **Antigravity** | ✅ 已完成（待次日 06:00 实机观察） |
-| **P2** | **T-05** | **补齐 0% 覆盖率核心模块的 ASGI 集成测试与契约测试**：优先覆盖 `app/routers/timers.py`、`scenes_alerts.py`、`tv.py`、`media_health.py`、`app/dreame.py`、`app/xiaomi_scale.py` | `tests/` | **Codex** | 待认领 |
+| **P2** | **T-05** | **ASGI 集成与驱动契约测试**：定时中心、场景告警、电视、媒体健康、追觅、小米秤；新增 33 项，含导入期存储隔离回归 | `tests/` | **Codex** | ✅ 已完成（Python 304/304，Node 69/69） |
 | **P2** | **T-06** | **治理剩余 49 处裸 `except ...: pass` 与 10 个 `gree_home.*` 历史日志器**：按模块补齐 `logger.debug(...)` 并统一使用 `app.core.logging.get_logger()` | `app/*.py`、`app/routers/*.py` | **Codex** | 待认领 |
 | **P2** | **T-07** | **前端复用 `window.SmartHomeUI`**：5 个核心前端模块（`automations`/`timers_v2`/`ezviz_center`/`scenes_alerts`/`home_dashboard`）已统一委托 `window.SmartHomeUI.escHtml` | `app/static/` | **Antigravity** | ✅ JS 收敛完成（CSS 保持零视觉回归） |
 | **P2** | **T-08** | **配置 `scripts/monitor_stability.py --once` 定时采样**：已部署 `smarthome-monitor.timer`（每 5 分钟采样写入 `data/stability_metrics.jsonl`） | `/etc/systemd/system/smarthome-monitor.*` | **Antigravity** | ✅ 已完成并生效 |
@@ -18,4 +18,4 @@
 | **P3** | **T-10** | **观察 7 天稳定后清理冷备旧目录 `/opt/gree-ac-control` 与旧 `gree-ac-control.service`** | 生产运维 | **用户确认后执行** | 等待观察 |
 
 ## 二、当前进行中任务
-- 无未提交或阻塞中的开发任务（工作区干净，随时可认领）。
+- 暂无进行中的任务。T-05 验收范围见 [项目状态](project-status.md#测试覆盖率与门禁现状)。

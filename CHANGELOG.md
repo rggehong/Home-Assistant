@@ -2,6 +2,11 @@
 
 All notable changes to the SmartHome Platform are documented in this file.
 
+## [Unreleased]
+### Tests (T-05)
+- Added 33 offline tests for timers, scenes and alerts, Sony TV, camera and scale APIs, Dreame and Xiaomi driver contracts, and import-time data isolation.
+- Isolated vendor stores before application import and restored browser globals in three Node VM fixtures. No production code changes.
+
 ## [2.2.0] - 2026-12-29
 ### Architecture & Governance (P0–P2)
 - Added `app/core/` infrastructure layer (`config.py` with `SMARTHOME_*` / `GREE_*` dual-env compatibility, `errors.py`, `logging.py` with automatic secret scrubbing).
