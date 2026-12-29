@@ -56,7 +56,9 @@
   const outcome=r=>r?`已处理 ${r.ok_count} · 跳过 ${r.skipped_count} · 失败 ${r.failed_count}`:"未执行";
   pages.scenes=async ctx=>{
     const {root,esc:e,get,send,confirm,toast}=ctx;
-    const scenes=await get("/api/scenes");
+    const all=await get("/api/scenes");
+    const selected=ctx.query.get("device");
+    const scenes=selected?all.filter(s=>s.device_ids?.includes(selected)):all;
     const targets=s=>[...new Set((s.last_run?.results||[]).map(x=>x.target).filter(Boolean))];
     const sceneRow=(s,i)=>({
       tag:s.last_run?s.last_run.failed_count?"有失败":"有记录":"未执行",

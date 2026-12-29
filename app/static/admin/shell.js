@@ -29,7 +29,7 @@
   const pages=window.AdminPages=window.AdminPages||{};
   const groups=[
     ["工作台",[["","系统概览","grid"]]],
-    ["设备管理",[["devices","全部设备","device"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
+    ["设备中心",[["devices","全部设备","device"],["ledger","设备台账","server"],["brands","品牌管理","grid"],["onboarding","接入管理","signal"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
     ["自动化中心",[["scenes","智能场景","scene"],["rules","自动化规则","flow"],["schedules","定时任务","clock"],["workflows","工作流管理","flow"],["plans","专属计划","clock"],["executions","执行记录","pulse"]]],
     ["视频监控",[["video","实时监控","camera"],["playback","录像回放","clock"],["gallery","抓拍相册","grid"],["events","监控事件","bell"]]],
     ["告警中心",[["alerts","当前告警","alert"],["notifications","通知设置","bell"]]],
@@ -208,17 +208,30 @@
       if(!inflight.has(p))inflight.set(p,api(p,undefined,"GET",signal).finally(()=>inflight.delete(p)));
       return inflight.get(p);
     }
-    let directory;
+    let directory,metadata;
+    const resources=()=>metadata??=get("/api/admin/resources").then(r=>Array.isArray(r?.devices)?r:null)
+      .catch(err=>{if(err.status===503||err.status===403)return null;throw err});
     async function catalog(){
-      const result=await (directory??=get("/api/capabilities"));
+      const [result,index]=await Promise.all([directory??=get("/api/capabilities"),resources()]);
       const devices=(result.devices||[]).filter(d=>d.device_id!=="ezviz");
       if(!devices.some(d=>d.device_id==="tmall"))devices.push({device_id:"tmall",device_type:"tmall",name:"天猫精灵",room:"全屋",properties:[],actions:[]});
+      if(index){
+        const byId=new Map(index.devices.map(d=>[d.device_id,d]));
+        const kinds=new Map(index.categories.map(c=>[c.id,c.name]));
+        for(let i=devices.length-1;i>=0;i--){
+          const row=byId.get(devices[i].device_id);
+          if(!row)continue;
+          if(row.removed||row.hidden){devices.splice(i,1);continue}
+          devices[i]={...devices[i],name:row.name,room:row.room,meta:row,category:kinds.get(row.category_id)};
+        }
+        devices.sort((a,b)=>Number(!!b.meta?.favorite)-Number(!!a.meta?.favorite)||(a.meta?.sort_order??0)-(b.meta?.sort_order??0));
+      }
       if(current())ui.devices=devices.map(d=>[[d.room,d.name].filter(Boolean).join(" · "),path("devices/"+encodeURIComponent(d.device_id))]);
       return devices;
     }
     const send=(p,b={},m="POST")=>current()?api(p,b,m,signal):Promise.reject(Error("页面已离开"));
     owner.context={profile:ui.profile||"family",root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
-      signal,current,catalog,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
+      signal,current,catalog,resources,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
       on:(target,event,fn)=>target.addEventListener(event,fn,{signal}),
       panel:(...args)=>current()?panel(...args):document.createElement("div"),close:()=>current()&&close(),
       toast:(...args)=>current()&&toast(...args),confirm:async msg=>current()&&window.confirm(msg),

@@ -28,7 +28,9 @@ def _check_same_origin(request: Request) -> None:
 
 @router.get("/api/scenes", dependencies=[Depends(auth.require_token)])
 async def list_scenes() -> list[dict[str, Any]]:
-    return container.scene_manager.list_scenes()
+    from app.admin_resources import scene_targets
+    return [{**scene, "device_ids": sorted(scene_targets(scene["id"]))}
+            for scene in container.scene_manager.list_scenes()]
 
 
 @router.post("/api/scenes/{scene_id}/run", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])

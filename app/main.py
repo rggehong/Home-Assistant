@@ -499,9 +499,11 @@ from app.routers import scenes_alerts as _scenes_alerts_router
 from app.routers import automations as _automations_router
 from app.routers import timers as _timers_router
 from app.routers import web_auth as _web_auth_router
+from app.routers import resources as _resources_router
 
 for _router_module in (
     _web_auth_router,
+    _resources_router,
     _ac_schedules_router,
     _tv_router,
     _appliances_router,

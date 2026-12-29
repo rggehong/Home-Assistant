@@ -10,7 +10,7 @@
   };
   function enrich(d){
     const [type,brand,via]=d.device_id==="ais-light"?["照明","未识别","蓝牙"]:meta[d.device_type]||["其他","未识别","未知"];
-    return {...d,type,brand,via,room:d.room||"未分配",url:"/admin/devices/"+encodeURIComponent(d.device_id)};
+    return {...d,type:d.category||type,brand:d.meta?.brand||brand,via,room:d.room||"未分配",url:"/admin/devices/"+encodeURIComponent(d.device_id)};
   }
   const val=(x,unit="")=>x!=null?String(x)+unit:"—";
   const date=t=>t&&Number.isFinite(Date.parse(t))?new Date(t).toLocaleString("zh-CN",{hour12:false,timeZone:"Asia/Shanghai"}):"—";
@@ -176,7 +176,7 @@
   }
   function links(ctx,d){
     const suffix="?device="+encodeURIComponent(d.device_id);
-    return [["scenes","关联场景"],["rules","关联规则"],["schedules","关联定时"],["workflows","工作流"],["operations","操作记录"],["diagnostics","设备诊断"],
+    return [...(d.meta?[["ledger","设备台账"]]:[]),["scenes","关联场景"],["rules","关联规则"],["schedules","关联定时"],["workflows","工作流"],["operations","操作记录"],["diagnostics","设备诊断"],
       ...(["water-heater","purifier","oven"].includes(d.device_id)?[["plans","专属计划"]]:[])]
       .map(([k,v])=>`<a class="pc-btn" href="/admin/${k}${suffix}">${v}</a>`).join("");
   }
@@ -191,11 +191,19 @@
       <span class="pc-muted pc-push">${esc([d.brand,d.room,d.via].join(" · "))}</span>${links(ctx,d)}</div>
       <div class="pc-stack" id="controlHost"></div></div>`;
     const host=root.querySelector("#controlHost");
+    if(d.meta?.enabled===false){
+      host.innerHTML='<section class="pc-box">设备已停用，可在设备台账恢复。</section>';
+      return;
+    }
     if(d.device_type==="camera"){
       host.innerHTML=`<section class="pc-box pc-toolbar"><h2>摄像头控制</h2><a class="pc-btn primary" href="/admin/video?device=${encodeURIComponent(d.device_id)}">进入监控工作台</a></section>`;
       return;
     }
     await window.AdminControls({...ctx,root:host},d);
+    if(ctx.query.get("setup")==="1"){
+      const setup=[...host.querySelectorAll("details.pc-control-box")].find(x=>x.querySelector("summary")?.textContent.includes("授权"));
+      if(setup){setup.open=true;setup.scrollIntoView({block:"center"})}
+    }
   };
   pages.categories=pages.rooms=async ctx=>{
     const {root,key,esc}=ctx, devices=(await ctx.catalog()).map(enrich),by=key==="rooms"?"room":"type";
@@ -212,14 +220,24 @@
     root.innerHTML=`<section class="pc-box pc-stack"><div class="pc-toolbar"><h2>能力清单</h2>
       <select aria-label="设备">${devices.map((d,i)=>`<option value="${i}">${esc(d.name)}</option>`).join("")}</select></div><div class="pc-scroll"></div></section>`;
     const select=root.querySelector("select");
+    const label=root.querySelector(".pc-scroll");
+    const more=document.createElement("div");more.className="pc-stack";label.after(more);
     function draw(){
       const d=devices[select.value];
       const flags=["trigger_supported","condition_supported","action_supported","schedule_supported"];
       root.querySelector(".pc-scroll").innerHTML=d?.properties?.length?
-        `<table><thead><tr><th>属性</th><th>值域</th><th>触发</th><th>条件</th><th>动作</th><th>定时</th><th>操作保护</th></tr></thead><tbody>
-        ${d.properties.map(p=>`<tr><td>${esc(p.label)}</td><td>${esc(p.options?.map(o=>o.label).join(" / ")||(p.min!=null?p.min+" – "+p.max+(p.unit||""):"—"))}</td>
+        `<table><thead><tr><th>属性</th><th>类型 / 单位</th><th>值域</th><th>触发</th><th>条件</th><th>动作</th><th>定时</th><th>操作保护</th></tr></thead><tbody>
+        ${d.properties.map(p=>`<tr><td>${esc(p.label)}</td><td>${esc(({boolean:"布尔",number:"数值",enum:"枚举",string:"文字"})[p.type]||"其他")} · ${esc(p.unit||"—")}</td><td>${esc(p.options?.map(o=>o.label).join(" / ")||(p.min!=null?p.min+" – "+p.max+(p.unit||""):"—"))}</td>
         ${flags.map(k=>`<td>${p[k]?badge("支持","green"):"—"}</td>`).join("")}<td>${p.confirmation_required?badge("需确认","amber"):"—"}</td></tr>`).join("")}</tbody></table>`:"暂无已登记的联动属性";
     }
-    select.onchange=draw;draw();
+    const update=()=>{
+      draw();
+      const d=devices[select.value];
+      if(!d)return;
+      const labels=(d.properties||[]).filter(x=>x.trigger_supported).map(x=>x.label);
+      const actions=(d.actions||[]).map(x=>x.label||x.name).filter(Boolean);
+      more.innerHTML='<div class="pc-box pc-stack"><span>触发属性：'+esc(labels.join("、")||"暂无登记")+'</span><span>动作：'+esc(actions.join("、")||(d.properties||[]).filter(x=>x.writable).map(x=>x.label).join("、")||"未开放")+'</span><span>确认依据：以各命令的设备回读为准，未提供回执时不认定成功。</span><a class="pc-link" href="'+esc(d.url)+'">查看设备属性与控制</a></div>';
+    };
+    select.onchange=update;update();
   };
 })();

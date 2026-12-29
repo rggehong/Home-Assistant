@@ -53,6 +53,11 @@ function sampleData(){
   };
   for(const d of devices)data["/api/"+d.device_id]??={configured:false,online:false};
   for(const a of ac)data["/api/devices/"+a.id]=a;
+  const rooms=Array.from(new Set(devices.map(x=>x.room))).map((name,i)=>({id:"r"+i,name,enabled:true,icon:"home",sort_order:i,notes:""}));
+  const categories=Array.from(new Set(devices.map(x=>x.device_type))).map((id,i)=>({id,name:devices.find(x=>x.device_type===id).name,sort_order:i,icon:"grid"}));
+  const brandNames=["格力","格力","格力","索尼","奥普","华为","史密斯","好太太","米家","欧普","追觅","史密斯","史密斯","小米","AIS","萤石","萤石","天猫精灵"];
+  const brands=[...new Set(brandNames)].map(name=>({id:"b"+brandNames.indexOf(name),name,connection:"unknown",authorization:"unknown",protocol:"示例协议",setup:"configured",count:brandNames.filter(x=>x===name).length,alias:"",adapter:"测试适配器"}));
+  data["/api/admin/resources"]={rooms,categories,brands,devices:devices.map((d,i)=>({...d,enabled:true,registered:true,sort_order:i,notes:"",room_id:rooms.find(r=>r.name===d.room).id,category_id:d.device_type,brand_id:"b"+brandNames.indexOf(brandNames[i]),brand:brandNames[i],available:true,setup:"configured",connection:"unknown"}))};
   return {data,devices};
 }
 
