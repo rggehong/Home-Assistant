@@ -2,6 +2,10 @@
 
 All notable changes to the SmartHome Platform are documented in this file.
 
+## 2026-12-29 — T-14（未发布）
+- 净水机加热时段暂停/删除可明确选择是否立即关闭；保留独立到期保护，防重复下发和过期补开。
+- 区分整机电源和允许加热；补充命令来源、厂商受理、前后回读、异常开关变化与未确认告警。
+
 ## 2026-12-29 — T-13
 - Coordinate five independent scheduling lanes; route legacy jobs through the shared executor and event bus without migrating data or changing API contracts.
 - Recheck queued starts, preserve concurrent edits, and isolate result persistence failures. Keep driver safeguards and staged heating readback. Add 13 offline regressions.

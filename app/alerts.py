@@ -404,6 +404,9 @@ class AlertMonitor:
         if plug_state and plug_state.get("configured") and plug_state.get("online") and plug_state.get("on"):
             active_devices.append({"device": "米家插座", "state": "通电"})
 
+        safety = getattr(main_module.purifier, "safety", None)
+        if safety is not None:
+            alerts.extend(safety.alerts())
         purifier_filters: list[dict[str, Any]] = []
         if purifier_state and purifier_state.get("configured"):
             min_pct = int(cfg["purifier_filter_min_pct"])

@@ -16,6 +16,8 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from app import purifier_data as readings
+from app.control_context import provenance
+from app.purifier_safety import PurifierSafety, fingerprint
 
 from app.core.logging import get_logger
 
@@ -117,6 +119,10 @@ class PurifierController:
         self._sms_after = 0.0
         self._command_busy = False
         self._control_wait_until = 0.0
+
+    @property
+    def safety(self):
+        return PurifierSafety(self.path.parent)
 
     def _load_config(self) -> dict[str, Any]:
         try:
@@ -434,7 +440,13 @@ class PurifierController:
             return self._base(state)
         device_id = readings.text(entry.get("deviceId"))
         source = entry if readings.properties(entry) else await self._detail(config, device_id)
-        return self._snapshot(entry, source)
+        result = self._snapshot(entry, source)
+        self._last_read_device = fingerprint(device_id)
+        if self.safety.regressed(self._last_read_device, result):
+            return {**result, "stale": True, "online": None, "state": "unavailable",
+                    "error": "云端回报早于已确认状态，请稍后刷新"}
+        self.safety.observe(self._last_read_device, result)
+        return result
 
     @classmethod
     def _snapshot(cls, entry: dict, source: dict) -> dict:
@@ -448,6 +460,8 @@ class PurifierController:
         mapping = readings.obj(entry.get("appSpaceDeviceMappingEntity"))
         base.update(
             online=online,
+            power={"0": False, "1": True}.get(readings.text(readings.properties(source).get("powerStatus"))),
+            heater_running=None,  # No verified instantaneous heater-load field.
             room=readings.text(entry.get("roomName") or mapping.get("roomName"))[:48],
             device_name=readings.text(entry.get("deviceName") or entry.get("productName"))[:64]
                         or PURIFIER_NAME,
@@ -495,8 +509,6 @@ class PurifierController:
         return await self.set_control(PurifierCommand(heating=enabled))
 
     async def set_control(self, payload: PurifierCommand) -> dict:
-        if self._command_busy or time.monotonic() < self._control_wait_until:
-            raise PurifierControlError("有一条净水机命令待确认，请稍后查看状态")
         field, value = payload.target()
         if field == "heating":
             identifier, code = "SetHeaterOnOff", "1" if value else "0"
@@ -504,14 +516,27 @@ class PurifierController:
             identifier, code = "KeepWarmModeSet", readings.WARM_CODES[value]
         else:
             identifier, code = "AddWaterModeSet", readings.REFILL_CODES[value]
+        audit = self.safety
+        cmd = audit.command(field, value, identifier, code)
+        if self._command_busy or time.monotonic() < self._control_wait_until:
+            audit.finish(cmd, {})
+            raise PurifierControlError("有一条净水机命令待确认，请稍后查看状态")
         self._command_busy = True
+        response = {}
         try:
             async with self.lock:
-                return await self._set_control_locked(field, value, identifier, code)
+                response = await self._set_control_locked(cmd)
+                return {**response, "command_id": cmd["command_id"]}
         finally:
             self._command_busy = False
+            audit.finish(cmd, response)
 
-    async def _set_control_locked(self, field: str, value: Any, identifier: str, code: str) -> dict:
+    def verify_heating(self, command_id, state):
+        return self.safety.verify(command_id, state, getattr(self, "_last_read_device", None))
+
+    async def _set_control_locked(self, cmd: dict) -> dict:
+        field, value = cmd["field"], cmd["target"]
+        identifier, code = cmd["method"], cmd["code"]
         try:
             config = self._load_config()
             if not all(config.get(k) for k in ("user_id", "family_id", "token")):
@@ -540,7 +565,27 @@ class PurifierController:
             raise PurifierControlError("未能确认净水机当前状态，未发送指令") from exc
 
         previous = self._snapshot(entry, detail)
-        if readings.setting(detail, field) == value:
+        device = fingerprint(device_id)
+        audit = self.safety
+        cmd.update(device=device)
+        deadline = provenance().get("deadline")
+        if deadline and datetime.now(readings.CHINA) >= deadline:
+            raise PurifierControlError("时段已结束，未开启加热")
+        if audit.regressed(device, previous):
+            self._cache_until = 0
+            raise PurifierControlError("云端回报与较新记录冲突，未发送指令，请在设备端核实")
+        audit.observe(device, previous)
+        if provenance().get("guarded") and not audit.closing(cmd["schedule_id"], device):
+            raise PurifierControlError("加热时段已变更或设备不匹配，未发送关闭")
+        unchanged = readings.setting(detail, field) == value
+        try:
+            audit.record(cmd, before=previous, device=device, send=not unchanged)
+        except OSError as exc:
+            if field != "heating" or value is not False:
+                cmd.update(result="blocked", vendor="not_sent")
+                raise PurifierControlError("安全记录不可写，未发送指令") from exc
+            logger.error("safety journal unavailable during shutoff command_id=%s", cmd["command_id"])
+        if unchanged:
             return {"result": "unchanged", "status": self._remember(config, previous, self.CACHE_SECONDS)}
 
         # Only the explicit setting exposed by the manufacturer's DR page;
@@ -563,13 +608,16 @@ class PurifierController:
                     "payLoad": json.dumps(method, ensure_ascii=False, separators=(",", ":")),
                 }, config)
             if str(response.get("status")) != "200" or not self._is_success(response):
+                cmd["vendor"] = "rejected"
                 # Explicit vendor rejection means no in-flight change to wait on.
                 self._control_wait_until = 0
                 return {"result": "rejected", "status": self._control_status(previous)}
+            cmd["vendor"] = "accepted"
             if token and token != config.get("token"):
                 config["token"] = token
                 self._save_config(config)
         except AuthorizationExpired:
+            cmd["vendor"] = "rejected"
             self._control_wait_until = 0
             return {"result": "rejected", "status": self._base("auth_expired")}
         except (PurifierError, OSError, ValueError) as fallback_error:

@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 import re
-import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,6 +15,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.water_heater_schedules import CHINA_TZ, REPEAT_LABELS, _hhmm_to_sec, _valid_hhmm, matches_weekday
 from app.adapters.purifier_readback import _extract_heating  # compatibility export
+from app.control_context import control_context
+from app.purifier_safety import PurifierSafety
+from app.purifier_storage import atomic_write_json as _atomic_write_json
 from app.core.logging import get_logger
 from app.domain.models import ClaimedScheduleCommand
 from app.scheduling import ClaimBatch, dispatch_claimed, expired_start, run_periodic
@@ -55,24 +57,6 @@ class PurifierScheduleUpdate(BaseModel):
 
 def _data_dir() -> Path:
     return Path((os.getenv("SMARTHOME_DATA_DIR") or os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))))
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError as fallback_error:
-            logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
-        raise
 
 
 def _compute_next_run(item: dict[str, Any], now_cn: datetime) -> tuple[str | None, str | None]:
@@ -139,6 +123,7 @@ class PurifierScheduleStore:
                     break
         return {
             **item,
+            **self.safety.flags(item["id"]),
             "is_range": True,
             "repeat_label": REPEAT_LABELS.get(item.get("repeat", ""), item.get("repeat", "")),
             "next_run_at": next_at,
@@ -203,6 +188,66 @@ class PurifierScheduleStore:
         self._save(kept)
         return True
 
+    @property
+    def safety(self):
+        return PurifierSafety(self._path().parent)
+
+    async def _close(self, rule_id, controller, executor, *, immediate=False):
+        safety = self.safety
+        if not safety.claim_close(rule_id, immediate=immediate):
+            return {"status": "skipped", "message": "无独占的加热时段，未操作设备"}
+        try:
+            with control_context("schedule_stop" if immediate else "protection",
+                                 schedule_id=rule_id, guarded=True):
+                result = await dispatch_claimed(
+                    executor, ClaimedScheduleCommand("purifier", "device_set_value",
+                                                     property="heating", value=False),
+                    purifier=controller)
+            if result.ok and result.confirmed:
+                return {"status": "confirmed", "message": "已确认加热开关关闭"}
+            status = "unconfirmed" if result.code == "UNCONFIRMED" else "failed"
+        except Exception as exc:
+            logger.warning("protection error id=%s type=%s", rule_id, type(exc).__name__)
+            status = "failed"
+        safety.missed(rule_id, "加热关闭未确认，请在设备端核实，不会自动重发")
+        return {"status": status, "message": "加热关闭未确认，请检查设备，不会自动重发"}
+
+    async def change_rule(self, rule_id, payload, *, stop_heating, executor, controller):
+        if payload is not None and stop_heating and payload.enabled is not False:
+            raise ValueError("仅暂停时可选同时关闭加热")
+        async with self._lock:
+            if payload is None:
+                response = {"deleted": self.delete_rule(rule_id)}
+            else:
+                response = self.update_rule(rule_id, payload)
+            if stop_heating:
+                try:
+                    stop = await self._close(rule_id, controller, executor, immediate=True)
+                except OSError:
+                    stop = {"status": "failed", "message": "保护记录不可用，请检查设备"}
+                if payload is not None:
+                    response.update(self.safety.flags(rule_id))
+                response["heating_stop"] = stop
+            return response
+
+    async def _protect(self, now, controller, executor):
+        # Runs even with no remaining schedules. Never replay late or in-flight writes.
+        safety = self.safety
+        for key, window in list(safety.load()["windows"].items()):
+            age = (now - datetime.fromisoformat(window["until"])).total_seconds()
+            if window["state"] == "closing":
+                safety.missed(key, "上次关闭被中断，请人工核实加热开关")
+            elif window["state"] == "released":
+                if age > 300:
+                    data = safety.load()
+                    data["windows"].pop(key, None)
+                    safety.save(data)
+            elif age > 300:
+                safety.missed(key, "已错过加热保护时间，请人工核实设备")
+            elif age >= 0:
+                stop = await self._close(key, controller, executor)
+                logger.info("retained deadline id=%s status=%s", key, stop["status"])
+
     async def tick(self, controller: Any, *, executor: Any = None, now_cn: datetime | None = None) -> list[dict[str, Any]]:
         now = (now_cn or datetime.now(CHINA_TZ)).astimezone(CHINA_TZ)
         today = now.strftime("%Y-%m-%d")
@@ -227,7 +272,7 @@ class PurifierScheduleStore:
                 cross_midnight = et_sec < st_sec
 
                 if item.get("last_on_date") != today and matches_weekday(repeat, weekday):
-                    if 0 <= (now_sec - st_sec) <= 120:
+                    if 0 <= (now_sec - st_sec) <= 120 and (cross_midnight or now_sec < et_sec):
                         due.append((item, "on"))
 
                 end_wd = yesterday_weekday if cross_midnight else weekday
@@ -236,6 +281,7 @@ class PurifierScheduleStore:
                         due.append((item, "off"))
 
             if not due:
+                await self._protect(now, controller, executor)
                 return executed
 
             for item, action in due:
@@ -258,23 +304,40 @@ class PurifierScheduleStore:
                 t0 = time.monotonic()
                 confirmed_heating: bool | None = None
 
+                rid = item["id"]
+                windows = self.safety.load()["windows"]
+                window = windows.get(rid)
+                guarded = not want_on and window is not None
                 # Contiguous heating window guard: if another enabled rule turns ON in the same tick,
                 # skip turning OFF so heating remains continuous instead of colliding ON -> OFF.
-                if want_on and expired_start(now, item["start_time"], now if now_cn else datetime.now(CHINA_TZ)):
+                hh, mm = map(int, item["end_time"].split(":"))
+                until = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                if want_on and item["end_time"] < item["start_time"]:
+                    until += timedelta(days=1)
+                live_now = now if now_cn else datetime.now(CHINA_TZ)
+                if want_on and (expired_start(now, item["start_time"], live_now) or live_now >= until):
                     status_val, err_val = "skipped", "不在启动时间窗口，未补开"
                     dur_ms = int((time.monotonic() - t0) * 1000)
-                elif not want_on and has_due_on:
+                elif not want_on and (has_due_on or (
+                        not guarded and any(w["state"] in ("pending", "owned") for w in windows.values()))):
                     status_val = "skipped"
                     err_val = "与同时间开启时段衔接，已跳过关闭"
                     dur_ms = int((time.monotonic() - t0) * 1000)
+                elif guarded and (not 0 <= (live_now - datetime.fromisoformat(window["until"])).total_seconds() <= 300
+                                  or not self.safety.claim_close(rid)):
+                    status_val, err_val = "skipped", "时段已被接管或仍有其他加热保护"
+                    dur_ms = 0
                 else:
                     try:
-                        has_due_on |= want_on
                         command = ClaimedScheduleCommand("purifier", "device_set_value",
                                                          property="heating", value=want_on)
-                        result = await dispatch_claimed(executor, command, purifier=controller)
+                        with control_context("schedule", schedule_id=rid, guarded=guarded,
+                                             until=until.isoformat(),
+                                             deadline=until if want_on and now_cn is None else None):
+                            result = await dispatch_claimed(executor, command, purifier=controller)
                         if result.ok and result.confirmed:
                             status_val, err_val = "ok", None
+                            has_due_on |= want_on
                             confirmed_heating = want_on
                         else:
                             err_val = result.error or result.code
@@ -316,6 +379,7 @@ class PurifierScheduleStore:
                     logger.warning("purifier heating schedule failed id=%s action=%s status=%s error=%s ms=%s", item["id"], action, status_val, err_val, dur_ms)
                 executed.append({"id": item["id"], "action": action, **self._enrich(item, now_cn=now, all_items=items)})
                 batch.finish(item)
+            await self._protect(now if now_cn else datetime.now(CHINA_TZ), controller, executor)
         return executed
 
     async def run_loop(self, controller: Any = None, interval_seconds: int = 20, *, executor: Any = None) -> None:

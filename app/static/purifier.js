@@ -1,5 +1,32 @@
+function purifierOnline(data) {
+  return data?.configured === true && data.online === true && data.state === "connected" &&
+    !data.stale && !data.error;
+}
+
+// A permission to heat is neither appliance power nor a live heating-element reading.
+function purifierTelemetry(data, awaiting = false) {
+  const online = purifierOnline(data);
+  const power = online && typeof data.power === "boolean" ? data.power : null;
+  const powerText = power === null ? "电源未知" : power ? "整机开启" : "整机关闭";
+  const pending = awaiting || Boolean(data?.control?.pending);
+  const heating = online && !pending && typeof data.control?.heating === "boolean"
+    ? data.control.heating : null;
+  const heatText = pending ? "加热待确认" : heating === null ? "加热未知" : heating ? "允许加热" : "加热关闭";
+  const metrics = Array.isArray(data?.metrics) ? data.metrics : [];
+  const temp = metrics.find(m => m?.key === "hot_water_temperature")?.value;
+  const tds = metrics.find(m => m?.key === "clean_tds")?.value;
+  const setpoint = data?.control?.keep_warm?.value;
+  const text = !data ? "读取中…" : data.configured === false ? "待授权" :
+    !online ? (data.stale ? "数据待更新" : data.online === false ? "离线" : "状态未知") :
+    [heatText, powerText, temp != null ? temp + "℃" : setpoint != null ? "设定" + setpoint + "℃" : "",
+      tds != null ? "TDS " + tds : ""].filter(Boolean).join(" · ");
+  return { online, heating, power, powerText, heatText, text };
+}
+
+if (typeof module !== "undefined" && module.exports) module.exports = { purifierTelemetry };
+
 // Shared by the H5 and desktop pages; cloud authorization is not proof of an online device.
-function createPurifierPanel(model, { mobile, api, headers, showToast }) {
+function createPurifierPanel(model, { mobile, api, headers, showToast, onChange }) {
   const part = (name) => document.querySelector((mobile ? "#purifier" : "#desktopPurifier") + name);
   const dialog = part("SetupDialog");
   const setup = part(mobile ? "SetupButton" : "Setup");
@@ -69,25 +96,37 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
     return item;
   }
 
-  function onlineReady(data) {
-    return data?.configured === true && data.online === true && data.state === "connected" &&
-      !data.stale && !data.error;
-  }
-
   function available(data, setting) {
-    if (!onlineReady(data) || data.control?.pending === true) return false;
+    if (!purifierOnline(data) || data.power === false || data.control?.pending) return false;
     if (!setting) return typeof data.control?.heating === "boolean" && data.control.can_write === true;
     const option = data.control?.[setting.key];
     return data.control?.heating === true && setting.choices.includes(option?.value) &&
       option.can_write === true && option.pending !== true;
   }
 
-  function anyAvailable(data) {
-    return available(data) || settings.some(setting => available(data, setting));
+  function freshReadback(data) {
+    return purifierOnline(data) && !data.control?.pending && typeof data.control?.heating === "boolean" &&
+      !data.control[commandKey]?.pending;
   }
 
   function actionsLocked() {
     return writing || authorizing || readbackRequired || dialog.open === true;
+  }
+
+  function tile() {
+    const before = model.purifier;
+    const view = purifierTelemetry(before, writing || readbackRequired);
+    return {
+      online: view.online, on: view.power === true, quickOn: view.heating === true,
+      tone: view.heating ? "warm" : view.online ? "sage" : "neutral",
+      quickLabel: "加热", stateText: view.text,
+      canQuickToggle: available(before) && !actionsLocked(),
+      toggle: () => {
+        // The original button may still receive a queued tap after a dashboard redraw.
+        if (before !== model.purifier || view.heating === null) return;
+        return sendCommand(null, mobile ? "home" : "desktop");
+      },
+    };
   }
 
   function renderHeating(data) {
@@ -97,9 +136,9 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
     heatingButton.disabled = !supported || !available(data) || actionsLocked();
     if (!supported) return;
 
-    const awaiting = writing || control.pending === true;
+    const awaiting = writing || readbackRequired || Boolean(control.pending);
     const current = control.heating ? "已开启" : "已关闭";
-    const currentKnown = onlineReady(data);
+    const currentKnown = purifierOnline(data);
     const status = awaiting ? "正在确认设备状态" :
       currentKnown ? current : "上次记录：" + current;
     const heatingState = part("HeatingState");
@@ -131,7 +170,7 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
       const active = commandKey === setting.key;
       const awaiting = (active && writing) || data.control.pending === true || option.pending === true;
       setting.state.textContent = awaiting ? "正在确认设备状态" :
-        (onlineReady(data) ? "当前：" : "上次记录：") + setting.format(value);
+        (purifierOnline(data) ? "当前：" : "上次记录：") + setting.format(value);
       let hint = typeof option.reason === "string" ? option.reason : "";
       if (awaiting) hint = (active && commandNotice) || hint || "命令结果待确认，请勿重复操作。";
       else if (!writable) hint ||= data.control.heating === false ? "请先开启加热。" : "暂不能远程操作。";
@@ -169,6 +208,11 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
         ? "设备近期未更新读数，以下次上报为准。"
         : "云端未提供设备上报时间。";
     }
+    if (showData) {
+      const view = purifierTelemetry(data);
+      status += " · " + view.powerText;
+      if (typeof data.control?.heating !== "boolean") status += " · " + view.heatText;
+    }
     display("Identity", showData ? [data.room, data.device_name].filter(Boolean).join(" · ") : "");
     display("Time", showData ? timestamp(data) : "");
     display("Hint", hint);
@@ -185,7 +229,8 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
     const request = api("/api/purifier", { headers: headers() })
       .then((data) => {
         if (pending === request) {
-          if (anyAvailable(data)) readbackRequired = false;
+          if (freshReadback(data)) readbackRequired = false;
+          if (!readbackRequired) commandNotice = commandKey = "";
           render(data);
         }
       }, (reason) => {
@@ -200,12 +245,17 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
         render({ ...previous, control: undefined, state: "unavailable", online: null,
           stale: Boolean(previous?.metrics?.length) });
       })
-      .finally(() => { if (pending === request) pending = null; });
+      .finally(() => {
+        if (pending === request) {
+          pending = null;
+          onChange?.();
+        }
+      });
     pending = request;
     return request;
   }
 
-  async function sendCommand(setting) {
+  async function sendCommand(setting, surface = "detail") {
     const before = model.purifier;
     if (actionsLocked() || !available(before, setting)) return;
     const key = setting?.key || "heating";
@@ -227,13 +277,15 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
     writing = setup.disabled = true;
     commandNotice = "";
     renderControls(before);
+    onChange?.();
     try {
       const reply = await api("/api/purifier/command", {
-        method: "POST", headers: headers(true), body: JSON.stringify({ [key]: target }),
+        method: "POST", headers: { ...headers(true), "X-Control-Surface": surface },
+        body: JSON.stringify({ [key]: target }),
       });
       if (!reply?.status || typeof reply.status !== "object") throw new Error("服务器未返回设备状态");
       const current = reply.status;
-      const actual = onlineReady(current) &&
+      const actual = freshReadback(current) &&
         (setting ? current.control?.[key]?.value : current.control?.heating) === target;
       if (reply.result === "confirmed" && actual) {
         commandNotice = setting ? `设备已确认${setting.label}：${setting.format(target)}。` :
@@ -260,7 +312,7 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
         try {
           // This is a status check only; never re-send a command after a failure.
           const current = await api("/api/purifier", { headers: headers() });
-          if (preflightRejected || anyAvailable(current)) readbackRequired = false;
+          if (preflightRejected || freshReadback(current)) readbackRequired = false;
           if (!preflightRejected) commandNotice = "本次操作未确认，已尝试重新同步设备状态。";
           render(current);
         } catch {
@@ -275,11 +327,24 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
     } finally {
       writing = setup.disabled = false;
       renderControls(model.purifier);
+      onChange?.();
     }
     showToast(commandNotice);
   }
 
-  heatingButton.addEventListener("click", () => sendCommand());
+  // A polling tick can reverse the detail button's action between pointerdown and click.
+  let pressedHeating;
+  heatingButton.addEventListener("pointerdown", () => { pressedHeating = model.purifier?.control?.heating; });
+  heatingButton.addEventListener("pointercancel", () => { pressedHeating = undefined; });
+  heatingButton.addEventListener("click", () => {
+    const expected = pressedHeating;
+    pressedHeating = undefined;
+    if (expected !== undefined && expected !== model.purifier?.control?.heating) {
+      showToast("加热状态已变化，请重新确认。");
+      return;
+    }
+    return sendCommand();
+  });
   for (const setting of settings) {
     setting.field.addEventListener("change", () => {
       if (actionsLocked() || !available(model.purifier, setting)) return;
@@ -394,8 +459,27 @@ function createPurifierPanel(model, { mobile, api, headers, showToast }) {
       authorizing = submit.disabled = setup.disabled = false;
       submit.textContent = "授权并查找净水机";
       renderControls(model.purifier);
+      onChange?.();
     }
   });
   renderControls(model.purifier);
-  return { refresh };
+  async function runScheduledStop(send) {
+    if (actionsLocked()) throw new Error("净水机操作待确认，请稍后再试。");
+    pending = null;
+    writing = setup.disabled = true;
+    commandNotice = commandKey = "";
+    renderControls(model.purifier);
+    onChange?.();
+    try {
+      return await send();
+    } finally {
+      writing = setup.disabled = false;
+      readbackRequired = true;
+      renderControls(model.purifier);
+      onChange?.();
+      // The schedule response is not a device snapshot; sync even on network failures.
+      refresh();
+    }
+  }
+  return { refresh, tile, runScheduledStop };
 }

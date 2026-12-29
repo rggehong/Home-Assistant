@@ -6,7 +6,7 @@ const { buildDeviceTelemetrySummary } = require("../app/static/home_dashboard.js
 
 test("purifier displays real hot_water_temperature + heating + TDS and never fakes actual temp", () => {
   const s1 = buildDeviceTelemetrySummary("purifier", {
-    online: true,
+    configured: true, state: "connected", online: true, power: true,
     stale: false,
     control: { heating: true, keep_warm: { value: 80 } },
     metrics: [
@@ -14,27 +14,33 @@ test("purifier displays real hot_water_temperature + heating + TDS and never fak
       { key: "clean_tds", value: 22, unit: "" },
     ],
   });
-  assert.equal(s1.text, "加热中 · 65℃ · TDS 22");
+  assert.equal(s1.text, "允许加热 · 整机开启 · 65℃ · TDS 22");
   assert.equal(s1.alert, false);
 
   // Stopped heating still shows real water temp
   const s2 = buildDeviceTelemetrySummary("purifier", {
-    online: true,
+    configured: true, state: "connected", online: true, power: false,
     control: { heating: false, keep_warm: { value: 80 } },
     metrics: [
       { key: "hot_water_temperature", value: 58, unit: "℃" },
       { key: "clean_tds", value: 20, unit: "" },
     ],
   });
-  assert.equal(s2.text, "待机 · 58℃ · TDS 20");
+  assert.equal(s2.text, "加热关闭 · 整机关闭 · 58℃ · TDS 20");
 
   // Missing actual water temp falls back with explicit "设定" label
   const s3 = buildDeviceTelemetrySummary("purifier", {
-    online: true,
+    configured: true, state: "connected", online: true, power: null,
     control: { heating: true, keep_warm: { value: 80 } },
     metrics: [{ key: "clean_tds", value: 22, unit: "" }],
   });
-  assert.equal(s3.text, "加热中 · 设定80℃ · TDS 22");
+  assert.equal(s3.text, "允许加热 · 电源未知 · 设定80℃ · TDS 22");
+  for (const heating of [null, undefined, 1, "false"]) {
+    const summary = buildDeviceTelemetrySummary("purifier", {
+      configured: true, state: "connected", online: true, heating: true, control: { heating },
+    });
+    assert.equal(summary.text, "加热未知 · 电源未知");
+  }
 });
 
 test("AC handles capitalized modes, auto-mode lock, defrost/auto_clean, and offline", () => {

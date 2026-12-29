@@ -7,6 +7,7 @@
 | 编号 | 级别 | 模块与位置 | 现象与根因 | 当前状态与建议处理 |
 | :--- | :---: | :--- | :--- | :--- |
 | **KI-01** | **P1** | `app/automation/device_hub.py`、`app/adapters/platform.py` | T-01 已让自动化与定时设备动作经 `DeviceExecutor` / `EventBus`，手动控制与场景不在本次范围 | 隔离回归通过，待授权实机验证 |
+| **T-14** | **P0** | 净水机旧时段暂停/删除后加热未关 | 独立分支已修复并断网回归，待上线。历史控制归属无法反推，外部 App 操作与实际加热电流不可直接观测；待自然触发验证。 |
 | **KI-03** | **P2** | `app/purifier_schedules.py` | 实机 `06:00` 净水机关机任务偶发 `12.82s` 后仍返回 `unconfirmed` | **T-04 已修复**（OFF 分段回读扩至 +20s 并记录原始观测态），待实机定时复核 |
 | **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 MQTT 未自动启动 | **T-03 已修复**（`lifespan` 启动期异步调用 `start_mqtt_if_authorized()`），2026-12-29 T-01 上线后已确认启动连接，不代表持续在线 |
 | **KI-06** | **P2** | 5 套定时调度器并存 | `main.ScheduleStore`（`schedules.json`）、`purifier_schedules.py`、`water_heater_schedules.py`、`oven_schedules.py`、`timers.py`（`timers.db`）并存 | T-13：统一生命周期与执行器，保留原数据与 API；待实机观察（仍要求单进程） |

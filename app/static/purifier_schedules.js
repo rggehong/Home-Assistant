@@ -1,10 +1,12 @@
 // Standalone recurring heating time-range schedule card for A.O. Smith DR1600HF2 purifier (H5 + Desktop).
-function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
+function createPurifierSchedulePanel({ mobile, api, headers, showToast, purifierPanel }) {
   const host = document.querySelector(mobile ? "#purifierView .purifier-card" : "#desktopPurifier");
   if (!host || typeof host.querySelector !== "function") return { load: async () => {} };
 
   let rules = [];
   let saving = false;
+  let changing = false;
+  let loadVersion = 0;
   let draft = { start_time: "07:00", end_time: "22:30", repeat: "workdays" };
 
   function esc(val) {
@@ -51,8 +53,8 @@ function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
   }
 
   function formatNote(item) {
-    if (!item.enabled) return "已暂停";
     const parts = [formatNextRun(item)];
+    if (protectedRun(item)) parts.push("保留到期关加热保护");
     if (item.last_on_status) {
       parts.push(`开:${statusLabel(item.last_on_status)}${item.last_on_error ? `(${item.last_on_error})` : ""}`);
     }
@@ -63,6 +65,86 @@ function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
       parts.push(`耗时 ${(item.last_duration_ms / 1000).toFixed(1)}s`);
     }
     return parts.join(" · ");
+  }
+
+  function protectedRun(item) {
+    return item.heating_owned === true || item.protection_pending === true;
+  }
+
+  function askAction(item, action) {
+    if (!protectedRun(item)) {
+      return window.confirm(`确认${action}此时段？${action}定时不会关闭当前加热。`) ? "keep" : "cancel";
+    }
+    return new Promise(resolve => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "purifier-stop-dialog";
+      const title = document.createElement("strong");
+      title.id = "purifierStopTitle";
+      title.textContent = `${action} ${item.start_time} ~ ${item.end_time} 定时？`;
+      dialog.setAttribute("aria-labelledby", title.id);
+      const hint = document.createElement("p");
+      hint.textContent = "此时段仍有到期保护。关闭加热只改变加热开关，不关闭整机。";
+      dialog.append(title, hint);
+      const stack = window.SmartHomeUI?.backStack;
+      const layer = "purifier:schedule-choice";
+      for (const [choice, label, style] of [
+        ["stop", action + "并关闭加热", "danger"],
+        ["keep", "仅" + action + "，保留到期保护", ""],
+        ["cancel", "取消", "secondary"],
+      ]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "wh-btn " + style;
+        btn.textContent = label;
+        btn.autofocus = choice === "cancel";
+        btn.addEventListener("click", () => dialog.close(choice));
+        dialog.append(btn);
+      }
+      dialog.addEventListener("close", () => {
+        stack?.remove(layer);
+        dialog.remove();
+        resolve(dialog.returnValue || "cancel");
+      }, { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
+      stack?.push(layer, () => dialog.close("cancel"));
+    });
+  }
+
+  function stopResult(stop) {
+    const label = stop?.status === "confirmed" ? "设备已确认关闭加热" :
+      stop?.status === "skipped" ? "已跳过关闭加热" :
+      stop?.status === "failed" ? "关闭加热失败" : "关闭加热未确认";
+    return typeof stop?.message === "string" && stop.message ? label + "：" + stop.message : label;
+  }
+
+  async function changeRule(id, action) {
+    if (saving || changing) return;
+    const item = rules.find(rule => String(rule.id) === id);
+    if (!item || (action === "暂停" && !item.enabled) || (action === "启用" && item.enabled)) return;
+    changing = true;
+    ++loadVersion;
+    try {
+      const enable = action === "启用";
+      const choice = enable ? "keep" : await askAction(item, action);
+      if (choice !== "stop" && choice !== "keep") return;
+      const stop = choice === "stop";
+      const route = "/api/purifier/schedules/" + encodeURIComponent(id) + (stop ? "?stop_heating=true" : "");
+      const send = () => api(route, action === "删除"
+        ? { method: "DELETE", headers: headers() }
+        : { method: "PUT", headers: headers(true), body: JSON.stringify({ enabled: enable }) });
+      const result = stop && purifierPanel ? await purifierPanel.runScheduledStop(send) : await send();
+      const changed = action === "删除" ? result?.deleted === true : result?.enabled === enable;
+      const message = stop ? stopResult(result?.heating_stop) : enable || !changed ? "" :
+        protectedRun(item) ? "未请求立即关闭加热，保留到期保护" : "未请求关闭加热";
+      const summary = changed ? "定时时段已" + action : "定时" + action + "结果未确认，请刷新查看";
+      showToast(summary + (message ? " · " + message : ""));
+      await load(true);
+    } catch (err) {
+      showToast(err.message || action + "结果未确认，请刷新查看");
+    } finally {
+      changing = false;
+    }
   }
 
   function renderHistory(item) {
@@ -153,7 +235,7 @@ function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
       });
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
-        if (saving) return;
+        if (saving || changing) return;
         const fd = new FormData(form);
         const payload = {
           start_time: String(fd.get("start_time") || ""),
@@ -190,48 +272,28 @@ function createPurifierSchedulePanel({ mobile, api, headers, showToast }) {
     }
 
     mount.querySelectorAll("[data-pf-sched-toggle]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-pf-sched-toggle");
         const nextEnabled = btn.getAttribute("data-pf-sched-next") === "1";
-        try {
-          await api(`/api/purifier/schedules/${encodeURIComponent(id)}`, {
-            method: "PUT",
-            headers: headers(true),
-            body: JSON.stringify({ enabled: nextEnabled }),
-          });
-          await load();
-          showToast(nextEnabled ? "定时时段已启用" : "定时时段已暂停");
-        } catch (err) {
-          showToast(err.message || "更新失败");
-        }
+        return changeRule(id, nextEnabled ? "启用" : "暂停");
       });
     });
 
     mount.querySelectorAll("[data-pf-sched-del]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.getAttribute("data-pf-sched-del");
-        if (!window.confirm("确认删除这条净水机加热定时时段？")) return;
-        try {
-          await api(`/api/purifier/schedules/${encodeURIComponent(id)}`, {
-            method: "DELETE",
-            headers: headers(),
-          });
-          await load();
-          showToast("定时时段已删除");
-        } catch (err) {
-          showToast(err.message || "删除失败");
-        }
-      });
+      btn.addEventListener("click", () => changeRule(btn.getAttribute("data-pf-sched-del"), "删除"));
     });
   }
 
-  async function load() {
+  async function load(afterChange = false) {
+    if (changing && !afterChange) return;
+    const version = ++loadVersion;
     try {
       const list = await api("/api/purifier/schedules", { headers: headers() });
+      if (version !== loadVersion) return;
       rules = Array.isArray(list) ? list : [];
       render();
     } catch {
-      render();
+      if (version === loadVersion) render();
     }
   }
 

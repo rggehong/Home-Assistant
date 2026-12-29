@@ -2583,19 +2583,22 @@ async function bootstrap() {
     });
   }
   if (typeof createPurifierPanel === "function") {
-    purifierPanel = createPurifierPanel(model, { mobile: true, api, headers: requestHeaders, showToast });
+    purifierPanel = createPurifierPanel(model, {
+      mobile: true, api, headers: requestHeaders, showToast, onChange: () => homeDashboard?.render(),
+    });
   } else {
     el("#purifierStatus").textContent = "加载失败，请刷新页面";
     el("#purifierSetupButton").disabled = true;
   }
   if (typeof createPurifierSchedulePanel === "function") {
-    purifierSchedulePanel = createPurifierSchedulePanel({ mobile: true, api, headers: requestHeaders, showToast });
+    purifierSchedulePanel = createPurifierSchedulePanel({ mobile: true, api, headers: requestHeaders, showToast, purifierPanel });
   }
   if (typeof createKitchenPanels === "function") {
     kitchenPanels = createKitchenPanels({ mobile: true, api, headers: requestHeaders, showToast });
   }
   if (typeof createHomeDashboard === "function") {
     homeDashboard = createHomeDashboard({
+      purifierPanel,
       model,
       api,
       headers: requestHeaders,

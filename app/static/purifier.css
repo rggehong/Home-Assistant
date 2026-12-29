@@ -131,6 +131,20 @@ body[data-view="purifier"] #purifierView {
   width: 100%;
 }
 
+.purifier-stop-dialog[open] {
+  display: grid;
+  gap: 12px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 20px;
+  box-sizing: border-box;
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+}
+.purifier-stop-dialog p { margin: 0; color: var(--ds-text-secondary); font-size: 14px; }
+.purifier-stop-dialog .wh-btn { min-height: 44px; white-space: normal; }
+[data-hd-open="purifier"] .hd-tile-status > span,
+[data-do-open="purifier"] .do-tile-status > span { white-space: normal; line-height: 1.4; }
+
 #desktopPurifier {
   --purifier-accent: var(--sem-water-text);
   grid-template-columns: minmax(0, 1fr) auto;

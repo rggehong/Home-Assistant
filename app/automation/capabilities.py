@@ -294,6 +294,7 @@ class DeviceSpec:
     capabilities: tuple[CapabilitySpec, ...]
     schedule_supported: bool = False
     verification_status: str = "verified"
+    switch_property: str = "power"
 
     def to_legacy_device_dict(self) -> dict[str, Any]:
         """Return dict compatible with ``/api/automations/capabilities``."""
@@ -459,6 +460,7 @@ STATIC_DEVICE_SPECS: tuple[DeviceSpec, ...] = (
         device_id="purifier",
         device_type="purifier",
         name="史密斯净水机",
+        switch_property="heating",
         room="厨卫",
         protocol="AI-LiNK",
         actions=("device_set_value", "device_on", "device_off"),

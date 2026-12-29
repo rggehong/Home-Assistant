@@ -30,6 +30,7 @@ from app.timer_workflow import (
     is_workflow_protective_off,
     validate_workflow_safety,
 )
+from app.control_context import control_context
 from app.core.logging import get_logger
 from app.scheduling import run_periodic
 
@@ -936,23 +937,24 @@ class TimerCenter:
         # 2. Execute either visual workflow_nodes OR legacy actions list
         wf_nodes = timer.get("workflow_nodes")
         paused_checkpoint: dict[str, Any] | None = None
-        if wf_nodes:
-            wf_out = await execute_workflow_nodes(
-                wf_nodes,
-                main_module,
-                max_retries=int(timer.get("max_retries", 1)),
-            )
-            status = wf_out["status"]
-            confirmed = wf_out["confirmed"]
-            error = wf_out["error"]
-            results = wf_out["results"]
-            paused_checkpoint = wf_out.get("paused_checkpoint")
-        else:
-            status, confirmed, error, results = await self._execute_action_list(
-                timer["actions"],
-                main_module,
-                max_retries=int(timer.get("max_retries", 1)),
-            )
+        with control_context("timer", timer_id=timer["id"], run_id=run_id, trigger=source):
+            if wf_nodes:
+                wf_out = await execute_workflow_nodes(
+                    wf_nodes,
+                    main_module,
+                    max_retries=int(timer.get("max_retries", 1)),
+                )
+                status = wf_out["status"]
+                confirmed = wf_out["confirmed"]
+                error = wf_out["error"]
+                results = wf_out["results"]
+                paused_checkpoint = wf_out.get("paused_checkpoint")
+            else:
+                status, confirmed, error, results = await self._execute_action_list(
+                    timer["actions"],
+                    main_module,
+                    max_retries=int(timer.get("max_retries", 1)),
+                )
 
         finished_dt = now or _now_utc()
         duration_ms = int((time.monotonic() - t0) * 1000)
@@ -1168,7 +1170,8 @@ class TimerCenter:
                     processed += 1
                     continue
                 t0 = time.monotonic()
-                status, confirmed, error, results = await self._execute_action_list([act], main_module, max_retries=1)
+                with control_context("followup", timer_id=fu["timer_id"], run_id=fu["run_id"], task_id=fu["id"]):
+                    status, confirmed, error, results = await self._execute_action_list([act], main_module, max_retries=1)
                 fin = _now_utc().isoformat()
                 with self._connect() as conn:
                     conn.execute(
@@ -1208,12 +1211,13 @@ class TimerCenter:
                 if claimed == 0:
                     continue
                 t0 = time.monotonic()
-                wf_out = await execute_workflow_nodes(
-                    cp["remaining_nodes"],
-                    main_module,
-                    max_retries=1,
-                    prior_results=cp["prior_results"],
-                )
+                with control_context("workflow_resume", timer_id=cp["timer_id"], run_id=cp["run_id"], task_id=cp["id"]):
+                    wf_out = await execute_workflow_nodes(
+                        cp["remaining_nodes"],
+                        main_module,
+                        max_retries=1,
+                        prior_results=cp["prior_results"],
+                    )
                 fin_dt = now or _now_utc()
                 fin_iso = fin_dt.isoformat()
                 next_cp = wf_out.get("paused_checkpoint")
