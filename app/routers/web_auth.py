@@ -1,5 +1,6 @@
 """Web/H5 page serving, health check, and session auth routes."""
 from __future__ import annotations
+from pathlib import Path
 
 import asyncio
 import time
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse
 from app import main
 
 router = APIRouter()
+_PROCESS_STARTED_AT = time.monotonic()
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -50,15 +52,94 @@ async def desktop_dashboard() -> FileResponse:
 @router.get("/health")
 async def health() -> dict[str, Any]:
     adapters = [item["adapter_id"] for item in main.container.adapter_registry.list_adapters()]
+    ac_total = len(main.registry.devices)
+    ac_online = sum(
+        device.recently_online and key not in main.registry._offline
+        for key, device in main.registry.devices.items()
+    )
     return {
         "ok": True,
-        "device_count": len(main.registry.devices),
-        "online_count": sum(
-            device.recently_online and key not in main.registry._offline
-            for key, device in main.registry.devices.items()
-        ),
+        "version": main.app.version,
+        "uptime_seconds": int(max(0.0, time.monotonic() - _PROCESS_STARTED_AT)),
+        "device_count": ac_total,
+        "online_count": ac_online,
         "adapter_count": len(adapters),
         "adapters": adapters,
+    }
+
+
+@router.get("/api/system/diagnostics", dependencies=[Depends(main.require_token)])
+async def system_diagnostics() -> dict[str, Any]:
+    """Authenticated SRE observability snapshot (non-blocking, read-only)."""
+    import asyncio as _asyncio
+    import os as _os
+    import threading as _threading
+
+    pid = _os.getpid()
+    fd_count = None
+    try:
+        fd_count = len(_os.listdir(f"/proc/{pid}/fd"))
+    except Exception:
+        pass
+    rss_mb = None
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("VmRSS:"):
+                rss_mb = round(int(line.split()[1]) / 1024.0, 2)
+                break
+    except Exception:
+        pass
+
+    adapters = main.container.adapter_registry.list_adapters()
+    ac_cached = main.registry.cached()
+    ac_online = sum(1 for d in ac_cached if d.get("online"))
+    ac_offline = len(ac_cached) - ac_online
+
+    # Timer & automation runtime summaries (read-only, non-blocking)
+    timer_summary: dict[str, Any] = {}
+    try:
+        timer_summary = main.timer_center.summary()
+    except Exception:
+        pass
+    auto_count = 0
+    try:
+        auto_count = len(main.automation_engine.store.list_automations())
+    except Exception:
+        pass
+
+    # SQLite DB presence & size
+    data_dir = Path(_os.getenv("SMARTHOME_DATA_DIR") or _os.getenv("GREE_DATA_DIR") or str(Path(__file__).resolve().parents[2] / "data"))
+    dbs: list[dict[str, Any]] = []
+    if data_dir.exists():
+        for db in sorted(data_dir.glob("*.db")):
+            dbs.append({"name": db.name, "size_kb": round(db.stat().st_size / 1024.0, 1)})
+
+    return {
+        "ok": True,
+        "version": main.app.version,
+        "uptime_seconds": int(max(0.0, time.monotonic() - _PROCESS_STARTED_AT)),
+        "runtime": {
+            "pid": pid,
+            "fd_count": fd_count,
+            "rss_mb": rss_mb,
+            "thread_count": _threading.active_count(),
+            "asyncio_task_count": len(_asyncio.all_tasks()),
+        },
+        "adapters": {
+            "count": len(adapters),
+            "items": adapters,
+        },
+        "ac_registry": {
+            "discovered": len(ac_cached),
+            "online": ac_online,
+            "offline": ac_offline,
+        },
+        "schedulers": {
+            "timers_v2": timer_summary,
+            "automation_rules": auto_count,
+            "legacy_schedules": len(main.schedules.items),
+        },
+        "databases": dbs,
     }
 
 

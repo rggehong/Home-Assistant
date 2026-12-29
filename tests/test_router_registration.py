@@ -60,6 +60,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/purifier/schedules'),
     ('GET', '/api/scenes'),
     ('GET', '/api/schedules'),
+    ('GET', '/api/system/diagnostics'),
     ('GET', '/api/timers'),
     ('GET', '/api/timers/catalog'),
     ('GET', '/api/timers/checkpoints'),
