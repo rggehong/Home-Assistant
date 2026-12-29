@@ -715,7 +715,7 @@ body[data-view="control"] #controlView {
 .sa-v2-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  z-index: var(--z-sheet, 1100);
   background: rgba(15, 23, 42, 0.42);
   backdrop-filter: blur(4px);
   display: flex;

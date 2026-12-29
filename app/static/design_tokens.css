@@ -507,6 +507,21 @@ html[data-custom-bg="true"][data-custom-tone="dark"] {
   --bg-scrim: linear-gradient(180deg, rgba(11, 12, 14, 0.70) 0%, rgba(11, 12, 14, 0.54) 45%, rgba(11, 12, 14, 0.86) 100%);
 }
 
+/* Unified Z-Index Layering Scale & AppBar Geometry (T-18.1) */
+:root {
+  --z-base: 1;
+  --z-sticky: 15;
+  --z-nav: 20;
+  --z-toast: 50;
+  --z-sheet: 1100;
+  --z-modal: 1200;
+  --z-overlay: 9500;
+  --z-portal-fs: 2147483000;
+  --z-portal-lb: 2147483100;
+  --z-portal-confirm: 2147483200;
+  --ds-header-height: 52px;
+}
+
 /* Placeholder Color Normalization */
 ::placeholder {
   color: var(--ds-text-auxiliary);

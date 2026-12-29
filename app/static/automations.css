@@ -491,7 +491,7 @@
   backdrop-filter: blur(12px);
   border: 1px solid var(--ds-border, #e5e7eb);
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
-  z-index: 15;
+  z-index: var(--z-sticky, 15);
 }
 
 .auto-editor-bar button {

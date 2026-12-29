@@ -1,14 +1,6 @@
 :root {
   color-scheme: light;
-  --page: #eef3ec;
-  --card: #fbfcf8;
-  --ink: #1d2821;
-  --muted: #7a877d;
-  --line: #dfe7df;
-  --green: var(--ds-brand);
-  --green-soft: #e8f8ef;
   --lime: #9fe7bf;
-  --shadow: 0 18px 50px rgba(38, 68, 48, .09);
   font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
 
@@ -469,7 +461,7 @@ dialog input[type="tel"] {
   position: fixed;
   left: 50%;
   bottom: max(22px, env(safe-area-inset-bottom));
-  z-index: 20;
+  z-index: var(--z-toast, 50);
   max-width: calc(100% - 32px);
   padding: 11px 17px;
   color: white;
@@ -650,7 +642,7 @@ body[data-view="ezviz"] #ezvizView { display: block; }
 .ezviz-actions button:disabled { opacity: .45; }
 
 .camera-viewer[hidden] { display: none; }
-.camera-viewer { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 18px; background: rgba(8, 18, 13, .72); backdrop-filter: blur(8px); }
+.camera-viewer { position: fixed; inset: 0; z-index: var(--z-modal, 1200); display: grid; place-items: center; padding: 18px; background: rgba(8, 18, 13, .72); backdrop-filter: blur(8px); }
 .camera-viewer-panel { width: min(760px, 100%); max-height: min(88vh, 760px); overflow: auto; border: 1px solid rgba(255,255,255,.18); border-radius: 24px; background: #f8fbf9; box-shadow: 0 28px 80px rgba(0,0,0,.35); }
 .camera-viewer-panel header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 17px; }
 .camera-viewer-panel header div { display: grid; gap: 2px; }
@@ -1975,17 +1967,8 @@ body[data-view="tv"] #tvView { display: block; }
   }
 }
 
-/* Mijia-inspired H5 visual system */
+/* Mijia-inspired H5 visual system (tokens sourced from design_tokens.css) */
 :root {
-  --page: #f5f5f5;
-  --card: #ffffff;
-  --ink: #242424;
-  --muted: #8a8a8a;
-  --line: #ececec;
-  --green: var(--ds-brand);
-  --green-soft: #e8f8ef;
-  --lime: #9fe7bf;
-  --shadow: 0 8px 26px rgba(0, 0, 0, .055);
   font-family: "MiSans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
 

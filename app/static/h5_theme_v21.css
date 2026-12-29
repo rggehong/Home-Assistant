@@ -524,7 +524,6 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 
 /* 5d. Water Purifier (#purifierView) — Semantic Clear Water Blue */
 #purifierView .purifier-card {
-  --purifier-accent: var(--sem-water-fill) !important;
 }
 
 #purifierView .purifier-metrics div {
@@ -1236,7 +1235,7 @@ body[data-view="control"] .app-bg-layer .bg-ambient,
 
 .mobile-header.app-bar {
   align-items: center !important;
-  min-height: 44px !important;
+  min-height: var(--ds-header-height, 52px) !important;
   padding: 2px 0 6px !important;
 }
 

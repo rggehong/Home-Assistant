@@ -4,39 +4,7 @@
    Apple Home × Mi Home × Aqara Home ergonomics, and Light + Auto Dark Mode.
    ========================================================================== */
 
-:root {
-  --dev-aqua: var(--sem-water-text);
-  --dev-aqua-soft: rgba(43, 131, 148, 0.12);
-  --dev-aqua-border: rgba(43, 131, 148, 0.28);
-  --dev-cool: var(--sem-cool-text);
-  --dev-cool-soft: rgba(44, 127, 138, 0.12);
-  --dev-heat: var(--sem-heat-text);
-  --dev-heat-soft: rgba(204, 122, 52, 0.13);
-  --dev-remote-bg: #ffffff;
-  --dev-remote-well: #f2f3f5;
-  --dev-remote-key: #ffffff;
-  --dev-remote-key-border: rgba(20, 22, 26, 0.08);
-  --dev-remote-shadow: 0 2px 6px rgba(15, 20, 28, 0.06);
-  --dev-track: rgba(24, 24, 27, 0.08);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --dev-aqua: #55b4c6;
-    --dev-aqua-soft: rgba(85, 180, 198, 0.16);
-    --dev-aqua-border: rgba(85, 180, 198, 0.34);
-    --dev-cool: #4fb0bc;
-    --dev-cool-soft: rgba(79, 176, 188, 0.16);
-    --dev-heat: #e59a50;
-    --dev-heat-soft: rgba(229, 154, 80, 0.16);
-    --dev-remote-bg: #18181b;
-    --dev-remote-well: #111114;
-    --dev-remote-key: #242429;
-    --dev-remote-key-border: rgba(255, 255, 255, 0.08);
-    --dev-remote-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
-    --dev-track: rgba(255, 255, 255, 0.11);
-  }
-}
+/* --dev-* tokens are centrally defined in design_tokens.css (T-18.1) */
 
 /* Shared Commercial Primitives across all Device Subviews */
 .dev-section-head {
@@ -955,7 +923,6 @@
    5. A.O. SMITH WATER PURIFIER (#purifierView) — Pure Water Instrument
    ========================================================================== */
 #purifierView .purifier-card {
-  --purifier-accent: var(--app-accent);
   padding: 18px 16px;
   gap: 13px;
   border-radius: 24px;
@@ -3285,7 +3252,7 @@ body {
 
 .view-nav {
   position: relative !important;
-  z-index: 20;
+  z-index: var(--z-nav, 20);
   margin: 0 -15px 0 !important;
   padding: 6px 10px max(10px, env(safe-area-inset-bottom)) !important;
   box-sizing: border-box !important;

@@ -429,7 +429,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 .ezc-fs-portal {
   position: fixed !important;
   inset: 0;
-  z-index: 2147483000 !important;
+  z-index: var(--z-portal-fs, 2147483000) !important;
   background: #000000 !important;
   overflow: hidden !important;
   margin: 0 !important;
@@ -1041,7 +1041,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 .ezc-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9500;
+  z-index: var(--z-overlay, 9500);
   background: rgba(15, 23, 42, 0.45);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -1264,7 +1264,7 @@ html[data-theme="midnight"] .ezc-diag-box {
 .ezc-lb-portal {
   position: fixed !important;
   inset: 0 !important;
-  z-index: 2147483100 !important;
+  z-index: var(--z-portal-lb, 2147483100) !important;
   background: #000000 !important;
   display: flex;
   flex-direction: column;
@@ -1361,7 +1361,7 @@ html[data-theme="midnight"] .ezc-diag-box {
 .ezc-confirm-backdrop {
   position: fixed !important;
   inset: 0 !important;
-  z-index: 2147483200 !important;
+  z-index: var(--z-portal-confirm, 2147483200) !important;
   background: rgba(0, 0, 0, 0.58);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
