@@ -1,0 +1,14 @@
+[project]
+name = "smarthome-platform"
+version = "2.2.0"
+description = "Unified Multi-Brand Smart Home Management Platform"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [".venv", "__pycache__", "data", "secrets", "android"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501", "B008", "B904"]
