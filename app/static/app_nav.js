@@ -92,6 +92,10 @@ function createAppNavigation({ onViewActivate }) {
   }
 
   function closeTopOverlay() {
+    // 0. Pop topmost registered module sub-layer (confirm -> sheet -> lightbox/fullscreen -> subpage)
+    if (win && win.SmartHomeUI && win.SmartHomeUI.backStack && win.SmartHomeUI.backStack.popTop()) {
+      return true;
+    }
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
 
     // 1. Close topmost open native <dialog>

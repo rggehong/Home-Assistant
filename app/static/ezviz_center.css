@@ -420,7 +420,7 @@ body.ezc-fullscreen-open {
 }
 
 /* Completely hide ALL non-fullscreen app layers (top bar, bottom tabbar, main shell, floating controls) */
-body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#toast) {
+body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcConfirmModal):not(#toast) {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -1215,4 +1215,207 @@ html[data-theme="midnight"] .ezc-sheet {
 html[data-theme="midnight"] .ezc-sheet-group,
 html[data-theme="midnight"] .ezc-diag-box {
   background: #1c202b;
+}
+
+/* ---------- 12. Unified Level-2 Subpage Bar, Photo Lightbox & Confirm Dialog (T-07.3) ---------- */
+.sh-subpage-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ds-border-subtle, rgba(15, 23, 42, 0.07));
+}
+.sh-subpage-back {
+  width: 44px;
+  height: 44px;
+  margin-left: -8px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ds-text-primary, #1d1d1f);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sh-subpage-back:active {
+  background: var(--ds-surface-inset, #f1f5f9);
+}
+.sh-subpage-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ds-text-primary, #1d1d1f);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-subpage-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Immersive Fullscreen Photo Lightbox Portal */
+.ezc-lb-portal {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483100 !important;
+  background: #000000 !important;
+  display: flex;
+  flex-direction: column;
+  color: #ffffff;
+  overflow: hidden;
+  touch-action: none;
+}
+.ezc-lb-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), transparent);
+  z-index: 4;
+}
+.ezc-lb-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.ezc-lb-meta strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ezc-lb-meta small {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.ezc-lb-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.ezc-lb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 0.16s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ezc-lb-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.56);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ezc-lb-nav.is-prev { left: 12px; }
+.ezc-lb-nav.is-next { right: 12px; }
+
+.ezc-lb-bottombar {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 12px;
+  padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), transparent);
+  z-index: 4;
+}
+.ezc-lb-act {
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.ezc-lb-act.is-danger {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+/* Secondary Confirmation Modal */
+.ezc-confirm-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483200 !important;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.ezc-confirm-card {
+  width: 100%;
+  max-width: 310px;
+  border-radius: 18px;
+  background: var(--ds-surface-card, #ffffff);
+  color: var(--ds-text-primary, #1d1d1f);
+  padding: 20px 18px 14px;
+  text-align: center;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+}
+.ezc-confirm-card strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.ezc-confirm-card p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ds-text-secondary, #64748b);
+}
+.ezc-confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ezc-confirm-btn {
+  min-height: 44px;
+  border: none;
+  border-radius: 12px;
+  background: var(--ds-surface-inset, #f1f5f9);
+  color: var(--ds-text-primary, #1d1d1f);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ezc-confirm-btn.is-danger {
+  background: #ef4444;
+  color: #ffffff;
+}
+html[data-theme="midnight"] .ezc-confirm-card {
+  background: #1c202b;
+  color: #f8fafc;
+}
+html[data-theme="midnight"] .ezc-confirm-btn {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
 }

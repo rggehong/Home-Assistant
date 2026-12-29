@@ -1,7 +1,8 @@
 /* ==========================================================================
-   SmartHome Platform — Shared Frontend UI Utilities (Phase P5)
+   SmartHome Platform — Shared Frontend UI Utilities (Phase P5 + T-07.3)
    Provides XSS-safe escaping, structured API error formatting, status badge
-   tone helpers, and lightweight debounce shared across H5 & Desktop views.
+   tone helpers, debounce, unified BackStack layer manager, and reusable
+   level-2 subpage header component shared across H5 & Desktop views.
    ========================================================================== */
 (function (global) {
   "use strict";
@@ -64,11 +65,74 @@
     };
   }
 
+  // Unified LIFO BackStack for modal/fullscreen/lightbox/subpage layered back navigation
+  var _layers = [];
+  var backStack = {
+    push: function (id, onBack) {
+      if (!id || typeof onBack !== "function") return;
+      _layers = _layers.filter(function (item) { return item.id !== id; });
+      _layers.push({ id: id, onBack: onBack });
+    },
+    remove: function (id) {
+      _layers = _layers.filter(function (item) { return item.id !== id; });
+    },
+    removePrefix: function (prefix) {
+      _layers = _layers.filter(function (item) { return item.id.indexOf(prefix) !== 0; });
+    },
+    has: function (id) {
+      return _layers.some(function (item) { return item.id === id; });
+    },
+    size: function () {
+      return _layers.length;
+    },
+    popTop: function () {
+      if (!_layers.length) return false;
+      var top = _layers.pop();
+      try {
+        top.onBack();
+      } catch (_) {}
+      return true;
+    },
+  };
+
+  // Unified reusable level-2+ subpage header (>= 44x44px linear left arrow)
+  function createSubpageBar(opts) {
+    var o = opts || {};
+    var bar = document.createElement("div");
+    bar.className = "sh-subpage-bar";
+
+    var backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "sh-subpage-back";
+    backBtn.setAttribute("aria-label", o.backLabel || "返回");
+    backBtn.innerHTML =
+      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
+    if (typeof o.onBack === "function") {
+      backBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        o.onBack();
+      });
+    }
+
+    var title = document.createElement("strong");
+    title.className = "sh-subpage-title";
+    title.textContent = o.title || "";
+
+    var right = document.createElement("div");
+    right.className = "sh-subpage-right";
+    if (o.rightEl) right.append(o.rightEl);
+
+    bar.append(backBtn, title, right);
+    return bar;
+  }
+
   global.SmartHomeUI = {
     escHtml: escHtml,
     escAttr: escAttr,
     formatError: formatError,
     statusTone: statusTone,
     debounce: debounce,
+    backStack: backStack,
+    createSubpageBar: createSubpageBar,
   };
 })(typeof window !== "undefined" ? window : globalThis);

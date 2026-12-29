@@ -49,6 +49,8 @@
     zap: svg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', 18),
     fitContain: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="9 9 7 9 7 11"/><polyline points="15 15 17 15 17 13"/>', 19),
     fitCover: svg('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>', 19),
+    download: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>', 19),
+    trash: svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', 19),
   };
 
   const state = {
@@ -87,6 +89,10 @@
     fsPortal: null,
     savedThemeColor: null,
     settingsOpen: false,
+    lightboxIndex: -1,
+    lightboxScale: 1,
+    savedAlbumScrollY: 0,
+    confirmOpen: false,
     savedScrollY: 0,
     controlsHideTimer: null,
 
@@ -101,6 +107,27 @@
     diagLogs: [],
     deps: null,
   };
+
+  function backStack() {
+    return window.SmartHomeUI && window.SmartHomeUI.backStack ? window.SmartHomeUI.backStack : null;
+  }
+
+  function setSubTab(tabId) {
+    state.subTab = tabId;
+    const bs = backStack();
+    if (tabId === "ptz") {
+      if (bs) bs.remove("ezc:subpage");
+    } else if (bs) {
+      bs.push("ezc:subpage", () => {
+        setSubTab("ptz");
+      });
+    }
+    syncSubTabsUI();
+    patchQuickControls();
+    patchSubPanel();
+    if (tabId === "captures") loadCaptures();
+    if (tabId === "events") loadEvents(false);
+  }
 
   function esc(v) {
     if (window.SmartHomeUI && typeof window.SmartHomeUI.escHtml === "function") {
@@ -504,10 +531,14 @@
     syncLandscapeRotation();
     syncFullscreenUI();
     showControlsAndScheduleHide(stage);
+    const bs = backStack();
+    if (bs) bs.push("ezc:fullscreen", () => exitFullscreen());
     logDiag("fullscreen_enter", `mode=app_portal_landscape rotated=${stage.classList.contains("is-rotated-landscape")}`);
   }
 
   function exitFullscreen() {
+    const bs = backStack();
+    if (bs) bs.remove("ezc:fullscreen");
     clearControlsHideTimer();
     const stage = document.getElementById("ezcStage");
     const prevMode = state.fullscreenMode;
@@ -615,7 +646,11 @@
   }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (state.settingsOpen) closeSettingsSheet();
+      const bs = backStack();
+      if (bs && bs.popTop()) return;
+      if (state.confirmOpen) closeConfirmModal();
+      else if (state.settingsOpen) closeSettingsSheet();
+      else if (state.lightboxIndex >= 0) closeLightbox();
       else if (state.fullscreenMode === "app") exitFullscreen();
     }
   });
@@ -1449,11 +1484,7 @@
       label: "录像回放",
       sub: cam.sd_card_ok ? "本地录像" : "查看存储",
       cls: state.subTab === "playback" ? "is-active" : "",
-      onClick: () => {
-        state.subTab = "playback";
-        syncSubTabsUI();
-        patchSubPanel();
-      },
+      onClick: () => setSubTab("playback"),
     });
     items.push({
       ico: ICONS.sliders,
@@ -1618,19 +1649,42 @@
     return panel;
   }
 
+  function buildSubpageHeader(title, rightEl) {
+    if (window.SmartHomeUI && typeof window.SmartHomeUI.createSubpageBar === "function") {
+      return window.SmartHomeUI.createSubpageBar({
+        title,
+        backLabel: "返回监控",
+        onBack: () => setSubTab("ptz"),
+        rightEl,
+      });
+    }
+    const bar = document.createElement("div");
+    bar.className = "sh-subpage-bar";
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "sh-subpage-back";
+    back.innerHTML = ICONS.chevronLeft;
+    back.addEventListener("click", () => setSubTab("ptz"));
+    const t = document.createElement("strong");
+    t.className = "sh-subpage-title";
+    t.textContent = title;
+    const r = document.createElement("div");
+    r.className = "sh-subpage-right";
+    if (rightEl) r.append(rightEl);
+    bar.append(back, t, r);
+    return bar;
+  }
+
   // --- Sub-Panel 2: Events ---
   function buildEventsPanel() {
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
-    const head = document.createElement("div");
-    head.className = "ezc-sec-head";
-    head.innerHTML = `<strong>安防事件</strong>`;
     const acts = document.createElement("div");
     acts.className = "ezc-sec-actions";
     const syncBtn = document.createElement("button");
     syncBtn.type = "button";
     syncBtn.className = "ezc-text-btn";
-    syncBtn.innerHTML = `${ICONS.refresh}<span>同步告警</span>`;
+    syncBtn.innerHTML = `${ICONS.refresh}<span>同步</span>`;
     syncBtn.addEventListener("click", () => {
       toast("正在同步云端告警…");
       loadEvents(true);
@@ -1638,14 +1692,13 @@
     const ackBtn = document.createElement("button");
     ackBtn.type = "button";
     ackBtn.className = "ezc-text-btn is-subtle";
-    ackBtn.textContent = "全部已读";
+    ackBtn.textContent = "已读";
     ackBtn.addEventListener("click", async () => {
       await apiCall("/api/ezviz/events/ack", { method: "POST", body: "{}" }).catch(() => {});
       loadEvents(false);
     });
     acts.append(syncBtn, ackBtn);
-    head.append(acts);
-    panel.append(head);
+    panel.append(buildSubpageHeader("告警事件", acts));
 
     if (!state.events.length) {
       const empty = document.createElement("div");
@@ -1672,13 +1725,261 @@
     return panel;
   }
 
-  // --- Sub-Panel 3: Captures Album ---
+  // --- Confirm Dialog (Priority #1 in BackStack) ---
+  function closeConfirmModal() {
+    state.confirmOpen = false;
+    const bs = backStack();
+    if (bs) bs.remove("ezc:confirm");
+    const m = document.getElementById("ezcConfirmModal");
+    if (m) m.remove();
+  }
+
+  function openConfirmModal({ title, message, confirmText = "确认删除", onConfirm }) {
+    closeConfirmModal();
+    state.confirmOpen = true;
+    const bs = backStack();
+    if (bs) bs.push("ezc:confirm", () => closeConfirmModal());
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "ezcConfirmModal";
+    backdrop.className = "ezc-confirm-backdrop";
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) closeConfirmModal();
+    });
+
+    const card = document.createElement("div");
+    card.className = "ezc-confirm-card";
+    card.setAttribute("role", "alertdialog");
+    card.innerHTML = `<strong>${esc(title)}</strong><p>${esc(message)}</p>`;
+
+    const actions = document.createElement("div");
+    actions.className = "ezc-confirm-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "ezc-confirm-btn";
+    cancelBtn.textContent = "取消";
+    cancelBtn.addEventListener("click", closeConfirmModal);
+
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "ezc-confirm-btn is-danger";
+    okBtn.textContent = confirmText;
+    okBtn.addEventListener("click", async () => {
+      closeConfirmModal();
+      if (typeof onConfirm === "function") await onConfirm();
+    });
+
+    actions.append(cancelBtn, okBtn);
+    card.append(actions);
+    backdrop.append(card);
+    document.body.append(backdrop);
+  }
+
+  // --- Immersive Photo Lightbox (Top-Level Body Portal, Swipe + Pinch/Double-Tap Zoom + Save + Confirm Delete) ---
+  function closeLightbox() {
+    const bs = backStack();
+    if (bs) bs.remove("ezc:lightbox");
+    state.lightboxIndex = -1;
+    state.lightboxScale = 1;
+    const portal = document.getElementById("ezcLightboxPortal");
+    if (portal) portal.remove();
+    if (state.fullscreenMode === "none") {
+      document.documentElement.classList.remove("ezc-fullscreen-open");
+      document.body.classList.remove("ezc-fullscreen-open");
+      setImmersiveThemeColor(false);
+    }
+    if (state.savedAlbumScrollY > 0) {
+      window.scrollTo(0, state.savedAlbumScrollY);
+    }
+  }
+
+  function openLightbox(index) {
+    if (!state.captures.length) return;
+    if (state.lightboxIndex < 0) {
+      state.savedAlbumScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    }
+    state.lightboxIndex = Math.max(0, Math.min(index, state.captures.length - 1));
+    state.lightboxScale = 1;
+    const bs = backStack();
+    if (bs) bs.push("ezc:lightbox", () => closeLightbox());
+
+    document.documentElement.classList.add("ezc-fullscreen-open");
+    document.body.classList.add("ezc-fullscreen-open");
+    setImmersiveThemeColor(true);
+    renderLightbox();
+  }
+
+  function renderLightbox() {
+    const cap = state.captures[state.lightboxIndex];
+    if (!cap) {
+      closeLightbox();
+      return;
+    }
+    let portal = document.getElementById("ezcLightboxPortal");
+    if (!portal) {
+      portal = document.createElement("div");
+      portal.id = "ezcLightboxPortal";
+      portal.className = "ezc-lb-portal";
+      document.body.append(portal);
+    }
+    portal.innerHTML = "";
+
+    const top = document.createElement("div");
+    top.className = "ezc-lb-topbar";
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "ezc-ctrl-ico";
+    backBtn.innerHTML = ICONS.chevronLeft;
+    backBtn.setAttribute("aria-label", "返回相册");
+    backBtn.addEventListener("click", closeLightbox);
+
+    const meta = document.createElement("div");
+    meta.className = "ezc-lb-meta";
+    meta.innerHTML = `<strong>${state.lightboxIndex + 1} / ${state.captures.length}</strong><small>${esc((cap.created_at || "").replace("T", " ").slice(0, 16))}</small>`;
+
+    const spacer = document.createElement("div");
+    spacer.style.width = "44px";
+    top.append(backBtn, meta, spacer);
+
+    const canvas = document.createElement("div");
+    canvas.className = "ezc-lb-canvas";
+    const img = document.createElement("img");
+    img.className = "ezc-lb-img";
+    img.src = cap.image_url;
+    img.alt = cap.note || cap.camera_name || "抓拍图片";
+
+    function applyScale(s) {
+      state.lightboxScale = Math.max(1, Math.min(4, s));
+      img.style.transform = state.lightboxScale > 1 ? `scale(${state.lightboxScale.toFixed(2)})` : "";
+    }
+
+    // Touch gestures: double-tap zoom, pinch zoom, horizontal swipe prev/next
+    let lastTapTs = 0;
+    let swipeStartX = 0;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+
+    canvas.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartScale = state.lightboxScale;
+      } else if (e.touches.length === 1) {
+        swipeStartX = e.touches[0].clientX;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener("touchmove", (e) => {
+      if (e.touches.length === 2 && pinchStartDist > 10) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        applyScale(pinchStartScale * (dist / pinchStartDist));
+      }
+    }, { passive: true });
+
+    canvas.addEventListener("touchend", (e) => {
+      if (e.touches.length === 0 && pinchStartDist > 0) {
+        pinchStartDist = 0;
+        return;
+      }
+      if (e.changedTouches.length === 1 && state.lightboxScale <= 1.05) {
+        const dx = e.changedTouches[0].clientX - swipeStartX;
+        if (Math.abs(dx) > 48) {
+          if (dx < 0 && state.lightboxIndex < state.captures.length - 1) {
+            openLightbox(state.lightboxIndex + 1);
+            return;
+          }
+          if (dx > 0 && state.lightboxIndex > 0) {
+            openLightbox(state.lightboxIndex - 1);
+            return;
+          }
+        }
+        const now = Date.now();
+        if (now - lastTapTs < 300) {
+          applyScale(state.lightboxScale > 1.2 ? 1 : 2);
+          lastTapTs = 0;
+        } else {
+          lastTapTs = now;
+        }
+      }
+    });
+
+    img.addEventListener("dblclick", () => {
+      applyScale(state.lightboxScale > 1.2 ? 1 : 2);
+    });
+
+    canvas.append(img);
+
+    if (state.lightboxIndex > 0) {
+      const prevBtn = document.createElement("button");
+      prevBtn.type = "button";
+      prevBtn.className = "ezc-lb-nav is-prev";
+      prevBtn.innerHTML = ICONS.chevronLeft;
+      prevBtn.setAttribute("aria-label", "上一张");
+      prevBtn.addEventListener("click", () => openLightbox(state.lightboxIndex - 1));
+      canvas.append(prevBtn);
+    }
+    if (state.lightboxIndex < state.captures.length - 1) {
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "ezc-lb-nav is-next";
+      nextBtn.innerHTML = ICONS.chevronRight;
+      nextBtn.setAttribute("aria-label", "下一张");
+      nextBtn.addEventListener("click", () => openLightbox(state.lightboxIndex + 1));
+      canvas.append(nextBtn);
+    }
+
+    const bottom = document.createElement("div");
+    bottom.className = "ezc-lb-bottombar";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "ezc-lb-act";
+    saveBtn.innerHTML = `${ICONS.download}<span>保存图片</span>`;
+    saveBtn.addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = cap.image_url;
+      a.download = `ezviz_${cap.id || Date.now()}.jpg`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      toast("已开始保存图片");
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "ezc-lb-act is-danger";
+    delBtn.innerHTML = `${ICONS.trash}<span>删除图片</span>`;
+    delBtn.addEventListener("click", () => {
+      openConfirmModal({
+        title: "删除抓拍图片",
+        message: "删除后无法恢复，确定要删除这张抓拍照片吗？",
+        confirmText: "确认删除",
+        onConfirm: async () => {
+          try {
+            await apiCall(`/api/ezviz/captures/${encodeURIComponent(cap.id)}`, { method: "DELETE" });
+            state.captures = state.captures.filter((x) => x.id !== cap.id);
+            toast("已删除图片");
+            patchSubPanel();
+            if (!state.captures.length) closeLightbox();
+            else openLightbox(Math.min(state.lightboxIndex, state.captures.length - 1));
+          } catch (err) {
+            toast(err.message || "删除失败");
+          }
+        },
+      });
+    });
+
+    bottom.append(saveBtn, delBtn);
+    portal.append(top, canvas, bottom);
+  }
+
+  // --- Sub-Panel 3: Captures Album (with Unified Back Header + Lightbox Preview) ---
   function buildCapturesPanel(cam) {
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
-    const head = document.createElement("div");
-    head.className = "ezc-sec-head";
-    head.innerHTML = `<strong>抓拍相册</strong>`;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ezc-text-btn";
@@ -1687,8 +1988,7 @@
       await doCapture(cam);
       loadCaptures();
     });
-    head.append(btn);
-    panel.append(head);
+    panel.append(buildSubpageHeader("抓拍相册", btn));
 
     if (!state.captures.length) {
       const empty = document.createElement("div");
@@ -1700,14 +2000,14 @@
 
     const grid = document.createElement("div");
     grid.className = "ezc-gallery";
-    state.captures.forEach((cap) => {
+    state.captures.forEach((cap, idx) => {
       const card = document.createElement("div");
       card.className = "ezc-cap-card";
       const img = document.createElement("img");
       img.src = cap.image_url;
       img.alt = cap.note || cap.camera_name;
       img.loading = "lazy";
-      img.addEventListener("click", () => window.open(cap.image_url, "_blank", "noopener"));
+      img.addEventListener("click", () => openLightbox(idx));
       const meta = document.createElement("div");
       meta.className = "ezc-cap-meta";
       const t = document.createElement("span");
@@ -1716,14 +2016,21 @@
       del.type = "button";
       del.className = "ezc-cap-del";
       del.textContent = "删除";
-      del.addEventListener("click", async () => {
-        try {
-          await apiCall(`/api/ezviz/captures/${encodeURIComponent(cap.id)}`, { method: "DELETE" });
-          state.captures = state.captures.filter((x) => x.id !== cap.id);
-          patchSubPanel();
-        } catch (err) {
-          toast(err.message || "删除失败");
-        }
+      del.addEventListener("click", () => {
+        openConfirmModal({
+          title: "删除抓拍图片",
+          message: "删除后无法恢复，确定要删除这张抓拍照片吗？",
+          confirmText: "确认删除",
+          onConfirm: async () => {
+            try {
+              await apiCall(`/api/ezviz/captures/${encodeURIComponent(cap.id)}`, { method: "DELETE" });
+              state.captures = state.captures.filter((x) => x.id !== cap.id);
+              patchSubPanel();
+            } catch (err) {
+              toast(err.message || "删除失败");
+            }
+          },
+        });
       });
       meta.append(t, del);
       card.append(img, meta);
@@ -1733,10 +2040,11 @@
     return panel;
   }
 
-  // --- Sub-Panel 4: Playback ---
+  // --- Sub-Panel 4: Playback (with Unified Back Header) ---
   function buildPlaybackPanel(cam) {
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
+    panel.append(buildSubpageHeader("录像回放"));
 
     const stRow = document.createElement("div");
     stRow.className = "ezc-row-item";
@@ -1803,12 +2111,16 @@
   // --- More Settings Bottom Sheet Modal (Retains 100% of Low-Frequency & Advanced Features) ---
   function openSettingsSheet() {
     state.settingsOpen = true;
+    const bs = backStack();
+    if (bs) bs.push("ezc:settings", () => closeSettingsSheet());
     loadTemplates();
     renderSettingsSheet();
   }
 
   function closeSettingsSheet() {
     state.settingsOpen = false;
+    const bs = backStack();
+    if (bs) bs.remove("ezc:settings");
     const modal = document.getElementById("ezcSettingsModal");
     if (modal) modal.remove();
   }
@@ -2097,14 +2409,7 @@
       b.dataset.tabId = t.id;
       b.className = `ezc-subtab${state.subTab === t.id ? " is-active" : ""}`;
       b.textContent = t.label;
-      b.addEventListener("click", () => {
-        state.subTab = t.id;
-        syncSubTabsUI();
-        patchQuickControls();
-        patchSubPanel();
-        if (t.id === "captures") loadCaptures();
-        if (t.id === "events") loadEvents(false);
-      });
+      b.addEventListener("click", () => setSubTab(t.id));
       subtabs.append(b);
     });
     root.append(subtabs);
@@ -2132,7 +2437,11 @@
       else render();
     },
     onLeave() {
+      closeConfirmModal();
       closeSettingsSheet();
+      closeLightbox();
+      const bs = backStack();
+      if (bs) bs.removePrefix("ezc:");
       stopPtzIfActive();
       if (isActivePlaybackState() || state.audioEl) {
         destroyPlayer("leave_view", "stopped");
@@ -2141,6 +2450,13 @@
     refresh: refreshStatus,
     openSettings: openSettingsSheet,
     closeSettings: closeSettingsSheet,
+    openSubTab: setSubTab,
+    openLightboxForTest(idx = 0) {
+      openLightbox(idx);
+    },
+    closeLightboxForTest() {
+      closeLightbox();
+    },
     enterFullscreenForTest() {
       const st = document.getElementById("ezcStage");
       if (st) enterAppFullscreen(st);
