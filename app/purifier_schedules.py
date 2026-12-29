@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import os
 import re
@@ -16,7 +15,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.water_heater_schedules import CHINA_TZ, REPEAT_LABELS, _hhmm_to_sec, _valid_hhmm, matches_weekday
+from app.adapters.purifier_readback import _extract_heating  # compatibility export
 from app.core.logging import get_logger
+from app.domain.models import ClaimedScheduleCommand
+from app.scheduling import ClaimBatch, dispatch_claimed, expired_start, run_periodic
 
 logger = get_logger("purifier_scheduler")
 
@@ -73,18 +75,6 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-def _extract_heating(st_obj: Any) -> bool | None:
-    """Extract heating boolean from either nested status['control']['heating'] or flat status['heating']."""
-    if not isinstance(st_obj, dict):
-        return None
-    ctrl = st_obj.get("control")
-    if isinstance(ctrl, dict) and isinstance(ctrl.get("heating"), bool):
-        return ctrl["heating"]
-    if isinstance(st_obj.get("heating"), bool):
-        return st_obj["heating"]
-    return None
-
-
 def _compute_next_run(item: dict[str, Any], now_cn: datetime) -> tuple[str | None, str | None]:
     """Compute next scheduled (ISO time, action) in Asia/Shanghai for an enabled range rule."""
     if not item.get("enabled", True):
@@ -115,21 +105,6 @@ def _compute_next_run(item: dict[str, Any], now_cn: datetime) -> tuple[str | Non
     candidates.sort(key=lambda pair: pair[0])
     nxt_dt, nxt_act = candidates[0]
     return nxt_dt.isoformat(timespec="minutes"), nxt_act
-
-
-async def _read_controller_status(controller: Any) -> dict[str, Any] | None:
-    if not hasattr(controller, "status"):
-        return None
-    fn = controller.status
-    try:
-        sig = inspect.signature(fn)
-        if "force" in sig.parameters:
-            res = await fn(refresh=True, force=True)
-        else:
-            res = await fn(refresh=True)
-        return res if isinstance(res, dict) else None
-    except Exception:
-        return None
 
 
 class PurifierScheduleStore:
@@ -228,7 +203,7 @@ class PurifierScheduleStore:
         self._save(kept)
         return True
 
-    async def tick(self, controller: Any, *, now_cn: datetime | None = None) -> list[dict[str, Any]]:
+    async def tick(self, controller: Any, *, executor: Any = None, now_cn: datetime | None = None) -> list[dict[str, Any]]:
         now = (now_cn or datetime.now(CHINA_TZ)).astimezone(CHINA_TZ)
         today = now.strftime("%Y-%m-%d")
         weekday = now.weekday()
@@ -272,67 +247,41 @@ class PurifierScheduleStore:
                     item["last_off_date"] = today
                     item["last_off_status"] = "running"
                     item["last_off_error"] = None
-            self._save(items)
+            batch = ClaimBatch(self, items)
 
             due.sort(key=lambda pair: 1 if pair[1] == "off" else 0)
-            has_due_on = any(act == "on" for _, act in due)
+            has_due_on = False
             for item, action in due:
+                if not batch.current(item):
+                    continue
                 want_on = action == "on"
                 t0 = time.monotonic()
                 confirmed_heating: bool | None = None
 
                 # Contiguous heating window guard: if another enabled rule turns ON in the same tick,
                 # skip turning OFF so heating remains continuous instead of colliding ON -> OFF.
-                if not want_on and has_due_on:
+                if want_on and expired_start(now, item["start_time"], now if now_cn else datetime.now(CHINA_TZ)):
+                    status_val, err_val = "skipped", "不在启动时间窗口，未补开"
+                    dur_ms = int((time.monotonic() - t0) * 1000)
+                elif not want_on and has_due_on:
                     status_val = "skipped"
                     err_val = "与同时间开启时段衔接，已跳过关闭"
                     dur_ms = int((time.monotonic() - t0) * 1000)
                 else:
                     try:
-                        reply = await controller.set_heating(want_on)
-                        res = reply.get("result") if isinstance(reply, dict) else "confirmed"
-                        st_obj = reply.get("status") if isinstance(reply, dict) else None
-                        if res in ("confirmed", "unchanged"):
+                        has_due_on |= want_on
+                        command = ClaimedScheduleCommand("purifier", "device_set_value",
+                                                         property="heating", value=want_on)
+                        result = await dispatch_claimed(executor, command, purifier=controller)
+                        if result.ok and result.confirmed:
                             status_val, err_val = "ok", None
                             confirmed_heating = want_on
-                        elif res == "rejected":
-                            st_state = st_obj.get("state") if isinstance(st_obj, dict) else None
-                            if st_state == "auth_expired":
-                                status_val, err_val = "failed", "AI-LiNK 授权已过期"
-                            else:
-                                status_val, err_val = "failed", "设备拒绝操作"
                         else:
-                            # Fix: read nested status['control']['heating'] instead of non-existent top-level status['heating']
-                            obs = _extract_heating(st_obj)
-                            if obs is want_on:
-                                status_val, err_val = "ok", None
-                                confirmed_heating = obs
+                            err_val = result.error or result.code
+                            if result.offline or "离线" in err_val:
+                                status_val = "offline"
                             else:
-                                # Bounded fresh cloud readback (bypass stale cache).
-                                # Cloud OFF propagation occasionally exceeds 12s; use staged windows up to +20s.
-                                status_val, err_val = "unconfirmed", "指令已下发，等待设备上报确认"
-                                wait_schedule = (3.0, 4.0, 5.0) if want_on else (3.0, 4.0, 6.0, 7.0)
-                                last_observed = obs
-                                for wait_s in wait_schedule:
-                                    await asyncio.sleep(wait_s)
-                                    latest = await _read_controller_status(controller)
-                                    if not latest:
-                                        continue
-                                    if latest.get("state") == "auth_expired":
-                                        status_val, err_val = "failed", "AI-LiNK 授权已过期"
-                                        break
-                                    if latest.get("online") is False or latest.get("state") == "offline":
-                                        status_val, err_val = "offline", "净水机当前离线"
-                                        break
-                                    obs_latest = _extract_heating(latest)
-                                    if obs_latest is not None:
-                                        last_observed = obs_latest
-                                    if obs_latest is want_on:
-                                        status_val, err_val = "ok", None
-                                        confirmed_heating = obs_latest
-                                        break
-                                if status_val == "unconfirmed" and last_observed is not None:
-                                    err_val = f"指令已下发，回读仍为{'开启' if last_observed else '关闭'}"
+                                status_val = "unconfirmed" if result.code == "UNCONFIRMED" else "failed"
                     except Exception as exc:
                         msg = str(exc) or type(exc).__name__
                         if "离线" in msg:
@@ -344,7 +293,7 @@ class PurifierScheduleStore:
                 now_iso = datetime.now(CHINA_TZ).isoformat(timespec="seconds")
                 item["last_run_at"] = now_iso
                 item["last_duration_ms"] = dur_ms
-                hist = item.get("history") if isinstance(item.get("history"), list) else []
+                hist = list(item["history"]) if isinstance(item.get("history"), list) else []
                 hist.insert(0, {
                     "at": now_iso,
                     "action": action,
@@ -366,19 +315,12 @@ class PurifierScheduleStore:
                 else:
                     logger.warning("purifier heating schedule failed id=%s action=%s status=%s error=%s ms=%s", item["id"], action, status_val, err_val, dur_ms)
                 executed.append({"id": item["id"], "action": action, **self._enrich(item, now_cn=now, all_items=items)})
-            self._save(items)
+                batch.finish(item)
         return executed
 
-    async def run_loop(self, controller: Any, interval_seconds: int = 20) -> None:
-        await asyncio.sleep(15)
-        while True:
-            try:
-                await self.tick(controller)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning("purifier scheduler tick failed: %s", exc)
-            await asyncio.sleep(interval_seconds)
+    async def run_loop(self, controller: Any = None, interval_seconds: int = 20, *, executor: Any = None) -> None:
+        await run_periodic("heating", lambda: self.tick(controller, executor=executor),
+                           interval=interval_seconds, delay=15)
 
 
 purifier_schedules = PurifierScheduleStore()

@@ -78,6 +78,13 @@ class ActionCommand:
 
 
 @dataclass
+class ClaimedScheduleCommand(ActionCommand):
+    """Internal, already checkpointed job. Never selected by a user-supplied source or params."""
+
+    source: str = field(default="schedule", init=False)
+
+
+@dataclass
 class ActionResult:
     """Honest, standardized execution outcome (never masks unconfirmed writes as confirmed)."""
 

@@ -14,6 +14,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.logging import get_logger
+from app.domain.models import ClaimedScheduleCommand
+from app.scheduling import ClaimBatch, dispatch_claimed, expired_start, run_periodic
 
 logger = get_logger("wh_scheduler")
 
@@ -194,9 +196,8 @@ class ZeroColdScheduleStore:
         self._save(kept)
         return True
 
-    async def tick(self, controller: Any, *, now_cn: datetime | None = None) -> list[dict[str, Any]]:
+    async def tick(self, controller: Any, *, executor: Any = None, now_cn: datetime | None = None) -> list[dict[str, Any]]:
         """Evaluate due range & legacy rules once and execute zero-cold-water commands safely."""
-        from app.water_heater import WaterHeaterCommand
 
         now = (now_cn or datetime.now(CHINA_TZ)).astimezone(CHINA_TZ)
         today = now.strftime("%Y-%m-%d")
@@ -267,58 +268,43 @@ class ZeroColdScheduleStore:
                     item["last_fired_at"] = now.isoformat()
                     item["last_status"] = "running"
                     item["last_error"] = None
-            self._save(items)
+            batch = ClaimBatch(self, items)
 
             # Execute OFF after ON if both match in the same tick
             due.sort(key=lambda pair: 1 if pair[1] == "off" else 0)
             for item, action, is_range in due:
+                if not batch.current(item):
+                    continue
                 want_on = action == "on"
+                key = f"last_{action}" if is_range else "last"
+                start = item["start_time"] if is_range else item["time"]
+                if want_on and expired_start(now, start, now if now_cn else datetime.now(CHINA_TZ)):
+                    item[f"{key}_status"] = "skipped"
+                    item[f"{key}_error"] = "不在启动时间窗口，未补开"
+                    batch.finish(item)
+                    executed.append({"id": item["id"], "action": action, **self._enrich(item)})
+                    continue
                 try:
-                    await controller.command(WaterHeaterCommand(preheat=want_on))
-                    if is_range:
-                        if want_on:
-                            item["last_on_status"] = "ok"
-                            item["last_on_error"] = None
-                        else:
-                            item["last_off_status"] = "ok"
-                            item["last_off_error"] = None
-                    else:
-                        item["last_status"] = "ok"
-                        item["last_error"] = None
-                    logger.info(
-                        "zero-cold schedule executed id=%s action=%s repeat=%s",
-                        item["id"], action, item.get("repeat"),
-                    )
+                    command = ClaimedScheduleCommand("water-heater", "device_set_value",
+                                                     property="preheat", value=want_on)
+                    result = await dispatch_claimed(executor, command, water_heater=controller)
+                    if not (result.ok and result.confirmed):
+                        raise RuntimeError(result.error or result.code)
+                    item[f"{key}_status"] = "ok"
+                    item[f"{key}_error"] = None
+                    logger.info("zero-cold schedule executed id=%s action=%s", item["id"], action)
                 except Exception as exc:
-                    err_text = str(exc) or type(exc).__name__
-                    if is_range:
-                        if want_on:
-                            item["last_on_status"] = "failed"
-                            item["last_on_error"] = err_text
-                        else:
-                            item["last_off_status"] = "failed"
-                            item["last_off_error"] = err_text
-                    else:
-                        item["last_status"] = "failed"
-                        item["last_error"] = err_text
-                    logger.warning(
-                        "zero-cold schedule failed id=%s action=%s error=%s",
-                        item["id"], action, err_text,
-                    )
+                    item[f"{key}_status"] = "failed"
+                    item[f"{key}_error"] = str(exc) or type(exc).__name__
+                    logger.warning("zero-cold schedule failed id=%s action=%s type=%s",
+                                   item["id"], action, type(exc).__name__)
                 executed.append({"id": item["id"], "action": action, **self._enrich(item)})
-            self._save(items)
+                batch.finish(item)
         return executed
 
-    async def run_loop(self, controller: Any, interval_seconds: int = 20) -> None:
-        await asyncio.sleep(10)
-        while True:
-            try:
-                await self.tick(controller)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning("zero-cold scheduler tick failed: %s", exc)
-            await asyncio.sleep(interval_seconds)
+    async def run_loop(self, controller: Any = None, interval_seconds: int = 20, *, executor: Any = None) -> None:
+        await run_periodic("preheat", lambda: self.tick(controller, executor=executor),
+                           interval=interval_seconds, delay=10)
 
 
 zero_cold_schedules = ZeroColdScheduleStore()

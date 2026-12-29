@@ -55,6 +55,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
         async def command(*args):
             store.items.pop("cancelled")
+            return {"power": False}
 
         command_mock = AsyncMock(side_effect=command)
         with patch.object(main.registry, "command", command_mock), \
@@ -68,7 +69,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         store = self.make_store()
         store.items = {name: self.item(name) for name in ("invalid", "valid")}
         store.items["invalid"]["run_at"] = "broken"
-        command_mock = AsyncMock()
+        command_mock = AsyncMock(return_value={"power": False})
         with patch.object(main.registry, "command", command_mock), \
              patch.object(main.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError)):
             with self.assertRaises(asyncio.CancelledError):
@@ -84,7 +85,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                 item = self.item("plug-task")
                 item.update(device_id=main.MIJIA_PLUG_DEVICE_ID, action=action)
                 store.items = {item["id"]: item}
-                command_mock = AsyncMock()
+                command_mock = AsyncMock(return_value={"on": expected})
                 with patch.object(main.plug, "command", command_mock), \
                      patch.object(main.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError)):
                     with self.assertRaises(asyncio.CancelledError):

@@ -9,7 +9,7 @@
 | **KI-01** | **P1** | `app/automation/device_hub.py`、`app/adapters/platform.py` | T-01 已让自动化与定时设备动作经 `DeviceExecutor` / `EventBus`，手动控制与场景不在本次范围 | 隔离回归通过，待授权实机验证 |
 | **KI-03** | **P2** | `app/purifier_schedules.py` | 实机 `06:00` 净水机关机任务偶发 `12.82s` 后仍返回 `unconfirmed` | **T-04 已修复**（OFF 分段回读扩至 +20s 并记录原始观测态），待实机定时复核 |
 | **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 MQTT 未自动启动 | **T-03 已修复**（`lifespan` 启动期异步调用 `start_mqtt_if_authorized()`），2026-12-29 T-01 上线后已确认启动连接，不代表持续在线 |
-| **KI-06** | **P2** | 5 套定时调度器并存 | `main.ScheduleStore`（`schedules.json`）、`purifier_schedules.py`、`water_heater_schedules.py`、`oven_schedules.py`、`timers.py`（`timers.db`）并存 | 保持数据与 API 兼容，后续统一委托 `DeviceExecutor` |
+| **KI-06** | **P2** | 5 套定时调度器并存 | `main.ScheduleStore`（`schedules.json`）、`purifier_schedules.py`、`water_heater_schedules.py`、`oven_schedules.py`、`timers.py`（`timers.db`）并存 | T-13：统一生命周期与执行器，保留原数据与 API；待实机观察（仍要求单进程） |
 | **KI-07** | **P3** | `app/static/` | H5 端叠加 6 份 CSS（共 10,771 行），`ui_utils.js` 尚未替代旧脚本中的重复工具函数 | 纳入 **T-07** 渐进收敛 |
 | **KI-08** | **P3** | `app/ais_light.py` | 天猫精灵蓝牙灯硬件未绑定/不可达，暂不开放自动化与定时控制 | 等待硬件替换（如米家开关）或真机绑定后再评估 |
 

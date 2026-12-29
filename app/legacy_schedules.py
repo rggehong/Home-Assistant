@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.aupu import MODE_LABELS, AupuCommand, AupuError
 from app.core.container import container
+from app.domain.models import ClaimedScheduleCommand
 
 SONY_TV_DEVICE_ID = "sony-living-tv"
 MIJIA_PLUG_DEVICE_ID = "mijia-plug-3"
@@ -32,6 +33,18 @@ def _standby_command(action: str, command: dict[str, Any] | None) -> AupuCommand
     if action != "off" or (command and command != {"mode": 0}):
         raise ValueError("浴霸仅支持定时关机，请在浴霸面板选择具体模式开启")
     return AupuCommand(mode=0)
+
+
+def power_command(item: dict[str, Any]) -> ClaimedScheduleCommand:
+    target, action = item["device_id"], item["action"]
+    if action not in ("on", "off") or not target:
+        raise ValueError("无效的设备或定时开关动作")
+    if target == AUPU_DEVICE_ID:
+        _standby_command(action, item.get("command"))
+    # Unknown legacy IDs are AC keys, never arbitrary platform devices.
+    device_id = {AUPU_DEVICE_ID: "aupu", MIJIA_PLUG_DEVICE_ID: "plug",
+                 SONY_TV_DEVICE_ID: "tv"}.get(target, f"ac:{target}")
+    return ClaimedScheduleCommand(device_id, f"device_{action}")
 
 
 async def change_aupu(payload: AupuCommand, *, timed: bool = False) -> dict[str, Any]:

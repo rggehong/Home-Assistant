@@ -31,6 +31,7 @@ from app.timer_workflow import (
     validate_workflow_safety,
 )
 from app.core.logging import get_logger
+from app.scheduling import run_periodic
 
 logger = get_logger("timers_v2")
 
@@ -1269,14 +1270,7 @@ class TimerCenter:
     async def run_loop(self, main_module: Any, interval_seconds: float = 5.0) -> None:
         self._running = True
         try:
-            while True:
-                try:
-                    await self.tick_once(main_module)
-                except Exception as exc:
-                    logger.error("timer center v2 tick failed: %s", type(exc).__name__)
-                await asyncio.sleep(interval_seconds)
-        except asyncio.CancelledError:
-            raise
+            await run_periodic("timers", lambda: self.tick_once(main_module), interval=interval_seconds)
         finally:
             self._running = False
 

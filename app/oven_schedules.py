@@ -13,9 +13,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
-from app.ailink_kitchen import OVEN_MODES, SteamOvenCommand
+from app.ailink_kitchen import OVEN_MODES
 from app.water_heater_schedules import CHINA_TZ, _hhmm_to_sec, _valid_hhmm, matches_weekday
 from app.core.logging import get_logger
+from app.domain.models import ClaimedScheduleCommand
+from app.scheduling import ClaimBatch, dispatch_claimed, expired_start, run_periodic
 
 logger = get_logger("oven_scheduler")
 
@@ -172,7 +174,7 @@ class OvenScheduleStore:
             raise KeyError(rule_id)
         self._save(filtered)
 
-    async def tick(self, controller: Any, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    async def tick(self, controller: Any, *, executor: Any = None, now: datetime | None = None) -> list[dict[str, Any]]:
         now_cn = (now or datetime.now(CHINA_TZ)).astimezone(CHINA_TZ)
         today = now_cn.strftime("%Y-%m-%d")
         weekday = now_cn.weekday()
@@ -206,17 +208,23 @@ class OvenScheduleStore:
                 item["last_error"] = None
                 if item.get("repeat") == "once":
                     item["enabled"] = False
-            self._save(items)
+            batch = ClaimBatch(self, items)
 
             for item in due:
+                if not batch.current(item):
+                    continue
+                if expired_start(now_cn, item["start_time"], now_cn if now else datetime.now(CHINA_TZ)):
+                    item.update(last_status="skipped", last_error="不在启动时间窗口，未补开")
+                    batch.finish(item)
+                    executed.append(self._enrich(item))
+                    continue
                 try:
-                    cmd = SteamOvenCommand(
-                        action="start",
-                        work_model=int(item["work_model"]),
-                        temperature=int(item["temperature"]),
-                        minutes=int(item["minutes"]),
-                    )
-                    await controller.command(cmd)
+                    command = ClaimedScheduleCommand("oven", "scheduled_cook", params={
+                        key: int(item[key]) for key in ("work_model", "temperature", "minutes")
+                    })
+                    result = await dispatch_claimed(executor, command, steam_oven=controller)
+                    if not (result.ok and result.confirmed):
+                        raise RuntimeError(result.error or result.code)
                     item["last_status"] = "ok"
                     item["last_error"] = None
                     logger.info("oven schedule executed id=%s mode=%s", item["id"], item["work_model"])
@@ -225,19 +233,12 @@ class OvenScheduleStore:
                     item["last_error"] = str(exc) or type(exc).__name__
                     logger.warning("oven schedule failed id=%s error=%s", item["id"], item["last_error"])
                 executed.append(self._enrich(item))
-            self._save(items)
+                batch.finish(item)
         return executed
 
-    async def run_loop(self, controller: Any, interval_seconds: int = 20) -> None:
-        await asyncio.sleep(16)
-        while True:
-            try:
-                await self.tick(controller)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning("oven scheduler tick failed: %s", exc)
-            await asyncio.sleep(interval_seconds)
+    async def run_loop(self, controller: Any = None, interval_seconds: int = 20, *, executor: Any = None) -> None:
+        await run_periodic("cooking", lambda: self.tick(controller, executor=executor),
+                           interval=interval_seconds, delay=16)
 
 
 oven_schedules = OvenScheduleStore()

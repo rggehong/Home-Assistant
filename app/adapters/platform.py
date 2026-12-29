@@ -12,11 +12,13 @@ import inspect
 import time
 from typing import Any
 
+from app.adapters.purifier_readback import verify_scheduled_heating
 from app.automation.capabilities import allowed_option_values
 from app.domain.adapter import BaseDeviceAdapter
 from app.domain.models import (
     ActionCommand,
     ActionResult,
+    ClaimedScheduleCommand,
     DeviceStateSnapshot,
     StateSource,
     UnifiedDevice,
@@ -196,6 +198,8 @@ class AOSmithPurifierAdapter(BaseDeviceAdapter):
                     else (False if command.action_type == "device_off" else bool(command.value))
                 )
                 res = await self.controller.set_heating(expected_val)
+                if isinstance(command, ClaimedScheduleCommand):
+                    return await verify_scheduled_heating(self.controller, command.device_id, expected_val, res)
             elif field == "keep_warm":
                 expected_val = int(command.value)
                 res = await self.controller.set_control(PurifierCommand(keep_warm=expected_val))
@@ -614,6 +618,17 @@ class AilinkKitchenAdapter(BaseDeviceAdapter):
                 ok = isinstance(res, dict) and matches_readback(res.get(field), v)
                 return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "UNCONFIRMED", error="" if ok else "油烟机回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             if command.device_id == "oven":
+                # Never expose scheduled cooking through the generic automation action list.
+                if isinstance(command, ClaimedScheduleCommand) and command.action_type == "scheduled_cook":
+                    p = command.params
+                    cmd = SteamOvenCommand(action="start", work_model=p["work_model"],
+                                           temperature=p["temperature"], minutes=p["minutes"])
+                    res = await self.steam_oven.command(cmd)
+                    ok = (_command_accepted(res) and not res.get("door_open")
+                          and matches_readback(res.get("device_status"), 1)
+                          and ("work_model" not in res or matches_readback(res["work_model"], cmd.work_model)))
+                    return ActionResult(ok, ok, command.device_id, code="OK" if ok else "UNCONFIRMED",
+                                        error="" if ok else "蒸烤箱回读未确认启动")
                 act = "power_off" if command.action_type == "device_off" else str(command.value or (command.params or {}).get("action") or "")
                 if act not in allowed_option_values("oven", "action"):
                     return ActionResult(False, False, command.device_id, code="UNSUPPORTED_ACTION", error=f"蒸烤箱不支持动作 {act}")

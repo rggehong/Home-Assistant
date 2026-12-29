@@ -8,7 +8,7 @@ from app.core.errors import SmartHomeError
 from app.core.logging import get_logger
 from app.domain.adapter import AdapterRegistry, adapter_registry
 from app.domain.events import DomainEvent, EventBus, event_bus
-from app.domain.models import ActionCommand, ActionResult
+from app.domain.models import ActionCommand, ActionResult, ClaimedScheduleCommand
 
 logger = get_logger("domain.executor")
 
@@ -39,24 +39,28 @@ class DeviceExecutor:
                 code="ADAPTER_NOT_FOUND", error=f"未找到设备 {command.device_id} 对应的适配器",
             )
         else:
-            attempts = max(1, int(max_retries) + 1) if adapter.retry_writes else 1
+            # Claimed jobs use their driver's own guard/readback: a cached offline TV
+            # must still wake, and an overdue protective OFF must still be attempted.
+            claimed = isinstance(command, ClaimedScheduleCommand)
+            attempts = max(1, int(max_retries) + 1) if adapter.retry_writes and not claimed else 1
             for attempt in range(1, attempts + 1):
-                try:
-                    state = await asyncio.wait_for(
-                        adapter.read_state(command.device_id, force=(attempt > 1)),
-                        timeout=min(timeout, 8.0),
-                    )
-                except Exception as exc:
-                    # An unavailable preflight was historically an offline result, never a write.
-                    logger.debug("device read failed device=%s type=%s", command.device_id, type(exc).__name__)
-                    state = None
-                if state is None or state.online is not True:
-                    final = ActionResult(
-                        ok=False, confirmed=False, device_id=command.device_id,
-                        code="DEVICE_OFFLINE", error=f"设备 {command.device_id} 当前离线",
-                        offline=True, state={"online": False},
-                    )
-                    break
+                if not claimed:
+                    try:
+                        state = await asyncio.wait_for(
+                            adapter.read_state(command.device_id, force=(attempt > 1)),
+                            timeout=min(timeout, 8.0),
+                        )
+                    except Exception as exc:
+                        # An unavailable preflight was historically an offline result, never a write.
+                        logger.debug("device read failed device=%s type=%s", command.device_id, type(exc).__name__)
+                        state = None
+                    if state is None or state.online is not True:
+                        final = ActionResult(
+                            ok=False, confirmed=False, device_id=command.device_id,
+                            code="DEVICE_OFFLINE", error=f"设备 {command.device_id} 当前离线",
+                            offline=True, state={"online": False},
+                        )
+                        break
 
                 try:
                     final = await asyncio.wait_for(adapter.execute(command), timeout=timeout)
