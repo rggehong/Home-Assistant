@@ -1,5 +1,9 @@
 # Changelog
 
+## 未发布 — PC-00～02
+
+独立 /admin、桌面优先入口及手动切换、设备搜索和自动化概览；新增只读 GET /api/automations/activity。原入口及控制协议保留。[验收与回退](docs/pc/01-02-review.md)。
+
 All notable changes to the SmartHome Platform are documented in this file.
 
 ## 2026-12-29 — T-14（与 T-18.1 一并发布）

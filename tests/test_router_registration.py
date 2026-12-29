@@ -34,6 +34,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/aupu/qr/{session_id}'),
     ('GET', '/api/auth/status'),
     ('GET', '/api/automations'),
+    ('GET', '/api/automations/activity'),
     ('GET', '/api/automations/capabilities'),
     ('GET', '/api/automations/logs/list'),
     ('GET', '/api/automations/merges'),

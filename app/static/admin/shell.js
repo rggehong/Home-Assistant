@@ -29,8 +29,8 @@
   const links = [
     ["系统概览","grid","/admin"],["设备控制","device","/desktop"],
     ["智能场景","scene","/desktop#scenes"],["自动化规则","flow","/desktop#automations"],
-    ["定时任务","clock","/desktop#timers"],["视频监控","camera","/desktop#video"],
-    ["告警与消息","bell","/desktop#scenes"],["系统状态","pulse","#status"],
+    ["定时任务","clock","#schedules"],["视频监控","camera","/desktop#video"],
+    ["告警与消息","bell","#alerts"],["系统状态","pulse","#status"],
   ];
   const controls = [["空调与电视","/desktop#climate"],["厨卫家电","/desktop#kitchen"],["全屋与影音","/desktop#living"]];
   const anchor = ([name,key,url],i) => `<a href="${esc(url)}" title="${esc(name)}" ${i===0?'aria-current="page"':""}>${icon(key)}<span>${esc(name)}</span></a>`;
@@ -90,6 +90,7 @@
   let session=0;
   function lock(){
     session++;
+    ui.devices=[];ui.status=null;
     if(sheet.open)sheet.close();
     el("#workspace").replaceChildren();inner.replaceChildren();
     el("#console").hidden=true;el("#access").hidden=false;el("#checking").hidden=true;
@@ -123,11 +124,19 @@
   window.addEventListener("keydown",e=>{
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&!el("#console").hidden){e.preventDefault();search()}
   });
-  el("#bell").onclick=()=>location.assign("/desktop#scenes");
+  const alerts=()=>panel("告警与消息",`<a href="/desktop#scenes">全屋告警与通知设置${icon("right")}</a>
+    <a href="/desktop#automations">自动化规则与执行记录${icon("right")}</a>`);
+  el("#bell").onclick=alerts;
   document.addEventListener("click",e=>{
-    if(e.target.closest('a[href="#status"]')){
+    if(e.target.closest('a[href="#schedules"]')){
       e.preventDefault();
-      if(ui.status)ui.status();else panel("系统状态","正在获取运行数据");
+      panel("定时任务",`<a href="/h5?view=schedule">定时中心 V2 与工作流（手机版）${icon("external")}</a>
+        <a href="/desktop#timers">旧版定时计划（桌面版）${icon("right")}</a>`);
+    }else if(e.target.closest('a[href="#alerts"]')){
+      e.preventDefault();alerts();
+    }else if(e.target.closest('a[href="#status"]')){
+      e.preventDefault();
+      if(ui.status)ui.status();else panel("系统状态","暂无运行数据，请刷新概览");
     }
   });
   async function refresh(){
@@ -138,16 +147,12 @@
     try{
       const data=await request("/api/system/diagnostics");
       if(current!==session)return;
-      if(ui.render) await ui.render(data,()=>session===current);
-      else {
-        const status=`服务版本 ${esc(data.version)} · ${esc(data.platform.device_count)} 台设备`;
-        ui.status=()=>panel("系统状态",status);
-        el("#workspace").innerHTML=`<article><h2>家庭工作台</h2><p>${status}</p>${links.slice(1).map(x=>anchor(x)).join("")}</article>`;
-      }
+      await ui.render(data,()=>session===current);
       if(current===session)el("#timestamp").textContent=document.body.dataset.snapshot?
         "脱敏快照 · "+document.body.dataset.snapshot:"更新于 "+new Date().toLocaleTimeString("zh-CN");
     }catch{
       if(current===session){
+        ui.devices=[];ui.status=null;
         el("#workspace").innerHTML='<article role="alert">暂时无法读取概览，请重试。<button>重新加载</button></article>';
         el("#workspace button").onclick=refresh;el("#timestamp").textContent="更新失败";
       }

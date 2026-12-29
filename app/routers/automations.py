@@ -1,6 +1,9 @@
 """REST API routes for the Custom Smart Home Automation Engine V1.0."""
 from __future__ import annotations
 
+import asyncio
+import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -64,6 +67,15 @@ async def get_automation_capabilities() -> dict[str, Any]:
             {"id": "TIME_RANGE", "label": "时间段内"},
         ],
     }
+
+
+@router.get("/api/automations/activity", dependencies=[Depends(auth.require_token)])
+async def automation_activity(response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await asyncio.to_thread(container.automation_engine.store.activity, datetime.now(timezone.utc))
+    except (sqlite3.Error, OSError) as exc:
+        raise HTTPException(status_code=503, detail="自动化执行记录暂不可用") from exc
 
 
 @router.get("/api/automations/status/summary", dependencies=[Depends(auth.require_token)])
