@@ -1,10 +1,53 @@
-/* Ezviz Smart Camera Center — P1..P6 + Player Lifecycle State Machine, Independent Audio & Exponential Backoff */
+/* Ezviz Smart Camera Center — T-07.1 Commercial-Grade Mobile UI/UX
+ * Preserves: Local RTSP MJPEG + Independent Low-Latency MP3 Audio, Player Lifecycle
+ * State Machine, Exponential Backoff, PTZ 6-Layer Safety, Privacy Enforcement,
+ * Presets, Captures, Events, Playback, Automation Templates, Dual-View & iOS 90deg Fullscreen.
+ */
 (function () {
   "use strict";
 
   const BACKOFF_MS = [1000, 2000, 4000, 8000];
   const MAX_DIAG_LOGS = 80;
-  const PLAYER_SDK_VERSION = "ezc-hybrid-mjpeg-mp3/2.0";
+  const CONTROLS_AUTOHIDE_MS = 3200;
+  const PLAYER_SDK_VERSION = "ezc-hybrid-mjpeg-mp3/2.1";
+
+  // Unified Lucide-style 1.75px stroke SVG icon library (ZERO Emoji, ZERO Unicode shapes)
+  function svg(paths, size = 20) {
+    return `<svg class="ezc-svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  }
+
+  const ICONS = {
+    play: svg('<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>', 18),
+    playLg: svg('<polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none"/>', 22),
+    stop: svg('<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>', 17),
+    volumeOn: svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>', 19),
+    volumeMid: svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>', 19),
+    volumeOff: svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>', 19),
+    camera: svg('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>', 19),
+    maximize: svg('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>', 18),
+    minimize: svg('<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>', 18),
+    close: svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', 18),
+    chevronLeft: svg('<polyline points="15 18 9 12 15 6"/>', 20),
+    chevronRight: svg('<polyline points="9 18 15 12 9 6"/>', 20),
+    chevronUp: svg('<polyline points="18 15 12 9 6 15"/>', 20),
+    chevronDown: svg('<polyline points="6 9 12 15 18 9"/>', 20),
+    shield: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', 20),
+    shieldOff: svg('<path d="M19.69 14a6.9 6.9 0 0 0 .31-2V5l-8-3-3.16 1.18"/><path d="M4.73 4.73 4 5v7c0 6 8 10 8 10a20.29 20.29 0 0 0 5.62-4.38"/><line x1="2" y1="2" x2="22" y2="22"/>', 20),
+    bell: svg('<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>', 20),
+    bellOff: svg('<path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/>', 20),
+    history: svg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>', 20),
+    sliders: svg('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>', 20),
+    settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', 19),
+    sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', 19),
+    flip: svg('<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>', 19),
+    move: svg('<polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/>', 19),
+    wifiOff: svg('<line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/>', 28),
+    hardDrive: svg('<line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/>', 19),
+    plus: svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 15),
+    refresh: svg('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', 16),
+    info: svg('<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', 19),
+    zap: svg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', 18),
+  };
 
   const state = {
     cameras: [],
@@ -12,10 +55,9 @@
     apiCallsToday: 0,
     activeCameraId: null,
     viewMode: "single", // "single" | "multi"
-    subTab: "ptz", // "ptz" | "captures" | "events" | "more"
+    subTab: "ptz", // "ptz" | "events" | "captures" | "playback"
 
-    // Player Lifecycle State Machine:
-    // uninitialized | connecting | buffering | playing | reconnecting | paused | offline | network_error | auth_error | unsupported | stopped
+    // Player Lifecycle State Machine
     playerState: "uninitialized",
     playerErrorText: "",
     instanceId: null,
@@ -35,10 +77,12 @@
     audioClickTs: 0,
     streamInfoByCam: {},
 
-    // Unified Fullscreen Manager State
+    // Unified Controls Auto-Hide & Fullscreen Manager State
     fullscreenMode: "none", // "none" | "native" | "app"
+    fsPtzVisible: false, // Hidden by default in landscape fullscreen for unobstructed view!
+    settingsOpen: false,
     savedScrollY: 0,
-    fsControlsTimer: null,
+    controlsHideTimer: null,
 
     // PTZ & Data
     ptzSpeed: 1,
@@ -128,7 +172,9 @@
 
   function toast(msg) {
     if (state.deps && typeof state.deps.showToast === "function") {
-      const text = typeof msg === "string" ? msg : (msg && msg.message ? String(msg.message) : JSON.stringify(msg));
+      const text = window.SmartHomeUI && typeof window.SmartHomeUI.formatError === "function" && typeof msg !== "string"
+        ? window.SmartHomeUI.formatError(msg)
+        : (typeof msg === "string" ? msg : (msg && msg.message ? String(msg.message) : JSON.stringify(msg)));
       state.deps.showToast(text);
     }
   }
@@ -156,27 +202,58 @@
     }
   }
 
+  // --- Controls Auto-Hide Manager (works uniformly in Portrait live & Landscape fullscreen) ---
+  function clearControlsHideTimer() {
+    if (state.controlsHideTimer) {
+      clearTimeout(state.controlsHideTimer);
+      state.controlsHideTimer = null;
+    }
+  }
+
+  function showControlsAndScheduleHide(stage) {
+    const target = stage || document.getElementById("ezcStage");
+    clearControlsHideTimer();
+    if (!target) return;
+    target.classList.remove("is-controls-hidden");
+    // Only auto-hide when actively playing OR in fullscreen, and NEVER while user holds PTZ!
+    if (!isActivePlaybackState() && state.fullscreenMode === "none") return;
+    state.controlsHideTimer = setTimeout(() => {
+      if (!target.isConnected) return;
+      if (state.activePtzDir) return; // Never hide while user is operating PTZ
+      if (isActivePlaybackState() || state.fullscreenMode !== "none") {
+        target.classList.add("is-controls-hidden");
+      }
+    }, CONTROLS_AUTOHIDE_MS);
+  }
+
   // --- Independent Audio Controller (NEVER touches video <img> or player lifecycle!) ---
   function syncAudioButtonUI() {
     const btn = document.getElementById("ezcAudioBtn");
     if (!btn) return;
     if (state.audioState === "unsupported") {
-      btn.classList.remove("is-on");
+      btn.classList.remove("is-active");
       btn.disabled = true;
-      btn.textContent = "🔇 无音频";
+      btn.innerHTML = ICONS.volumeOff;
+      btn.setAttribute("aria-label", "无音频");
       btn.title = "当前视频流不包含音频";
     } else if (state.audioState === "enabling") {
-      btn.classList.add("is-on");
+      btn.classList.add("is-active");
       btn.disabled = false;
-      btn.textContent = "🔉 开启中…";
+      btn.innerHTML = ICONS.volumeMid;
+      btn.setAttribute("aria-label", "正在开启声音");
+      btn.title = "正在开启声音";
     } else if (state.audioState === "unmuted") {
-      btn.classList.add("is-on");
+      btn.classList.add("is-active");
       btn.disabled = false;
-      btn.textContent = "🔊 声音开";
+      btn.innerHTML = ICONS.volumeOn;
+      btn.setAttribute("aria-label", "关闭声音");
+      btn.title = "声音已开启，点击静音";
     } else {
-      btn.classList.remove("is-on");
+      btn.classList.remove("is-active");
       btn.disabled = false;
-      btn.textContent = "🔇 静音";
+      btn.innerHTML = ICONS.volumeOff;
+      btn.setAttribute("aria-label", "开启声音");
+      btn.title = "已静音，点击开启声音";
     }
   }
 
@@ -205,7 +282,6 @@
   }
 
   function stopAudio(reason = "user_mute") {
-    // Keep warm audio element muted during active live playback for <5ms instant re-unmute!
     if (reason === "user_mute" && state.audioEl && isActivePlaybackState()) {
       state.audioEl.muted = true;
       state.audioState = "muted";
@@ -230,7 +306,6 @@
       return;
     }
 
-    // Fast path: reuse warm audio track for the same camera (<5ms!)
     if (state.audioEl && state.audioCamId === cam.id && !state.audioEl.error && state.audioEl.readyState >= 2) {
       state.audioEl.muted = false;
       state.audioEl.volume = 1.0;
@@ -258,19 +333,16 @@
 
     a.oncanplay = () => {
       if (state.audioEl !== a) return;
-      const canplayMs = Math.round(performance.now() - clickTs);
-      logDiag("audio_canplay", `canplay=${canplayMs}ms`);
+      logDiag("audio_canplay", `canplay=${Math.round(performance.now() - clickTs)}ms`);
     };
     a.onplaying = () => {
       if (state.audioEl !== a) return;
-      const playMs = Math.round(performance.now() - clickTs);
       state.audioState = "unmuted";
       syncAudioButtonUI();
-      logDiag("audio_unmuted", `click_to_sound=${playMs}ms`);
+      logDiag("audio_unmuted", `click_to_sound=${Math.round(performance.now() - clickTs)}ms`);
     };
     a.onerror = () => {
       if (state.audioEl !== a) return;
-      // Audio failure MUST NEVER interrupt or destroy the video player!
       destroyAudio("audio_stream_error");
       toast("音频开启失败，视频画面继续播放");
       logDiag("audio_error", "live.mp3 playback error (video preserved)");
@@ -286,36 +358,28 @@
     }
   }
 
-  // --- Unified Cross-Platform Fullscreen Manager (Native + iPhone/PWA Immersive Fallback) ---
+  // --- Unified Cross-Platform Fullscreen Manager (Native + iPhone/PWA Immersive 90deg Fallback) ---
   function isIOSDevice() {
     const ua = navigator.userAgent || "";
     return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   }
 
-  function clearFsControlsTimer() {
-    if (state.fsControlsTimer) {
-      clearTimeout(state.fsControlsTimer);
-      state.fsControlsTimer = null;
-    }
-  }
-
-  function scheduleFsControlsHide(stage) {
-    clearFsControlsTimer();
-    if (!stage || state.fullscreenMode === "none") return;
-    stage.classList.remove("is-controls-hidden");
-    state.fsControlsTimer = setTimeout(() => {
-      if (state.fullscreenMode !== "none" && stage.isConnected) {
-        stage.classList.add("is-controls-hidden");
-      }
-    }, 4000);
-  }
-
-  function syncFullscreenButtonUI() {
-    const btn = document.getElementById("ezcFsBtn");
-    if (!btn) return;
+  function syncFullscreenUI() {
+    const stage = document.getElementById("ezcStage");
+    const fsBtn = document.getElementById("ezcFsBtn");
+    const ptzToggle = document.getElementById("ezcFsPtzToggleBtn");
     const active = state.fullscreenMode !== "none";
-    btn.classList.toggle("is-on", active);
-    btn.textContent = active ? "✕ 退出全屏" : "⛶ 全屏";
+    if (fsBtn) {
+      fsBtn.innerHTML = active ? ICONS.minimize : ICONS.maximize;
+      fsBtn.setAttribute("aria-label", active ? "退出全屏" : "全屏");
+      fsBtn.title = active ? "退出全屏" : "全屏";
+    }
+    if (stage) {
+      stage.classList.toggle("is-fs-ptz-open", active && state.fsPtzVisible);
+    }
+    if (ptzToggle) {
+      ptzToggle.classList.toggle("is-active", state.fsPtzVisible);
+    }
   }
 
   function syncLandscapeRotation() {
@@ -325,8 +389,6 @@
       stage.classList.remove("is-rotated-landscape");
       return;
     }
-    // Only apply 90-degree simulated landscape when the physical viewport is still portrait.
-    // If user physically rotates phone to landscape, auto-adapt without double rotation!
     const isPortrait = window.innerHeight > window.innerWidth;
     stage.classList.toggle("is-rotated-landscape", isPortrait);
   }
@@ -352,16 +414,17 @@
     if (!stage) return;
     state.savedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     state.fullscreenMode = "app";
+    state.fsPtzVisible = false;
     stage.classList.add("is-app-fullscreen");
     document.body.classList.add("ezc-fullscreen-open");
     syncLandscapeRotation();
-    syncFullscreenButtonUI();
-    scheduleFsControlsHide(stage);
+    syncFullscreenUI();
+    showControlsAndScheduleHide(stage);
     logDiag("fullscreen_enter", `mode=app_landscape rotated=${stage.classList.contains("is-rotated-landscape")}`);
   }
 
   function exitFullscreen() {
-    clearFsControlsTimer();
+    clearControlsHideTimer();
     const stage = document.getElementById("ezcStage");
     const prevMode = state.fullscreenMode;
     tryUnlockOrientation();
@@ -375,14 +438,16 @@
       }
     }
     state.fullscreenMode = "none";
+    state.fsPtzVisible = false;
     if (stage) {
-      stage.classList.remove("is-app-fullscreen", "is-rotated-landscape", "is-controls-hidden");
+      stage.classList.remove("is-app-fullscreen", "is-rotated-landscape", "is-controls-hidden", "is-fs-ptz-open");
     }
     document.body.classList.remove("ezc-fullscreen-open");
     if (prevMode === "app" && state.savedScrollY > 0) {
       window.scrollTo(0, state.savedScrollY);
     }
-    syncFullscreenButtonUI();
+    syncFullscreenUI();
+    if (isActivePlaybackState()) showControlsAndScheduleHide(stage);
     if (prevMode !== "none") {
       logDiag("fullscreen_exit", `prev_mode=${prevMode}`);
     }
@@ -394,8 +459,6 @@
       exitFullscreen();
       return;
     }
-    // Tier 1: Native Fullscreen + Screen Orientation Landscape Lock (Android Chrome / Desktop)
-    // Tier 2: iPhone Safari / iOS PWA / fallback -> In-App Simulated 90deg Landscape Fullscreen
     const reqFn = !isIOSDevice() ? (stage.requestFullscreen || stage.webkitRequestFullscreen) : null;
     if (reqFn) {
       try {
@@ -403,9 +466,10 @@
         if (ret && typeof ret.then === "function") {
           ret.then(() => {
             state.fullscreenMode = "native";
+            state.fsPtzVisible = false;
             tryLockLandscape();
-            syncFullscreenButtonUI();
-            scheduleFsControlsHide(stage);
+            syncFullscreenUI();
+            showControlsAndScheduleHide(stage);
             logDiag("fullscreen_enter", "mode=native_landscape");
           }).catch((err) => {
             logDiag("fullscreen_native_fallback", err && err.message ? err.message : "rejected");
@@ -413,9 +477,10 @@
           });
         } else {
           state.fullscreenMode = "native";
+          state.fsPtzVisible = false;
           tryLockLandscape();
-          syncFullscreenButtonUI();
-          scheduleFsControlsHide(stage);
+          syncFullscreenUI();
+          showControlsAndScheduleHide(stage);
           logDiag("fullscreen_enter", "mode=native_webkit_landscape");
         }
         return;
@@ -430,11 +495,12 @@
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     const stage = document.getElementById("ezcStage");
     if (!fsEl && state.fullscreenMode === "native") {
-      clearFsControlsTimer();
+      clearControlsHideTimer();
       tryUnlockOrientation();
       state.fullscreenMode = "none";
-      if (stage) stage.classList.remove("is-controls-hidden");
-      syncFullscreenButtonUI();
+      state.fsPtzVisible = false;
+      if (stage) stage.classList.remove("is-controls-hidden", "is-fs-ptz-open");
+      syncFullscreenUI();
       logDiag("fullscreen_exit", "browser_native_exit");
     }
   }
@@ -443,8 +509,9 @@
   window.addEventListener("resize", syncLandscapeRotation);
   window.addEventListener("orientationchange", syncLandscapeRotation);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.fullscreenMode === "app") {
-      exitFullscreen();
+    if (e.key === "Escape") {
+      if (state.settingsOpen) closeSettingsSheet();
+      else if (state.fullscreenMode === "app") exitFullscreen();
     }
   });
 
@@ -474,17 +541,26 @@
     const badge = document.getElementById("ezcLiveBadge");
     const overlay = document.getElementById("ezcStatusOverlay");
     const playBtn = document.getElementById("ezcPlayToggleBtn");
+    const qualBtn = document.getElementById("ezcQualBtn");
+    const fsQual = document.getElementById("ezcFsQualTag");
     const cam = currentCamera();
+
+    const qualLabel = state.quality === "hd" ? "2.5K" : "流畅";
+    if (qualBtn) {
+      qualBtn.textContent = qualLabel;
+      qualBtn.classList.toggle("is-active", state.quality === "hd");
+    }
+    if (fsQual) fsQual.textContent = qualLabel;
 
     if (badge && cam) {
       const isPriv = cam.privacy_mask === true;
-      badge.className = `ezc-stage-badge${isPriv ? " is-privacy" : (state.playerState === "playing" ? " is-live" : "")}`;
+      badge.className = `ezc-live-pill${isPriv ? " is-privacy" : (state.playerState === "playing" ? " is-live" : (cam.online ? " is-online" : " is-offline"))}`;
       let txt = "在线";
-      if (isPriv) txt = "隐私遮蔽中";
-      else if (!cam.online) txt = "设备离线";
-      else if (state.playerState === "playing") txt = `LIVE · ${state.quality === "hd" ? "2.5K高清" : "流畅"}`;
-      else if (state.playerState === "connecting" || state.playerState === "buffering") txt = "连接中…";
-      else if (state.playerState === "reconnecting") txt = `恢复连接 (${state.reconnectAttempt}/${BACKOFF_MS.length})`;
+      if (isPriv) txt = "隐私保护中";
+      else if (!cam.online) txt = "离线";
+      else if (state.playerState === "playing") txt = `LIVE · ${qualLabel}`;
+      else if (state.playerState === "connecting" || state.playerState === "buffering") txt = "连接中";
+      else if (state.playerState === "reconnecting") txt = `重连 ${state.reconnectAttempt}/${BACKOFF_MS.length}`;
       else if (state.playerState === "network_error") txt = "连接中断";
       else if (state.playerState === "auth_error") txt = "鉴权失败";
       badge.innerHTML = `<span class="ezc-dot"></span><span>${txt}</span>`;
@@ -492,25 +568,28 @@
 
     if (playBtn) {
       const active = isActivePlaybackState();
-      playBtn.className = `ezc-bar-btn${active ? " is-on" : ""}`;
-      playBtn.textContent = active ? "⏸ 停止" : "▶ 直播";
+      playBtn.classList.toggle("is-active", active);
+      playBtn.innerHTML = active ? ICONS.stop : ICONS.play;
+      playBtn.setAttribute("aria-label", active ? "停止直播" : "开始直播");
+      playBtn.title = active ? "停止取流" : "实时观看";
     }
 
     if (!overlay) return;
     if (state.playerState === "connecting" || state.playerState === "buffering") {
       overlay.hidden = false;
-      overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在建立实时视频连接…</span>`;
+      overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在连接实时画面…</span>`;
     } else if (state.playerState === "reconnecting") {
       overlay.hidden = false;
-      overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在恢复连接（第 ${state.reconnectAttempt}/${BACKOFF_MS.length} 次）…</span>`;
+      overlay.innerHTML = `<div class="ezc-spinner"></div><span>正在恢复连接（${state.reconnectAttempt}/${BACKOFF_MS.length}）…</span>`;
     } else if (state.playerState === "network_error" || state.playerState === "auth_error" || state.playerState === "unsupported") {
       overlay.hidden = false;
-      overlay.innerHTML = `<div>${esc(state.playerErrorText || "实时画面连接异常")}</div>`;
+      overlay.innerHTML = `<div class="ezc-err-ico">${ICONS.wifiOff}</div><strong>${esc(state.playerErrorText || "实时画面连接中断")}</strong>`;
       const retry = document.createElement("button");
       retry.type = "button";
-      retry.className = "ezc-shield-btn";
+      retry.className = "ezc-primary-pill";
       retry.textContent = "重新连接";
-      retry.addEventListener("click", () => {
+      retry.addEventListener("click", (e) => {
+        e.stopPropagation();
         const c = currentCamera();
         if (c) startLivePlayback(c, { resetBackoff: true });
       });
@@ -522,6 +601,7 @@
 
   function destroyPlayer(reason = "stop", nextState = "stopped") {
     if (state.fullscreenMode !== "none") exitFullscreen();
+    clearControlsHideTimer();
     clearReconnectTimer();
     destroyAudio(reason);
     const hadInstance = Boolean(state.instanceId);
@@ -552,11 +632,11 @@
       destroyPlayer("background_stop", "paused");
       return;
     }
-    if (state.reconnectTimer) return; // Prevent concurrent reconnect tasks!
+    if (state.reconnectTimer) return;
 
     if (state.reconnectAttempt >= BACKOFF_MS.length) {
       state.playerState = "network_error";
-      state.playerErrorText = `多次重连未恢复（${reason}），请检查摄像头网络后手动重连`;
+      state.playerErrorText = `画面连接中断（${reason}），请检查网络后重试`;
       logDiag("reconnect_exhausted", reason);
       syncPlayerOverlayUI();
       return;
@@ -573,7 +653,7 @@
       const latest = currentCamera();
       if (!latest || latest.id !== cam.id || !latest.online || latest.privacy_mask) return;
       if (state.playerState !== "reconnecting") return;
-      attachLiveVideoStream(latest, /* isReconnect */ true);
+      attachLiveVideoStream(latest, true);
     }, delay);
   }
 
@@ -595,12 +675,11 @@
     logDiag(isReconnect ? "reconnect_try" : "init", `quality=${state.quality}`);
     syncPlayerOverlayUI();
 
-    // Timeout guard if no first frame arrives within 12s
     state.stallTimer = setTimeout(() => {
       if (state.instanceId !== myInstance) return;
       if (state.playerState === "connecting" || state.playerState === "buffering" || state.playerState === "reconnecting") {
         logDiag("connect_timeout", "12s without first frame");
-        scheduleReconnect(cam, "首帧加载超时");
+        scheduleReconnect(cam, "首帧超时");
       }
     }, 12000);
 
@@ -618,6 +697,7 @@
       state.reconnectAttempt = 0;
       state.playerErrorText = "";
       syncPlayerOverlayUI();
+      showControlsAndScheduleHide(document.getElementById("ezcStage"));
     };
 
     img.onerror = () => {
@@ -626,7 +706,7 @@
         clearTimeout(state.stallTimer);
         state.stallTimer = null;
       }
-      scheduleReconnect(cam, "视频流连接中断");
+      scheduleReconnect(cam, "视频流中断");
     };
 
     img.src = `/api/ezviz/${encodeURIComponent(cam.id)}/live.mjpeg?quality=${state.quality}&t=${Date.now()}`;
@@ -635,7 +715,7 @@
   function startLivePlayback(cam, { resetBackoff = true } = {}) {
     if (!cam) return;
     if (cam.privacy_mask === true) {
-      toast("镜头遮蔽已开启，请先关闭隐私遮蔽");
+      toast("隐私保护已开启，请先关闭隐私遮蔽");
       return;
     }
     if (!cam.online) {
@@ -655,19 +735,97 @@
     attachLiveVideoStream(cam, false);
   }
 
+  // --- 6-Layer PTZ Safety Controller ---
   async function stopPtzIfActive() {
     if (!state.activePtzDir) return;
     const dir = state.activePtzDir;
     state.activePtzDir = null;
     const cam = currentCamera();
     if (!cam) return;
-    document.querySelectorAll(".ezc-ptz-btn.is-pressing").forEach((b) => b.classList.remove("is-pressing"));
+    document.querySelectorAll(".ezc-dial-dir.is-pressing").forEach((b) => b.classList.remove("is-pressing"));
     try {
       await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/stop`, {
         method: "POST",
         body: JSON.stringify({ direction: dir }),
       });
     } catch (_) {}
+  }
+
+  function bindPtzDirectionButton(btn, cam, dir, stageForTimer) {
+    const startMove = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (cam.privacy_mask) {
+        toast("隐私保护开启中，请先关闭隐私遮蔽");
+        return;
+      }
+      clearControlsHideTimer();
+      btn.classList.add("is-pressing");
+      state.activePtzDir = dir;
+      try {
+        await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/start`, {
+          method: "POST",
+          body: JSON.stringify({ direction: dir, speed: state.ptzSpeed, max_seconds: 3.0 }),
+        });
+      } catch (err) {
+        btn.classList.remove("is-pressing");
+        state.activePtzDir = null;
+        toast(err.message || "云台控制失败");
+      }
+    };
+    const endMove = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.classList.remove("is-pressing");
+      stopPtzIfActive();
+      if (stageForTimer) showControlsAndScheduleHide(stageForTimer);
+    };
+    btn.addEventListener("pointerdown", startMove);
+    btn.addEventListener("pointerup", endMove);
+    btn.addEventListener("pointercancel", endMove);
+    btn.addEventListener("pointerleave", () => {
+      if (state.activePtzDir === dir) {
+        stopPtzIfActive();
+        if (stageForTimer) showControlsAndScheduleHide(stageForTimer);
+      }
+    });
+  }
+
+  function buildCircularPtzDial(cam, { compact = false, stage = null } = {}) {
+    const dial = document.createElement("div");
+    dial.className = `ezc-dial${compact ? " is-compact" : ""}`;
+
+    const dirs = [
+      { dir: "up", cls: "is-up", ico: ICONS.chevronUp, label: "向上转动" },
+      { dir: "right", cls: "is-right", ico: ICONS.chevronRight, label: "向右转动" },
+      { dir: "down", cls: "is-down", ico: ICONS.chevronDown, label: "向下转动" },
+      { dir: "left", cls: "is-left", ico: ICONS.chevronLeft, label: "向左转动" },
+    ];
+    dirs.forEach((d) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `ezc-dial-dir ${d.cls}`;
+      btn.innerHTML = d.ico;
+      btn.setAttribute("aria-label", d.label);
+      bindPtzDirectionButton(btn, cam, d.dir, stage);
+      dial.append(btn);
+    });
+
+    const center = document.createElement("button");
+    center.type = "button";
+    center.className = "ezc-dial-stop";
+    center.innerHTML = ICONS.stop;
+    center.setAttribute("aria-label", "停止云台");
+    center.title = "停止";
+    center.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (stage) showControlsAndScheduleHide(stage);
+      stopPtzIfActive();
+      apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/stop`, { method: "POST", body: "{}" }).catch(() => {});
+      toast("已停止云台");
+    });
+    dial.append(center);
+    return dial;
   }
 
   // Page visibility / network online lifecycle hooks
@@ -748,8 +906,7 @@
     try {
       const data = await apiCall("/api/ezviz/templates");
       state.templates = Array.isArray(data.templates) ? data.templates : [];
-      if (!isActivePlaybackState()) render();
-      else patchSubPanel();
+      if (state.settingsOpen) renderSettingsSheet();
     } catch (_) {}
   }
 
@@ -761,21 +918,11 @@
     if (!state.activeCameraId && state.cameras.length) {
       state.activeCameraId = state.cameras[0].id;
     }
-    const summaryEl = document.getElementById("ezvizSummary");
-    if (summaryEl) {
-      const online = state.cameras.filter((c) => c.online).length;
-      const priv = state.cameras.filter((c) => c.privacy_mask === true).length;
-      const armed = state.cameras.filter((c) => c.defence === true).length;
-      const parts = [`${online}/${state.cameras.length} 路在线`];
-      if (priv > 0) parts.push(`${priv} 路隐私遮蔽`);
-      if (armed > 0) parts.push(`${armed} 路布防中`);
-      parts.push(state.cloudConfigured ? "本地流+萤石云控制" : "本地局域网直连");
-      summaryEl.textContent = parts.join(" · ");
-    }
     const activeCam = currentCamera();
     if (isActivePlaybackState() && activeCam && activeCam.online && !activeCam.privacy_mask) {
-      // NEVER destroy active live player DOM during 10s background poll!
+      // NEVER destroy active live player DOM during background poll!
       syncPlayerOverlayUI();
+      patchQuickControls();
       return;
     }
     if (isActivePlaybackState() && activeCam && (activeCam.privacy_mask || !activeCam.online)) {
@@ -784,45 +931,54 @@
     render();
   }
 
+  // --- Video Stage (Unified Portrait + Immersive Landscape Fullscreen) ---
   function buildStage(cam, isMulti = false) {
     const stage = document.createElement("div");
     stage.className = "ezc-stage";
-    stage.id = isMulti ? "" : "ezcStage";
+    if (!isMulti) stage.id = "ezcStage";
+
+    // Top HUD (Portrait status badge + abnormal-only alerts)
+    const hudTop = document.createElement("div");
+    hudTop.className = "ezc-hud-top";
 
     const badge = document.createElement("div");
     if (!isMulti) badge.id = "ezcLiveBadge";
     const isPriv = cam.privacy_mask === true;
-    badge.className = `ezc-stage-badge${isPriv ? " is-privacy" : (cam.online ? " is-live" : "")}`;
+    const qualLabel = state.quality === "hd" ? "2.5K" : "流畅";
+    badge.className = `ezc-live-pill${isPriv ? " is-privacy" : (state.playerState === "playing" && !isMulti ? " is-live" : (cam.online ? " is-online" : " is-offline"))}`;
     badge.innerHTML = `<span class="ezc-dot"></span><span>${
-      isPriv ? "隐私遮蔽中" : (cam.online ? (state.playerState === "playing" && !isMulti ? `LIVE · ${state.quality === "hd" ? "2.5K高清" : "流畅"}` : "在线") : "离线")
+      isPriv ? "隐私保护中" : (cam.online ? (state.playerState === "playing" && !isMulti ? `LIVE · ${qualLabel}` : "在线") : "离线")
     }</span>`;
-    stage.append(badge);
+    hudTop.append(badge);
 
+    // Only surface critical/abnormal alerts on video top-right (SD normal lives in More Settings)
     const rightTags = document.createElement("div");
-    rightTags.className = "ezc-stage-status-right";
+    rightTags.className = "ezc-hud-alerts";
     if (cam.defence === true) {
       const p = document.createElement("span");
-      p.className = "ezc-mini-pill is-armed";
+      p.className = "ezc-alert-pill is-armed";
       p.textContent = "布防中";
       rightTags.append(p);
     }
-    if (cam.sd_card_ok === true) {
+    if (cam.sd_card_ok === false) {
       const p = document.createElement("span");
-      p.className = "ezc-mini-pill";
-      p.textContent = "SD卡正常";
+      p.className = "ezc-alert-pill is-warn";
+      p.textContent = "SD卡异常";
       rightTags.append(p);
     }
-    stage.append(rightTags);
+    hudTop.append(rightTags);
+    stage.append(hudTop);
 
+    // Privacy Shield
     if (isPriv) {
       const shield = document.createElement("div");
-      shield.className = "ezc-privacy-shield";
-      shield.innerHTML = `<div style="font-size:28px">🛡️</div><strong>镜头已物理遮蔽 · 隐私保护中</strong><span>画面抓取与实时视频流已自动停止</span>`;
+      shield.className = "ezc-shield";
+      shield.innerHTML = `<div class="ezc-shield-ico">${ICONS.shield}</div><strong>隐私保护已开启</strong><span>镜头物理遮蔽中，视频流已停止</span>`;
       if (!isMulti && cam.capabilities && cam.capabilities.privacy_mask) {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "ezc-shield-btn";
-        btn.textContent = "关闭隐私遮蔽";
+        btn.className = "ezc-primary-pill";
+        btn.textContent = "关闭隐私保护";
         btn.addEventListener("click", () => togglePrivacy(cam, false));
         shield.append(btn);
       }
@@ -830,14 +986,24 @@
       return stage;
     }
 
+    // Offline Shield
     if (!cam.online) {
       const off = document.createElement("div");
-      off.className = "ezc-offline-shield";
-      off.innerHTML = `<div style="font-size:26px">📡</div><strong>${esc(cam.name)} 当前离线</strong><span>请检查设备供电或局域网连接 (${esc(cam.ip)})</span>`;
+      off.className = "ezc-shield is-offline";
+      off.innerHTML = `<div class="ezc-shield-ico">${ICONS.wifiOff}</div><strong>${esc(cam.name)} 当前离线</strong><span>请检查设备供电或网络连接</span>`;
+      if (!isMulti) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "ezc-ghost-pill";
+        retry.textContent = "重新检测";
+        retry.addEventListener("click", () => refreshStatus(true));
+        off.append(retry);
+      }
       stage.append(off);
       return stage;
     }
 
+    // Video Media Layer
     if (!isMulti && isActivePlaybackState()) {
       const img = document.createElement("img");
       img.id = "ezcLiveImg";
@@ -852,21 +1018,22 @@
       stage.append(overlay);
     } else {
       const img = document.createElement("img");
-      img.alt = `${cam.name} 预览快照`;
+      img.alt = `${cam.name} 预览画面`;
       img.loading = "lazy";
       img.src = `${cam.snapshot_url}?quality=sub&t=${Math.floor(Date.now() / 15000)}`;
       img.onerror = () => {
-        img.style.opacity = "0.2";
+        img.style.opacity = "0.18";
       };
       stage.append(img);
 
       if (!isMulti) {
         const ov = document.createElement("div");
-        ov.className = "ezc-play-overlay";
+        ov.className = "ezc-play-center";
         const playBtn = document.createElement("button");
         playBtn.type = "button";
-        playBtn.className = "ezc-play-btn";
-        playBtn.textContent = "▶ 实时观看";
+        playBtn.className = "ezc-play-circle";
+        playBtn.innerHTML = ICONS.playLg;
+        playBtn.setAttribute("aria-label", "实时观看");
         playBtn.addEventListener("click", () => startLivePlayback(cam, { resetBackoff: true }));
         ov.append(playBtn);
         stage.append(ov);
@@ -874,6 +1041,42 @@
     }
 
     if (!isMulti) {
+      // Landscape Fullscreen Top Bar (Single Exit button + Camera Name + Online Dot + Quality)
+      const fsTop = document.createElement("div");
+      fsTop.className = "ezc-fs-topbar";
+      const fsLeft = document.createElement("div");
+      fsLeft.className = "ezc-fs-left";
+      const fsExit = document.createElement("button");
+      fsExit.type = "button";
+      fsExit.className = "ezc-ctrl-ico";
+      fsExit.innerHTML = ICONS.chevronLeft;
+      fsExit.setAttribute("aria-label", "退出全屏");
+      fsExit.title = "退出全屏";
+      fsExit.addEventListener("click", (e) => {
+        e.stopPropagation();
+        exitFullscreen();
+      });
+      const fsMeta = document.createElement("div");
+      fsMeta.className = "ezc-fs-meta";
+      fsMeta.innerHTML = `<strong>${esc(cam.name)}</strong><span class="ezc-fs-status"><i class="ezc-dot ${cam.online ? "is-live" : ""}"></i>${cam.online ? "在线" : "离线"}</span>`;
+      fsLeft.append(fsExit, fsMeta);
+
+      const fsQualTag = document.createElement("span");
+      fsQualTag.id = "ezcFsQualTag";
+      fsQualTag.className = "ezc-fs-qual-badge";
+      fsQualTag.textContent = qualLabel;
+      fsTop.append(fsLeft, fsQualTag);
+      stage.append(fsTop);
+
+      // Collapsible Right-Side Floating Circular PTZ Overlay (Landscape Fullscreen Only)
+      if (cam.capabilities && cam.capabilities.ptz && !cam.privacy_mask) {
+        const fsPtzWrap = document.createElement("div");
+        fsPtzWrap.className = "ezc-fs-ptz-wrap";
+        fsPtzWrap.append(buildCircularPtzDial(cam, { compact: true, stage }));
+        stage.append(fsPtzWrap);
+      }
+
+      // Unified Sleek Translucent Bottom Control Bar (Portrait + Landscape)
       const bar = document.createElement("div");
       bar.className = "ezc-player-bar";
 
@@ -883,9 +1086,11 @@
       const playToggle = document.createElement("button");
       playToggle.id = "ezcPlayToggleBtn";
       playToggle.type = "button";
-      playToggle.className = `ezc-bar-btn${isActivePlaybackState() ? " is-on" : ""}`;
-      playToggle.textContent = isActivePlaybackState() ? "⏸ 停止" : "▶ 直播";
-      playToggle.addEventListener("click", () => {
+      playToggle.className = `ezc-ctrl-ico${isActivePlaybackState() ? " is-active" : ""}`;
+      playToggle.innerHTML = isActivePlaybackState() ? ICONS.stop : ICONS.play;
+      playToggle.setAttribute("aria-label", isActivePlaybackState() ? "停止直播" : "开始直播");
+      playToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
         if (isActivePlaybackState()) {
           destroyPlayer("user_stop", "stopped");
           render();
@@ -894,34 +1099,15 @@
         }
       });
 
-      const qualBtn = document.createElement("button");
-      qualBtn.type = "button";
-      qualBtn.className = `ezc-bar-btn${state.quality === "hd" ? " is-on" : ""}`;
-      qualBtn.textContent = state.quality === "hd" ? "2.5K 高清" : "流畅";
-      qualBtn.addEventListener("click", () => {
-        state.quality = state.quality === "hd" ? "sub" : "hd";
-        if (isActivePlaybackState()) {
-          // Explicit source change: keep audio untouched, only switch video stream quality
-          qualBtn.className = `ezc-bar-btn${state.quality === "hd" ? " is-on" : ""}`;
-          qualBtn.textContent = state.quality === "hd" ? "2.5K 高清" : "流畅";
-          ensureStreamInfo(cam);
-          attachLiveVideoStream(cam, false);
-        } else {
-          toast(`已切换默认画质：${state.quality === "hd" ? "2.5K 高清" : "流畅"}`);
-          render();
-        }
-      });
-
       const audioBtn = document.createElement("button");
       audioBtn.id = "ezcAudioBtn";
       audioBtn.type = "button";
-      audioBtn.className = `ezc-bar-btn${state.audioState === "unmuted" || state.audioState === "enabling" ? " is-on" : ""}`;
-      audioBtn.textContent =
-        state.audioState === "unsupported" ? "🔇 无音频"
-          : (state.audioState === "enabling" ? "🔉 开启中…"
-            : (state.audioState === "unmuted" ? "🔊 声音开" : "🔇 静音"));
-      audioBtn.addEventListener("click", () => {
-        // STRICTLY DECOUPLED FROM VIDEO PLAYER LIFECYCLE!
+      audioBtn.className = `ezc-ctrl-ico${state.audioState === "unmuted" || state.audioState === "enabling" ? " is-active" : ""}`;
+      audioBtn.innerHTML = state.audioState === "unmuted" ? ICONS.volumeOn : (state.audioState === "enabling" ? ICONS.volumeMid : ICONS.volumeOff);
+      audioBtn.setAttribute("aria-label", "声音切换");
+      audioBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showControlsAndScheduleHide(stage);
         if (state.audioState === "unsupported") {
           toast("当前视频流不包含音频");
           return;
@@ -933,128 +1119,97 @@
         }
       });
 
-      left.append(playToggle, qualBtn, audioBtn);
+      left.append(playToggle, audioBtn);
 
       const right = document.createElement("div");
       right.className = "ezc-bar-group";
 
+      const qualBtn = document.createElement("button");
+      qualBtn.id = "ezcQualBtn";
+      qualBtn.type = "button";
+      qualBtn.className = `ezc-ctrl-pill${state.quality === "hd" ? " is-active" : ""}`;
+      qualBtn.textContent = qualLabel;
+      qualBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showControlsAndScheduleHide(stage);
+        state.quality = state.quality === "hd" ? "sub" : "hd";
+        if (isActivePlaybackState()) {
+          syncPlayerOverlayUI();
+          ensureStreamInfo(cam);
+          attachLiveVideoStream(cam, false);
+        } else {
+          toast(`已切换默认画质：${state.quality === "hd" ? "2.5K 高清" : "流畅"}`);
+          render();
+        }
+      });
+
       const capBtn = document.createElement("button");
       capBtn.type = "button";
-      capBtn.className = "ezc-bar-btn";
-      capBtn.textContent = "📷 抓拍";
-      capBtn.addEventListener("click", () => doCapture(cam));
+      capBtn.className = "ezc-ctrl-ico";
+      capBtn.innerHTML = ICONS.camera;
+      capBtn.setAttribute("aria-label", "抓拍");
+      capBtn.title = "抓拍";
+      capBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showControlsAndScheduleHide(stage);
+        doCapture(cam);
+      });
 
+      // Landscape-only PTZ overlay toggle button (replaces duplicate exit button!)
+      if (cam.capabilities && cam.capabilities.ptz) {
+        const ptzToggle = document.createElement("button");
+        ptzToggle.id = "ezcFsPtzToggleBtn";
+        ptzToggle.type = "button";
+        ptzToggle.className = "ezc-ctrl-ico ezc-only-fs";
+        ptzToggle.innerHTML = ICONS.move;
+        ptzToggle.setAttribute("aria-label", "云台控制");
+        ptzToggle.title = "显示/隐藏云台";
+        ptzToggle.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.fsPtzVisible = !state.fsPtzVisible;
+          syncFullscreenUI();
+          showControlsAndScheduleHide(stage);
+        });
+        right.append(ptzToggle);
+      }
+
+      // Portrait-only Fullscreen enter button (hidden in fullscreen since Top Bar owns Exit!)
       const fsBtn = document.createElement("button");
       fsBtn.id = "ezcFsBtn";
       fsBtn.type = "button";
-      fsBtn.className = `ezc-bar-btn${state.fullscreenMode !== "none" ? " is-on" : ""}`;
-      fsBtn.textContent = state.fullscreenMode !== "none" ? "✕ 退出全屏" : "⛶ 全屏";
+      fsBtn.className = "ezc-ctrl-ico ezc-only-portrait";
+      fsBtn.innerHTML = ICONS.maximize;
+      fsBtn.setAttribute("aria-label", "全屏");
+      fsBtn.title = "全屏";
       fsBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         toggleFullscreen(stage);
       });
 
-      // Landscape Fullscreen Top Bar (Camera Name + Status + Prominent Exit Button)
-      const fsTop = document.createElement("div");
-      fsTop.className = "ezc-fs-topbar";
-      const fsTitle = document.createElement("div");
-      fsTitle.className = "ezc-fs-title";
-      fsTitle.innerHTML = `<span class="ezc-dot" style="width:8px;height:8px;border-radius:50%;background:${cam.online ? "#22c55e" : "#94a3b8"}"></span><span>${esc(cam.name)}</span><span class="ezc-fs-sub">${cam.online ? "在线" : "离线"}</span>`;
-      const fsExit = document.createElement("button");
-      fsExit.type = "button";
-      fsExit.className = "ezc-fs-exit-btn";
-      fsExit.textContent = "✕ 退出全屏";
-      fsExit.addEventListener("click", (e) => {
-        e.stopPropagation();
-        exitFullscreen();
-      });
-      fsTop.append(fsTitle, fsExit);
-      stage.append(fsTop);
+      right.append(qualBtn, capBtn, fsBtn);
+      bar.append(left, right);
+      stage.append(bar);
 
-      // Right-side translucent floating PTZ pad in landscape fullscreen (only if camera supports PTZ)
-      if (cam.capabilities && cam.capabilities.ptz && !cam.privacy_mask) {
-        const fsPtz = document.createElement("div");
-        fsPtz.className = "ezc-fs-ptz";
-        const ptzCells = [
-          null, { dir: "up", label: "▲" }, null,
-          { dir: "left", label: "◀" }, { dir: "stop", label: "■" }, { dir: "right", label: "▶" },
-          null, { dir: "down", label: "▼" }, null,
-        ];
-        ptzCells.forEach((cell) => {
-          if (!cell) {
-            fsPtz.append(document.createElement("div"));
-            return;
-          }
-          const pb = document.createElement("button");
-          pb.type = "button";
-          pb.className = "ezc-fs-ptz-btn";
-          pb.textContent = cell.label;
-          if (cell.dir === "stop") {
-            pb.addEventListener("click", (e) => {
-              e.stopPropagation();
-              scheduleFsControlsHide(stage);
-              stopPtzIfActive();
-              apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/stop`, { method: "POST", body: "{}" }).catch(() => {});
-            });
-          } else {
-            const onStart = async (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              scheduleFsControlsHide(stage);
-              pb.classList.add("is-pressing");
-              state.activePtzDir = cell.dir;
-              try {
-                await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/start`, {
-                  method: "POST",
-                  body: JSON.stringify({ direction: cell.dir, speed: state.ptzSpeed, max_seconds: 3.0 }),
-                });
-              } catch (err) {
-                pb.classList.remove("is-pressing");
-                state.activePtzDir = null;
-                toast(err.message || "云台控制失败");
-              }
-            };
-            const onEnd = (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              pb.classList.remove("is-pressing");
-              stopPtzIfActive();
-            };
-            pb.addEventListener("pointerdown", onStart);
-            pb.addEventListener("pointerup", onEnd);
-            pb.addEventListener("pointercancel", onEnd);
-            pb.addEventListener("pointerleave", () => {
-              if (state.activePtzDir === cell.dir) stopPtzIfActive();
-            });
-          }
-          fsPtz.append(pb);
-        });
-        stage.append(fsPtz);
-      }
-
-      // Tap video area in fullscreen to show/hide controls
+      // Tap video surface to toggle control bar in both Portrait live & Landscape fullscreen
       stage.addEventListener("click", (e) => {
-        if (state.fullscreenMode === "none") return;
-        if (e.target.closest && e.target.closest(".ezc-player-bar, .ezc-fs-topbar, .ezc-fs-ptz, button")) {
-          scheduleFsControlsHide(stage);
+        if (!isActivePlaybackState() && state.fullscreenMode === "none") return;
+        if (e.target.closest && e.target.closest(".ezc-player-bar, .ezc-fs-topbar, .ezc-fs-ptz-wrap, button")) {
+          showControlsAndScheduleHide(stage);
           return;
         }
         if (stage.classList.contains("is-controls-hidden")) {
-          scheduleFsControlsHide(stage);
+          showControlsAndScheduleHide(stage);
         } else {
-          clearFsControlsTimer();
+          clearControlsHideTimer();
           stage.classList.add("is-controls-hidden");
         }
       });
-
-      right.append(capBtn, fsBtn);
-      bar.append(left, right);
-      stage.append(bar);
     }
 
     return stage;
   }
 
+  // --- Device Control Actions ---
   async function togglePrivacy(cam, enabled) {
     if (state.loadingAction) return;
     state.loadingAction = true;
@@ -1065,11 +1220,11 @@
         body: JSON.stringify({ enabled: Boolean(enabled) }),
       });
       cam.privacy_mask = Boolean(enabled);
-      toast(enabled ? `${cam.name} 已开启隐私遮蔽` : `${cam.name} 已关闭隐私遮蔽`);
+      toast(enabled ? `${cam.name} 已开启隐私保护` : `${cam.name} 已关闭隐私保护`);
       render();
       refreshStatus(false);
     } catch (err) {
-      toast(err.message || "镜头遮蔽设置失败");
+      toast(err.message || "隐私保护设置失败");
     } finally {
       state.loadingAction = false;
     }
@@ -1088,7 +1243,7 @@
       if (!isActivePlaybackState()) render();
       else patchQuickControls();
     } catch (err) {
-      toast(err.message || "布撤防设置失败");
+      toast(err.message || "布防设置失败");
     } finally {
       state.loadingAction = false;
     }
@@ -1104,8 +1259,7 @@
       });
       cam.indicator_light = Boolean(enabled);
       toast(enabled ? "已开启指示灯" : "已关闭指示灯");
-      if (!isActivePlaybackState()) render();
-      else patchQuickControls();
+      if (state.settingsOpen) renderSettingsSheet();
     } catch (err) {
       toast(err.message || "指示灯设置失败");
     } finally {
@@ -1131,65 +1285,68 @@
 
   async function doCapture(cam) {
     try {
-      toast("正在本地高清抓拍…");
+      toast("正在高清抓拍…");
       await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/capture`, {
         method: "POST",
         body: JSON.stringify({ quality: "hd", source: "local_rtsp", note: "手动抓拍" }),
       });
-      toast("已抓拍并保存到画廊");
+      toast("已保存到相册");
       if (state.subTab === "captures") loadCaptures();
     } catch (err) {
       toast(err.message || "抓拍失败");
     }
   }
 
+  // --- High-Frequency 4-Button Quick Controls ---
   function buildQuickControls(cam) {
     const caps = cam.capabilities || {};
     const grid = document.createElement("div");
     grid.id = "ezcQuickGrid";
     grid.className = "ezc-quick-grid";
 
-    const items = [
-      {
-        show: caps.privacy_mask === true,
-        ico: "🛡️",
-        label: "镜头遮蔽",
+    const items = [];
+    if (caps.privacy_mask === true) {
+      items.push({
+        ico: cam.privacy_mask ? ICONS.shield : ICONS.shieldOff,
+        label: "隐私保护",
         sub: cam.privacy_mask ? "已开启" : "已关闭",
         cls: cam.privacy_mask ? "is-privacy-on" : "",
         onClick: () => togglePrivacy(cam, !cam.privacy_mask),
-      },
-      {
-        show: caps.defence === true,
-        ico: "🔔",
-        label: cam.defence ? "布防中" : "已撤防",
-        sub: cam.defence ? "点击撤防" : "点击布防",
+      });
+    }
+    if (caps.defence === true) {
+      items.push({
+        ico: cam.defence ? ICONS.bell : ICONS.bellOff,
+        label: "布防控制",
+        sub: cam.defence ? "布防中" : "已撤防",
         cls: cam.defence ? "is-active" : "",
         onClick: () => toggleDefence(cam, !cam.defence),
+      });
+    }
+    items.push({
+      ico: ICONS.history,
+      label: "录像回放",
+      sub: cam.sd_card_ok ? "本地录像" : "查看存储",
+      cls: state.subTab === "playback" ? "is-active" : "",
+      onClick: () => {
+        state.subTab = "playback";
+        syncSubTabsUI();
+        patchSubPanel();
       },
-      {
-        show: caps.indicator_light === true,
-        ico: "💡",
-        label: "指示灯",
-        sub: cam.indicator_light ? "已开启" : "已关闭",
-        cls: cam.indicator_light ? "is-active" : "",
-        onClick: () => toggleLight(cam, !cam.indicator_light),
-      },
-      {
-        show: caps.ptz_mirror === true,
-        ico: "🔄",
-        label: "画面翻转",
-        sub: "中心翻转",
-        cls: "",
-        onClick: () => doMirror(cam),
-      },
-    ].filter((x) => x.show);
+    });
+    items.push({
+      ico: ICONS.sliders,
+      label: "更多设置",
+      sub: "设备与高级",
+      cls: "",
+      onClick: () => openSettingsSheet(),
+    });
 
-    if (!items.length) return null;
     items.forEach((it) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `ezc-quick-btn ${it.cls}`.trim();
-      btn.innerHTML = `<span class="ezc-q-ico">${it.ico}</span><span>${it.label}</span><span class="ezc-q-sub">${it.sub}</span>`;
+      btn.className = `ezc-quick-card ${it.cls}`.trim();
+      btn.innerHTML = `<span class="ezc-q-well">${it.ico}</span><span class="ezc-q-title">${it.label}</span><span class="ezc-q-state">${it.sub}</span>`;
       btn.addEventListener("click", it.onClick);
       grid.append(btn);
     });
@@ -1200,8 +1357,13 @@
     const old = document.getElementById("ezcQuickGrid");
     const cam = currentCamera();
     if (!old || !cam) return;
-    const next = buildQuickControls(cam);
-    if (next) old.replaceWith(next);
+    old.replaceWith(buildQuickControls(cam));
+  }
+
+  function syncSubTabsUI() {
+    document.querySelectorAll("#ezcSubTabs .ezc-subtab").forEach((el) => {
+      el.classList.toggle("is-active", el.dataset.tabId === state.subTab);
+    });
   }
 
   function patchSubPanel() {
@@ -1210,116 +1372,66 @@
     if (!host || !cam) return;
     host.innerHTML = "";
     if (state.subTab === "ptz") host.append(buildPtzPanel(cam));
-    else if (state.subTab === "captures") host.append(buildCapturesPanel(cam));
     else if (state.subTab === "events") host.append(buildEventsPanel(cam));
-    else host.append(buildMorePanel(cam));
+    else if (state.subTab === "captures") host.append(buildCapturesPanel(cam));
+    else host.append(buildPlaybackPanel(cam));
   }
 
+  // --- Sub-Panel 1: Circular PTZ Dial + Speed Segmented Control + Presets ---
   function buildPtzPanel(cam) {
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
     const caps = cam.capabilities || {};
     if (!caps.ptz) {
-      panel.innerHTML = `<div class="ezc-empty">当前摄像头不支持云台控制或尚未关联萤石开放平台。</div>`;
+      panel.innerHTML = `<div class="ezc-empty">当前摄像头不支持云台转动。</div>`;
       return panel;
     }
 
-    const layout = document.createElement("div");
-    layout.className = "ezc-ptz-layout";
+    const body = document.createElement("div");
+    body.className = "ezc-ptz-body";
+    body.append(buildCircularPtzDial(cam, { compact: false }));
 
-    const dpad = document.createElement("div");
-    dpad.className = "ezc-dpad";
-
-    const cells = [
-      null, { dir: "up", label: "▲" }, null,
-      { dir: "left", label: "◀" }, { dir: "stop", label: "停止", center: true }, { dir: "right", label: "▶" },
-      null, { dir: "down", label: "▼" }, null,
-    ];
-
-    cells.forEach((c) => {
-      if (!c) {
-        dpad.append(document.createElement("div"));
-        return;
-      }
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `ezc-ptz-btn${c.center ? " is-center" : ""}`;
-      btn.textContent = c.label;
-      if (c.dir === "stop") {
-        btn.addEventListener("click", () => {
-          stopPtzIfActive();
-          apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/stop`, { method: "POST", body: "{}" }).catch(() => {});
-          toast("已发送云台停止指令");
-        });
-      } else {
-        const startMove = async (e) => {
-          e.preventDefault();
-          if (cam.privacy_mask) {
-            toast("镜头遮蔽开启中，请先关闭隐私遮蔽");
-            return;
-          }
-          btn.classList.add("is-pressing");
-          state.activePtzDir = c.dir;
-          try {
-            await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/ptz/start`, {
-              method: "POST",
-              body: JSON.stringify({ direction: c.dir, speed: state.ptzSpeed, max_seconds: 3.0 }),
-            });
-          } catch (err) {
-            btn.classList.remove("is-pressing");
-            state.activePtzDir = null;
-            toast(err.message || "云台控制失败");
-          }
-        };
-        const endMove = (e) => {
-          e.preventDefault();
-          btn.classList.remove("is-pressing");
-          stopPtzIfActive();
-        };
-        btn.addEventListener("pointerdown", startMove);
-        btn.addEventListener("pointerup", endMove);
-        btn.addEventListener("pointercancel", endMove);
-        btn.addEventListener("pointerleave", () => {
-          if (state.activePtzDir === c.dir) stopPtzIfActive();
-        });
-      }
-      dpad.append(btn);
-    });
-
-    const side = document.createElement("div");
-    side.className = "ezc-ptz-side";
+    const controls = document.createElement("div");
+    controls.className = "ezc-ptz-controls";
 
     const spdRow = document.createElement("div");
-    spdRow.className = "ezc-speed-row";
-    spdRow.innerHTML = `<span>云台速度</span>`;
-    [{ v: 0, t: "慢" }, { v: 1, t: "中" }, { v: 2, t: "快" }].forEach((s) => {
+    spdRow.className = "ezc-speed-bar";
+    const spdLabel = document.createElement("span");
+    spdLabel.className = "ezc-speed-label";
+    spdLabel.textContent = "云台速度";
+    const spdSeg = document.createElement("div");
+    spdSeg.className = "ezc-speed-seg";
+    [{ v: 0, t: "慢速" }, { v: 1, t: "中速" }, { v: 2, t: "快速" }].forEach((s) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = `ezc-chip${state.ptzSpeed === s.v ? " is-active" : ""}`;
+      b.className = `ezc-speed-opt${state.ptzSpeed === s.v ? " is-active" : ""}`;
       b.textContent = s.t;
       b.addEventListener("click", () => {
         state.ptzSpeed = s.v;
         patchSubPanel();
       });
-      spdRow.append(b);
+      spdSeg.append(b);
     });
+    spdRow.append(spdLabel, spdSeg);
 
-    const tip = document.createElement("small");
-    tip.style.cssText = "font-size:11px;color:var(--text-secondary,#64748b)";
-    tip.textContent = "按住方向键持续转动，松手立即停止（服务端内置 3 秒自动防失控保护）。";
+    const tip = document.createElement("p");
+    tip.className = "ezc-ptz-hint";
+    tip.textContent = "按住转动，松开停止";
 
-    side.append(spdRow, tip);
-    layout.append(dpad, side);
-    panel.append(layout);
+    controls.append(spdRow, tip);
+    body.append(controls);
+    panel.append(body);
 
     if (caps.ptz_presets) {
+      const preSec = document.createElement("div");
+      preSec.className = "ezc-section-divider";
       const preHeader = document.createElement("div");
-      preHeader.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--border-subtle,#e5e7eb)";
-      preHeader.innerHTML = `<strong style="font-size:13px">云台预置点</strong>`;
+      preHeader.className = "ezc-sec-head";
+      preHeader.innerHTML = `<strong>常用预置点</strong>`;
       const addBtn = document.createElement("button");
       addBtn.type = "button";
-      addBtn.className = "ezc-action-sm";
-      addBtn.textContent = "+ 保存当前位置";
+      addBtn.className = "ezc-text-btn";
+      addBtn.innerHTML = `${ICONS.plus}<span>保存当前位置</span>`;
       addBtn.addEventListener("click", async () => {
         const name = window.prompt("输入预置点名称（例如：门口、沙发）", "");
         if (!name || !name.trim()) return;
@@ -1336,20 +1448,21 @@
         }
       });
       preHeader.append(addBtn);
-      panel.append(preHeader);
+      preSec.append(preHeader);
 
       const wrap = document.createElement("div");
       wrap.className = "ezc-presets-wrap";
       const presets = Array.isArray(cam.presets) ? cam.presets : [];
       if (!presets.length) {
-        wrap.innerHTML = `<span style="font-size:12px;color:var(--text-secondary,#64748b)">暂无预置点，调整好角度后可点击右上角保存。</span>`;
+        wrap.innerHTML = `<span class="ezc-muted-note">调整好角度后，点击右上角即可保存快捷位置。</span>`;
       } else {
         presets.forEach((p) => {
           const pill = document.createElement("div");
           pill.className = "ezc-preset-pill";
           const go = document.createElement("button");
           go.type = "button";
-          go.textContent = `#${p.preset_index} ${p.name}`;
+          go.className = "ezc-preset-go";
+          go.textContent = p.name || `位置 ${p.preset_index}`;
           go.addEventListener("click", async () => {
             try {
               await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/presets/${p.preset_index}/move`, { method: "POST", body: "{}" });
@@ -1360,9 +1473,9 @@
           });
           const del = document.createElement("button");
           del.type = "button";
-          del.className = "ezc-del";
-          del.textContent = "×";
-          del.title = "删除预置点";
+          del.className = "ezc-preset-del";
+          del.innerHTML = ICONS.close;
+          del.setAttribute("aria-label", "删除预置点");
           del.addEventListener("click", async () => {
             try {
               await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/presets/${p.preset_index}`, { method: "DELETE" });
@@ -1377,22 +1490,78 @@
           wrap.append(pill);
         });
       }
-      panel.append(wrap);
+      preSec.append(wrap);
+      panel.append(preSec);
     }
 
     return panel;
   }
 
+  // --- Sub-Panel 2: Events ---
+  function buildEventsPanel() {
+    const panel = document.createElement("div");
+    panel.className = "ezc-panel";
+    const head = document.createElement("div");
+    head.className = "ezc-sec-head";
+    head.innerHTML = `<strong>安防事件</strong>`;
+    const acts = document.createElement("div");
+    acts.className = "ezc-sec-actions";
+    const syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "ezc-text-btn";
+    syncBtn.innerHTML = `${ICONS.refresh}<span>同步告警</span>`;
+    syncBtn.addEventListener("click", () => {
+      toast("正在同步云端告警…");
+      loadEvents(true);
+    });
+    const ackBtn = document.createElement("button");
+    ackBtn.type = "button";
+    ackBtn.className = "ezc-text-btn is-subtle";
+    ackBtn.textContent = "全部已读";
+    ackBtn.addEventListener("click", async () => {
+      await apiCall("/api/ezviz/events/ack", { method: "POST", body: "{}" }).catch(() => {});
+      loadEvents(false);
+    });
+    acts.append(syncBtn, ackBtn);
+    head.append(acts);
+    panel.append(head);
+
+    if (!state.events.length) {
+      const empty = document.createElement("div");
+      empty.className = "ezc-empty";
+      empty.textContent = "近期暂无告警或状态变更记录。";
+      panel.append(empty);
+      return panel;
+    }
+
+    const list = document.createElement("div");
+    list.className = "ezc-list";
+    state.events.forEach((ev) => {
+      const row = document.createElement("div");
+      row.className = `ezc-row-item${ev.severity === "warning" ? " is-warn" : ""}`;
+      const main = document.createElement("div");
+      main.className = "ezc-row-main";
+      main.innerHTML = `<strong></strong><small></small>`;
+      main.querySelector("strong").textContent = ev.summary || ev.event_type;
+      main.querySelector("small").textContent = `${(ev.occurred_at || "").replace("T", " ").slice(0, 16)}${ev.acknowledged ? "" : " · 未读"}`;
+      row.append(main);
+      list.append(row);
+    });
+    panel.append(list);
+    return panel;
+  }
+
+  // --- Sub-Panel 3: Captures Album ---
   function buildCapturesPanel(cam) {
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
     const head = document.createElement("div");
-    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px";
-    head.innerHTML = `<strong style="font-size:13px">本地抓拍画廊（零云端费用）</strong>`;
+    head.className = "ezc-sec-head";
+    head.innerHTML = `<strong>抓拍相册</strong>`;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "ezc-action-sm";
-    btn.textContent = "📷 立即高清抓拍";
+    btn.className = "ezc-text-btn";
+    btn.innerHTML = `${ICONS.camera}<span>立即抓拍</span>`;
     btn.addEventListener("click", async () => {
       await doCapture(cam);
       loadCaptures();
@@ -1403,7 +1572,7 @@
     if (!state.captures.length) {
       const empty = document.createElement("div");
       empty.className = "ezc-empty";
-      empty.textContent = "暂无抓拍记录，点击右上角即可保存当前高清画面。";
+      empty.textContent = "暂无抓拍照片，点击右上角即可保存高清画面。";
       panel.append(empty);
       return panel;
     }
@@ -1443,85 +1612,199 @@
     return panel;
   }
 
-  function buildEventsPanel(cam) {
+  // --- Sub-Panel 4: Playback ---
+  function buildPlaybackPanel(cam) {
     const panel = document.createElement("div");
     panel.className = "ezc-panel";
-    const head = document.createElement("div");
-    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap";
-    head.innerHTML = `<strong style="font-size:13px">安防事件与状态记录</strong>`;
-    const acts = document.createElement("div");
-    acts.style.cssText = "display:flex;gap:6px";
-    const syncBtn = document.createElement("button");
-    syncBtn.type = "button";
-    syncBtn.className = "ezc-action-sm";
-    syncBtn.textContent = "同步云端告警";
-    syncBtn.addEventListener("click", () => {
-      toast("正在同步萤石告警…");
-      loadEvents(true);
-    });
-    const ackBtn = document.createElement("button");
-    ackBtn.type = "button";
-    ackBtn.className = "ezc-action-sm";
-    ackBtn.textContent = "全部已读";
-    ackBtn.addEventListener("click", async () => {
-      await apiCall("/api/ezviz/events/ack", { method: "POST", body: "{}" }).catch(() => {});
-      loadEvents(false);
-    });
-    acts.append(syncBtn, ackBtn);
-    head.append(acts);
-    panel.append(head);
 
-    if (!state.events.length) {
-      const empty = document.createElement("div");
-      empty.className = "ezc-empty";
-      empty.textContent = "近期暂无告警或状态变更记录。";
-      panel.append(empty);
-      return panel;
-    }
+    const stRow = document.createElement("div");
+    stRow.className = "ezc-row-item";
+    stRow.innerHTML = `
+      <span class="ezc-row-ico">${ICONS.hardDrive}</span>
+      <div class="ezc-row-main">
+        <strong>本地 SD 卡录像</strong>
+        <small>${cam.sd_card_ok ? "存储卡状态正常，支持按需查询历史录像" : "未检测到可用 SD 卡"} · 云存储：${cam.cloud_storage_active ? "已开通" : "未开通"}</small>
+      </div>
+    `;
+    panel.append(stRow);
 
-    const list = document.createElement("div");
-    list.className = "ezc-list";
-    state.events.forEach((ev) => {
-      const row = document.createElement("div");
-      row.className = `ezc-row-card${ev.severity === "warning" ? " is-warn" : ""}`;
-      const main = document.createElement("div");
-      main.className = "ezc-row-main";
-      main.innerHTML = `<strong></strong><small></small>`;
-      main.querySelector("strong").textContent = ev.summary || ev.event_type;
-      main.querySelector("small").textContent = `${(ev.occurred_at || "").replace("T", " ").slice(0, 19)} · ${ev.source}${ev.acknowledged ? "" : " · 未读"}`;
-      row.append(main);
-      list.append(row);
+    const form = document.createElement("div");
+    form.className = "ezc-playback-bar";
+    const today = new Date().toISOString().slice(0, 10);
+    form.innerHTML = `
+      <label class="ezc-pb-field"><span>日期</span><input type="date" id="ezcPbDate" value="${today}"></label>
+      <label class="ezc-pb-field"><span>开始</span><input type="time" id="ezcPbStart" value="08:00"></label>
+      <label class="ezc-pb-field"><span>结束</span><input type="time" id="ezcPbEnd" value="09:00"></label>
+    `;
+    const queryBtn = document.createElement("button");
+    queryBtn.type = "button";
+    queryBtn.className = "ezc-primary-pill";
+    queryBtn.textContent = "获取回放地址";
+    queryBtn.addEventListener("click", async () => {
+      const d = (document.getElementById("ezcPbDate") || {}).value || today;
+      const s = (document.getElementById("ezcPbStart") || {}).value || "08:00";
+      const e = (document.getElementById("ezcPbEnd") || {}).value || "09:00";
+      try {
+        const res = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/playback`, {
+          method: "POST",
+          body: JSON.stringify({
+            start_time: `${d} ${s}:00`,
+            stop_time: `${d} ${e}:00`,
+            source: cam.sd_card_ok ? "local" : "cloud",
+          }),
+        });
+        if (res && res.url) {
+          window.open(res.url, "_blank", "noopener");
+        } else {
+          toast("已获取录像回放信息");
+        }
+      } catch (err) {
+        toast(err.message || "该时间段暂无录像或不支持云端回放");
+      }
     });
-    panel.append(list);
+    form.append(queryBtn);
+    panel.append(form);
+
+    const moreHint = document.createElement("div");
+    moreHint.className = "ezc-sec-head ezc-section-divider";
+    moreHint.innerHTML = `<span class="ezc-muted-note">需要配置指示灯、画面翻转或安防自动化？</span>`;
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "ezc-text-btn";
+    openBtn.textContent = "打开更多设置";
+    openBtn.addEventListener("click", openSettingsSheet);
+    moreHint.append(openBtn);
+    panel.append(moreHint);
+
     return panel;
   }
 
-  function buildMorePanel(cam) {
-    const panel = document.createElement("div");
-    panel.className = "ezc-panel";
+  // --- More Settings Bottom Sheet Modal (Retains 100% of Low-Frequency & Advanced Features) ---
+  function openSettingsSheet() {
+    state.settingsOpen = true;
+    loadTemplates();
+    renderSettingsSheet();
+  }
 
-    const stBox = document.createElement("div");
-    stBox.className = "ezc-row-card";
-    stBox.innerHTML = `
-      <div class="ezc-row-main">
-        <strong>录像与存储状态</strong>
-        <small>本地 SD 卡：${cam.sd_card_ok ? "正常（支持按需回放）" : "未检测到"} · 云存储：${cam.cloud_storage_active ? "已开通" : "未开通付费服务"}</small>
+  function closeSettingsSheet() {
+    state.settingsOpen = false;
+    const modal = document.getElementById("ezcSettingsModal");
+    if (modal) modal.remove();
+  }
+
+  function renderSettingsSheet() {
+    const cam = currentCamera();
+    if (!cam) return;
+    let modal = document.getElementById("ezcSettingsModal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "ezcSettingsModal";
+      modal.className = "ezc-sheet-backdrop";
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeSettingsSheet();
+      });
+      document.body.append(modal);
+    }
+    const caps = cam.capabilities || {};
+    modal.innerHTML = "";
+
+    const sheet = document.createElement("div");
+    sheet.className = "ezc-sheet";
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-label", "更多设置");
+
+    const handle = document.createElement("div");
+    handle.className = "ezc-sheet-handle";
+
+    const head = document.createElement("div");
+    head.className = "ezc-sheet-head";
+    head.innerHTML = `<strong>${esc(cam.name)} · 更多设置</strong>`;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "ezc-sheet-close";
+    closeBtn.innerHTML = ICONS.close;
+    closeBtn.setAttribute("aria-label", "关闭");
+    closeBtn.addEventListener("click", closeSettingsSheet);
+    head.append(closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "ezc-sheet-body";
+
+    // Group 1: Device Controls (Indicator Light, Mirror Flip)
+    if (caps.indicator_light === true || caps.ptz_mirror === true) {
+      const grp = document.createElement("div");
+      grp.className = "ezc-sheet-group";
+      if (caps.indicator_light === true) {
+        const row = document.createElement("div");
+        row.className = "ezc-sheet-row";
+        row.innerHTML = `<span class="ezc-row-ico">${ICONS.sun}</span><div class="ezc-row-main"><strong>状态指示灯</strong><small>${cam.indicator_light ? "已开启" : "已关闭"}</small></div>`;
+        const sw = document.createElement("button");
+        sw.type = "button";
+        sw.className = `ezc-switch${cam.indicator_light ? " is-on" : ""}`;
+        sw.setAttribute("aria-pressed", String(Boolean(cam.indicator_light)));
+        sw.addEventListener("click", () => toggleLight(cam, !cam.indicator_light));
+        row.append(sw);
+        grp.append(row);
+      }
+      if (caps.ptz_mirror === true) {
+        const row = document.createElement("div");
+        row.className = "ezc-sheet-row";
+        row.innerHTML = `<span class="ezc-row-ico">${ICONS.flip}</span><div class="ezc-row-main"><strong>画面翻转</strong><small>中心镜像翻转（倒装时使用）</small></div>`;
+        const act = document.createElement("button");
+        act.type = "button";
+        act.className = "ezc-text-btn";
+        act.textContent = "立即翻转";
+        act.addEventListener("click", () => doMirror(cam));
+        row.append(act);
+        grp.append(row);
+      }
+      body.append(grp);
+    }
+
+    // Group 2: Storage & Device Info (technical details cleanly moved here!)
+    const infoGrp = document.createElement("div");
+    infoGrp.className = "ezc-sheet-group";
+    infoGrp.innerHTML = `
+      <div class="ezc-sheet-row">
+        <span class="ezc-row-ico">${ICONS.hardDrive}</span>
+        <div class="ezc-row-main">
+          <strong>存储状态</strong>
+          <small>SD 卡：${cam.sd_card_ok ? "正常" : "未检测到"} · 云存储：${cam.cloud_storage_active ? "已开通" : "未开通"}</small>
+        </div>
+      </div>
+      <div class="ezc-sheet-row">
+        <span class="ezc-row-ico">${ICONS.info}</span>
+        <div class="ezc-row-main">
+          <strong>设备信息</strong>
+          <small>${[
+            cam.serial_masked ? `序列号 ${esc(cam.serial_masked)}` : "",
+            cam.firmware ? `固件 ${esc(cam.firmware)}` : "",
+            cam.signal != null ? `Wi-Fi ${esc(cam.signal)}%` : "",
+            state.cloudConfigured ? "本地流 + 萤石云控制" : "本地局域网直连",
+            `今日云API ${esc(state.apiCallsToday)} 次`,
+          ].filter(Boolean).join(" · ")}</small>
+        </div>
       </div>
     `;
-    panel.append(stBox);
+    body.append(infoGrp);
 
-    const tplHead = document.createElement("div");
-    tplHead.innerHTML = `<strong style="font-size:13px">推荐安防自动化模板（默认关闭，需手动启用）</strong>`;
-    panel.append(tplHead);
-
-    const list = document.createElement("div");
-    list.className = "ezc-list";
+    // Group 3: Automation Templates
+    const autoGrp = document.createElement("div");
+    autoGrp.className = "ezc-sheet-group";
+    const autoHead = document.createElement("div");
+    autoHead.className = "ezc-sheet-label";
+    autoHead.innerHTML = `${ICONS.zap}<span>关联安防自动化</span>`;
+    autoGrp.append(autoHead);
     if (!state.templates.length) {
-      list.innerHTML = `<div class="ezc-empty">正在加载自动化模板…</div>`;
+      const em = document.createElement("div");
+      em.className = "ezc-muted-note";
+      em.style.padding = "8px 14px 12px";
+      em.textContent = "正在加载推荐场景模板…";
+      autoGrp.append(em);
     } else {
       state.templates.forEach((tpl) => {
         const row = document.createElement("div");
-        row.className = "ezc-row-card";
+        row.className = "ezc-sheet-row";
         const main = document.createElement("div");
         main.className = "ezc-row-main";
         main.innerHTML = `<strong></strong><small></small>`;
@@ -1529,33 +1812,33 @@
         main.querySelector("small").textContent = tpl.description;
         const addBtn = document.createElement("button");
         addBtn.type = "button";
-        addBtn.className = "ezc-action-sm";
-        addBtn.textContent = "添加规则";
+        addBtn.className = "ezc-text-btn";
+        addBtn.textContent = "添加";
         addBtn.addEventListener("click", async () => {
           try {
-            await apiCall("/api/automations", {
-              method: "POST",
-              body: JSON.stringify(tpl.rule),
-            });
-            toast(`已创建「${tpl.name}」（默认停用，可在自动化页面启用）`);
+            await apiCall("/api/automations", { method: "POST", body: JSON.stringify(tpl.rule) });
+            toast(`已创建「${tpl.name}」（默认停用）`);
           } catch (err) {
             toast(err.message || "创建规则失败");
           }
         });
         row.append(main, addBtn);
-        list.append(row);
+        autoGrp.append(row);
       });
     }
-    panel.append(list);
+    body.append(autoGrp);
 
-    // Sanitized Player Diagnostics Box
+    // Group 4: Diagnostics & PTZ Safety Technical Note
     const diag = document.createElement("details");
     diag.className = "ezc-diag-box";
-    diag.innerHTML = `<summary>播放器诊断日志（已脱敏，共 ${state.diagLogs.length} 条）</summary>`;
+    diag.innerHTML = `<summary>播放器诊断与安全说明（已脱敏 · ${state.diagLogs.length} 条）</summary>`;
+    const safeNote = document.createElement("p");
+    safeNote.className = "ezc-muted-note";
+    safeNote.style.margin = "8px 0 6px";
+    safeNote.textContent = "云台内置服务端 3 秒防失控超时保护；页面切换、失焦或触控中断时自动发送停止指令。";
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
-    copyBtn.className = "ezc-action-sm";
-    copyBtn.style.marginTop = "6px";
+    copyBtn.className = "ezc-text-btn";
     copyBtn.textContent = "复制诊断日志";
     copyBtn.addEventListener("click", () => {
       const txt = formatDiagText() || "暂无日志";
@@ -1567,22 +1850,14 @@
     pre.id = "ezcDiagPre";
     pre.className = "ezc-diag-pre";
     pre.textContent = formatDiagText() || "暂无播放日志";
-    diag.append(copyBtn, pre);
-    panel.append(diag);
+    diag.append(safeNote, copyBtn, pre);
+    body.append(diag);
 
-    const meta = document.createElement("div");
-    meta.className = "ezc-meta-strip";
-    meta.innerHTML = [
-      `<span>设备：${esc(cam.name)}</span>`,
-      cam.serial_masked ? `<span>序列号：${esc(cam.serial_masked)}</span>` : "",
-      cam.firmware ? `<span>固件：${esc(cam.firmware)}</span>` : "",
-      cam.signal != null ? `<span>Wi-Fi：${esc(cam.signal)}%</span>` : "",
-      `<span>今日云API调用：${esc(state.apiCallsToday)}次</span>`,
-    ].filter(Boolean).join("");
-    panel.append(meta);
-    return panel;
+    sheet.append(handle, head, body);
+    modal.append(sheet);
   }
 
+  // --- Root Render ---
   function render() {
     const container = document.getElementById("ezvizGrid");
     if (!container) return;
@@ -1591,21 +1866,22 @@
     root.className = "ezc-root";
 
     if (!state.cameras.length) {
-      root.innerHTML = `<div class="ezc-empty">暂未检测到已配置的萤石摄像头。</div>`;
+      root.innerHTML = `<div class="ezc-empty">暂未检测到已配置的摄像头。</div>`;
       container.append(root);
       return;
     }
 
+    // Unified Lightweight Top Switcher (NO duplicate title, NO duplicate refresh!)
     const top = document.createElement("div");
     top.className = "ezc-topbar";
+
     const seg = document.createElement("div");
     seg.className = "ezc-seg";
-
     state.cameras.forEach((c) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `ezc-seg-btn${state.viewMode === "single" && state.activeCameraId === c.id ? " is-active" : ""}`;
-      btn.textContent = c.name.replace("摄像头", "");
+      btn.innerHTML = `<span class="ezc-seg-dot ${c.online ? "is-on" : ""}"></span><span>${esc(c.name.replace("摄像头", ""))}</span>`;
       btn.addEventListener("click", () => {
         if (state.activeCameraId !== c.id || state.viewMode !== "single") {
           stopPtzIfActive();
@@ -1634,19 +1910,18 @@
       seg.append(multiBtn);
     }
 
-    const refBtn = document.createElement("button");
-    refBtn.type = "button";
-    refBtn.className = "ezc-icon-btn";
-    refBtn.title = "刷新状态";
-    refBtn.textContent = "↻";
-    refBtn.addEventListener("click", () => {
-      toast("正在刷新摄像头状态…");
-      refreshStatus(true);
-    });
+    const gearBtn = document.createElement("button");
+    gearBtn.type = "button";
+    gearBtn.className = "ezc-top-gear";
+    gearBtn.innerHTML = ICONS.settings;
+    gearBtn.setAttribute("aria-label", "更多设置");
+    gearBtn.title = "更多设置";
+    gearBtn.addEventListener("click", openSettingsSheet);
 
-    top.append(seg, refBtn);
+    top.append(seg, gearBtn);
     root.append(top);
 
+    // Multi-Camera View
     if (state.viewMode === "multi") {
       const mgrid = document.createElement("div");
       mgrid.className = "ezc-multi-grid";
@@ -1657,13 +1932,14 @@
         const foot = document.createElement("div");
         foot.className = "ezc-multi-foot";
         const info = document.createElement("div");
-        info.innerHTML = `<strong style="display:block;font-size:14px">${esc(c.name)}</strong><small style="font-size:11px;color:var(--text-secondary,#64748b)">${
-          c.privacy_mask ? "隐私遮蔽中" : (c.online ? (c.defence ? "在线 · 布防中" : "在线 · 已撤防") : "离线")
+        info.className = "ezc-multi-info";
+        info.innerHTML = `<strong>${esc(c.name)}</strong><small>${
+          c.privacy_mask ? "隐私保护中" : (c.online ? (c.defence ? "在线 · 布防中" : "在线") : "离线")
         }</small>`;
         const enter = document.createElement("button");
         enter.type = "button";
-        enter.className = "ezc-action-sm";
-        enter.textContent = "控制面板";
+        enter.className = "ezc-text-btn";
+        enter.textContent = "进入查看";
         enter.addEventListener("click", () => {
           state.viewMode = "single";
           state.activeCameraId = c.id;
@@ -1682,31 +1958,31 @@
     if (!cam) return;
 
     root.append(buildStage(cam, false));
-    const quick = buildQuickControls(cam);
-    if (quick) root.append(quick);
+    root.append(buildQuickControls(cam));
 
+    // Simplified 4-Tab Bar: 云台 | 事件 | 相册 | 回放
     const subtabs = document.createElement("div");
+    subtabs.id = "ezcSubTabs";
     subtabs.className = "ezc-subtabs";
     const tabs = [
-      { id: "ptz", label: "云台与预置点" },
-      { id: "captures", label: "抓拍画廊" },
-      { id: "events", label: state.unreadEvents > 0 ? `告警事件 (${state.unreadEvents})` : "告警事件" },
-      { id: "more", label: "回放与自动化" },
+      { id: "ptz", label: "云台" },
+      { id: "events", label: state.unreadEvents > 0 ? `事件 ${state.unreadEvents}` : "事件" },
+      { id: "captures", label: "相册" },
+      { id: "playback", label: "回放" },
     ];
     tabs.forEach((t) => {
       const b = document.createElement("button");
       b.type = "button";
+      b.dataset.tabId = t.id;
       b.className = `ezc-subtab${state.subTab === t.id ? " is-active" : ""}`;
       b.textContent = t.label;
       b.addEventListener("click", () => {
         state.subTab = t.id;
-        subtabs.querySelectorAll(".ezc-subtab").forEach((elBtn) => elBtn.classList.remove("is-active"));
-        b.classList.add("is-active");
-        // Patch ONLY sub-panel so active live video/audio is NEVER disturbed!
+        syncSubTabsUI();
+        patchQuickControls();
         patchSubPanel();
         if (t.id === "captures") loadCaptures();
         if (t.id === "events") loadEvents(false);
-        if (t.id === "more") loadTemplates();
       });
       subtabs.append(b);
     });
@@ -1715,14 +1991,15 @@
     const subHost = document.createElement("div");
     subHost.id = "ezcSubPanelHost";
     if (state.subTab === "ptz") subHost.append(buildPtzPanel(cam));
-    else if (state.subTab === "captures") subHost.append(buildCapturesPanel(cam));
     else if (state.subTab === "events") subHost.append(buildEventsPanel(cam));
-    else subHost.append(buildMorePanel(cam));
+    else if (state.subTab === "captures") subHost.append(buildCapturesPanel(cam));
+    else subHost.append(buildPlaybackPanel(cam));
     root.append(subHost);
 
     container.append(root);
     syncPlayerOverlayUI();
     syncAudioButtonUI();
+    syncFullscreenUI();
   }
 
   window.EzvizCenter = {
@@ -1734,12 +2011,19 @@
       else render();
     },
     onLeave() {
+      closeSettingsSheet();
       stopPtzIfActive();
       if (isActivePlaybackState() || state.audioEl) {
         destroyPlayer("leave_view", "stopped");
       }
     },
     refresh: refreshStatus,
+    openSettings: openSettingsSheet,
+    closeSettings: closeSettingsSheet,
+    enterFullscreenForTest() {
+      const st = document.getElementById("ezcStage");
+      if (st) enterAppFullscreen(st);
+    },
     getDiagnostics() {
       return {
         playerState: state.playerState,
