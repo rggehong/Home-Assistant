@@ -41,3 +41,8 @@ sudo systemctl restart gree-ac-control
    - `sudo systemctl daemon-reload && sudo systemctl disable gree-ac-control && sudo systemctl enable --now smarthome`；
 4. **环境变量逐步替换**（可选）：在 `.env` 中将平台级 `GREE_API_TOKEN` 等逐步改名为 `SMARTHOME_API_TOKEN`（格力空调专属的 `GREE_TARGET_IPS` / `GREE_DISCOVERY_SECONDS` 保留不变）。
 5. **回滚**：如遇异常，停用 `smarthome.service`、移除软链接并 `mv /opt/smarthome /opt/gree-ac-control` 后启动 `gree-ac-control.service` 即可 30 秒恢复。
+
+## P13 标准化迁移完成记录 (2026-12-29)
+- 生产目录已切换至 `/opt/smarthome`（独立新建 `/opt/smarthome/.venv` Python 3.14 虚拟环境）。
+- Systemd 服务已切换至 `/etc/systemd/system/smarthome.service`（已启用并运行），旧 `gree-ac-control.service` 已停止并禁用，确保严格单实例运行。
+- 旧目录 `/opt/gree-ac-control` 保留为只读冷备快照，确认稳定运行一段时间后可按需归档清理；如需回滚，须先 `systemctl stop --now smarthome.service` 再启用旧服务，严禁双实例并存。

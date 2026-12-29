@@ -27,7 +27,7 @@ MAX_SAMPLES = 2000
 def _service_pid() -> int | None:
     try:
         out = subprocess.check_output(
-            ["systemctl", "show", "-p", "MainPID", "--value", "gree-ac-control.service"],
+            ["systemctl", "show", "-p", "MainPID", "--value", "smarthome.service"],
             text=True,
             timeout=3,
         ).strip()

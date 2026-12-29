@@ -135,7 +135,7 @@ class SimpleCDP:
 
 def _get_session_cookie() -> str | None:
     """Create a valid read-only session cookie using the configured password (never prints secrets)."""
-    env_path = Path("/opt/gree-ac-control/.env")
+    env_path = Path("/opt/smarthome/.env") if Path("/opt/smarthome/.env").exists() else Path("/opt/gree-ac-control/.env")
     pwd = ""
     if env_path.exists():
         for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
