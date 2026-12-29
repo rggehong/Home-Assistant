@@ -53,12 +53,12 @@
   };
 
   function esc(v) {
-    return String(v == null ? "" : v)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+    if (window.SmartHomeUI && typeof window.SmartHomeUI.escHtml === "function") {
+      return window.SmartHomeUI.escHtml(v);
+    }
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
   }
 
   function scrubText(v) {

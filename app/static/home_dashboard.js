@@ -323,11 +323,12 @@ function createHomeDashboard({ model, api, headers, showToast, switchView, selec
   }
 
   function esc(val) {
-    return String(val ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+    if (window.SmartHomeUI && typeof window.SmartHomeUI.escHtml === "function") {
+      return window.SmartHomeUI.escHtml(val);
+    }
+    return String(val == null ? "" : val).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
   }
 
   function classifyAcRoom(roomName) {

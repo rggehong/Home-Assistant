@@ -46,11 +46,12 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
   }
 
   function esc(value) {
-    return String(value ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+    if (window.SmartHomeUI && typeof window.SmartHomeUI.escHtml === "function") {
+      return window.SmartHomeUI.escHtml(value);
+    }
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
   }
 
   function formatTime(iso) {

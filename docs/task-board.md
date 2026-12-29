@@ -8,12 +8,12 @@
 | :---: | :---: | :--- | :--- | :---: | :---: |
 | **P1** | **T-01** | **统一执行器真实接管 `device_hub.py`**：消除 `device_hub.py` 与 `app/adapters/platform.py` 的 400 行重复分发逻辑，让 `automation_engine` 与 `timer_center` 真正经由 `container.device_executor` 执行并触发 `EventBus` | `app/automation/device_hub.py`、`app/adapters/platform.py`、`app/domain/executor.py` | **Codex** | 待认领 |
 | **P1** | **T-02** | **解除 9 个 Router 对 `app.main` 的反向循环依赖**：逐个将 `app/routers/*.py` 迁移为依赖 `app.core.auth` 与 `app.core.container`（同时保持 267 项单测零破坏） | `app/routers/*.py`、`app/core/container.py` | **Codex** | 待认领 |
-| **P1** | **T-03** | **排查华为燃气热水器重启后 MQTT `connection_state=stopped` 问题**：确认 `lifespan` 启动时机或按需拉起策略，验证 MQTT 实时推送恢复 | `app/water_heater.py`、`app/main.py` | **Antigravity** | 待认领 |
-| **P1** | **T-04** | **优化净水机定时关机（OFF）云端延迟确认**：针对实机 `06:00` 关机 12.8s 仍 `unconfirmed` 问题，评估分段 `force=True` 回读窗口（如 5s+8s+8s）并记录原始回读值 | `app/purifier_schedules.py`、`app/purifier.py` | **Antigravity** | 待认领 |
+| **P1** | **T-03** | **排查华为燃气热水器重启后 MQTT `connection_state=stopped` 问题**：已新增 `start_mqtt_if_authorized()` 并在 `lifespan` 异步启动 + 停服关闭 | `app/water_heater.py`、`app/main.py` | **Antigravity** | ✅ 已完成（待重启实机复核） |
+| **P1** | **T-04** | **优化净水机定时关机（OFF）云端延迟确认**：已扩展 OFF 分段回读窗口 `(3,4,6,7)s` 并记录原始回读状态，单测通过 | `app/purifier_schedules.py` | **Antigravity** | ✅ 已完成（待次日 06:00 实机观察） |
 | **P2** | **T-05** | **补齐 0% 覆盖率核心模块的 ASGI 集成测试与契约测试**：优先覆盖 `app/routers/timers.py`、`scenes_alerts.py`、`tv.py`、`media_health.py`、`app/dreame.py`、`app/xiaomi_scale.py` | `tests/` | **Codex** | 待认领 |
 | **P2** | **T-06** | **治理剩余 49 处裸 `except ...: pass` 与 10 个 `gree_home.*` 历史日志器**：按模块补齐 `logger.debug(...)` 并统一使用 `app.core.logging.get_logger()` | `app/*.py`、`app/routers/*.py` | **Codex** | 待认领 |
-| **P2** | **T-07** | **前端复用 `window.SmartHomeUI` 与 CSS 精简**：逐步将旧 JS 中的重复 `esc()` / 错误提示抽取收敛至 `ui_utils.js`，在不影响移动端视觉的前提下评估合并 6 层叠加 CSS | `app/static/` | **Antigravity** | 待认领 |
-| **P2** | **T-08** | **配置 `scripts/monitor_stability.py --once` 定时采样（systemd timer / cron）**：建立 7 天 FD/RSS/HTTP 稳定性基线趋势 | `/etc/systemd/system/`、`scripts/monitor_stability.py` | **Antigravity** | 待认领 |
+| **P2** | **T-07** | **前端复用 `window.SmartHomeUI`**：5 个核心前端模块（`automations`/`timers_v2`/`ezviz_center`/`scenes_alerts`/`home_dashboard`）已统一委托 `window.SmartHomeUI.escHtml` | `app/static/` | **Antigravity** | ✅ JS 收敛完成（CSS 保持零视觉回归） |
+| **P2** | **T-08** | **配置 `scripts/monitor_stability.py --once` 定时采样**：已部署 `smarthome-monitor.timer`（每 5 分钟采样写入 `data/stability_metrics.jsonl`） | `/etc/systemd/system/smarthome-monitor.*` | **Antigravity** | ✅ 已完成并生效 |
 | **P3** | **T-09** | **真实 iPhone Safari / PWA 人工实机验收**：按 `docs/p11-iphone-acceptance-checklist.md` 核验摄像头音视频、90° 全屏与电视开机同步 | 人工实机 | **用户 + Antigravity** | 等待实机 |
 | **P3** | **T-10** | **观察 7 天稳定后清理冷备旧目录 `/opt/gree-ac-control` 与旧 `gree-ac-control.service`** | 生产运维 | **用户确认后执行** | 等待观察 |
 

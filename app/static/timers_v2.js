@@ -67,11 +67,12 @@
   const UNIT_LABELS = { seconds: "秒", minutes: "分钟", hours: "小时" };
 
   function esc(str) {
-    return String(str == null ? "" : str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+    if (window.SmartHomeUI && typeof window.SmartHomeUI.escHtml === "function") {
+      return window.SmartHomeUI.escHtml(str);
+    }
+    return String(str == null ? "" : str).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
   }
 
   function pad2(n) {

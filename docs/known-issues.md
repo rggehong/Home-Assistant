@@ -8,8 +8,8 @@
 | :--- | :---: | :--- | :--- | :--- |
 | **KI-01** | **P1** | `app/automation/device_hub.py`、`app/adapters/platform.py`、`app/routers/*.py` | 统一架构（`DeviceExecutor` / `AdapterRegistry` / `EventBus`）目前仅完成注册与桥接，**生产业务控制路径 0% 接入**；9 个 Router 仍 `from app import main` | 纳入 `docs/task-board.md` **T-01 / T-02**，建议由 Codex 渐进接管 |
 | **KI-02** | **P1** | `app/routers/web_auth.py`（`GET /health`） | `/health` 中的 `device_count` / `online_count` 仅统计格力空调注册表（3 台），未涵盖其余 12 台多品牌设备 | 保留字段向后兼容；详细全平台健康请使用鉴权接口 `GET /api/system/diagnostics` |
-| **KI-03** | **P2** | `app/purifier_schedules.py` | 实机 `06:00` 净水机关机任务偶发 `12.82s` 后仍返回 `unconfirmed`（`confirmed_heating: null`），因 AI-LiNK 云端 OFF 状态上报延迟超过当前轮询窗口 | 纳入 **T-04**，评估延长分段回读窗口（5s+8s+8s） |
-| **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 `mqtt_diagnostics.connection_state == "stopped"`，实时推送未自动建立（当前靠 HTTP 轮询正常控制） | 纳入 **T-03**，排查启动期 MQTT 自动连接策略 |
+| **KI-03** | **P2** | `app/purifier_schedules.py` | 实机 `06:00` 净水机关机任务偶发 `12.82s` 后仍返回 `unconfirmed` | **T-04 已修复**（OFF 分段回读扩至 +20s 并记录原始观测态），待实机定时复核 |
+| **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 MQTT 未自动启动 | **T-03 已修复**（`lifespan` 启动期异步调用 `start_mqtt_if_authorized()`），待重启实机复核 |
 | **KI-05** | **P2** | 全项目 49 处（见 `docs/technical-debt.md`） | 仍存在 49 处裸 `except ...: pass` 静默异常与 10 个 `gree_home.*` 历史日志器 | 纳入 **T-06** 逐步补齐 `debug` 日志并切换 `smarthome.*` |
 | **KI-06** | **P2** | 5 套定时调度器并存 | `main.ScheduleStore`（`schedules.json`）、`purifier_schedules.py`、`water_heater_schedules.py`、`oven_schedules.py`、`timers.py`（`timers.db`）并存 | 保持数据与 API 兼容，后续统一委托 `DeviceExecutor` |
 | **KI-07** | **P3** | `app/static/` | H5 端叠加 6 份 CSS（共 10,771 行），`ui_utils.js` 尚未替代旧脚本中的重复工具函数 | 纳入 **T-07** 渐进收敛 |
