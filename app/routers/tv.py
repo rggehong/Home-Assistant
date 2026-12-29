@@ -5,21 +5,23 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from app import main
+from app.core import auth
+from app.core.container import container
+from app.sony import SonyError, TVCommand
 
 router = APIRouter()
 
 
-@router.get("/api/tv", dependencies=[Depends(main.require_token)])
+@router.get("/api/tv", dependencies=[Depends(auth.require_token)])
 async def tv_status() -> dict[str, Any]:
-    return await main.sony_tv.status()
+    return await container.sony_tv.status()
 
 
-@router.get("/api/tv/screenshot", dependencies=[Depends(main.require_token)])
+@router.get("/api/tv/screenshot", dependencies=[Depends(auth.require_token)])
 async def tv_screenshot() -> Response:
     try:
-        image = await main.sony_tv.screenshot()
-    except main.SonyError as exc:
+        image = await container.sony_tv.screenshot()
+    except SonyError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return Response(
         content=image,
@@ -28,33 +30,33 @@ async def tv_screenshot() -> Response:
     )
 
 
-@router.get("/api/tv/foreground", dependencies=[Depends(main.require_token)])
+@router.get("/api/tv/foreground", dependencies=[Depends(auth.require_token)])
 async def tv_foreground() -> dict[str, Any]:
     try:
-        return await main.sony_tv.foreground_app()
-    except main.SonyError as exc:
+        return await container.sony_tv.foreground_app()
+    except SonyError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.post("/api/tv/apps/{app_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/tv/apps/{app_id}", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def tv_launch_app(app_id: str) -> dict[str, Any]:
     try:
-        return await main.sony_tv.launch_app(app_id)
-    except main.SonyError as exc:
+        return await container.sony_tv.launch_app(app_id)
+    except SonyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/tv/cleanup", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/tv/cleanup", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def tv_cleanup_apps() -> dict[str, Any]:
     try:
-        return await main.sony_tv.cleanup_apps()
-    except main.SonyError as exc:
+        return await container.sony_tv.cleanup_apps()
+    except SonyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/api/tv/command", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
-async def tv_command(payload: main.TVCommand) -> dict[str, Any]:
+@router.post("/api/tv/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def tv_command(payload: TVCommand) -> dict[str, Any]:
     try:
-        return await main.sony_tv.command(payload)
-    except main.SonyError as exc:
+        return await container.sony_tv.command(payload)
+    except SonyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

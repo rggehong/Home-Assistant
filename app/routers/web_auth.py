@@ -10,7 +10,8 @@ from typing import Any
 from fastapi import Depends, APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
-from app import main
+from app.core import auth
+from app.core.container import container
 
 router = APIRouter()
 _PROCESS_STARTED_AT = time.monotonic()
@@ -19,7 +20,7 @@ _PROCESS_STARTED_AT = time.monotonic()
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon() -> FileResponse:
     return FileResponse(
-        main.STATIC_DIR / "favicon.ico",
+        container.static_dir / "favicon.ico",
         media_type="image/x-icon",
         headers={"Cache-Control": "public, max-age=604800"},
     )
@@ -28,7 +29,7 @@ async def favicon() -> FileResponse:
 @router.get("/", include_in_schema=False)
 async def dashboard() -> FileResponse:
     return FileResponse(
-        main.STATIC_DIR / "h5.html",
+        container.static_dir / "h5.html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 
@@ -36,7 +37,7 @@ async def dashboard() -> FileResponse:
 @router.get("/h5", include_in_schema=False)
 async def h5_dashboard() -> FileResponse:
     return FileResponse(
-        main.STATIC_DIR / "h5.html",
+        container.static_dir / "h5.html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 
@@ -44,22 +45,22 @@ async def h5_dashboard() -> FileResponse:
 @router.get("/desktop", include_in_schema=False)
 async def desktop_dashboard() -> FileResponse:
     return FileResponse(
-        main.STATIC_DIR / "index.html",
+        container.static_dir / "index.html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 
 
 @router.get("/health")
 async def health() -> dict[str, Any]:
-    adapters = [item["adapter_id"] for item in main.container.adapter_registry.list_adapters()]
-    ac_total = len(main.registry.devices)
+    adapters = [item["adapter_id"] for item in container.adapter_registry.list_adapters()]
+    ac_total = len(container.registry.devices)
     ac_online = sum(
-        device.recently_online and key not in main.registry._offline
-        for key, device in main.registry.devices.items()
+        device.recently_online and key not in container.registry._offline
+        for key, device in container.registry.devices.items()
     )
     return {
         "ok": True,
-        "version": main.app.version,
+        "version": container.app_version,
         "uptime_seconds": int(max(0.0, time.monotonic() - _PROCESS_STARTED_AT)),
         "device_count": ac_total,
         "online_count": ac_online,
@@ -68,7 +69,7 @@ async def health() -> dict[str, Any]:
     }
 
 
-@router.get("/api/system/diagnostics", dependencies=[Depends(main.require_token)])
+@router.get("/api/system/diagnostics", dependencies=[Depends(auth.require_token)])
 async def system_diagnostics() -> dict[str, Any]:
     """Authenticated SRE observability snapshot (non-blocking, read-only)."""
     import asyncio as _asyncio
@@ -90,20 +91,20 @@ async def system_diagnostics() -> dict[str, Any]:
     except Exception:
         pass
 
-    adapters = main.container.adapter_registry.list_adapters()
-    ac_cached = main.registry.cached()
+    adapters = container.adapter_registry.list_adapters()
+    ac_cached = container.registry.cached()
     ac_online = sum(1 for d in ac_cached if d.get("online"))
     ac_offline = len(ac_cached) - ac_online
 
     # Timer & automation runtime summaries (read-only, non-blocking)
     timer_summary: dict[str, Any] = {}
     try:
-        timer_summary = main.timer_center.summary()
+        timer_summary = container.timer_center.summary()
     except Exception:
         pass
     auto_count = 0
     try:
-        auto_count = len(main.automation_engine.store.list_automations())
+        auto_count = len(container.automation_engine.store.list_automations())
     except Exception:
         pass
 
@@ -116,7 +117,7 @@ async def system_diagnostics() -> dict[str, Any]:
 
     return {
         "ok": True,
-        "version": main.app.version,
+        "version": container.app_version,
         "uptime_seconds": int(max(0.0, time.monotonic() - _PROCESS_STARTED_AT)),
         "runtime": {
             "pid": pid,
@@ -137,42 +138,42 @@ async def system_diagnostics() -> dict[str, Any]:
         "schedulers": {
             "timers_v2": timer_summary,
             "automation_rules": auto_count,
-            "legacy_schedules": len(main.schedules.items),
+            "legacy_schedules": len(container.schedules.items),
         },
         "databases": dbs,
     }
 
 
 @router.post("/api/auth/login")
-async def login(payload: main.LoginRequest, request: Request, response: Response) -> dict[str, Any]:
-    address = main._client_address(request)
+async def login(payload: auth.LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    address = auth._client_address(request)
     now = time.monotonic()
     attempts = [
         attempted_at
-        for attempted_at in main.login_failures.get(address, [])
-        if now - attempted_at < main.LOGIN_WINDOW
+        for attempted_at in auth.login_failures.get(address, [])
+        if now - attempted_at < auth.LOGIN_WINDOW
     ]
-    if len(attempts) >= main.LOGIN_MAX_FAILURES:
+    if len(attempts) >= auth.LOGIN_MAX_FAILURES:
         raise HTTPException(
             status_code=429,
             detail="尝试次数过多，请稍后再试",
-            headers={"Retry-After": str(main.LOGIN_WINDOW)},
+            headers={"Retry-After": str(auth.LOGIN_WINDOW)},
         )
 
-    if not main._same_secret(payload.password, main._login_password()):
+    if not auth._same_secret(payload.password, auth._login_password()):
         attempts.append(now)
-        main.login_failures[address] = attempts
+        auth.login_failures[address] = attempts
         await asyncio.sleep(0.35)
         raise HTTPException(status_code=401, detail="家庭访问密码错误")
 
-    main.login_failures.pop(address, None)
-    expires_at = int(time.time()) + main.SESSION_MAX_AGE
+    auth.login_failures.pop(address, None)
+    expires_at = int(time.time()) + auth.SESSION_MAX_AGE
     response.set_cookie(
-        key=main.SESSION_COOKIE,
-        value=main._session_value(expires_at),
-        max_age=main.SESSION_MAX_AGE,
+        key=auth.SESSION_COOKIE,
+        value=auth._session_value(expires_at),
+        max_age=auth.SESSION_MAX_AGE,
         path="/",
-        secure=main._secure_cookie(request),
+        secure=auth._secure_cookie(request),
         httponly=True,
         samesite="strict",
     )
@@ -187,15 +188,15 @@ async def login(payload: main.LoginRequest, request: Request, response: Response
 async def auth_status(
     gree_home_session: str | None = Cookie(default=None),
 ) -> dict[str, bool]:
-    return {"authenticated": main._valid_session(gree_home_session)}
+    return {"authenticated": auth._valid_session(gree_home_session)}
 
 
-@router.post("/api/auth/logout", dependencies=[Depends(main.require_same_origin)])
+@router.post("/api/auth/logout", dependencies=[Depends(auth.require_same_origin)])
 async def logout(request: Request, response: Response) -> dict[str, bool]:
     response.delete_cookie(
-        key=main.SESSION_COOKIE,
+        key=auth.SESSION_COOKIE,
         path="/",
-        secure=main._secure_cookie(request),
+        secure=auth._secure_cookie(request),
         httponly=True,
         samesite="strict",
     )

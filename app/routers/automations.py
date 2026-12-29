@@ -1,17 +1,15 @@
 """REST API routes for the Custom Smart Home Automation Engine V1.0."""
 from __future__ import annotations
 
-import os
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from app import main
+from app.core import auth
+from app.core.container import container
 from app.automation.capabilities import REGISTRY_VERSION, build_capability_registry
 from app.automation.device_hub import get_capability_registry, list_capabilities
 from app.automation.semantics import get_semantic_catalog
-from app.automation.engine import automation_engine
 from app.automation.validator import analyze_rule_relationships, build_merge_preview, detect_all_rule_conflicts, validate_rule_integrity
 from app.automation.models import (
     AutomationMergeRequest,
@@ -25,13 +23,13 @@ router = APIRouter()
 
 
 def _check_same_origin(request: Request) -> None:
-    main.require_same_origin(request)
+    auth.require_same_origin(request)
 
 
-@router.get("/api/capabilities", dependencies=[Depends(main.require_token)])
+@router.get("/api/capabilities", dependencies=[Depends(auth.require_token)])
 async def get_device_capability_registry() -> dict[str, Any]:
-    specs = build_capability_registry(main)
-    flat = get_capability_registry(main)
+    specs = build_capability_registry(container)
+    flat = get_capability_registry(container)
     return {
         "version": REGISTRY_VERSION,
         "devices": [s.to_legacy_device_dict() for s in specs],
@@ -45,12 +43,12 @@ async def get_device_capability_registry() -> dict[str, Any]:
     }
 
 
-@router.get("/api/automations/capabilities", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations/capabilities", dependencies=[Depends(auth.require_token)])
 async def get_automation_capabilities() -> dict[str, Any]:
     return {
         "registry_version": REGISTRY_VERSION,
-        "devices": list_capabilities(main),
-        "scenes": main.scene_manager.list_scenes(),
+        "devices": list_capabilities(container),
+        "scenes": container.scene_manager.list_scenes(),
         "semantics": get_semantic_catalog(),
         "operators": [
             {"id": "EQ", "label": "等于"},
@@ -68,11 +66,11 @@ async def get_automation_capabilities() -> dict[str, Any]:
     }
 
 
-@router.get("/api/automations/status/summary", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations/status/summary", dependencies=[Depends(auth.require_token)])
 async def get_automation_summary() -> dict[str, Any]:
-    rules = automation_engine.store.list_rules()
-    pending_tasks = automation_engine.store.list_delayed_tasks(status="pending", limit=50)
-    ownership = automation_engine.store.list_ownership()
+    rules = container.automation_engine.store.list_rules()
+    pending_tasks = container.automation_engine.store.list_delayed_tasks(status="pending", limit=50)
+    ownership = container.automation_engine.store.list_ownership()
     return {
         "total_rules": len(rules),
         "enabled_rules": sum(1 for r in rules if r.get("enabled")),
@@ -81,27 +79,27 @@ async def get_automation_summary() -> dict[str, Any]:
     }
 
 
-@router.get("/api/automations/tasks/list", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations/tasks/list", dependencies=[Depends(auth.require_token)])
 async def list_delayed_tasks(
     automation_id: str | None = None,
     status: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
-    return automation_engine.store.list_delayed_tasks(
+    return container.automation_engine.store.list_delayed_tasks(
         automation_id=automation_id, status=status, limit=limit
     )
 
 
-@router.post("/api/automations/tasks/{task_id}/cancel", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/tasks/{task_id}/cancel", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def cancel_delayed_task(task_id: str, request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    ok = automation_engine.cancel_delayed_task(task_id, reason="用户手动取消延时任务")
+    ok = container.automation_engine.cancel_delayed_task(task_id, reason="用户手动取消延时任务")
     if not ok:
         raise HTTPException(status_code=404, detail="未找到待执行的延时任务")
     return {"ok": True, "task_id": task_id, "status": "cancelled"}
 
 
-@router.post("/api/automations/tasks/{task_id}/extend", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/tasks/{task_id}/extend", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def extend_delayed_task(
     task_id: str,
     payload: DelayedTaskExtendRequest,
@@ -109,13 +107,13 @@ async def extend_delayed_task(
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    updated = automation_engine.extend_delayed_task(task_id, payload.extend_seconds)
+    updated = container.automation_engine.extend_delayed_task(task_id, payload.extend_seconds)
     if not updated:
         raise HTTPException(status_code=404, detail="未找到待执行的延时任务")
     return updated
 
 
-@router.get("/api/automations/logs/list", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations/logs/list", dependencies=[Depends(auth.require_token)])
 async def query_automation_logs(
     automation_id: str | None = None,
     device_id: str | None = None,
@@ -124,7 +122,7 @@ async def query_automation_logs(
     until: str | None = None,
     limit: int = Query(default=80, ge=1, le=300),
 ) -> list[dict[str, Any]]:
-    return automation_engine.store.query_logs(
+    return container.automation_engine.store.query_logs(
         automation_id=automation_id,
         device_id=device_id,
         status=status,
@@ -134,11 +132,11 @@ async def query_automation_logs(
     )
 
 
-@router.get("/api/automations", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations", dependencies=[Depends(auth.require_token)])
 async def list_automations() -> list[dict[str, Any]]:
-    rules = automation_engine.store.list_rules()
-    pending = automation_engine.store.list_delayed_tasks(status="pending", limit=100)
-    stats = automation_engine.store.rule_execution_stats()
+    rules = container.automation_engine.store.list_rules()
+    pending = container.automation_engine.store.list_delayed_tasks(status="pending", limit=100)
+    stats = container.automation_engine.store.rule_execution_stats()
     conflicts = detect_all_rule_conflicts(rules)
     relationships = analyze_rule_relationships(rules)
     by_auto: dict[str, list[dict[str, Any]]] = {}
@@ -153,43 +151,43 @@ async def list_automations() -> list[dict[str, Any]]:
     return rules
 
 
-@router.post("/api/automations", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def create_automation(
     payload: AutomationRuleCreate,
     request: Request,
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    return automation_engine.store.create_rule(payload)
+    return container.automation_engine.store.create_rule(payload)
 
 
-@router.post("/api/automations/reorder", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/reorder", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def reorder_automations(
     payload: AutomationReorderRequest,
     request: Request,
     response: Response,
 ) -> list[dict[str, Any]]:
     response.headers["Cache-Control"] = "no-store"
-    return automation_engine.store.reorder_rules(payload.ordered_ids)
+    return container.automation_engine.store.reorder_rules(payload.ordered_ids)
 
 
-@router.get("/api/automations/merges", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations/merges", dependencies=[Depends(auth.require_token)])
 async def list_automation_merges() -> list[dict[str, Any]]:
-    return automation_engine.store.list_merges(active_only=True)
+    return container.automation_engine.store.list_merges(active_only=True)
 
 
-@router.get("/api/automations/{automation_id}", dependencies=[Depends(main.require_token)])
+@router.get("/api/automations/{automation_id}", dependencies=[Depends(auth.require_token)])
 async def get_automation(automation_id: str) -> dict[str, Any]:
-    rule = automation_engine.store.get_rule(automation_id)
+    rule = container.automation_engine.store.get_rule(automation_id)
     if not rule:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
-    rule["pending_tasks"] = automation_engine.store.list_delayed_tasks(
+    rule["pending_tasks"] = container.automation_engine.store.list_delayed_tasks(
         automation_id=automation_id, status="pending"
     )
     return rule
 
 
-@router.put("/api/automations/{automation_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.put("/api/automations/{automation_id}", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def update_automation(
     automation_id: str,
     payload: AutomationRuleUpdate,
@@ -197,32 +195,32 @@ async def update_automation(
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    updated = automation_engine.store.update_rule(automation_id, payload)
+    updated = container.automation_engine.store.update_rule(automation_id, payload)
     if not updated:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
     if payload.enabled is False:
-        automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已暂停")
+        container.automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已暂停")
     return updated
 
 
-@router.delete("/api/automations/{automation_id}", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.delete("/api/automations/{automation_id}", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def delete_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已删除")
-    ok = automation_engine.store.delete_rule(automation_id)
+    container.automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已删除")
+    ok = container.automation_engine.store.delete_rule(automation_id)
     if not ok:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
     return {"ok": True, "automation_id": automation_id}
 
 
-@router.post("/api/automations/{automation_id}/run", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/{automation_id}/run", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def run_automation_now(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    rule = automation_engine.store.get_rule(automation_id)
+    rule = container.automation_engine.store.get_rule(automation_id)
     if not rule:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
-    automation_engine.bind_main(main)
-    return await automation_engine.trigger_rule(
+    container.automation_engine.bind_main(container)
+    return await container.automation_engine.trigger_rule(
         rule,
         trigger_device="manual",
         trigger_state={},
@@ -230,33 +228,33 @@ async def run_automation_now(automation_id: str, request: Request, response: Res
         bypass_conditions=True,
     )
 
-@router.post("/api/automations/validate", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/validate", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def validate_automation_rule(payload: dict[str, Any], request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    existing = automation_engine.store.list_rules()
+    existing = container.automation_engine.store.list_rules()
     return validate_rule_integrity(payload, existing_rules=existing)
 
 
-@router.post("/api/automations/{automation_id}/duplicate", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/{automation_id}/duplicate", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def duplicate_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    copied = automation_engine.store.duplicate_rule(automation_id)
+    copied = container.automation_engine.store.duplicate_rule(automation_id)
     if not copied:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
     return copied
 
 
-@router.post("/api/automations/{automation_id}/simulate", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/{automation_id}/simulate", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def simulate_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    rule = automation_engine.store.get_rule(automation_id)
+    rule = container.automation_engine.store.get_rule(automation_id)
     if not rule:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
-    automation_engine.bind_main(main)
-    return await automation_engine.simulate_rule(rule)
+    container.automation_engine.bind_main(container)
+    return await container.automation_engine.simulate_rule(rule)
 
 
-@router.post("/api/automations/merge/preview", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/merge/preview", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def preview_automation_merge(
     payload: AutomationMergeRequest,
     request: Request,
@@ -265,14 +263,14 @@ async def preview_automation_merge(
     response.headers["Cache-Control"] = "no-store"
     src_rules = []
     for rid in payload.rule_ids:
-        r = automation_engine.store.get_rule(rid)
+        r = container.automation_engine.store.get_rule(rid)
         if not r:
             raise HTTPException(status_code=404, detail=f"规则不存在: {rid}")
         src_rules.append(r)
     return build_merge_preview(src_rules, merged_name=payload.name)
 
 
-@router.post("/api/automations/merge/apply", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/merge/apply", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def apply_automation_merge(
     payload: AutomationMergeRequest,
     request: Request,
@@ -281,7 +279,7 @@ async def apply_automation_merge(
     response.headers["Cache-Control"] = "no-store"
     src_rules = []
     for rid in payload.rule_ids:
-        r = automation_engine.store.get_rule(rid)
+        r = container.automation_engine.store.get_rule(rid)
         if not r:
             raise HTTPException(status_code=404, detail=f"规则不存在: {rid}")
         src_rules.append(r)
@@ -289,22 +287,22 @@ async def apply_automation_merge(
     if not preview["eligible"] or not preview["merged_rule"]:
         raise HTTPException(status_code=422, detail="；".join(preview["reasons"]))
     merged_create = AutomationRuleCreate.model_validate(preview["merged_rule"])
-    res = automation_engine.store.apply_rule_merge(payload.rule_ids, merged_create)
+    res = container.automation_engine.store.apply_rule_merge(payload.rule_ids, merged_create)
     for rid in payload.rule_ids:
-        automation_engine.cancel_tasks_for_automation(rid, reason="规则已合并为多时段规则")
+        container.automation_engine.cancel_tasks_for_automation(rid, reason="规则已合并为多时段规则")
     return res
 
 
-@router.post("/api/automations/merge/{merge_id}/revert", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.post("/api/automations/merge/{merge_id}/revert", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def revert_automation_merge(
     merge_id: str,
     request: Request,
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    res = automation_engine.store.revert_rule_merge(merge_id)
+    res = container.automation_engine.store.revert_rule_merge(merge_id)
     if not res:
         raise HTTPException(status_code=404, detail="未找到可撤销的合并记录")
-    automation_engine.cancel_tasks_for_automation(res["deleted_merged_rule_id"], reason="用户撤销规则合并")
+    container.automation_engine.cancel_tasks_for_automation(res["deleted_merged_rule_id"], reason="用户撤销规则合并")
     return res
 

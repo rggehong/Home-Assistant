@@ -21,7 +21,8 @@
 ├── AGENTS.md                    # 双智能体（Codex + Antigravity）强制工程规范
 ├── CHANGELOG.md                 # 版本演进记录
 ├── app/
-│   ├── main.py                  # FastAPI 装配入口、生命周期管理与向后兼容 re-export（544 行）
+│   ├── main.py                  # FastAPI 装配入口、生命周期管理与向后兼容 re-export
+│   ├── legacy_schedules.py     # 旧定时请求模型、待机校验与浴霸定时协调
 │   ├── core/                    # 基础设施层：config.py / auth.py / container.py / errors.py / logging.py
 │   ├── domain/                  # 统一领域层：models.py / adapter.py / executor.py / events.py
 │   ├── adapters/                # 厂商适配层：gree/ac.py（格力独立剥离）+ platform.py（11 类品牌统一包装）
@@ -39,8 +40,9 @@
 ```
 
 ## 4. 核心模块调用关系（诚实标注现状）
-- **当前实际运行链路**：
-  - `H5 / Desktop UI` → `app/routers/*.py`（经 `app.main` 转发 `require_token` / `require_same_origin`）→ 直接调用各厂商控制器（`registry` / `aupu` / `water_heater` / `purifier` 等）
+- **当前源码链路（T-02，部署状态见项目状态文档）**：
+  - `H5 / Desktop UI` → `app/routers/*.py`（直接依赖 `app.core.auth` 和 `app.core.container`）→ 通过容器调用各厂商控制器（`registry` / `aupu` / `water_heater` / `purifier` 等）
+  - `app.main` 负责装配及兼容导出；路由与后台任务共享容器、调度器和浴霸模式锁，不反向加载入口。
   - `automation_engine` & `timer_center` → `app/automation/device_hub.py` → 各厂商控制器
   - `app/main.py` 在启动时将 12 类品牌适配器全部注册到 `container.adapter_registry` 并初始化 `container.device_executor` 与 `container.event_bus`
 - **待渐进收敛链路**：业务路由与 `device_hub.py` 尚未将控制调用切换至 `container.device_executor`（详见 `docs/known-issues.md` 与 `docs/task-board.md`）。

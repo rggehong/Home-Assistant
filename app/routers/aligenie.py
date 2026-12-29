@@ -15,20 +15,28 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
-from app import main
+from app.core import auth
+from app.core.container import container
+from app.adapters.gree.ac import Command
+from app.aupu import MODE_LABELS, AupuCommand
+from app.core.config import PROJECT_ROOT
+from app.dreame import DreameCommand
+from app.opple import OppleCommand
+from app.plug import PlugCommand
+from app.sony import TVCommand
 from app.aligenie import error_response, response_header
-from app.aligenie_personal import personal_response
+from app.aligenie_personal import PersonalCommand, parse_personal_command, personal_response
 
 router = APIRouter()
 
 
-@router.get("/api/aligenie/setup", dependencies=[Depends(main.require_token), Depends(main.require_same_origin)])
+@router.get("/api/aligenie/setup", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def aligenie_setup(request: Request, response: Response, reveal: bool = False) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
-    if reveal and not main._has_valid_api_token_header(request):
+    if reveal and not auth._has_valid_api_token_header(request):
         raise HTTPException(status_code=403, detail="查看完整密钥需使用 API Token 高权限凭据")
-    return main.aligenie_oauth.setup(include_secret=bool(reveal))
+    return container.aligenie_oauth.setup(include_secret=bool(reveal))
 
 
 def _aligenie_authorize_page(
@@ -80,8 +88,8 @@ async def aligenie_authorize(
 ) -> HTMLResponse:
     if (
         response_type != "code"
-        or not main.aligenie_oauth.valid_client(client_id)
-        or not main.aligenie_oauth.valid_redirect_uri(redirect_uri)
+        or not container.aligenie_oauth.valid_client(client_id)
+        or not container.aligenie_oauth.valid_redirect_uri(redirect_uri)
     ):
         return HTMLResponse("无效的天猫精灵授权请求", status_code=400)
     return HTMLResponse(_aligenie_authorize_page(client_id, redirect_uri, state))
@@ -95,11 +103,11 @@ async def aligenie_authorize_submit(request: Request) -> Response:
     state = str(form.get("state", [""])[0])
     password = str(form.get("password", [""])[0])
     if (
-        not main.aligenie_oauth.valid_client(client_id)
-        or not main.aligenie_oauth.valid_redirect_uri(redirect_uri)
+        not container.aligenie_oauth.valid_client(client_id)
+        or not container.aligenie_oauth.valid_redirect_uri(redirect_uri)
     ):
         return HTMLResponse("无效的天猫精灵授权请求", status_code=400)
-    if not main._same_secret(password, main._login_password()):
+    if not auth._same_secret(password, auth._login_password()):
         return HTMLResponse(
             _aligenie_authorize_page(
                 client_id,
@@ -109,7 +117,7 @@ async def aligenie_authorize_submit(request: Request) -> Response:
             ),
             status_code=401,
         )
-    code = main.aligenie_oauth.issue_code(client_id, redirect_uri)
+    code = container.aligenie_oauth.issue_code(client_id, redirect_uri)
     split = urlsplit(redirect_uri)
     query = dict(parse_qsl(split.query, keep_blank_values=True))
     query.update({"code": code, "state": state})
@@ -133,7 +141,7 @@ async def aligenie_token(request: Request) -> JSONResponse:
             key: items[0]
             for key, items in parse_qs(body.decode("utf-8", "replace")).items()
         }
-    result = main.aligenie_oauth.exchange(
+    result = container.aligenie_oauth.exchange(
         grant_type=str(values.get("grant_type") or ""),
         client_id=str(values.get("client_id") or ""),
         client_secret=str(values.get("client_secret") or ""),
@@ -151,10 +159,10 @@ def _aligenie_property(name: str, value: Any) -> dict[str, str]:
 
 
 async def _aligenie_devices() -> list[dict[str, Any]]:
-    if not main.registry.devices:
-        air_conditioners = await main.registry.discover()
+    if not container.registry.devices:
+        air_conditioners = await container.registry.discover()
     else:
-        air_conditioners = await main.registry.refresh()
+        air_conditioners = await container.registry.refresh()
     result = [
         {
             "deviceId": f"gree:{device['id']}",
@@ -186,7 +194,7 @@ async def _aligenie_devices() -> list[dict[str, Any]]:
         }
         for device in air_conditioners
     ]
-    plug_state, light_state = await asyncio.gather(main.plug.status(), main.opple_light.status())
+    plug_state, light_state = await asyncio.gather(container.plug.status(), container.opple_light.status())
     if plug_state.get("configured"):
         result.append(
             {
@@ -233,12 +241,12 @@ async def _aligenie_devices() -> list[dict[str, Any]]:
 
 async def _aligenie_state(device_id: str) -> tuple[str, dict[str, Any]]:
     if device_id.startswith("gree:"):
-        values = await main.registry.refresh(device_id.removeprefix("gree:"))
+        values = await container.registry.refresh(device_id.removeprefix("gree:"))
         return "gree", values[0]
     if device_id == "plug:mijia-plug-3":
-        return "plug", await main.plug.status()
+        return "plug", await container.plug.status()
     if device_id == "opple:light-139":
-        return "opple", await main.opple_light.status()
+        return "opple", await container.opple_light.status()
     raise KeyError(device_id)
 
 
@@ -267,14 +275,14 @@ async def _aligenie_control(
     if name in {"TurnOn", "TurnOff"}:
         enabled = name == "TurnOn"
         if kind == "gree":
-            await main.registry.command(
+            await container.registry.command(
                 device_id.removeprefix("gree:"),
-                main.Command(power=enabled),
+                Command(power=enabled),
             )
         elif kind == "plug":
-            await main.plug.command(main.PlugCommand(on=enabled))
+            await container.plug.command(PlugCommand(on=enabled))
         else:
-            await main.opple_light.command(main.OppleCommand(power=enabled))
+            await container.opple_light.command(OppleCommand(power=enabled))
         return
     if kind == "gree" and name in {
         "SetTemperature",
@@ -289,9 +297,9 @@ async def _aligenie_control(
                 step = -step
             temperature = float(state.get("target_temperature") or 26) + step
         temperature = max(16, min(30, round(temperature * 2) / 2))
-        await main.registry.command(
+        await container.registry.command(
             device_id.removeprefix("gree:"),
-            main.Command(target_temperature=temperature),
+            Command(target_temperature=temperature),
         )
         return
     if kind == "gree" and name == "SetMode":
@@ -310,9 +318,9 @@ async def _aligenie_control(
         mode = modes.get(str(value).lower())
         if not mode:
             raise ValueError("unsupported mode")
-        await main.registry.command(
+        await container.registry.command(
             device_id.removeprefix("gree:"),
-            main.Command(mode=mode),
+            Command(mode=mode),
         )
         return
     if kind == "opple" and name in {
@@ -332,8 +340,8 @@ async def _aligenie_control(
             if name == "AdjustDownBrightness":
                 step = -step
             brightness = int(state.get("brightness") or 50) + step
-        await main.opple_light.command(
-            main.OppleCommand(brightness=max(4, min(100, brightness)))
+        await container.opple_light.command(
+            OppleCommand(brightness=max(4, min(100, brightness)))
         )
         return
     raise ValueError("unsupported action")
@@ -353,7 +361,7 @@ async def aligenie_gateway(request: Request) -> dict[str, Any]:
     name = str(header.get("name") or "")
     message_id = str(header.get("messageId") or uuid4())
     device_id = str(payload.get("deviceId") or "")
-    if not main.aligenie_oauth.valid_access_token(str(payload.get("accessToken") or "")):
+    if not container.aligenie_oauth.valid_access_token(str(payload.get("accessToken") or "")):
         return error_response(
             namespace,
             message_id,
@@ -462,9 +470,9 @@ def _personal_webhook_url() -> str:
 
 
 async def _personal_air_conditioner(
-    command: main.PersonalCommand,
+    command: PersonalCommand,
 ) -> tuple[dict[str, Any], str]:
-    devices = await main.registry.refresh()
+    devices = await container.registry.refresh()
     device = next(
         (item for item in devices if item.get("room") == command.room),
         None,
@@ -481,8 +489,8 @@ async def _personal_air_conditioner(
               "mode": "mode", "turbo": "turbo", "sleep": "sleep"}
     if command.action not in fields:
         raise ValueError("不支持的空调操作")
-    payload = main.Command(**{fields[command.action]: command.value})
-    state = await main.registry.command(str(device["id"]), payload)
+    payload = Command(**{fields[command.action]: command.value})
+    state = await container.registry.command(str(device["id"]), payload)
     if command.action == "temperature":
         return state, f"已把{command.room}空调调到{command.value:g}度"
     replies = {
@@ -494,7 +502,7 @@ async def _personal_air_conditioner(
     return state, replies[command.action]
 
 
-async def _run_personal_command(command: main.PersonalCommand) -> str:
+async def _run_personal_command(command: PersonalCommand) -> str:
     if command.device == "unknown":
         if command.action == "clarify" and command.value:
             return str(command.value)
@@ -507,50 +515,50 @@ async def _run_personal_command(command: main.PersonalCommand) -> str:
         return reply
     if command.device == "plug":
         if command.action == "status":
-            state = await main.plug.status()
+            state = await container.plug.status()
             if state.get("on") is None or not state.get("online"):
                 return "暂时无法确认智能插座状态"
             return f"智能插座目前{'打开' if state.get('on') else '关闭'}"
-        await main.plug.command(main.PlugCommand(on=bool(command.value)))
+        await container.plug.command(PlugCommand(on=bool(command.value)))
         return f"已{'打开' if command.value else '关闭'}智能插座"
     if command.device == "light":
         if command.room not in (None, "餐厅"):
             return "家庭管家目前只接入了餐厅欧普灯，没有操作其他房间的灯"
         if command.action == "status":
-            state = await main.opple_light.status()
+            state = await container.opple_light.status()
             if state.get("power") is None:
                 return "暂时无法读取餐厅灯状态"
             return f"餐厅灯目前{'打开' if state.get('power') else '关闭'}"
         if command.action == "brightness":
-            await main.opple_light.command(main.OppleCommand(brightness=int(command.value)))
+            await container.opple_light.command(OppleCommand(brightness=int(command.value)))
             return f"已把灯光亮度调到百分之{int(command.value)}"
-        state = await main.opple_light.command(main.OppleCommand(power=bool(command.value)))
+        state = await container.opple_light.command(OppleCommand(power=bool(command.value)))
         if state.get("power") != command.value:
             return "未确认餐厅灯已切换，请检查实际状态"
         return f"已{'打开' if command.value else '关闭'}餐厅灯"
     if command.device == "tv":
         if command.action == "status":
-            state = await main.sony_tv.status()
+            state = await container.sony_tv.status()
             return f"客厅电视目前{'打开' if state.get('power') else '关闭'}"
         if command.action == "mute":
-            await main.sony_tv.command(main.TVCommand(mute=bool(command.value)))
+            await container.sony_tv.command(TVCommand(mute=bool(command.value)))
             return "已静音" if command.value else "已恢复电视声音"
-        await main.sony_tv.command(main.TVCommand(power=bool(command.value)))
+        await container.sony_tv.command(TVCommand(power=bool(command.value)))
         return f"已{'打开' if command.value else '关闭'}客厅电视"
     if command.device == "aupu":
         if command.action == "status":
-            state = await main.aupu.status()
+            state = await container.aupu.status()
             return f"浴霸当前模式是{state.get('mode_name') or '未知'}"
-        await main._change_aupu(main.AupuCommand(mode=int(command.value)))
-        return f"已将浴霸切换到{main.MODE_LABELS[int(command.value)]}"
+        await container.change_aupu(AupuCommand(mode=int(command.value)))
+        return f"已将浴霸切换到{MODE_LABELS[int(command.value)]}"
     if command.device == "dreame":
         if command.action == "status":
-            state = await main.dreame.status()
+            state = await container.dreame.status()
             return (
                 f"追觅扫地机器人当前"
                 f"{state.get('status_label') or state.get('state_label') or '在线'}"
             )
-        await main.dreame.command(main.DreameCommand(action=command.action))
+        await container.dreame.command(DreameCommand(action=command.action))
         replies = {
             "start": "追觅扫地机器人已开始全屋清扫",
             "pause": "已暂停追觅扫地机器人",
@@ -563,12 +571,12 @@ async def _run_personal_command(command: main.PersonalCommand) -> str:
 
 @router.get(
     "/api/aligenie/personal/setup",
-    dependencies=[Depends(main.require_token), Depends(main.require_same_origin)],
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
 async def aligenie_personal_setup(request: Request, response: Response, reveal: bool = False) -> dict[str, str | bool]:
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
-    if reveal and not main._has_valid_api_token_header(request):
+    if reveal and not auth._has_valid_api_token_header(request):
         raise HTTPException(status_code=403, detail="查看完整密钥需使用 API Token 高权限凭据")
     token = _personal_webhook_token()
     masked = f"{token[:4]}***{token[-4:]}" if len(token) > 8 else ("***" if token else "")
@@ -588,7 +596,7 @@ async def aligenie_personal_webhook(
     x_home_skill_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     expected = _personal_webhook_token()
-    if not expected or not x_home_skill_token or not main._same_secret(
+    if not expected or not x_home_skill_token or not auth._same_secret(
         x_home_skill_token,
         expected,
     ):
@@ -605,7 +613,7 @@ async def aligenie_personal_webhook(
         if isinstance(request_data, dict):
             utterance = request_data.get("utterance") or request_data.get("query")
     try:
-        reply = await _run_personal_command(main.parse_personal_command(utterance))
+        reply = await _run_personal_command(parse_personal_command(utterance))
         return personal_response(reply)
     except Exception:
         logging.exception("AliGenie personal skill command failed")
@@ -619,7 +627,7 @@ async def aligenie_verification_file(verification_file: str) -> FileResponse:
     path = Path(
         os.getenv(
             "GREE_DATA_DIR",
-            str(Path(main.__file__).resolve().parent.parent / "data"),
+            str(PROJECT_ROOT / "data"),
         )
     ) / "aligenie" / verification_file
     if not path.is_file():
