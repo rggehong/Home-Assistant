@@ -432,6 +432,8 @@ async def lifespan(_: FastAPI):
     except Exception as exc:
         # Service remains healthy so discovery can be retried explicitly.
         scheduler_logger.debug("initial AC discovery deferred: %s", exc)
+    from app import telemetry
+    collector = telemetry.start()
     schedule_coordinator.start(container)
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
@@ -442,6 +444,7 @@ async def lifespan(_: FastAPI):
         await ezviz.start()
         yield
     finally:
+        await telemetry.stop(collector)
         await schedule_coordinator.stop()
         water_heater.cancel_auto_off()
         await water_heater.stop_mqtt()
@@ -485,6 +488,22 @@ app = FastAPI(
     description="Unified multi-brand smart home management platform.",
     lifespan=lifespan,
 )
+from app.admin_audit import AuditMiddleware
+from app.admin_policy import PolicyContext
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith(("/api/auth/", "/api/admin/users")):
+        from starlette.responses import JSONResponse
+        return JSONResponse({"detail": "账号信息或密码格式不符合要求"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
+app.add_middleware(PolicyContext)
+app.add_middleware(AuditMiddleware)
 container.app_version = app.version
 STATIC_DIR = Path(__file__).with_name("static")
 container.static_dir = STATIC_DIR
@@ -499,9 +518,17 @@ from app.routers import scenes_alerts as _scenes_alerts_router
 from app.routers import automations as _automations_router
 from app.routers import timers as _timers_router
 from app.routers import web_auth as _web_auth_router
+from app.routers import resources as _resources_router
+from app.routers import analytics as _analytics_router
+from app.routers import identity as _identity_router
+from app.routers import audit as _audit_router
 
 for _router_module in (
     _web_auth_router,
+    _resources_router,
+    _analytics_router,
+    _identity_router,
+    _audit_router,
     _ac_schedules_router,
     _tv_router,
     _appliances_router,

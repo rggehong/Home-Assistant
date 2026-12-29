@@ -37,7 +37,10 @@ router = APIRouter()
 
 @router.get("/api/aupu", dependencies=[Depends(auth.require_token)])
 async def aupu_status() -> dict[str, Any]:
-    return await container.aupu.status()
+    state = await container.aupu.status()
+    from app.telemetry import observe
+    observe("aupu", state, "lan")
+    return state
 
 
 @router.post("/api/aupu/qr/start", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
@@ -110,7 +113,10 @@ async def hotata_settings(payload: HotataSettings) -> dict[str, Any]:
 
 @router.get("/api/plug", dependencies=[Depends(auth.require_token)])
 async def plug_status() -> dict[str, Any]:
-    return await container.plug.status()
+    state = await container.plug.status()
+    from app.telemetry import observe
+    observe("plug", state, "lan")
+    return state
 
 
 @router.post("/api/plug/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
@@ -128,7 +134,10 @@ async def plug_command(payload: PlugCommand) -> dict[str, Any]:
 
 @router.get("/api/opple", dependencies=[Depends(auth.require_token)])
 async def opple_status() -> dict[str, Any]:
-    return await container.opple_light.status()
+    state = await container.opple_light.status()
+    from app.telemetry import observe
+    observe("opple", state, "lan")
+    return state
 
 
 @router.post("/api/opple/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
@@ -146,7 +155,10 @@ async def opple_command(payload: OppleCommand) -> dict[str, Any]:
 
 @router.get("/api/ais-light", dependencies=[Depends(auth.require_token)])
 async def ais_light_status() -> dict[str, Any]:
-    return await container.ais_light.status()
+    state = await container.ais_light.status()
+    from app.telemetry import observe
+    observe("ais-light", state, "lan")
+    return state
 
 
 @router.post("/api/ais-light/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
@@ -167,7 +179,10 @@ async def ais_light_bind() -> dict[str, Any]:
 
 @router.get("/api/purifier", dependencies=[Depends(auth.require_token)])
 async def purifier_status() -> dict[str, Any]:
-    return await container.purifier.status()
+    state = await container.purifier.status()
+    from app.telemetry import observe
+    observe("purifier", state, "cloud")
+    return state
 
 
 @router.get("/api/purifier/schedules", dependencies=[Depends(auth.require_token)])
@@ -252,7 +267,10 @@ async def purifier_command(payload: PurifierCommand, request: Request, response:
 
 @router.get("/api/hood", dependencies=[Depends(auth.require_token)])
 async def hood_status(refresh: bool = False) -> dict[str, Any]:
-    return await container.range_hood.status(refresh=refresh)
+    state = await container.range_hood.status(refresh=refresh)
+    from app.telemetry import observe
+    observe("hood", state, "cloud")
+    return state
 
 
 def _check_kitchen_origin(request: Request) -> None:
@@ -273,7 +291,10 @@ async def hood_command(payload: RangeHoodCommand, request: Request, response: Re
 
 @router.get("/api/oven", dependencies=[Depends(auth.require_token)])
 async def oven_status(refresh: bool = False) -> dict[str, Any]:
-    return await container.steam_oven.status(refresh=refresh)
+    state = await container.steam_oven.status(refresh=refresh)
+    from app.telemetry import observe
+    observe("oven", state, "cloud")
+    return state
 
 
 @router.post("/api/oven/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
@@ -326,7 +347,13 @@ async def delete_oven_schedule(rule_id: str, response: Response) -> dict[str, bo
 @router.get("/api/water-heater", dependencies=[Depends(auth.require_token)])
 async def water_heater_status(response: Response, refresh: bool = False) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    return await container.water_heater.status(force=refresh)
+    state = await container.water_heater.status(force=refresh)
+    from app.admin_policy import principal, has
+    if principal() and not has(principal(), "device.configure"):
+        state = {k:v for k,v in state.items() if k not in {"discovered_devices","services","auth","account","mqtt"}}
+    from app.telemetry import observe
+    observe("water-heater", state, "cloud")
+    return state
 
 @router.post("/api/water-heater/auth/begin", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def water_heater_auth_begin(payload: HuaweiAuthBeginRequest, response: Response) -> dict[str, Any]:
@@ -419,6 +446,10 @@ async def delete_water_heater_schedule(rule_id: str, response: Response) -> dict
 @router.get("/api/tmall", dependencies=[Depends(auth.require_token)])
 async def tmall_devices_status() -> dict[str, Any]:
     result = await container.tmall_status()
+    from app.admin_policy import principal, has
+    if principal() and not has(principal(), "system.manage"):
+        return {"devices": [{k:v for k,v in d.items() if k in {"name", "online", "model"}}
+                            for d in result.get("devices", [])]}
     result["voice_bridge"] = container.aligenie_oauth.setup()
     return result
 

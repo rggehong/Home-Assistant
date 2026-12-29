@@ -23,27 +23,61 @@
     signal:"M2 9q10-8 20 0M5 13q7-6 14 0M8 17q4-3 8 0M12 20h.1",
     alert:"M12 3 2 20h20zM12 9v4M12 16v.1", unknown:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 4 3l-1 1v1M12 17v.1",
     server:"M3 4h18v6H3z M3 14h18v6H3z M6 7h1M6 17h1",
+    users:"M15 21v-2a6 6 0 0 0-12 0v2 M9 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8 M17 4a4 4 0 0 1 0 7 M18 14q4 2 3 7",
+    shield:"M12 2 3 6v5q0 7 9 11 9-4 9-11V6z M8 12l3 3 5-6",
   };
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
   document.querySelectorAll("[data-icon]").forEach(node => node.innerHTML = icon(node.dataset.icon));
   const pages=window.AdminPages=window.AdminPages||{};
   const groups=[
     ["工作台",[["","系统概览","grid"]]],
-    ["设备管理",[["devices","全部设备","device"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
+    ["设备中心",[["devices","全部设备","device"],["ledger","设备台账","server"],["brands","品牌管理","grid"],["onboarding","接入管理","signal"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
     ["自动化中心",[["scenes","智能场景","scene"],["rules","自动化规则","flow"],["schedules","定时任务","clock"],["workflows","工作流管理","flow"],["plans","专属计划","clock"],["executions","执行记录","pulse"]]],
     ["视频监控",[["video","实时监控","camera"],["playback","录像回放","clock"],["gallery","抓拍相册","grid"],["events","监控事件","bell"]]],
+    ["数据中心",[["realtime","实时数据","pulse"],["history","历史数据","clock"],["energy","能耗分析","grid"],["performance","运行统计","server"]]],
     ["告警中心",[["alerts","当前告警","alert"],["notifications","通知设置","bell"]]],
-    ["系统运维",[["system","系统状态","server"],["diagnostics","设备诊断","pulse"],["operations","操作记录","clock"],["analysis","运行分析","grid"]]],
+    ["系统运维",[["system","系统状态","server"],["diagnostics","设备诊断","pulse"],["operations","操作记录","clock"],["analysis","执行分析","grid"],["audit","操作审计","shield"]]],
+    ["系统管理",[["users","用户管理","users"],["roles","角色权限","shield"]]],
   ];
+  const permissions={
+    "":["system.manage","device.view","automation.manage"],devices:["device.view"],capabilities:["device.view"],
+    ledger:["resource.manage"],brands:["resource.manage"],onboarding:["resource.manage"],rooms:["resource.manage"],categories:["resource.manage"],
+    scenes:["scene.run"],rules:["automation.manage"],schedules:["timer.manage"],workflows:["timer.manage"],plans:["timer.manage"],
+    executions:["automation.manage","timer.manage"],analysis:["automation.manage","timer.manage"],
+    video:["device.view","video.live"],playback:["device.view","video.playback","video.audio"],gallery:["device.view","video.capture"],events:["device.view","video.events"],
+    realtime:["data.read"],history:["data.read"],energy:["data.read"],performance:["data.read"],alerts:["system.manage"],
+    notifications:["system.manage"],system:["system.manage"],diagnostics:["system.manage"],operations:["system.manage"],
+    users:["user.manage"],roles:["role.manage"],audit:["audit.read"]
+  };
+  let principal=null,visible=new Set(),rights=new Set(),expiresTimer=null,accountChannel=null;
+  try{accountChannel=new BroadcastChannel("smarthome-admin-session")}catch{}
+  const globalOnly=new Set(["resource.manage","automation.manage","timer.manage","system.manage","user.manage","role.manage","audit.read"]);
+  const can=permission=>rights.has(permission)&&(!globalOnly.has(permission)||principal?.all_devices===true);
+  const permitted=key=>Object.hasOwn(permissions,key)&&permissions[key].every(can);
+  const deviceAllowed=id=>(principal?.all_devices===true||visible.has(id))&&(id!=="xiaomi-scale"||can("health.read"));
   const names=new Map(groups.flatMap(([group,links])=>links.map(([key,title])=>[key,{title,group}])));
   const read=k=>{try{return localStorage.getItem("pc."+k)==="true"}catch{return false}};
   const save=(k,v)=>{try{localStorage.setItem("pc."+k,String(v))}catch{}};
   const path=k=>"/admin"+(k?"/"+k:"");
-  el("#menu").innerHTML=groups.map(([group,links],i)=>{
-    const nav=links.map(([key,title,ico])=>`<a href="${path(key)}" title="${title}">${icon(ico)}<span>${title}</span></a>`).join("");
-    if(!i)return nav;
-    return `<details data-group="${i}" ${read("fold."+i)?"":"open"}><summary title="${group}">${icon(links[0][2])}<span>${group}</span>${icon("down")}</summary>${nav}</details>`;
-  }).join("");
+  function menu(){
+    el("#menu").innerHTML=groups.map(([group,items],i)=>{
+      const links=items.filter(([key])=>permitted(key));
+      if(!links.length)return "";
+      const nav=links.map(([key,title,ico])=>`<a href="${path(key)}" title="${title}">${icon(ico)}<span>${title}</span></a>`).join("");
+      if(!i)return nav;
+      return `<details data-group="${i}" ${read("fold."+i)?"":"open"}><summary title="${group}">${icon(links[0][2])}<span>${group}</span>${icon("down")}</summary>${nav}</details>`;
+    }).join("");
+    el("#menu").querySelectorAll("details").forEach(d=>{
+      d.ontoggle=()=>save("fold."+d.dataset.group,!d.open);
+      d.querySelector("summary").onclick=e=>{
+        if(mini()){e.preventDefault();collapse(false);d.open=true}
+      };
+    });
+    el("#bell").hidden=!permitted("alerts");
+    const label=principal.name||principal.username;
+    el("#account span").textContent=label;
+    el("#account b").textContent=Array.from(label)[0]||"家";
+  }
   const mini=()=>el("#console").classList.contains("mini");
   function collapse(v){
     el("#console").classList.toggle("mini",v);
@@ -53,12 +87,6 @@
   }
   collapse(read("mini"));
   el("#collapse").onclick=()=>collapse(!mini());
-  el("#menu").querySelectorAll("details").forEach(d=>{
-    d.ontoggle=()=>save("fold."+d.dataset.group,!d.open);
-    d.querySelector("summary").onclick=e=>{
-      if(mini()){e.preventDefault();collapse(false);d.open=true}
-    };
-  });
   const sheet=el("#sheet"),inner=el("#sheetInner"),stack=SmartHomeUI.backStack;
   let closingLayer=false,disposePanel,active,logged=false,toastTimer;
   const writes=new Set();
@@ -104,26 +132,39 @@
     el("#workspace").onclick=null;
     el("#workspace").onsubmit=null;
   }
-  function lock(){
+  function lock(announce=false){
+    if(announce)accountChannel?.postMessage("logout");
+    clearTimeout(expiresTimer);
     leave();logged=false;ui.devices=[];
+    principal=null;visible.clear();rights.clear();
+    el("#menu").replaceChildren();el("#account span").textContent="";el("#account b").textContent="";
+    el(".pc-crumb").textContent="管理平台";el(".pc-title h1").textContent="";el("#timestamp").textContent="";
+    el("#login output").textContent="";document.title="登录 · SmartHome";
+    el("#notice").hidden=true;delete document.body.dataset.snapshot;
     el("#console").hidden=true;el("#access").hidden=false;el("#checking").hidden=true;
-    el("#login").hidden=false;el("#login input").focus();
+    el("#login").hidden=false;el("#login").reset();el("#login input[type=password]").focus();
   }
+  if(accountChannel)accountChannel.onmessage=ev=>{
+    if(logged&&["login","logout"].includes(ev.data)){
+      lock();el("#login output").textContent="其他标签页的登录状态已变更，请刷新或重新登录";
+    }
+  };
   async function api(path,body,method="GET",signal){
     if(!path.startsWith("/api/"))throw Error("无效请求");
     const write=method!=="GET";
-    const tag=method+":"+path;
+    const stopping=body?.action==="stop"&&/^\/api\/(hotata|oven|dreame)\/command$/.test(path);
+    const tag=method+":"+path+(stopping?":stop":"");
     if(write && writes.has(tag))throw Error("操作处理中，请勿重复提交");
     if(write)writes.add(tag);
     try{
-      const headers={};
+      const headers={"X-Control-Surface":"desktop"};
       if(body!=null)headers["Content-Type"]="application/json";
-      if(path==="/api/purifier/command")headers["X-Control-Surface"]="desktop";
       return await homeRequest(path,{method,headers,body:body==null?undefined:JSON.stringify(body),
         signal:write?undefined:signal,timeoutMs:write?120000:17000},async r=>{
         if(r.status===401 && logged && !signal?.aborted)lock();
+        if(r.status===403&&logged&&!signal?.aborted&&path!=="/api/admin/me")revalidate();
         const data=r.status===204?{}:await r.json().catch(()=>null);
-        if(!r.ok||data==null)throw Error(SmartHomeUI.formatError(data,"请求未完成 · "+r.status));
+        if(!r.ok||data==null)throw Object.assign(Error(SmartHomeUI.formatError(data,"请求未完成 · "+r.status)),{status:r.status});
         return data;
       });
     }finally{writes.delete(tag)}
@@ -175,9 +216,9 @@
     }
   };
   el("#account").onclick=()=>{
-    const box=panel("家庭账户",'<a href="/h5?prefer=mobile">切换到手机版</a><button>退出登录</button><output></output>');
+    const box=panel("当前账户",'<p>'+esc(principal.name||principal.username)+'</p><a href="/h5?prefer=mobile">切换到手机版</a><button>退出登录</button><output></output>');
     box.querySelector("button").onclick=async()=>{
-      try{await request("/api/auth/logout",{});lock()}
+      try{await request("/api/auth/logout",{});lock(true)}
       catch{box.querySelector("output").textContent="退出失败，请重试"}
     };
   };
@@ -185,12 +226,12 @@
     const box=panel("全局搜索",'<input type="search" placeholder="搜索菜单、设备或房间" aria-label="搜索"><section></section>');
     const input=box.querySelector("input");input.focus();
     input.oninput=()=>{
-      const data=[...Array.from(names,([key,{title}])=>[title,path(key)]),...(ui.devices||[])];
+      const data=[...Array.from(names).filter(([key])=>permitted(key)).map(([key,{title}])=>[title,path(key)]),...(can("device.view")?ui.devices||[]:[])];
       const found=data.filter(([n])=>n.toLowerCase().includes(input.value.trim().toLowerCase()));
       box.querySelector("section").innerHTML=found.length?found.map(([name,url])=>`<a href="${esc(url)}">${esc(name)}${icon("right")}</a>`).join(""):"没有匹配的项目";
     };
     input.oninput();
-    if(!ui.devices?.length)active?.context.catalog().then(()=>input.oninput()).catch(()=>{});
+    if(can("device.view")&&!ui.devices?.length)active?.context.catalog().then(()=>input.oninput()).catch(()=>{});
   }
   el("#search").onclick=search;
   window.addEventListener("keydown",e=>{
@@ -207,17 +248,33 @@
       if(!inflight.has(p))inflight.set(p,api(p,undefined,"GET",signal).finally(()=>inflight.delete(p)));
       return inflight.get(p);
     }
-    let directory;
+    let directory,metadata;
+    const resources=()=>can("resource.manage")?(metadata??=get("/api/admin/resources").then(r=>Array.isArray(r?.devices)?r:null)
+      .catch(err=>{if(err.status===503||err.status===403)return null;throw err})):Promise.resolve(null);
     async function catalog(){
-      const result=await (directory??=get("/api/capabilities"));
-      const devices=(result.devices||[]).filter(d=>d.device_id!=="ezviz");
-      if(!devices.some(d=>d.device_id==="tmall"))devices.push({device_id:"tmall",device_type:"tmall",name:"天猫精灵",room:"全屋",properties:[],actions:[]});
+      if(!current()||!can("device.view"))return [];
+      const [result,index]=await Promise.all([directory??=get("/api/capabilities"),resources()]);
+      if(!current())return [];
+      const devices=(result.devices||[]).filter(d=>d.device_id!=="ezviz"&&deviceAllowed(d.device_id));
+      if(deviceAllowed("tmall")&&!devices.some(d=>d.device_id==="tmall"))devices.push({device_id:"tmall",device_type:"tmall",name:"天猫精灵",room:"全屋",properties:[],actions:[]});
+      if(index){
+        const byId=new Map(index.devices.map(d=>[d.device_id,d]));
+        const kinds=new Map(index.categories.map(c=>[c.id,c.name]));
+        for(let i=devices.length-1;i>=0;i--){
+          const row=byId.get(devices[i].device_id);
+          if(!row)continue;
+          if(row.removed||row.hidden){devices.splice(i,1);continue}
+          devices[i]={...devices[i],name:row.name,room:row.room,meta:row,category:kinds.get(row.category_id)};
+        }
+        devices.sort((a,b)=>Number(!!b.meta?.favorite)-Number(!!a.meta?.favorite)||(a.meta?.sort_order??0)-(b.meta?.sort_order??0));
+      }
       if(current())ui.devices=devices.map(d=>[[d.room,d.name].filter(Boolean).join(" · "),path("devices/"+encodeURIComponent(d.device_id))]);
       return devices;
     }
     const send=(p,b={},m="POST")=>current()?api(p,b,m,signal):Promise.reject(Error("页面已离开"));
-    owner.context={root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
-      signal,current,catalog,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
+    owner.context={profile:principal.id,principal,can,permitted,deviceAllowed,lock,logExport:kind=>send("/api/admin/export",{kind}),
+      root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
+      signal,current,catalog,resources,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
       on:(target,event,fn)=>target.addEventListener(event,fn,{signal}),
       panel:(...args)=>current()?panel(...args):document.createElement("div"),close:()=>current()&&close(),
       toast:(...args)=>current()&&toast(...args),confirm:async msg=>current()&&window.confirm(msg),
@@ -244,9 +301,25 @@
   }
   async function render(y=0){
     leave();
-    const [, ,raw="",detail=""]=location.pathname.split("/");
-    const key=names.has(raw)?raw:"";
+    if(!logged||!principal)return;
+    let [, ,raw="",detail=""]=location.pathname.split("/");
+    if(!raw&&!permitted("")){
+      raw=Array.from(names.keys()).find(permitted)||"";
+      if(raw)history.replaceState(history.state,"",path(raw));
+      detail="";
+    }
+    const key=raw;
     let id="";try{id=decodeURIComponent(detail)}catch{}
+    if(!permitted(key)||(key==="devices"&&id&&!deviceAllowed(id))){
+      document.title="无访问权限 · SmartHome";
+      el(".pc-title h1").textContent="无访问权限";
+      el(".pc-crumb").textContent="管理平台";
+      el("#timestamp").textContent="";
+      el("#workspace").dataset.page="denied";
+      el("#workspace").innerHTML='<div class="pc-box pc-stack" role="alert">此页面不在当前账户的授权范围内。请联系家庭管理员。<div><a class="pc-btn" href="/admin">返回首页</a></div></div>';
+      el("#refresh").disabled=false;
+      return;
+    }
     const ctx=context(key,id);
     highlight(key,id);
     const ws=el("#workspace");
@@ -279,25 +352,61 @@
   }
   el("#refresh").onclick=()=>render(scrollY);
   window.addEventListener("pagehide",leave);
-  function enter(){
+  function watchExpiry(){
+    clearTimeout(expiresTimer);
+    if(!principal?.expires_at)return;
+    const left=principal.expires_at*1000-Date.now();
+    if(left<=0){lock();el("#login output").textContent="账户授权已过期";return}
+    expiresTimer=setTimeout(watchExpiry,Math.min(left,2147483647));
+  }
+  let checking=false;
+  async function revalidate(){
+    if(!principal||checking)return;
+    const previous=principal;
+    checking=true;
+    try{
+      const me=await request("/api/admin/me");
+      if(previous!==principal)return;
+      if(!me||me.id!==previous.id){lock();return}
+      const keys=["role","visible_devices","all_devices","rooms","devices","scenes","permissions","expires_at","enabled","name","username"];
+      if(keys.every(k=>JSON.stringify(previous[k])===JSON.stringify(me[k])))return;
+      authorize(me);ui.devices=[];menu();watchExpiry();
+      render();toast("授权已更新，请重新核对访问范围");
+    }catch{if(previous===principal)lock()}
+    finally{checking=false}
+  }
+  document.addEventListener("visibilitychange",()=>{if(logged&&!document.hidden)watchExpiry()});
+  function authorize(me){
+    if(!me?.id||typeof me.username!=="string"||!["super","manager","member","guest","viewer"].includes(me.role)||!Array.isArray(me.permissions)||me.enabled===false||
+       (me.expires_at&&me.expires_at<=Date.now()/1000))throw Error("无法取得有效身份");
+    principal=me;visible=new Set(me.visible_devices||me.devices||[]);rights=new Set(me.permissions);
+  }
+  async function enter(){
+    authorize(await request("/api/admin/me"));
+    menu();
     logged=true;
+    watchExpiry();
+    if(!logged)return;
     el("#access").hidden=true;el("#console").hidden=false;
     history.replaceState({pcNav:history.state?.pcNav},"");
     render();
   }
   el("#login").onsubmit=async e=>{
     e.preventDefault();
-    const input=el("#login input"),msg=el("#login output"),btn=el("#login button");
+    const input=el("#login input[type=password]"),msg=el("#login output"),btn=el("#login button");
     btn.disabled=true;msg.textContent="";
     try{
-      const res=await request("/api/auth/login",{password:input.value});
-      if(res.authenticated)enter();else throw new Error();
-    }catch{msg.textContent="未能登录，请检查密码或稍后再试"}
+      const username=el("#login input[name=username]").value.trim();
+      const res=await request("/api/auth/login",{password:input.value,...(username?{username}:{})});
+      if(!res.authenticated)throw new Error();
+      accountChannel?.postMessage("login");
+      await enter();
+    }catch(err){msg.textContent=err.status===429?"尝试次数过多，请稍后再登录":"未能登录，请检查账户、密码及会话权限"}
     finally{btn.disabled=false;input.value=""}
   };
   window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
   window.addEventListener("DOMContentLoaded",async()=>{
-    try{if((await request("/api/auth/status")).authenticated)enter();else lock()}
+    try{if((await request("/api/auth/status")).authenticated)await enter();else lock()}
     catch{lock();el("#login output").textContent="会话验证失败，请检查连接"}
   });
 })();

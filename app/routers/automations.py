@@ -33,6 +33,11 @@ def _check_same_origin(request: Request) -> None:
 async def get_device_capability_registry() -> dict[str, Any]:
     specs = build_capability_registry(container)
     flat = get_capability_registry(container)
+    from app.admin_policy import allowed
+    scope = allowed()
+    if scope is not None:
+        specs = [s for s in specs if s.device_id in scope]
+        flat = [item for item in flat if item["device_id"] in scope]
     return {
         "version": REGISTRY_VERSION,
         "devices": [s.to_legacy_device_dict() for s in specs],

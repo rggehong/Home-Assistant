@@ -116,6 +116,49 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
                 logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
 
 
+async def _send(did, action, fn, *args, params=None, verified=False):
+    """Audit only a real dispatch. Keep each concurrent branch's native ID isolated."""
+    import time
+    from app import admin_db, admin_audit, admin_policy
+    from app.control_context import audit_context, provenance
+
+    if not admin_db.database().is_file():
+        return await fn(*args)
+    sid = provenance().get("scene_id")
+    if sid:
+        admin_policy.guard_scene(sid)
+        if did not in admin_policy.admin_resources.scene_targets(sid):
+            raise PermissionError("场景目标已变化")
+    with audit_context(native_command_id=""):
+        started = time.monotonic()
+        result, raw = "unknown", {}
+        fields = params or (args[-1].model_dump(exclude_none=True) if args and hasattr(args[-1], "model_dump") else {})
+        try:
+            reply = await fn(*args)
+            raw = reply if isinstance(reply, dict) else {}
+            stage = raw.get("result")
+            if stage in ("rejected", "failed", "blocked") or raw.get("ok") is False:
+                result = "failed"
+            elif stage == "unchanged":
+                result = "unchanged"
+            elif raw.get("confirmed") is False or stage in ("unconfirmed", "interrupted"):
+                result = "unknown"
+            elif verified or stage == "confirmed" or raw.get("confirmed") is True:
+                result = "confirmed"
+            else:
+                result = "accepted"
+            return reply
+        except (TimeoutError, asyncio.CancelledError):
+            raise
+        except Exception:
+            result = "failed"
+            raise
+        finally:
+            await asyncio.to_thread(admin_audit.record_command, device_id=did, action=action, source="scene",
+                                    params=fields, result=result, after=raw,
+                                    duration_ms=int((time.monotonic()-started)*1000))
+
+
 class SceneManager:
     """Executes multi-device scenes with strict per-device failure isolation."""
 
@@ -158,6 +201,8 @@ class SceneManager:
         if scene_id not in SCENE_MAP:
             raise KeyError(scene_id)
         async with self._lock:
+            from app.admin_policy import guard_scene
+            guard_scene(scene_id)
             scene = SCENE_MAP[scene_id]
             started_at = _now_iso()
             with control_context("scene", scene_id=scene_id):
@@ -201,7 +246,7 @@ class SceneManager:
         if not device.get("power"):
             return {"target": label, "action": "关机", "status": "skipped", "detail": "已处于关机状态"}
         try:
-            await main_module.registry.command(device["id"], Command(power=False))
+            await _send("ac:" + device["id"], "power", main_module.registry.command, device["id"], Command(power=False))
             return {"target": label, "action": "关机", "status": "ok", "detail": "已确认关机"}
         except Exception as exc:
             return {"target": label, "action": "关机", "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -214,7 +259,7 @@ class SceneManager:
         if not living.get("online", True):
             return {"target": "客厅空调", "action": f"{mode} {temp:g}℃", "status": "skipped", "detail": "设备离线"}
         try:
-            await main_module.registry.command(
+            await _send("ac:" + living["id"], "mode", main_module.registry.command,
                 living["id"],
                 Command(power=True, mode=mode, target_temperature=temp, fan_speed="auto"),
             )
@@ -234,7 +279,7 @@ class SceneManager:
                 return {"target": label, "action": action, "status": "skipped", "detail": "电视已离线或待机"}
             if bool(status.get("power")) == power:
                 return {"target": label, "action": action, "status": "skipped", "detail": f"已处于{'开机' if power else '待机'}状态"}
-            await main_module.sony_tv.set_power_verified(power)
+            await _send("tv", "power", main_module.sony_tv.set_power_verified, power, params={"power":power}, verified=True)
             return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -259,7 +304,7 @@ class SceneManager:
             cmd_kwargs: dict[str, Any] = {"mode": mode}
             if light is not None:
                 cmd_kwargs["light"] = light
-            await main_module.change_aupu(AupuCommand(**cmd_kwargs))
+            await _send("aupu", "mode", main_module.change_aupu, AupuCommand(**cmd_kwargs))
             return {"target": label, "action": action_label, "status": "ok", "detail": f"已确认{action_label}"}
         except Exception as exc:
             return {"target": label, "action": action_label, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -288,7 +333,7 @@ class SceneManager:
                 kwargs["brightness"] = brightness
             if color_temperature is not None:
                 kwargs["color_temperature"] = color_temperature
-            await main_module.opple_light.command(OppleCommand(**kwargs))
+            await _send("opple", "lighting", main_module.opple_light.command, OppleCommand(**kwargs))
             return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -305,7 +350,7 @@ class SceneManager:
                 return {"target": label, "action": action, "status": "skipped", "detail": "设备离线或未授权"}
             if bool(status.get("preheat")) == enabled:
                 return {"target": label, "action": action, "status": "skipped", "detail": f"零冷水已{'开启' if enabled else '关闭'}"}
-            await wh.command(WaterHeaterCommand(preheat=enabled))
+            await _send("water-heater", "preheat", wh.command, WaterHeaterCommand(preheat=enabled))
             return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -325,7 +370,7 @@ class SceneManager:
                 return {"target": label, "action": action, "status": "skipped", "detail": ctrl.get("reason") or "当前暂不可远程控制"}
             if ctrl.get("heating") is enabled:
                 return {"target": label, "action": action, "status": "skipped", "detail": f"加热已{'开启' if enabled else '关闭'}"}
-            reply = await pf.set_heating(enabled)
+            reply = await _send("purifier", "heating", pf.set_heating, enabled, params={"heating":enabled})
             res = reply.get("result") if isinstance(reply, dict) else "confirmed"
             if res in ("confirmed", "unchanged"):
                 return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
@@ -347,7 +392,7 @@ class SceneManager:
             is_cleaning = any(word in status_text for word in ("清扫", "扫拖", "拖地", "工作"))
             if not is_cleaning:
                 return {"target": label, "action": action, "status": "skipped", "detail": f"当前{status_text or '未在清扫'}"}
-            await dreame.command(DreameCommand(action="charge"))
+            await _send("dreame", "charge", dreame.command, DreameCommand(action="charge"))
             return {"target": label, "action": action, "status": "ok", "confirmed": False, "detail": "已发送回充指令"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -367,7 +412,7 @@ class SceneManager:
                 return {"target": label, "action": action_label, "status": "skipped", "detail": f"已处于{action_label}状态"}
             if payload.light is not None and bool(st.get("light")) == payload.light:
                 return {"target": label, "action": action_label, "status": "skipped", "detail": f"照明已{'开启' if payload.light else '关闭'}"}
-            await hood.command(payload)
+            await _send("hood", "ventilation", hood.command, payload)
             return {"target": label, "action": action_label, "status": "ok", "detail": f"已确认{action_label}"}
         except Exception as exc:
             return {"target": label, "action": action_label, "status": "failed", "detail": str(getattr(exc, "detail", exc))}
@@ -387,7 +432,7 @@ class SceneManager:
             if not st.get("power") and not st.get("light") and st.get("device_status") == 0:
                 return {"target": label, "action": action, "status": "skipped", "detail": "已处于关机待命状态"}
             cmd = SteamOvenCommand(action="power_off" if allow_stop_working else "light_off")
-            await oven.command(cmd)
+            await _send("oven", "safe_off", oven.command, cmd)
             return {"target": label, "action": action, "status": "ok", "detail": f"已确认{action}"}
         except Exception as exc:
             return {"target": label, "action": action, "status": "failed", "detail": str(getattr(exc, "detail", exc))}

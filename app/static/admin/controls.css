@@ -3,7 +3,11 @@
 .pc .pc-control-head {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .pc .pc-control-head button {margin-left:auto}
 .pc [aria-busy="true"]>.pc-controls {cursor:progress}
-.pc [aria-busy="true"]>.pc-controls .pc-btn {cursor:wait}
+.pc [aria-busy="true"]>.pc-controls .pc-btn:not(.danger) {cursor:wait}
+.pc .pc-result:empty {display:none}
+.pc .pc-result:not(:empty) {padding:10px 14px;border-left:3px solid var(--pc-brand);background:var(--pc-selected);font-size:13px}
+.pc .pc-result[data-warning="true"] {border-left-color:var(--ds-state-warning);background:var(--ds-state-warning-soft)}
+.pc [data-preheat] {font-weight:600;font-variant-numeric:tabular-nums}
 .pc .pc-control-note {line-height:1.7;overflow-wrap:anywhere}
 .pc .pc-controls .pc-control-box {display:grid;align-content:start;gap:12px}
 .pc .pc-controls .pc-control-box h3,.pc .pc-controls summary {font-size:15px;font-weight:600}

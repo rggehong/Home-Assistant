@@ -15,7 +15,7 @@
   font-variant-numeric:tabular-nums;
 }
 .pc * {box-sizing:border-box}
-.pc [hidden],.pc #access[hidden],.pc #console[hidden] {display:none}
+.pc [hidden],.pc #access[hidden],.pc #console[hidden] {display:none!important}
 .pc :is(h1,h2,h3,p) {margin:0}
 .pc h1 {font-size:23px;letter-spacing:.02em}
 .pc h2 {font-size:16px}

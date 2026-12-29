@@ -217,6 +217,13 @@ class AutomationEngine:
         mono = time.monotonic() if now_mono is None else now_mono
         local_dt = self._local_now(now_local)
 
+        from app.admin_policy import executable, validate_invoker
+        if trigger_device == "manual":
+            validate_invoker("automation", rule)
+        if not executable("automation", aid, rule):
+            self.store.add_log(automation_id=aid, automation_name=name, phase="trigger", status="skipped",
+                               summary="执行授权失效")
+            return {"automation_id": aid, "status": "skipped", "reason": "permission_revoked"}
         lock = self._rule_lock(aid)
         if lock.locked() and policy.get("overlap_policy", "ignore") == "ignore":
             self.store.add_log(
@@ -345,8 +352,19 @@ class AutomationEngine:
         timeout = float(policy.get("timeout_seconds") or 15.0)
         max_retries = int(policy["max_retries"]) if policy.get("max_retries") is not None else 1
 
+        from app.admin_policy import executable
+
         for act in actions:
             atype = act.get("type")
+            # These side effects do not pass through DeviceExecutor. Re-evaluate
+            # each one after a delay, without suppressing a later protective off.
+            if atype in {"notify", "cancel_task", "delay"} and not executable("automation", aid, act):
+                ctx["had_failure"] = True
+                self.store.add_log(
+                    automation_id=aid, automation_name=name, execution_id=exec_id,
+                    phase="action", status="skipped", summary=f"{atype} 执行授权失效",
+                )
+                continue
 
             if atype == "parallel":
                 sub_acts = act.get("actions") or []
@@ -704,7 +722,8 @@ class AutomationEngine:
             )
 
             # Step 2: Cancel pending delayed tasks
-            if exit_cfg.get("cancel_delayed_tasks", True):
+            from app.admin_policy import executable
+            if exit_cfg.get("cancel_delayed_tasks", True) and executable("automation", aid, exit_cfg):
                 cancelled = self.cancel_tasks_for_automation(aid, reason="退出条件触发，提前取消延时任务")
                 if cancelled:
                     self.store.add_log(

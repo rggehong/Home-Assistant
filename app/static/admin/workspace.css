@@ -37,11 +37,16 @@
 .pc .pc-panel :is(a,button) {display:inline-flex;justify-content:center;width:auto;padding:6px 10px;min-height:32px}
 .pc .pc-panel>:is(a,button),.pc .pc-panel>section:only-of-type a {display:flex;justify-content:space-between;width:100%;min-height:40px}
 .pc #notice {position:fixed;top:74px;right:24px;z-index:var(--z-toast);padding:12px 20px;border:1px solid currentColor;box-shadow:0 6px 26px #26385018;border-radius:8px;max-width:460px;overflow-wrap:anywhere}
-.pc .pc-filter {display:grid;grid-template-columns:minmax(155px,1.65fr) repeat(5,minmax(94px,1fr));gap:10px}
+.pc .pc-filter {display:grid;grid-template-columns:minmax(155px,1.65fr) repeat(6,minmax(98px,1fr));gap:10px}
 .pc .pc-box .pc-filter {padding:16px 0}
 .pc .pc-pages {display:flex;justify-content:flex-end;align-items:center;gap:12px;padding-top:14px}
 .pc .pc-pages span:first-child {margin-right:auto}
 .pc .pc-list td {height:58px}
+.pc .pc-list th button {border:0;background:none;font:inherit;color:inherit;padding:3px 0}
+.pc .pc-list th button:hover {color:var(--pc-brand)}
+.pc .pc-dense .pc-list td {height:40px;padding-block:3px}
+.pc .pc-dense .pc-item i {width:26px;height:26px}
+.pc .pc-dense .pc-tiles a.pc-box {gap:6px;padding:10px}
 .pc .pc-list :is(td,th) {white-space:nowrap;padding-inline:9px}
 .pc .pc-item {display:flex;align-items:center;gap:10px}
 .pc .pc-item i {display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:var(--pc-selected);color:var(--pc-brand)}

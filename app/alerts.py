@@ -169,6 +169,8 @@ class AlertMonitor:
         if isinstance(state, dict) and state.get("configured") is not False:
             value = state.get("online")
         self._connectivity[key] = (now, value if isinstance(value, bool) else None)
+        from app.telemetry import observe
+        observe(key, state, "cloud" if key in {"purifier", "hood", "oven", "water-heater", "dreame"} else "lan")
 
     def cached_connectivity(self) -> dict[str, bool]:
         # Two normal monitor periods; stale is unknown, not offline.

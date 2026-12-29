@@ -16,15 +16,18 @@ async function checkVideo() {
     const cameras=["客厅","卧室"].map((room,i)=>({
       id:"cam"+i,name:room+"摄像头",online:true,cloud_linked:true,cloud_online:true,defence:true,
       privacy_mask:false,indicator_light:true,sd_card_ok:true,cloud_storage_active:false,
-      capabilities:{ptz:true,ptz_presets:true,ptz_mirror:true,defence:true,privacy_mask:true,live_sub:true,
+      capabilities:{ptz:true,ptz_left_right:!i,ptz_top_bottom:true,zoom:!i,ptz_presets:true,ptz_mirror:true,defence:true,privacy_mask:true,live_sub:true,
         live_hd:true,local_capture:true,indicator_light:true,audio_listen:true},
       presets:[{name:"测试点",preset_index:1}],
     }));
     const sample={id:"photo",camera_id:"cam0",camera_name:"客厅摄像头"};
     const responses={
       "/api/auth/status":{authenticated:true},
+      "/api/admin/me":{id:"legacy",username:"legacy",role:"super",all_devices:true,permissions:["device.view","device.control","device.configure","resource.manage","scene.run","automation.manage","timer.manage","data.read","data.export","system.manage","user.manage","role.manage","audit.read","video.live","video.playback","video.privacy","video.ptz","video.audio","video.capture","video.events","video.settings","health.read"]},
       "/api/ezviz":{cameras},
       "/api/ezviz/templates":{templates:[]},
+      "/api/ezviz/stats":{rows:[{day:"2026-02-01",call_count:4,error_count:0},{day:"2026-02-01",call_count:5,error_count:1}]},
+      "/api/ezviz/cam0/stream-info":{camera_id:"cam0",quality:"sub",resolution:"640x360",video_codec:"h264",has_audio:false},
       "/api/ezviz/captures":{captures:[{...sample,created_at:"2026-02-01T00:00:00Z"}]},
       "/api/ezviz/events":{events:[{...sample,summary:"测试消息",occurred_at:"2026-02-01T00:00:00Z",acknowledged:false}]},
     };
@@ -73,7 +76,13 @@ async function checkVideo() {
     await page.locator("[data-v=layout][data-value='4']").click();
     assert.equal(await page.locator(".vc-cell").count(),4);
     assert.equal(count("live.mjpeg"),0);
+    assert.equal(count("stream-info"),0);
+    assert.equal(await page.locator(".vc-retry input").isChecked(),false);
     await click("start");await page.waitForSelector(".vc-cell img");
+    await click("codec");
+    await page.locator(".vc-info").getByText(/640x360/).waitFor();
+    assert.equal(await page.locator("[data-v=sound]").isDisabled(),true);
+    assert.equal(count("live.mp3"),0);
     await click("zoom");await click("zoom");
     await click("fullscreen");await page.waitForSelector(".vc-stage:fullscreen");
     await click("fullscreen");await page.waitForFunction(()=>!document.fullscreenElement&&!history.state?.pcFull);
@@ -87,6 +96,10 @@ async function checkVideo() {
     await click("choose");
     assert.equal(await page.locator(".vc-cell img").count(),0);
     await click("settings");await page.waitForSelector(".vc-settings");
+    assert.equal(count("/stats"),0);
+    await page.locator(".vc-stats summary").click();
+    await page.locator(".vc-stats tbody").waitFor();
+    assert.deepEqual(await page.locator(".vc-stats td").allTextContents(),["2026-02-01","9","1"]);
     await page.keyboard.press("Escape");await page.waitForSelector("dialog",{state:"hidden"});
     await Promise.all([
       page.waitForResponse(r=>r.url().endsWith("/ptz/stop")),
@@ -110,6 +123,7 @@ async function checkVideo() {
     assert.equal(count("/events/ack"),1);
     await navigate("playback");await page.locator(".vc-playback button").click();
     await page.getByText("未返回可播放的录像").waitFor();
+    assert.equal(await page.locator(".vc-playback video").evaluate(v=>v.muted),true);
     await page.goBack();await page.waitForSelector(".vc-events");
     assert.equal(count("live.mjpeg"),3);assert.equal(count("/playback"),1);
     await navigate("video");
@@ -118,11 +132,41 @@ async function checkVideo() {
     await page.reload();await page.waitForSelector(".vc-grid[data-layout='4']");
     assert.equal(await page.locator(".vc-selected").getAttribute("data-value"),"cam1");
     assert.equal(count("live.mjpeg"),3);
+    assert.equal(await page.locator("[data-dir=left]:enabled,[data-dir=up_left]:enabled").count(),0);
+    assert.equal(await page.locator("[data-dir=up]:enabled").count(),1);
+    assert.equal(await page.locator("[data-dir=zoom_in]").count(),0);
     await page.locator("[data-dir=up]").focus();
     await page.keyboard.down("Space");
     await Promise.all([page.waitForResponse(r=>r.url().endsWith("/ptz/stop")),navigate("gallery")]);
     await page.keyboard.up("Space");
     assert.equal(count("/ptz/start"),2);assert.equal(count("/ptz/stop"),2);
+    cameras[1].privacy_mask=null;
+    cameras[1].sd_card_ok=false;
+    await page.goto(base+"/admin/video?device=ezviz:cam1");
+    await page.waitForSelector(".vc-studio");
+    assert.equal(await page.locator("[data-v=play]").isDisabled(),true);
+    assert.equal(await page.locator("[data-v=capture]").isDisabled(),true);
+    assert.equal(await page.locator("[data-dir=up]").isDisabled(),true);
+    await page.locator(".vc-flags").getByText(/未检测到存储卡/).waitFor();
+    assert.equal(count("live.mjpeg"),3);
+    assert.equal(count("live.mp3"),0);
+    assert.equal(count("/capture"),0);
+    assert.equal(count("/privacy"),1);
+    // Render detached workspaces without the shell permission router. Denied routes must not fetch.
+    const permissions=await page.evaluate(async cameras=>{
+      const root=document.createElement("div");
+      const ctx={root,can:key=>key==="video.live",query:new URLSearchParams(),catalog:async()=>[],
+        get:async path=>{if(path!=="/api/ezviz")throw Error("Unexpected read");return {cameras}},
+        current:()=>true,on:()=>{},icon:()=>"",badge:()=>"",cleanup:()=>{}};
+      await window.AdminPages.video(ctx);
+      const controls=root.querySelectorAll("[data-v=sound],[data-v=capture],[data-v=privacy],[data-v=settings],[data-dir],.vc-links a").length;
+      const allowed=root.querySelectorAll("[data-v=start]").length;
+      ctx.can=()=>false;
+      ctx.get=async()=>{throw Error("Unauthorized read")};
+      for(const key of ["video","events","gallery","playback"])await window.AdminPages[key](ctx);
+      return {controls,allowed};
+    },cameras.map(c=>({...c,privacy_mask:false})));
+    assert.deepEqual(permissions,{controls:0,allowed:1});
     assert.deepEqual(errors,[]);
     console.log("PC-05: four layouts, stream ownership, privacy, PTZ, gallery, events and playback passed");
   } finally {await browser.close()}

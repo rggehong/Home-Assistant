@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import Depends, APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
+from app import admin_identity
 from app.adapters.platform import platform_health
 from app.core import auth
 from app.core.container import container
@@ -176,11 +177,16 @@ async def cached_connectivity(response: Response) -> dict[str, bool]:
     for ac in container.registry.cached():
         if ac.get("id") and isinstance(ac.get("online"), bool):
             samples[f"ac:{ac['id']}"] = ac["online"]
-    return samples
+    from app.admin_policy import allowed
+    scope = allowed()
+    return samples if scope is None else {k:v for k,v in samples.items() if k in scope}
 
 
 @router.post("/api/auth/login")
 async def login(payload: auth.LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    auth.require_same_origin(request)
+    username = payload.username.strip()
+    request.state.login_name = username or "legacy"
     address = auth._client_address(request)
     now = time.monotonic()
     attempts = [
@@ -195,18 +201,21 @@ async def login(payload: auth.LoginRequest, request: Request, response: Response
             headers={"Retry-After": str(auth.LOGIN_WINDOW)},
         )
 
-    if not auth._same_secret(payload.password, auth._login_password()):
-        attempts.append(now)
-        auth.login_failures[address] = attempts
+    # Reserve the rate-limit slot before yielding to the password verifier.
+    attempts.append(now)
+    auth.login_failures[address] = attempts
+    result = await asyncio.to_thread(admin_identity.login, username, payload.password, auth.SESSION_MAX_AGE)
+    if not result:
         await asyncio.sleep(0.35)
-        raise HTTPException(status_code=401, detail="家庭访问密码错误")
+        raise HTTPException(status_code=401, detail="账号或家庭访问密码错误")
 
     auth.login_failures.pop(address, None)
-    expires_at = int(time.time()) + auth.SESSION_MAX_AGE
+    principal, cookie, expires_at = result
+    request.state.principal = principal
     response.set_cookie(
         key=auth.SESSION_COOKIE,
-        value=auth._session_value(expires_at),
-        max_age=auth.SESSION_MAX_AGE,
+        value=cookie,
+        max_age=max(0, expires_at - int(time.time())),
         path="/",
         secure=auth._secure_cookie(request),
         httponly=True,
@@ -223,11 +232,13 @@ async def login(payload: auth.LoginRequest, request: Request, response: Response
 async def auth_status(
     gree_home_session: str | None = Cookie(default=None),
 ) -> dict[str, bool]:
-    return {"authenticated": auth._valid_session(gree_home_session)}
+    return {"authenticated": bool(await asyncio.to_thread(admin_identity.session, gree_home_session))}
 
 
 @router.post("/api/auth/logout", dependencies=[Depends(auth.require_same_origin)])
 async def logout(request: Request, response: Response) -> dict[str, bool]:
+    request.state.principal = await asyncio.to_thread(
+        admin_identity.session, request.cookies.get(auth.SESSION_COOKIE), logout=True)
     response.delete_cookie(
         key=auth.SESSION_COOKIE,
         path="/",

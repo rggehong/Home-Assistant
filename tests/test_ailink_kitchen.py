@@ -129,6 +129,19 @@ class AiLinkKitchenTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(args[3], "WindSpeedSet")
             self.assertEqual(args[4], {"CommandValue": "2"})
 
+    async def test_oven_unknown_door_cannot_resume(self):
+        for value in (None, "?", 2, -1, 0.5):
+            detail = _oven_detail(door=value)
+            oven = SteamOvenController()
+            self.assertIsNone(oven._snapshot(detail, detail)["door_open"])
+            with patch("app.ailink_kitchen.purifier._load_config", return_value=dict.fromkeys(
+                    ("user_id", "family_id", "token"), True)), patch(
+                    "app.ailink_kitchen._find_ailink_device", AsyncMock(return_value=(detail, detail))), patch(
+                    "app.ailink_kitchen._invoke_ailink", AsyncMock()) as invoke:
+                with self.assertRaisesRegex(KitchenApplianceError, "炉门"):
+                    await oven.command(SteamOvenCommand(action="resume"))
+                invoke.assert_not_awaited()
+
     async def test_oven_blocks_start_when_door_open_and_sends_set_payload_when_closed(self):
         ctrl = SteamOvenController()
         cfg = {"user_id": "u1", "family_id": "f1", "token": "tok"}

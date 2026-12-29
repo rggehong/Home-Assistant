@@ -384,7 +384,7 @@ class AupuController:
             "mode_name": MODE_LABELS.get(mode, f"模式 {mode}"),
             "modes": [{"value": value, "label": label} for value, label in MODE_LABELS.items()],
             "light": bool(values.get("light", False)),
-            "external_light": bool(values.get("external_light", False)),
+            "external_light": bool(values["external_light"]) if values.get("external_light") is not None else None,
         }
 
     async def status(self) -> dict[str, Any]:

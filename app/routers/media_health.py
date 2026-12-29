@@ -83,6 +83,10 @@ def _handle_ezviz_error(exc: Exception) -> None:
 @router.get("/api/ezviz", dependencies=[Depends(auth.require_token)])
 async def ezviz_status(force: bool = False) -> dict[str, Any]:
     state = await container.ezviz.status(force_cloud=force)
+    from app.admin_policy import allowed
+    scope = allowed()
+    if scope is not None:
+        state = {"cameras": [c for c in state.get("cameras", []) if "ezviz:" + c["id"] in scope]}
     for camera in state.get("cameras") or ():
         if isinstance(camera, dict) and camera.get("id"):
             container.alert_monitor.observe_connectivity(f"ezviz:{camera['id']}", camera)
@@ -91,7 +95,10 @@ async def ezviz_status(force: bool = False) -> dict[str, Any]:
 
 @router.get("/api/ezviz/captures", dependencies=[Depends(auth.require_token)])
 async def ezviz_list_captures(camera_id: str | None = None, limit: int = 30) -> dict[str, Any]:
-    return {"captures": container.ezviz.cloud.store.list_captures(camera_id=camera_id, limit=limit)}
+    from app.admin_policy import allowed
+    items = container.ezviz.cloud.store.list_captures(camera_id=camera_id, limit=limit)
+    scope = allowed()
+    return {"captures": [c for c in items if scope is None or "ezviz:" + c["camera_id"] in scope]}
 
 
 @router.get("/api/ezviz/captures/{capture_id}/image", dependencies=[Depends(auth.require_token)])
@@ -102,7 +109,7 @@ async def ezviz_capture_image(capture_id: str) -> Response:
     return Response(
         content=path.read_bytes(),
         media_type="image/jpeg",
-        headers={"Cache-Control": "private, max-age=3600"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -126,6 +133,10 @@ async def ezviz_events(camera_id: str | None = None, limit: int = 40, sync: bool
         except Exception as fallback_error:
             logger.debug("camera alarm sync: %s", type(fallback_error).__name__)
     events = container.ezviz.cloud.store.list_events(camera_id=camera_id, limit=limit)
+    from app.admin_policy import allowed
+    scope = allowed()
+    if scope is not None:
+        events = [e for e in events if "ezviz:" + e.get("camera_id","") in scope]
     unread = sum(1 for e in events if not e.get("acknowledged"))
     return {"events": events, "unread_count": unread}
 

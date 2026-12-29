@@ -1,0 +1,30 @@
+.pc #account span {max-width:135px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .id-table {max-height:70vh;overflow:auto}
+.pc .id-table th {position:sticky;top:0}
+.pc .id-table small {display:block;font-size:12px;color:var(--pc-muted);margin-top:4px;overflow-wrap:anywhere}
+.pc .id-table td {min-width:78px;max-width:255px}
+.pc .id-table .pc-toolbar {gap:5px 9px}
+.pc .id-table .pc-toolbar .id-danger {color:var(--ds-state-error-text)}
+.pc .id-form .pc-field :is(input,select) {width:100%}
+.pc .id-form .pc-field input[type=password] {margin:0}
+.pc .id-scope {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:13px}
+.pc .id-scope fieldset {min-width:0;border-radius:10px;border:1px solid var(--pc-line);padding:10px;max-height:330px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(158px,100%),1fr));align-content:start;margin:0;gap:4px}
+.pc .id-scope legend {font-size:13px;font-weight:600;padding:0 5px}
+.pc .id-check,.pc .id-scope label {display:flex;align-items:center;min-height:36px;gap:8px;padding:6px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
+.pc .id-scope label:hover {background:var(--pc-bg)}
+.pc .id-scope label:has(input:checked) {background:var(--pc-selected);color:var(--pc-brand)}
+.pc .id-form input[type=checkbox] {display:inline-block;width:15px;height:15px;flex:none;padding:0;margin:0}
+.pc .id-buttons {border-top:1px solid var(--pc-line);padding-top:14px;justify-content:flex-end}
+.pc .id-filter {display:grid;gap:12px;grid-template-columns:repeat(4,minmax(120px,1fr))}
+.pc .id-filter .pc-field:has(input[type=datetime-local]) {grid-column:span 2}
+.pc .id-filter .pc-field :is(input,select) {width:100%}
+.pc .id-details {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px;background:var(--pc-bg);padding:14px;border-radius:9px;margin:0}
+.pc .id-details dt {font-size:12px;color:var(--pc-muted)}
+.pc .id-details dd {overflow-wrap:anywhere;font-weight:500;margin:5px 0 0}
+.pc .id-audit-detail h3 {font-size:15px}
+.pc .id-audit-detail .pc-split h3 {margin-bottom:9px}
+.pc .id-audit-detail .id-table {max-height:320px}
+.pc .id-audit-detail .id-table td {min-width:70px}
+@media(min-width:1420px){.pc .id-filter {grid-template-columns:repeat(6,minmax(120px,1fr))}}
+@media(max-width:990px){.pc .id-filter {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.pc .id-form .pc-split,.pc .id-audit-detail .pc-split {grid-template-columns:minmax(0,1fr)}}

@@ -6,7 +6,8 @@
   const status={completed:"完成",success:"成功",ok:"成功",executed:"已执行",failed:"失败",running:"执行中",cancelled:"已取消",pending:"待执行",partial:"部分成功",partial_success:"部分成功",skipped:"跳过",exited:"已退出",waiting_delay:"等待延时",unconfirmed:"待确认",waiting:"等待中"};
   const asList=o=>Object.entries(o).map(([value,label])=>({value,label}));
   const weekdays="一二三四五六日".split("").map((d,i)=>({value:i+1,label:"周"+d}));
-  const matches=(obj,id)=>!id||!!obj&&typeof obj==="object"&&(obj.device_id===id||Object.values(obj).some(x=>matches(x,id)));
+  const references=(obj,key,id)=>!!obj&&typeof obj==="object"&&(obj[key]===id||Object.values(obj).some(x=>references(x,key,id)));
+  const matches=(obj,id)=>!id||references(obj,"device_id",id);
   const dt=s=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString("zh-CN",{hour12:false,timeZone:"Asia/Shanghai"}):"—";
   const url=encodeURIComponent;
 
@@ -15,8 +16,8 @@
     const {esc:e,toast,badge}=ctx, devices=catalog.devices||[], sources=catalog.condition_devices||devices;
     let bindings=[],checks=[],paint,preview,busy=false;
     const bind=fn=>bindings.push(fn)-1;
-    const message=v=>e(String(v||"").replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g,"设备"));
-    const result=s=>badge(status[s]||(s?"未知结果":"无记录"),["success","ok","completed","executed"].includes(s)?"green":s==="failed"?"red":"gray");
+    const message=v=>e(window.AdminGrid.clean(v));
+    const result=s=>badge(status[s]||(s?"未知结果":"无记录"),["success","ok","completed","executed"].includes(s)?"green":s==="failed"?"red":["unconfirmed","partial_success","partial"].includes(s)?"amber":"gray");
     function render(body,summary){
       paint=()=>{
         if(!ctx.current())return;
@@ -98,6 +99,9 @@
       &&(mode==="write"?p.writable&&p.action_supported!==false&&p.unattended_safe!==false:mode==="trigger"?p.trigger_supported!==false:p.condition_supported!==false));
     const available=mode=>(mode==="write"?devices:sources).filter(d=>props(d,mode).length);
     const name=id=>[...devices,...sources].find(x=>x.device_id===id)?.name||"未识别设备";
+    const known=[...new Map([...sources,...devices].map(d=>[d.device_id,d])).values()];
+    const linked=obj=>known.filter(d=>matches(obj,d.device_id));
+    const links=obj=>linked(obj).map(d=>`<div class="pc-toolbar"><a class="pc-link" href="/admin/devices/${url(d.device_id)}">${e(d.name)}</a><a class="pc-link" href="/admin/operations?device=${url(d.device_id)}">设备操作记录</a></div>`).join("")||'<span class="pc-muted">未关联目录中的具体设备</span>';
     const property=o=>[...devices,...sources].filter(x=>x.device_id===o.device_id).flatMap(x=>x.properties||[]).find(p=>p.key===o.property);
     const options=p=>p?.options?.length?p.options:["bool","boolean"].includes(p?.type)?[{value:true,label:"开启"},{value:false,label:"关闭"}]:[];
     const display=o=>{
@@ -105,6 +109,33 @@
       const one=v=>options(p).find(x=>x.value===v)?.label??(typeof v==="boolean"?(v?"开启":"关闭"):v??"未选择");
       return name(o.device_id)+" · "+(p?.label||"状态")+" "+(operators[o.operator]||"")+" "+(Array.isArray(o.value)?o.value.map(one).join("、"):one(o.value));
     };
+    function describe(o){
+      if(!o)return "";
+      const seq=xs=>(xs||[]).map(describe).join(" → ");
+      const days=w=>!w?.length||w.length===7?"每天":w.join()==="1,2,3,4,5"?"工作日":w.join()==="6,7"?"周末":w.map(n=>weekdays[n-1]?.label).join("、");
+      const kind=o.action_type||o.type;
+      if(o.operator==="TIME_RANGE")return (o.time_windows?.length?o.time_windows:[o]).map(w=>w.enabled===false?"时段已停用":
+        days(w.weekdays)+" "+(w.start_time===w.end_time?"全天":w.start_time+" 至 "+(w.start_time>w.end_time?"次日 ":"")+w.end_time)).join(" 或 ");
+      if(["AND","OR","NOT"].includes(o.operator)){
+        const items=o.children||o.items||[];
+        return items.length?(o.operator==="NOT"?"不满足 ":"")+"（"+items.map(describe).join(o.operator==="OR"?" 或 ":" 且 ")+"）":"";
+      }
+      if(o.at_time)return days(o.weekdays)+" "+o.at_time;
+      if(kind==="delay")return "等待 "+(o.delay_seconds!=null||o.seconds!=null?(o.delay_seconds??o.seconds)+" 秒":(o.amount??"待填写")+" "+({hours:"小时",minutes:"分钟",seconds:"秒"}[o.unit]||"分钟"))+(o.then_actions?.length?" 后 "+seq(o.then_actions):"");
+      if(kind==="parallel"||kind==="action_group")return (kind==="parallel"?"并行":"依次")+"（"+seq(o.actions)+"）";
+      if(kind==="notify")return "通知："+(o.title||"未命名");
+      if(kind==="wait_state")return "等待 "+display(o)+"（最长 "+(o.timeout_seconds||30)+" 秒）";
+      if(["condition","branch","wait_until"].includes(kind)){
+        const yes=seq(o.then_nodes||o.then_actions),no=seq(o.else_nodes||o.else_actions);
+        return (kind==="wait_until"?"等待 ":"若 ")+describe(o.wait_condition||o.condition)+(yes?" 则 "+yes:"")+
+          (no?"，否则 "+no:o.on_false==="stop"?"，否则停止":"");
+      }
+      if(kind==="execute_scene"||kind==="scene"||o.kind==="scene")return "执行「"+((catalog.scenes||[]).find(s=>s.id===o.scene_id)?.name||"待选场景")+"」";
+      if(kind==="cancel_task")return "取消延时任务";
+      if(kind==="device_online"||kind==="device_offline")return name(o.device_id)+(kind==="device_online"?"上线":"离线");
+      if(kind==="device_on"||kind==="device_off")return (kind==="device_on"?"开启":"关闭")+name(o.device_id)+(o.device_id==="purifier"?"加热":"");
+      return display(o)+(o.operator==="STATE_DURATION"?" 持续 "+(o.duration_seconds||0)+" 秒":"");
+    }
     function target(o,mode,deviceOnly=false,comparing=false){
       const action=o.action_type||o.type;
       const ds=available(mode).filter(x=>mode!=="write"||!deviceOnly||
@@ -136,21 +167,44 @@
       checks.forEach(check=>check());
       return true;
     };
-    return {bind,button,block,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,display,reorder,result,message,valid,props,paint:()=>paint()};
+    return {bind,button,block,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,display,reorder,result,message,valid,props,known,linked,links,describe,paint:()=>paint()};
   }
-  window.pcPlanner={planner,matches,dt,url};
+  window.pcPlanner={planner,matches,references,dt,url};
 
   pages.rules=async ctx=>{
     const {get,send,root,go,esc:e,confirm,toast,panel,refresh,id,query}=ctx;
     const api="/api/automations";
     const [rules,cap]=await Promise.all([get(api),get(api+"/capabilities")]);
     if(!ctx.current())return;
-    const {bind,button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,display,reorder,result,message,valid,props,paint,block}=planner(ctx,cap);
+    const {bind,button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe:say,links,reorder,result,message,valid,props,paint,block}=planner(ctx,cap);
     const device=query.get("device"), ids=new Set();
     const triggers={device_state:"状态变化",sensor_value:"传感数值",device_online:"设备上线",device_offline:"设备离线",time:"指定时间",schedule:"周期时间"};
     const actions={device_set_value:"设置属性",device_on:"开启设备",device_off:"关闭设备",device_set_mode:"设置模式",execute_scene:"执行场景",delay:"延时执行",condition:"条件分支",wait_until:"等待条件",action_group:"动作组",parallel:"并行执行",cancel_task:"取消延时",notify:"通知"};
     const urlFor=r=>api+"/"+url(r.automation_id);
     const names=r=>(r.triggers||[]).map(x=>x.device_id?name(x.device_id):x.at_time).join(" / ");
+    const preview=r=>{
+      const condition=say(r.conditions),exit=r.exit_conditions;
+      return "当 "+((r.triggers||[]).map(say).join(" 或 ")||"未设置触发")+(condition?"，且 "+condition:"")+"，则 "+((r.actions||[]).map(say).join(" → ")||"未设置动作")+
+        (exit?.enabled?"。退出："+((exit.triggers||[]).map(say).join(" 或 ")||"未指定触发")+(exit.conditions?"，且 "+say(exit.conditions):"")+
+          (exit.cancel_delayed_tasks?"，取消延时":"")+"，恢复："+((exit.actions||[]).map(say).join(" → ")||"无额外动作"):"");
+    };
+    async function trace(r){
+      const logs=await get(api+"/logs/list?limit=100&automation_id="+url(r.automation_id));
+      if(!ctx.current())return;
+      const stages={trigger:"触发",condition:"条件判断",manual_override:"手动接管",action:"执行动作",readback:"回读",notify:"通知",delay_create:"建立延时",delay_fire:"延时执行",delay_cancel:"取消延时",exit:"退出",error:"异常"};
+      const batches=new Map();
+      for(const x of logs){
+        if(x.automation_id!==r.automation_id)continue;
+        const key=x.execution_id||Symbol();
+        if(!batches.has(key))batches.set(key,[]);
+        batches.get(key).push(x);
+      }
+      panel("执行过程 · "+r.name,`<div class="pc-stack"><p class="pc-muted">最近 100 条阶段记录，按执行编号分组。无编号的记录单独显示，时间不用于推断归属。</p>
+        ${[...batches.values()].map((batch,i)=>`<details ${i?"":"open"}><summary>批次 ${i+1} · ${dt(batch[0].created_at)} · ${batch.length} 项
+          ${batch.some(x=>x.status==="failed")?ctx.badge("有失败","red"):""}</summary>
+          ${table(["时间","阶段","设备","状态","过程与原因"],batch.reverse().map(x=>row([dt(x.created_at),stages[x.phase]||"其他",e(x.device_id?name(x.device_id):"—"),
+          result(x.status),message(x.summary)+(x.detail?.confirmed===false?" · 未确认":"")])))} </details>`).join("")||"暂无执行记录"}</div>`,{wide:true});
+    }
     const mutate=async(path,body={},method="POST",question)=>{
       if(question&&!await confirm(question))return;
       const r=await send(path,body,method);
@@ -160,9 +214,15 @@
     };
     async function simulate(r){
       const res=await send(urlFor(r)+"/simulate");
-      if(ctx.current())panel("模拟执行",`<div class="pc-stack"><strong>${res.would_execute?"满足执行条件":"当前条件未满足"}</strong>
-        <div>触发：${res.triggers_matched?"符合":"不符合"} · 附加条件：${res.conditions_matched?"符合":"不符合"}</div>
-        <ol>${(res.planned_steps||[]).map(s=>"<li>"+message(s.summary)+"</li>").join("")}</ol><small>仅读取状态，不发送控制指令。</small></div>`);
+      const check=v=>v===true?"符合":v===false?"不符合":"未提供";
+      if(ctx.current())panel("模拟执行",`<div class="pc-stack"><strong>条件匹配：${check(res.would_execute)} · ${r.enabled?"规则已启用":"规则处于停用状态"}</strong>
+        <p>${e(preview(r))}</p>
+        <div>触发：${check(res.triggers_matched)} · 附加条件：${check(res.conditions_matched)}</div>
+        ${(res.trigger_details||[]).map(t=>"<p>"+check(t.matched)+" · "+message(t.detail)+"</p>").join("")}
+        ${res.condition_trace?"<p>"+message(res.condition_trace)+"</p>":""}
+        <h3>预计动作</h3><ol>${(res.planned_steps||[]).map(s=>"<li>"+message(s.summary)+"</li>").join("")}</ol>
+        ${[...(res.validation?.errors||[]),...(res.validation?.warnings||[])].map(x=>"<p>"+message(x.message)+"</p>").join("")}
+        <small>仅读取状态，不发送控制指令；模拟匹配不代表设备已执行。</small></div>`,{wide:true});
     }
     async function merge(){
       if(ids.size<2||ids.size>6)return toast("请选择 2 至 6 条规则",true);
@@ -179,18 +239,20 @@
     }
     if(!id){
       const [summary,merges]=await Promise.all([get(api+"/status/summary"),get(api+"/merges")]);
-      const filter={q:"",enabled:"all",category:"",source:device||""};
+      const filter={q:"",enabled:"all",category:"",source:device||"",risk:"all"};
       const lookup=(cap.devices||[]).map(d=>({value:d.device_id,label:d.name}));
       const labelFor=r=>[r.name,r.description,r.category,...lookup.filter(d=>matches(r,d.value)).map(d=>d.label)].join(" ").toLowerCase();
       const searchable=rules.map(labelFor);
       const categories=[{label:"全部分组",value:""},...Array.from(new Set(rules.map(r=>r.category||"通用")),label=>({value:label,label}))];
       const templates=(cap.semantics?.templates||[]).filter(t=>t.rule);
       function list(){
-        const items=rules.filter(r=>matches(r,filter.source)&&(!filter.category||filter.category===(r.category||"通用"))&&(filter.enabled==="all"||r.enabled===(filter.enabled==="yes")));
+        const items=rules.filter(r=>matches(r,filter.source)&&(!filter.category||filter.category===(r.category||"通用"))&&(filter.enabled==="all"||r.enabled===(filter.enabled==="yes"))
+          &&(filter.risk==="all"||(filter.risk==="conflict"?r.conflicts?.length:r.stats?.failed_count>0)));
         return block("规则管理",`<div class="pc-toolbar">${input(filter,"q","搜索规则","search",'placeholder="名称、分组或设备"')}${select(filter,"enabled","状态",{all:"全部状态",yes:"已启用",no:"已停用"})}
           ${select(filter,"source","关联设备",[{value:"",label:"全部设备"},...lookup])}
           ${select(filter,"category","分组",categories)}
-          ${device?b("取消设备筛选",()=>go("rules")):""}${b("合并所选",merge)}${b("执行记录",()=>go("executions"))}
+          ${select(filter,"risk","关注项",{all:"全部",conflict:"存在冲突",failed:"曾执行失败"})}
+          ${b("重置",()=>{if(device)return go("rules");ids.clear();Object.assign(filter,{q:"",enabled:"all",category:"",source:"",risk:"all"});paint()})}${b("合并所选",merge)}${b("执行记录",()=>go("executions"))}
         </div><div id="rulesGrid">${table(["选择","规则名称","触发来源","优先级","上次执行","状态","操作"],items.map(r=>{
           const path=urlFor(r),i=rules.indexOf(r);
           return row([
@@ -202,7 +264,9 @@
             +b("更多",()=>{extra=extra===r?null:r;paint()})+"</div>"+
             (extra===r?'<div class="plan-ops">'+b("立即执行",()=>mutate(path+"/run",{},"POST","将绕过触发与附加条件，实际执行「"+r.name+"」。是否继续？"),"danger")
               +b("复制",()=>mutate(path+"/duplicate"))+b("上移",()=>order(i,-1),"",!i||rules[i-1].priority!==r.priority)+b("下移",()=>order(i,1),"",i===rules.length-1||rules[i+1].priority!==r.priority)
-              +b("关联",()=>panel("规则关联",(r.relationships||[]).map(x=>message(x.message)).join("<br>")||"无关联"))
+              +b("关联",()=>panel("规则关联",`<div class="pc-stack"><p>${e(preview(r))}</p><h3>关联设备</h3>${links(r)}
+                <h3>规则关系</h3><p>${(r.relationships||[]).map(x=>message(x.message)).join("<br>")||"无关联规则"}</p></div>`,{wide:true}))
+              +b("执行过程",()=>trace(r))
               +b("删除",()=>mutate(path,{},"DELETE","永久删除此规则并取消延时任务？"),"danger")+"</div>":"")
           ]);
         }))}</div>`,`<small>共 ${rules.length} 条 · 启用 ${rules.filter(r=>r.enabled).length} 条 · 延时中 ${(summary.pending_tasks||[]).length} 项</small>`+b("新建规则",()=>go("rules/new"+(filter.source?"?device="+url(filter.source):"")),"primary"))+
@@ -216,9 +280,18 @@
       }
       let extra;
       const bindId=r=>bind(n=>n.checked?ids.add(r.automation_id):ids.delete(r.automation_id));
-      render(list,()=>root.querySelectorAll("#rulesGrid [data-rule-index]").forEach(n=>{
-        n.closest("tr").hidden=!searchable[n.dataset.ruleIndex].includes(filter.q.trim().toLowerCase());
-      }));
+      render(list,()=>{
+        const boxes=[...root.querySelectorAll("#rulesGrid [data-rule-index]")];
+        for(const n of boxes){
+          n.closest("tr").hidden=!searchable[n.dataset.ruleIndex].includes(filter.q.trim().toLowerCase());
+          if(n.closest("tr").hidden)n.checked=false;
+        }
+        ids.clear();
+        for(const n of boxes)if(n.checked)ids.add(rules[n.dataset.ruleIndex].automation_id);
+        const grid=root.querySelector("#rulesGrid");
+        grid.querySelector("[data-no-match]")?.remove();
+        if(boxes.length&&!boxes.some(n=>!n.closest("tr").hidden))grid.insertAdjacentHTML("beforeend",'<div class="pc-empty" data-no-match>无匹配规则</div>');
+      });
       return;
     }
 
@@ -301,23 +374,12 @@
         +select(a,"type","动作类型",actions,type=>reset(a,newAction(type)))+actionParams(a))).join("");
     }
 
-    const say=o=>{
-      if(!o)return "";
-      if(o.operator==="TIME_RANGE")return (o.time_windows?.length?o.time_windows:[o]).map(w=>w.enabled===false?"时段已停用":w.start_time+" 至 "+(w.start_time>w.end_time?"次日 ":"")+w.end_time).join(" 或 ");
-      if(["AND","OR","NOT"].includes(o.operator))return (o.operator==="NOT"?"不满足 ":"")+(o.children||[]).map(say).join(o.operator==="OR"?" 或 ":" 且 ");
-      if(o.type==="delay")return "等待 "+(o.delay_seconds||0)+" 秒后 "+(o.then_actions||[]).map(say).join(" → ");
-      if(o.type==="condition")return "若 "+say(o.condition)+" 则 "+(o.then_actions||[]).map(say).join(" → ");
-      if(o.type==="execute_scene")return (cap.scenes||[]).find(x=>x.id===o.scene_id)?.name||"运行场景";
-      if(o.at_time)return "到达 "+o.at_time;
-      if(o.property)return display(o);
-      return (o.device_id?name(o.device_id)+" ":"")+(triggers[o.type]||actions[o.type]||"");
-    };
-    function prepare(o){
+    function prepare(o,rootCondition){
       if(!o||typeof o!=="object")return;
       if(o.date_start&&o.date_end&&o.date_start>o.date_end)throw Error("生效日期不能晚于截止日期");
       if(["parallel","action_group"].includes(o.type)&&!o.actions?.length)throw Error("请至少添加一项组内动作");
       if(o.type==="parallel"&&o.actions?.length>4)throw Error("并行动作最多四项，请拆分执行");
-      if(["AND","OR","NOT"].includes(o.operator)&&!o.children?.length&&o!==draft.conditions)throw Error("请补充空分组内的条件或移除分组");
+      if(["AND","OR","NOT"].includes(o.operator)&&!o.children?.length&&o!==rootCondition)throw Error("请补充空分组内的条件或移除分组");
       if(o.type==="delay"){
         if(!o.then_actions?.length)throw Error("请补充延时到期的执行动作");
         const first=o.then_actions[0];
@@ -325,18 +387,21 @@
           o.device_id=first.device_id;o.property=first.property;
         }
       }
-      Object.values(o).forEach(prepare);
+      Object.values(o).forEach(child=>prepare(child,rootCondition));
     }
     async function validate(save){
       if(!valid())return;
       if(!draft.name.trim()||!draft.triggers.length||!draft.actions.length)return toast("请填写规则名称、触发来源和动作",true);
-      const payload=Object.fromEntries(["name","enabled","description","priority","category","triggers","actions","conditions","exit_conditions","execution_policy"].map(k=>[k,draft[k]]));
-      prepare(payload);
+      const payload=structuredClone(Object.fromEntries(["name","enabled","description","priority","category","triggers","actions","conditions","exit_conditions","execution_policy"].map(k=>[k,draft[k]])));
+      prepare(payload,payload.conditions);
       payload.trigger_type=draft.triggers[0].type;
       const res=await send(api+"/validate",{...payload,automation_id:existing?.automation_id});
       if(!ctx.current())return;
       const msgs=[...res.errors,...res.warnings].map(x=>x.message);
-      root.querySelector("#ruleCheck").textContent=msgs.join("；")||"未发现冲突";
+      const report=root.querySelector("#ruleCheck");
+      report.textContent=msgs.join("；")||"未发现冲突";
+      report.dataset.risk=res.errors.length?"error":msgs.length?"warn":"clear";
+      report.scrollIntoView({block:"nearest"});
       if(!save||!res.valid)return;
       if(!await confirm((msgs.length?msgs.join("；")+"。":"")+(draft.enabled?"保存并启用规则？设备可能按条件执行。":"保存为停用规则？")))return;
       await send(existing?urlFor(existing):api,payload,existing?"PUT":"POST");
@@ -393,8 +458,8 @@
             (exit.enabled?fields(check(exit,"verify_real_state","复核设备状态"),check(exit,"cancel_delayed_tasks","取消延时"))+triggerRows(exit.triggers)+optionalCondition(exit,"conditions")+actionRows(exit.actions,"恢复步骤"):""))}
         </div>
         <div data-plan-scroll class="pc-stack">
-          ${block("当前节点参数",'<div id="ruleFocus"></div>')}
           ${block("规则预览",'<p id="rulePreview"></p><div id="ruleCheck" role="status"></div>')}
+          ${block("当前节点参数",'<div id="ruleFocus"></div>')}
           ${block("执行策略",fields(number(policy,"cooldown_seconds","冷却秒数",0,3600),number(policy,"timeout_seconds","超时秒数",3,120),
             number(policy,"max_retries","重试次数",0,3),select(policy,"overlap_policy","并发策略",{ignore:"忽略",restart:"重新开始"}))+
             check(policy,"respect_manual_override","尊重手动操作")+check(policy,"ownership_tracking","跟踪设备控制权")+input(draft,"description","规则说明","text","maxlength=300"))}
@@ -402,8 +467,9 @@
       </div>`,()=>{
         inspect();
         drawWindows();
-        root.querySelector("#rulePreview").textContent="当 "+(draft.triggers.map(say).join(" 或 ")||"未设置触发")+(say(draft.conditions)?"，且 "+say(draft.conditions):"")+"，则 "+(draft.actions.map(say).join(" → ")||"未设置动作");
+        root.querySelector("#rulePreview").textContent=preview(draft);
         root.querySelector("#ruleCheck").textContent="保存前会校验冲突";
+        root.querySelector("#ruleCheck").removeAttribute("data-risk");
         root.querySelectorAll("[data-source]").forEach(n=>n.hidden=!n.textContent.toLowerCase().includes(palette.search.toLowerCase()));
       });
   };

@@ -6,6 +6,7 @@ import time
 
 from app.core.errors import SmartHomeError
 from app.core.logging import get_logger
+from app.control_context import audit_context, audit_refs
 from app.domain.adapter import AdapterRegistry, adapter_registry
 from app.domain.events import DomainEvent, EventBus, event_bus
 from app.domain.models import ActionCommand, ActionResult, ClaimedScheduleCommand
@@ -31,6 +32,21 @@ class DeviceExecutor:
         timeout: float = 15.0,
         max_retries: int = 1,
     ) -> ActionResult:
+        from app.admin_audit import record_execution
+
+        with audit_context(native_command_id="", before={}) as context:
+            if "request_state" in context:
+                context["request_state"]["executor_used"] = True
+            start = time.monotonic()
+            try:
+                result = await self._execute(command, timeout=timeout, max_retries=max_retries)
+            except asyncio.CancelledError:
+                await asyncio.to_thread(record_execution, command, None, int((time.monotonic() - start) * 1000))
+                raise
+            await asyncio.to_thread(record_execution, command, result, result.duration_ms)
+            return result
+
+    async def _execute(self, command: ActionCommand, *, timeout: float, max_retries: int) -> ActionResult:
         t0 = time.monotonic()
         adapter = self.registry.resolve(command.device_id)
         if adapter is None:
@@ -61,7 +77,15 @@ class DeviceExecutor:
                             offline=True, state={"online": False},
                         )
                         break
+                    if attempt == 1:
+                        audit_refs()["before"] = getattr(state, "reported", {})
 
+                if not claimed:
+                    from app.admin_policy import permit_action
+                    if not permit_action(command.device_id, command.action_type, command.property, command.value):
+                        final = ActionResult(ok=False, confirmed=False, device_id=command.device_id,
+                                             code="PERMISSION_REVOKED", error="设备执行授权已失效")
+                        break
                 try:
                     final = await asyncio.wait_for(adapter.execute(command), timeout=timeout)
                 except asyncio.TimeoutError:

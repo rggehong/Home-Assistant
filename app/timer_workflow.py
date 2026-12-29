@@ -559,6 +559,16 @@ async def execute_workflow_nodes(
             })
 
         elif ntype == "notify":
+            from app.admin_policy import executable
+            from app.control_context import provenance
+            timer_id = provenance().get("timer_id")
+            if timer_id and not executable("timer", timer_id, node):
+                error = "通知执行授权已失效"
+                results.append({"node_type": "notify", "ok": False, "confirmed": False, "error": error})
+                errors.append(error)
+                any_fail = True
+                all_confirmed = False
+                continue
             nnode = NotifyNode.model_validate(node)
             cur_status = "failed" if (any_fail and not any_ok) else ("partial_success" if (any_ok and any_fail) else "success")
             should_send = (

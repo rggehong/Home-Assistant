@@ -517,8 +517,10 @@ class TimerCenter:
                     now_iso,
                 ),
             )
-            conn.commit()
             row = conn.execute("SELECT * FROM timers WHERE id = ?", (tid,)).fetchone()
+            from app.admin_policy import bind
+            bind("timer", tid, self._row_to_timer(row), new=True)
+            conn.commit()
         return self._row_to_timer(row)
 
     def list_timers(
@@ -610,8 +612,10 @@ class TimerCenter:
                 "UPDATE timer_workflow_checkpoints SET status='cancelled', cancel_reason='timer_updated' WHERE timer_id=? AND status='pending'",
                 (timer_id,),
             )
-            conn.commit()
             row = conn.execute("SELECT * FROM timers WHERE id = ?", (timer_id,)).fetchone()
+            from app.admin_policy import bind
+            bind("timer", timer_id, self._row_to_timer(row), new=False)
+            conn.commit()
         return self._row_to_timer(row)
 
     def toggle_timer(self, timer_id: str, enabled: bool) -> dict[str, Any]:
@@ -648,8 +652,10 @@ class TimerCenter:
                     "UPDATE timer_workflow_checkpoints SET status='cancelled', cancel_reason='timer_disabled' WHERE timer_id=? AND status='pending'",
                     (timer_id,),
                 )
-            conn.commit()
             row = conn.execute("SELECT * FROM timers WHERE id = ?", (timer_id,)).fetchone()
+            from app.admin_policy import bind
+            bind("timer", timer_id, self._row_to_timer(row), new=False)
+            conn.commit()
         return self._row_to_timer(row)
 
     def duplicate_timer(self, timer_id: str) -> dict[str, Any]:
@@ -690,8 +696,10 @@ class TimerCenter:
                     now.isoformat(),
                 ),
             )
-            conn.commit()
             row = conn.execute("SELECT * FROM timers WHERE id = ?", (new_id,)).fetchone()
+            from app.admin_policy import bind
+            bind("timer", new_id, self._row_to_timer(row), new=True)
+            conn.commit()
         return self._row_to_timer(row)
 
     def delete_timer(self, timer_id: str) -> bool:
@@ -903,6 +911,21 @@ class TimerCenter:
         t0 = time.monotonic()
         ref_now = now or _now_utc()
         started_iso = ref_now.isoformat()
+
+        from app.admin_policy import executable, validate_invoker
+        if source in {"manual_run", "retry"}:
+            validate_invoker("timer", timer)
+        if not executable("timer", timer["id"], timer):
+            reason = "任务授权失效或设备已停用"
+            record = self._record_run(
+                run_id=run_id, timer_id=timer["id"], timer_name=timer["name"], source=source,
+                planned_at=planned_at, started_at=started_iso, finished_at=started_iso, duration_ms=0,
+                status="skipped", confirmed=False, retry_count=retry_count, error=reason, results=[])
+            with self._connect() as db:
+                db.execute("UPDATE timers SET last_run_at=?,last_status='skipped',last_error=? WHERE id=?",
+                           (started_iso, reason, timer["id"]))
+                db.commit()
+            return record
 
         # 1. Optional pre-execution entry condition guard (never treats unknown/offline as true)
         entry_cond = timer.get("entry_condition")

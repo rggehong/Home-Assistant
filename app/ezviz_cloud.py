@@ -339,6 +339,11 @@ class EzvizStore:
             out.append(item)
         return out
 
+    def capture_owner(self, capture_id: str):
+        with self._connect() as conn:
+            row = conn.execute("SELECT camera_id FROM ezviz_captures WHERE id=?", (capture_id,)).fetchone()
+        return row[0] if row else None
+
     def get_capture_file(self, capture_id: str) -> Path | None:
         with self._connect() as conn:
             row = conn.execute("SELECT file_path FROM ezviz_captures WHERE id = ?", (capture_id,)).fetchone()
@@ -655,7 +660,9 @@ class EzvizCloudClient:
                     self._status_by_serial[sn] = st_r["data"]
                 sc_r = await self.api_call("/api/lapp/device/scene/switch/status", {"deviceSerial": sn}, allow_error=True)
                 if str(sc_r.get("code")) == "200" and isinstance(sc_r.get("data"), dict):
-                    self._privacy_by_serial[sn] = bool(int(sc_r["data"].get("enable", 0)) == 1)
+                    flag = sc_r["data"].get("enable")
+                    if flag in (0, 1, "0", "1"):
+                        self._privacy_by_serial[sn] = bool(int(flag))
                 lt_r = await self.api_call("/api/lapp/device/light/switch/status", {"deviceSerial": sn}, allow_error=True)
                 if str(lt_r.get("code")) == "200" and isinstance(lt_r.get("data"), dict):
                     self._light_by_serial[sn] = bool(int(lt_r["data"].get("enable", 0)) == 1)
@@ -688,9 +695,7 @@ class EzvizCloudClient:
         dev = self._devices_by_serial[sn]
         cap_raw = self._capacity_by_serial.get(sn)
         st = self._status_by_serial.get(sn) or {}
-        priv = self._privacy_by_serial.get(sn)
-        if priv is None and isinstance(st.get("privacyStatus"), int) and st["privacyStatus"] in (0, 1):
-            priv = st["privacyStatus"] == 1
+        priv = self._privacy_state(sn)
         light = self._light_by_serial.get(sn)
         caps = normalize_capabilities(
             cap_raw,
@@ -715,11 +720,16 @@ class EzvizCloudClient:
             "presets": self.store.list_presets(camera_id),
         }
 
+    def _privacy_state(self, sn: str) -> bool | None:
+        flag = self._privacy_by_serial.get(sn)
+        if flag is not None:
+            return flag
+        status = (self._status_by_serial.get(sn) or {}).get("privacyStatus")
+        return bool(int(status)) if status in (0, 1, "0", "1") else None
+
     def is_privacy_enabled(self, camera_id: str) -> bool:
         sn = self.serial_for(camera_id)
-        if not sn:
-            return False
-        return bool(self._privacy_by_serial.get(sn) is True)
+        return bool(sn and self._privacy_state(sn) is True)
 
     def _require_serial(self, camera_id: str) -> str:
         sn = self.serial_for(camera_id)

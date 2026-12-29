@@ -28,7 +28,12 @@ def _check_same_origin(request: Request) -> None:
 
 @router.get("/api/scenes", dependencies=[Depends(auth.require_token)])
 async def list_scenes() -> list[dict[str, Any]]:
-    return container.scene_manager.list_scenes()
+    from app.admin_resources import scene_targets
+    from app.admin_policy import principal, allowed, scene_allowed
+    actor = principal()
+    return [{**scene, "device_ids": sorted(scene_targets(scene["id"]))}
+            for scene in container.scene_manager.list_scenes()
+            if not actor or actor["role"] == "super" or scene_allowed(actor, scene["id"], allowed())]
 
 
 @router.post("/api/scenes/{scene_id}/run", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])

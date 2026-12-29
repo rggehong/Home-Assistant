@@ -335,6 +335,7 @@ class EzvizService:
 
     async def probe_stream_info(self, camera_id: str, quality: str = "sub") -> dict[str, object]:
         """Read-only ffprobe of real video/audio codec & resolution (cached 5 min, zero credentials leaked)."""
+        self._assert_not_private(camera_id)
         q = "hd" if str(quality).lower() == "hd" else "sub"
         ckey = (camera_id, q)
         cached = self._stream_info_cache.get(ckey)

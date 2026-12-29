@@ -16,18 +16,27 @@
     const {planner,matches,dt,url}=window.pcPlanner;
     const {get,send,root,esc:e,query,id,key,go,toast,panel,confirm,refresh}=ctx;
     const workflows=key==="workflows",device=query.get("device");
+    const legacyWrite=ctx.principal?.id==="legacy";
     const [timers,catalog]=await Promise.all([get(api),get(api+"/catalog")]);
     if(!ctx.current())return;
-    const {button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,display,reorder,result,message,valid,paint,block}=planner(ctx,catalog);
+    const {button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe,known,links,linked,reorder,result,message,valid,paint,block}=planner(ctx,catalog);
     const legacyDevices=(catalog.devices||[]).filter(d=>d.device_type==="ac"||Object.hasOwn(legacyIds,d.device_id))
       .map(d=>({value:legacyIds[d.device_id]||d.device_id.replace(/^ac:/,""),label:d.name,device:d.device_id}));
     const legacyName=k=>legacyDevices.find(x=>x.value===k)?.label||"原设备";
     const card=(title,body,extra="")=>`<section class="plan-node"><div class="plan-head"><strong>${e(title)}</strong>${extra}</div>${body}</section>`;
-    const textFor=x=>x.type==="scene"||x.kind==="scene"?(catalog.scenes||[]).find(s=>s.id===x.scene_id)?.name||"执行场景":
-      x.type&&x.type!=="device_action"?nodeNames[x.type]||"未识别步骤":x.property?display(x):name(x.device_id)+" · "+(ops[x.action_type]||"控制");
+    const textFor=x=>(x.delay_seconds?"等待 "+x.delay_seconds+" 秒后 ":"")+describe(x);
+    const summarize=t=>{
+      const steps=t.workflow_nodes?.length?t.workflow_nodes:t.actions||[];
+      const period=t.schedule_kind==="weekly"?"周"+(t.weekdays||[]).map(n=>"一二三四五六日"[n]).join("、"):kinds[t.schedule_kind];
+      const time=t.schedule_kind==="countdown"&&t.countdown_minutes?t.countdown_minutes+" 分钟后":
+        t.schedule_kind==="once"&&t.formTime!=null?t.formTime.replace("T"," "):["once","countdown"].includes(t.schedule_kind)?dt(t.run_at):t.time_of_day;
+      return period+" "+(time||"待设置")+(t.entry_condition?"，当 "+describe(t.entry_condition)+" 时":"")+"，"+steps.map(textFor).join(" → ")+
+        (t.followup?"；"+t.followup.delay_minutes+" 分钟后 "+textFor(t.followup.action):"");
+    };
+    const duration=window.AdminGrid.duration;
     const route=key+(device?"?device="+url(device):"");
-    const newPath=key+"/new"+(device?"?device="+url(device):"");
     const mutate=async(path,body={},method="POST",ask)=>{
+      if(path.startsWith(legacy)&&!legacyWrite)return;
       if(ask&&!await confirm(ask))return;
       const r=await send(path,body,method);
       if(!ctx.current())return;
@@ -43,25 +52,26 @@
         workflows?[]:get(legacy),get(api+"/followups?status=pending"),get(api+"/checkpoints?status=pending"),get(api+"/runs?limit=60"),
         get(api+"/summary").catch(()=>null)
       ]);
-      const items=timers.filter(t=>!!t.workflow_nodes?.length===workflows&&matches(t,device));
-      const related=x=>items.some(t=>t.id===x.timer_id);
+      const items=timers.filter(t=>!!t.workflow_nodes?.length===workflows);
+      const related=x=>items.some(t=>t.id===x.timer_id&&matches(t,filter.source));
       const filter={q:"",type:"all",enabled:"all",tab:"list",task:"all",state:"all",source:device||""};
       let more;
-      const oldDraft={device_id:legacyDevices[0]?.value||"",action:"off",label:"",run_at:""};
+      const oldDraft={device_id:legacyDevices.find(d=>d.device===device)?.value||"",action:"off",label:"",run_at:""};
       function oldList(){
         const create=async()=>{
           if(!valid()||!oldDraft.device_id)return;
           if(!await confirm("新增一次性计划，会在指定时间操作真实设备，确认保存？"))return;
           await mutate(legacy,{...oldDraft,run_at:oldDraft.run_at+":00+08:00"});
         };
-        return block("一次性开关计划",'<div class="pc-toolbar">'+
+        return block("一次性开关计划",(legacyWrite?'<div class="pc-toolbar">'+
           select(oldDraft,"device_id","目标设备",legacyDevices,()=>oldDraft.action="off")+
           select(oldDraft,"action","动作",oldDraft.device_id===legacyIds.aupu?{off:"待机"}:{off:"关闭",on:"开启"})+
           input(oldDraft,"run_at","执行时间 · 北京时间","datetime-local","required")+
-          input(oldDraft,"label","备注","text","maxlength=60")+b("添加计划",create,"primary",!legacyDevices.length)+'</div>'+
-          table(["计划名称","设备","动作","执行时间","状态","操作"],old.filter(t=>!device||legacyDevices.some(d=>d.device===device&&d.value===t.device_id)).map(t=>row([
+          input(oldDraft,"label","备注","text","maxlength=60")+b("添加计划",create,"primary",!legacyDevices.length)+'</div>':
+          '<div class="pc-muted">只读权限 · 原一次性计划仅原家庭管理员可维护。</div>')+
+          table(["计划名称","设备","动作","执行时间","状态","操作"],old.filter(t=>!filter.source||legacyDevices.some(d=>d.device===filter.source&&d.value===t.device_id)).map(t=>row([
             e(t.label||"定时开关"),e(legacyName(t.device_id)),t.action==="on"?"开启":"关闭",dt(t.run_at),result(t.status),
-            t.status==="pending"?b("取消",()=>mutate(legacy+"/"+url(t.id),{},"DELETE","取消该计划？"),"danger"):"—"
+            legacyWrite&&t.status==="pending"?b("取消",()=>mutate(legacy+"/"+url(t.id),{},"DELETE","取消该计划？"),"danger"):"—"
           ]))));
       }
       function queues(){
@@ -75,19 +85,23 @@
       }
       function records(){
         const sources={timer:"定时触发",manual_run:"手动执行",retry:"失败重试",followup:"延时续跑"};
-        const details=x=>panel("本次执行明细","<p>"+(sources[x.source]||"来源未记录")+" · 重试 "+e(String(x.retry_count||0))+" 次</p>"+table(["节点","动作或判断","结果","失败原因"],(x.results||[]).map(s=>row([
-          nodeNames[s.node_type]||"任务步骤",message(s.detail||textFor(s.action||s)),s.ok===true?"正常":s.ok===false?"失败":"未确认",message(s.error||"—")
-        ]))));
+        const details=x=>panel("本次执行明细",'<div class="pc-stack"><p>'+(sources[x.source]||"来源未记录")+" · 重试 "+e(String(x.retry_count||0))+" 次 · 耗时 "+duration(x)+"</p>"+
+          "<p>"+dt(x.started_at)+" → "+dt(x.finished_at)+" · "+result(x.status)+" · "+(x.confirmed?"已确认":"无完整回读")+"</p>"+
+          (x.error?"<p>"+message(x.error)+"</p>":"")+table(["节点","动作或判断","结果","回读","失败原因"],(x.results||[]).map(s=>row([
+          nodeNames[s.node_type]||"任务步骤",message(s.detail||textFor(s.action||s)),s.ok===true?"正常":s.ok===false?"失败":"未知",s.confirmed===true?"确认":s.confirmed===false?"未确认":"—",message(s.error||"—")
+        ])))+"<h3>当前任务关联设备</h3>"+links(items.find(t=>t.id===x.timer_id))+"</div>",{wide:true});
         const records=runs.filter(x=>related(x)&&(filter.task==="all"||x.timer_id===filter.task)&&(filter.state==="all"||x.status===filter.state));
-        return block("最近运行记录",'<div class="pc-toolbar">'+select(filter,"task","按任务筛选",[{value:"all",label:"所有任务"},...items.map(t=>({value:t.id,label:t.name}))])+
-          select(filter,"state","执行结果",{all:"全部结果",success:"成功",partial_success:"部分成功",waiting_delay:"等待延时",failed:"失败",skipped:"已跳过"})+"</div>"+
+        const times=records.map(window.AdminGrid.elapsed).filter(Number.isFinite);
+        return block("最近运行记录",'<div class="pc-toolbar">'+select(filter,"task","按任务筛选",[{value:"all",label:"所有任务"},...items.filter(t=>matches(t,filter.source)).map(t=>({value:t.id,label:t.name}))])+
+          select(filter,"state","执行结果",{all:"全部结果",success:"成功",partial_success:"部分成功",waiting_delay:"等待延时",failed:"失败",skipped:"已跳过"})+
+          (times.length?"<small>筛选内平均耗时 "+Math.round(times.reduce((a,b)=>a+b,0)/times.length)+" ms · 最长 "+Math.max(...times)+" ms · "+times.length+" 条有记录</small>":"")+"</div>"+
           table(["任务","执行时间","耗时","结果","回执","失败原因","操作"],records.map(x=>row([
-          e(x.timer_name),dt(x.started_at),e(String(x.duration_ms??"—"))+" ms",result(x.status),x.confirmed?"已确认":"未确认",message(x.error||"—"),
+          e(x.timer_name),dt(x.started_at),duration(x),result(x.status),x.confirmed?"已确认":"未确认",message(x.error||"—"),
           b("明细",()=>details(x))+(["failed","partial_success"].includes(x.status)?b("重试",()=>mutate(api+"/runs/"+url(x.id)+"/retry",{},"POST","重试会重新执行设备动作，确认原指令未生效？"),"danger"):"")
         ]))));
       }
       function list(){
-        const rows=items.filter(t=>(filter.type==="all"||filter.type===t.schedule_kind)&&(filter.enabled==="all"||(filter.enabled==="pending"?t.enabled&&t.next_run_at:t.enabled===(filter.enabled==="yes")))).map(t=>{
+        const rows=items.filter(t=>matches(t,filter.source)&&(filter.type==="all"||filter.type===t.schedule_kind)&&(filter.enabled==="all"||(filter.enabled==="pending"?t.enabled&&t.next_run_at:t.enabled===(filter.enabled==="yes")))).map(t=>{
           const path=api+"/"+url(t.id);
           const steps=t.workflow_nodes?.length?t.workflow_nodes:t.actions||[];
           const week=t.schedule_kind==="weekly"?" · 周"+(t.weekdays||[]).map(n=>"一二三四五六日"[n]).join("、"):"";
@@ -95,23 +109,29 @@
           const tools=b("编辑",()=>go(key+"/"+url(t.id)))+b(t.enabled?"停用":"启用",()=>mutate(path+"/toggle",{enabled:!t.enabled},"POST",t.enabled?"暂停定时任务并取消挂起的后续动作和工作流恢复？":"启用定时任务？"))
             +b("更多",()=>{more=more===t?null:t;paint()});
           return row([
-            "<strong>"+e(t.name)+"</strong><small>"+(workflows?"跨设备工作流":"定时任务")+" · "+steps.length+" 步</small>",
+            "<strong>"+e(t.name)+"</strong><small>"+(workflows?"跨设备工作流":"定时任务")+" · "+steps.length+" 步</small><small>"+e(linked(t).map(d=>d.name).join("、"))+"</small>",
             '<span class="plan-steps">'+e(steps.map(textFor).join(" → "))+"</span>",
             e((kinds[t.schedule_kind]||"—")+week)+"<small>"+e(t.time_of_day||dt(t.run_at))+"</small>",
-            dt(t.last_run_at)+"<small>"+result(t.last_status)+(last?" · "+e(String(last.duration_ms??"—"))+" ms":"")+"</small>"+
+            dt(t.last_run_at)+"<small>"+result(t.last_status)+(last?" · "+duration(last):"")+"</small>"+
               (t.last_error?'<small>'+message(t.last_error)+'</small>':""),
             dt(t.next_run_at),ctx.badge(t.enabled?"已启用":"已停用",t.enabled?"green":"gray"),
             '<div class="plan-ops">'+tools+"</div>"+(more===t?'<div class="plan-ops">'+
+              b("关联",()=>panel("任务关联",'<div class="pc-stack"><p>'+e(summarize(t))+"</p><h3>关联设备</h3>"+links(t)+"</div>"))+
+              b("执行过程",()=>{filter.task=t.id;filter.state="all";filter.tab="records";paint()})+
               b("复制",()=>mutate(path+"/duplicate"))+b("立即执行",()=>mutate(path+"/run",{},"POST","将立即执行「"+t.name+"」，可能操作真实设备，是否继续？"),"danger")+
               b("删除",()=>mutate(path,{},"DELETE","删除任务及后续安排？"),"danger")+"</div>":"")
           ]);
         });
         return block(workflows?"跨设备工作流":"计划任务",'<div class="pc-toolbar">'+input(filter,"q","搜索","search",'placeholder="名称或目标设备"')+
-          select(filter,"source","关联设备",[{value:"",label:"全部设备"},...(catalog.condition_devices||catalog.devices||[]).map(d=>({value:d.device_id,label:d.name}))],v=>go(key+(v?"?device="+url(v):"")))+
+          select(filter,"source","关联设备",[{value:"",label:"全部设备"},...known.map(d=>({value:d.device_id,label:d.name}))],v=>{
+            filter.task="all";
+            oldDraft.device_id=legacyDevices.find(d=>d.device===v)?.value||"";
+            oldDraft.action="off";
+          })+
           select(filter,"type","周期",{all:"全部周期",...kinds})+select(filter,"enabled","状态",{all:"全部状态",yes:"已启用",no:"已停用",pending:"待执行"})+
-          (device?b("取消设备筛选",()=>go(key)):"")+'</div><div id="taskGrid">'+
+          b("重置",()=>{if(device)return go(key);Object.assign(filter,{q:"",type:"all",enabled:"all",source:"",task:"all",state:"all"});paint()})+'</div><div id="taskGrid">'+
           table(["任务名称","目标与动作","重复周期","上次执行","下次执行","状态","操作"],rows)+"</div>",
-          b(workflows?"新建工作流":"新建任务",()=>go(newPath),"primary"));
+          b(workflows?"新建工作流":"新建任务",()=>go(key+"/new"+(filter.source?"?device="+url(filter.source):"")),"primary"));
       }
       const tabs={list:workflows?"工作流列表":"任务列表",queue:"等待节点",records:"运行记录"};
       if(!workflows)tabs.legacy="一次性计划";
@@ -120,7 +140,14 @@
       render(()=>'<div class="plan-tabs">'+Object.entries(tabs).map(([k,v])=>b(v,()=>{filter.tab=k;paint()},filter.tab===k?"primary":"")).join("")+info+
         '<div class="plan-push"></div>'+b(workflows?"定时任务":"工作流管理",()=>go(workflows?"schedules":"workflows"))+'</div>'+
         ({list,legacy:oldList,queue:queues,records})[filter.tab](),
-        ()=>root.querySelectorAll("#taskGrid tbody tr").forEach(tr=>tr.hidden=!tr.textContent.toLowerCase().includes(filter.q.toLowerCase())));
+        ()=>{
+          const grid=root.querySelector("#taskGrid");
+          if(!grid)return;
+          const rows=[...grid.querySelectorAll("tbody tr")];
+          rows.forEach(tr=>tr.hidden=!tr.textContent.toLowerCase().includes(filter.q.trim().toLowerCase()));
+          grid.querySelector("[data-no-match]")?.remove();
+          if(!rows.some(tr=>!tr.hidden))grid.insertAdjacentHTML("beforeend",'<div class="pc-empty" data-no-match>无匹配任务</div>');
+        });
       return;
     }
 
@@ -262,8 +289,13 @@
       return `<div class="pc-box pc-toolbar"><strong>${existing?"编辑":"新建"}${workflows?"跨设备工作流":"定时任务"}</strong>
         <div class="plan-push"></div>${b("取消",()=>go(route))}${b("保存任务",save,"primary")}</div>
         <div class="task-layout">
-        <div class="pc-stack">${timing()}${templates()}</div>
+        <div class="pc-stack">${timing()}${block("执行预览",'<p id="taskPreview"></p>')}${templates()}</div>
         <div class="pc-stack">${block("触发前校验",start)}${block(workflows?"工作流编排":"执行顺序",steps)}${block("后续动作",follow)}</div></div>`;
+    },()=>{
+      const x={...draft};
+      if(!controls.useCondition)x.entry_condition=null;
+      if(!controls.useFollowup)x.followup=null;
+      root.querySelector("#taskPreview").textContent=summarize({...x,formTime:temp.run_at});
     });
   };
 })();

@@ -11,6 +11,7 @@ function fixture(route,url){
   if(p.startsWith("/api/")){
     const data={
       "/api/auth/status":{authenticated:true},
+      "/api/admin/me":{id:"legacy",username:"legacy",role:"super",name:"家庭管理员",all_devices:true,permissions:["device.view","device.control","device.configure","resource.manage","scene.run","automation.manage","timer.manage","data.read","data.export","system.manage","user.manage","role.manage","audit.read","video.live","video.playback","video.privacy","video.ptz","video.audio","video.capture","video.events","video.settings","health.read"]},
       "/api/system/diagnostics":{ok:true,platform:{device_count:2,online_count:1,offline_count:0,unknown_count:1}},
       "/api/capabilities":{devices:["甲","乙"].map(room=>({room,name:"空调",device_id:room,device_type:"ac"}))},
       "/api/automations/activity":{as_of:"2026-04-05T12:00:01+08:00",hours:{"2026-04-05 12":12},

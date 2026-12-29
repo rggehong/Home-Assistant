@@ -14,7 +14,10 @@ router = APIRouter()
 
 @router.get("/api/tv", dependencies=[Depends(auth.require_token)])
 async def tv_status() -> dict[str, Any]:
-    return await container.sony_tv.status()
+    state = await container.sony_tv.status()
+    from app.telemetry import observe
+    observe("tv", state)
+    return state
 
 
 @router.get("/api/tv/screenshot", dependencies=[Depends(auth.require_token)])

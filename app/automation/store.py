@@ -355,8 +355,10 @@ class AutomationStore:
                         now,
                     ),
                 )
-                conn.commit()
                 row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (aid,)).fetchone()
+                from app.admin_policy import bind
+                bind("automation", aid, self._row_to_rule(row), new=True)
+                conn.commit()
                 return self._row_to_rule(row)
 
     def update_rule(self, automation_id: str, payload: AutomationRuleUpdate) -> dict[str, Any] | None:
@@ -422,8 +424,10 @@ class AutomationStore:
                         automation_id,
                     ),
                 )
-                conn.commit()
                 row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (automation_id,)).fetchone()
+                from app.admin_policy import bind
+                bind("automation", automation_id, self._row_to_rule(row), new=False)
+                conn.commit()
                 return self._row_to_rule(row)
 
     def duplicate_rule(self, automation_id: str) -> dict[str, Any] | None:
@@ -465,8 +469,10 @@ class AutomationStore:
                         now,
                     ),
                 )
-                conn.commit()
                 row = conn.execute("SELECT * FROM automations WHERE automation_id = ?", (new_id,)).fetchone()
+                from app.admin_policy import bind
+                bind("automation", new_id, self._row_to_rule(row), new=True)
+                conn.commit()
                 return self._row_to_rule(row)
 
     def rule_execution_stats(self) -> dict[str, dict[str, Any]]:
