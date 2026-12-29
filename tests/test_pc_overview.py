@@ -45,3 +45,30 @@ class DesktopActivityTests(RouteCase):
         self.assertEqual(result["recent"][0]["duration_ms"], 150)
         self.assertEqual(set(result["recent"][0]), {"name", "started_at", "status", "duration_ms"})
         self.assertNotIn("private", str(result))
+
+
+
+class DesktopWorkspaceTests(RouteCase):
+    async def test_admin_deep_links_use_only_admin_shell(self):
+        for url in ("/admin", "/admin/devices/tv", "/admin/video", "/admin/rules/new"):
+            with self.subTest(url=url):
+                headers, raw = await self.request("GET", url, headers={})
+                self.assertIn("no-store", headers["cache-control"])
+                self.assertIn(b"/static/admin/shell.js", raw)
+                self.assertNotIn(b"/desktop", raw)
+                self.assertNotIn(b"<iframe", raw)
+
+    async def test_connectivity_is_authenticated_cached_only(self):
+        url = "/api/system/connectivity"
+        with (
+            patch.object(container.alert_monitor, "cached_connectivity", return_value={"tv": False}) as read,
+            patch.object(container.registry, "cached", return_value=[
+                {"id": "a", "online": True}, {"id": "b", "online": None}
+            ]) as cached,
+        ):
+            await self.api("GET", url, headers={}, status=401)
+            read.assert_not_called()
+            cached.assert_not_called()
+            self.assertEqual(await self.api("GET", url, headers=self.session()), {"tv": False, "ac:a": True})
+            cached.assert_called_once_with()
+            read.assert_called_once_with()

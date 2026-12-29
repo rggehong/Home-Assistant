@@ -1,6 +1,9 @@
 .pc .plan-root {min-width:0}
 .pc .plan-root :is(.pc-stack,.pc-box,.pc-field,.pc-scroll) {min-width:0}
-.pc .plan-root .pc-box {display:grid;gap:16px;align-content:start}
+.pc .plan-root .pc-box:not(.pc-toolbar) {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}
+.pc .plan-root>.pc-box.pc-toolbar {align-items:end}
+.pc .plan-root>.pc-box.pc-toolbar .pc-field {flex:1 1 140px;max-width:245px}
+.pc .plan-root>.pc-box.pc-toolbar .plan-check {align-self:end}
 .pc .plan-root .pc-box>.pc-toolbar {align-items:end}
 .pc .plan-head,.pc .plan-ops,.pc .plan-days {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .pc .plan-head {justify-content:space-between;gap:10px}
@@ -32,7 +35,12 @@
 .pc .plan-root #ruleCheck {font-size:13px;color:var(--pc-muted);overflow-wrap:anywhere}
 .pc .plan-root .plan-node.plan-current {border-color:var(--pc-brand)}
 .pc .plan-root #ruleFocus {display:grid;gap:4px;font-size:13px}
-.pc .plan-root #ruleFocus button {text-align:left;background:none;border:0;padding:5px 0;color:var(--pc-brand);cursor:pointer;overflow-wrap:anywhere}
+.pc .plan-root #ruleFocus button {justify-content:start;text-align:left;background:none;border:0;padding:5px 0;color:var(--pc-brand);cursor:pointer;overflow-wrap:anywhere}
+.pc .plan-root .plan-clock {display:block;width:100%;height:8px;border-radius:4px;background:var(--pc-line);stroke:none;fill:var(--pc-brand)}
+.pc .plan-root .plan-hours {display:flex;justify-content:space-between;font-size:11px;color:var(--pc-muted);margin-top:4px}
+.pc .plan-root .plan-days .plan-ops {width:100%;gap:6px}
+.pc .plan-root .plan-days .pc-btn {font-size:12px;padding:0 6px}
+.pc .plan-root .pc-toolbar .pc-field:has(select) {max-width:215px}
 .pc .plan-root #ruleFocus button:hover {text-decoration:underline}
 @media(max-width:1200px){
  .pc .plan-layout {grid-template-columns:195px minmax(0,1fr)}

@@ -85,6 +85,9 @@
     stack.push("pc-panel",destroyPanel);sheet.showModal();
     return box;
   }
+  sheet.onkeydown=e=>{
+    if(e.key==="Escape"&&!e.isComposing){e.preventDefault();e.stopPropagation();close()}
+  };
   sheet.oncancel=e=>{e.preventDefault();close()};
   sheet.onclick=e=>{if(e.target===sheet)close()};
   function toast(message,bad=false){
@@ -263,7 +266,7 @@
         await ui.render(diag,ctx.current);
       }
       if(!ctx.current())return;
-      stamp.textContent=document.body.dataset.snapshot?"脱敏快照 · "+document.body.dataset.snapshot:"更新于 "+new Date().toLocaleTimeString("zh-CN");
+      stamp.textContent=document.body.dataset.snapshot?document.body.dataset.snapshot:"更新于 "+new Date().toLocaleTimeString("zh-CN");
       if(y)window.scrollTo(0,y);
     }catch(err){
       if(!ctx.current())return;

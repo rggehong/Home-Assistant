@@ -84,7 +84,10 @@
         +button("移除",()=>{list.splice(i,1);paint()},"danger",list.length<=min)+'</div>';
     }
     function days(o,zero=false){
-      return '<div class="plan-days">'+weekdays.map(({label,value})=>{
+      const preset=(title,set)=>button(title,()=>{o.weekdays=zero?set.map(n=>n-1):set;paint()});
+      return '<div class="plan-days"><div class="plan-ops">'+
+        preset("每天",[1,2,3,4,5,6,7])+preset("工作日",[1,2,3,4,5])+preset("周末",[6,7])+
+        (zero?"":"<small>不选则每天</small>")+"</div>"+weekdays.map(({label,value})=>{
         const v=zero?value-1:value;
         return `<label><input type="checkbox" ${o.weekdays?.includes(v)?"checked":""} data-plan="${bind(n=>{
           o.weekdays=n.checked?[...(o.weekdays||[]),v]:o.weekdays.filter(d=>d!==v);preview();
@@ -96,7 +99,7 @@
     const available=mode=>(mode==="write"?devices:sources).filter(d=>props(d,mode).length);
     const name=id=>[...devices,...sources].find(x=>x.device_id===id)?.name||"未识别设备";
     const property=o=>[...devices,...sources].filter(x=>x.device_id===o.device_id).flatMap(x=>x.properties||[]).find(p=>p.key===o.property);
-    const options=p=>p?.options?.length?p.options:p?.type==="bool"?[{value:true,label:"开启"},{value:false,label:"关闭"}]:[];
+    const options=p=>p?.options?.length?p.options:["bool","boolean"].includes(p?.type)?[{value:true,label:"开启"},{value:false,label:"关闭"}]:[];
     const display=o=>{
       const p=property(o);
       const one=v=>options(p).find(x=>x.value===v)?.label??(typeof v==="boolean"?(v?"开启":"关闭"):v??"未选择");
@@ -176,18 +179,22 @@
     }
     if(!id){
       const [summary,merges]=await Promise.all([get(api+"/status/summary"),get(api+"/merges")]);
-      const filter={q:"",enabled:"all",category:""};
+      const filter={q:"",enabled:"all",category:"",source:device||""};
+      const lookup=(cap.devices||[]).map(d=>({value:d.device_id,label:d.name}));
+      const labelFor=r=>[r.name,r.description,r.category,...lookup.filter(d=>matches(r,d.value)).map(d=>d.label)].join(" ").toLowerCase();
+      const searchable=rules.map(labelFor);
       const categories=[{label:"全部分组",value:""},...Array.from(new Set(rules.map(r=>r.category||"通用")),label=>({value:label,label}))];
       const templates=(cap.semantics?.templates||[]).filter(t=>t.rule);
       function list(){
-        const items=rules.filter(r=>matches(r,device)&&(!filter.category||filter.category===(r.category||"通用"))&&(filter.enabled==="all"||r.enabled===(filter.enabled==="yes")));
+        const items=rules.filter(r=>matches(r,filter.source)&&(!filter.category||filter.category===(r.category||"通用"))&&(filter.enabled==="all"||r.enabled===(filter.enabled==="yes")));
         return block("规则管理",`<div class="pc-toolbar">${input(filter,"q","搜索规则","search",'placeholder="名称、分组或设备"')}${select(filter,"enabled","状态",{all:"全部状态",yes:"已启用",no:"已停用"})}
+          ${select(filter,"source","关联设备",[{value:"",label:"全部设备"},...lookup])}
           ${select(filter,"category","分组",categories)}
           ${device?b("取消设备筛选",()=>go("rules")):""}${b("合并所选",merge)}${b("执行记录",()=>go("executions"))}
         </div><div id="rulesGrid">${table(["选择","规则名称","触发来源","优先级","上次执行","状态","操作"],items.map(r=>{
           const path=urlFor(r),i=rules.indexOf(r);
           return row([
-            `<input type="checkbox" aria-label="选择 ${e(r.name)}" ${ids.has(r.automation_id)?"checked":""} data-plan="${bindId(r)}">`,
+            `<input type="checkbox" data-rule-index="${i}" aria-label="选择 ${e(r.name)}" ${ids.has(r.automation_id)?"checked":""} data-plan="${bindId(r)}">`,
             `<strong>${e(r.name)}</strong><small>${e(r.category||"通用")} · 执行 ${e(String(r.stats?.run_count??"—"))} 次</small>`+
             (r.conflicts?.length?b(r.conflicts.length+" 项冲突",()=>panel("冲突提示",r.conflicts.map(message).join("<br>"))):""),
             e(names(r)),e(String(r.priority??"—")),dt(r.last_triggered_at)+"<br>"+result(r.last_status),ctx.badge(r.enabled?"已启用":"已停用",r.enabled?"green":"gray"),
@@ -198,9 +205,9 @@
               +b("关联",()=>panel("规则关联",(r.relationships||[]).map(x=>message(x.message)).join("<br>")||"无关联"))
               +b("删除",()=>mutate(path,{},"DELETE","永久删除此规则并取消延时任务？"),"danger")+"</div>":"")
           ]);
-        }))}</div>`,b("新建规则",()=>go("rules/new"+(device?"?device="+url(device):"")),"primary"))+
+        }))}</div>`,`<small>共 ${rules.length} 条 · 启用 ${rules.filter(r=>r.enabled).length} 条 · 延时中 ${(summary.pending_tasks||[]).length} 项</small>`+b("新建规则",()=>go("rules/new"+(filter.source?"?device="+url(filter.source):"")),"primary"))+
           (templates.length?block("规则模板",'<div class="plan-ops">'+templates.map(t=>b(t.name,()=>go("rules/new?template="+url(t.id)))).join("")+"</div>"):"")+
-          block("待处理延时",table(["关联规则","设备","计划时间","操作"],(summary.pending_tasks||[]).filter(t=>matches(t,device)).map(t=>{
+          block("待处理延时",table(["关联规则","设备","计划时间","操作"],(summary.pending_tasks||[]).filter(t=>matches(t,filter.source)).map(t=>{
             const prefix=api+"/tasks/"+url(t.task_id);
             return row([e(rules.find(r=>r.automation_id===t.automation_id)?.name||"—"),e(name(t.device_id)),dt(t.scheduled_at),
               b("延长 5 分钟",()=>mutate(prefix+"/extend",{extend_seconds:300},"POST","延长 5 分钟？"))+b("取消",()=>mutate(prefix+"/cancel",{},"POST","取消该延时任务？"),"danger")]);
@@ -209,7 +216,9 @@
       }
       let extra;
       const bindId=r=>bind(n=>n.checked?ids.add(r.automation_id):ids.delete(r.automation_id));
-      render(list,()=>root.querySelectorAll("#rulesGrid tbody tr").forEach(tr=>{tr.hidden=!tr.textContent.toLowerCase().includes(filter.q.trim().toLowerCase())}));
+      render(list,()=>root.querySelectorAll("#rulesGrid [data-rule-index]").forEach(n=>{
+        n.closest("tr").hidden=!searchable[n.dataset.ruleIndex].includes(filter.q.trim().toLowerCase());
+      }));
       return;
     }
 
@@ -230,7 +239,20 @@
     const wrap=body=>'<div class="plan-node">'+body+"</div>";
     const reset=(o,fields)=>{Object.keys(o).forEach(k=>{if(k!=="id")delete o[k]});Object.assign(o,fields)};
     const timeControls=w=>fields(input(w,"start_time","开始","time","required"),input(w,"end_time","结束（可跨午夜）","time","required"),
-      input(w,"date_start","生效日期","date"),input(w,"date_end","截止日期","date"))+days(w);
+      input(w,"date_start","生效日期","date"),input(w,"date_end","截止日期","date"))+days(w)+
+      '<div data-time-bar aria-hidden="true"></div>';
+    function drawWindows(){
+      const minutes=t=>{const [h,m]=t.split(":");return Number(h)*60+Number(m)};
+      const range=(x,to)=>'<rect x="'+x+'" width="'+(to-x)+'" height="8"/>';
+      root.querySelectorAll("[data-time-bar]").forEach(bar=>{
+        const times=bar.previousElementSibling.previousElementSibling;
+        const start=minutes(times.querySelector("[name=start_time]").value);
+        const end=minutes(times.querySelector("[name=end_time]").value);
+        const disabled=bar.closest(".plan-node").querySelector("input[name=enabled]")?.checked===false;
+        bar.innerHTML=!Number.isFinite(start+end)||disabled?"":'<svg class="plan-clock" viewBox="0 0 1440 8" preserveAspectRatio="none">'+
+          (start<end?range(start,end):range(0,end)+range(start,1440))+'</svg><div class="plan-hours"><span>0 时</span><span>6 时</span><span>12 时</span><span>18 时</span><span>24 时</span></div>';
+      });
+    }
     function windows(o){
       if(!o.time_windows?.length){
         return timeControls(o)+b("增加时段",()=>{
@@ -265,17 +287,17 @@
       switch(a.type){
         case "execute_scene":return scene(a);
         case "delay":return number(a,"delay_seconds","延时（秒）",1,86400)+actionRows(a.then_actions||=[],"到期执行");
-        case "wait_until":return number(a,"timeout_seconds","等待上限（秒）",1,3600)+conditions(a.wait_condition||=group())+actionRows(a.then_actions||=[],"满足时执行")+actionRows(a.else_actions||=[],"超时时执行");
+        case "wait_until":return number(a,"timeout_seconds","等待上限（秒）",1,120)+conditions(a.wait_condition||=group())+actionRows(a.then_actions||=[],"满足时执行")+actionRows(a.else_actions||=[],"超时时执行");
         case "condition":return conditions(a.condition||=group())+actionRows(a.then_actions||=[],"满足时执行")+actionRows(a.else_actions||=[],"否则执行");
-        case "action_group":case "parallel":return actionRows(a.actions||=[],"组内动作");
+        case "action_group":case "parallel":return actionRows(a.actions||=[],"组内动作",a.type==="parallel"?4:Infinity);
         case "cancel_task":return select(a,"target_automation_id","取消哪条规则的延时",rules.map(r=>({value:r.automation_id,label:r.name})))+input(a,"cancel_reason","取消原因");
         case "notify":a.notify_event??="always";return notify(a,"notify_event");
         default:return fields(target(a,"write",["device_on","device_off"].includes(a.type)))+
           fields(check(a,"skip_if_already_active","已开启时跳过"),check(a,"claim_ownership","记录本规则操作"),check(a,"require_ownership","仅恢复本规则操作"));
       }
     }
-    function actionRows(items,title){
-      return subtitle(title,b("＋ 动作",()=>add(items,newAction("device_set_value"))))+items.map((a,i)=>wrap(subtitle("步骤 "+(i+1),reorder(items,i))
+    function actionRows(items,title,max=Infinity){
+      return subtitle(title,b("＋ 动作",()=>add(items,newAction("device_set_value")),"",items.length>=max))+items.map((a,i)=>wrap(subtitle("步骤 "+(i+1),reorder(items,i))
         +select(a,"type","动作类型",actions,type=>reset(a,newAction(type)))+actionParams(a))).join("");
     }
 
@@ -292,6 +314,9 @@
     };
     function prepare(o){
       if(!o||typeof o!=="object")return;
+      if(o.date_start&&o.date_end&&o.date_start>o.date_end)throw Error("生效日期不能晚于截止日期");
+      if(["parallel","action_group"].includes(o.type)&&!o.actions?.length)throw Error("请至少添加一项组内动作");
+      if(o.type==="parallel"&&o.actions?.length>4)throw Error("并行动作最多四项，请拆分执行");
       if(["AND","OR","NOT"].includes(o.operator)&&!o.children?.length&&o!==draft.conditions)throw Error("请补充空分组内的条件或移除分组");
       if(o.type==="delay"){
         if(!o.then_actions?.length)throw Error("请补充延时到期的执行动作");
@@ -376,6 +401,7 @@
         </div>
       </div>`,()=>{
         inspect();
+        drawWindows();
         root.querySelector("#rulePreview").textContent="当 "+(draft.triggers.map(say).join(" 或 ")||"未设置触发")+(say(draft.conditions)?"，且 "+say(draft.conditions):"")+"，则 "+(draft.actions.map(say).join(" → ")||"未设置动作");
         root.querySelector("#ruleCheck").textContent="保存前会校验冲突";
         root.querySelectorAll("[data-source]").forEach(n=>n.hidden=!n.textContent.toLowerCase().includes(palette.search.toLowerCase()));

@@ -57,14 +57,14 @@
       ${facts(ctx,[["运行时长",Math.floor(d.uptime_seconds/3600)+" 时 "+Math.floor(d.uptime_seconds%3600/60)+" 分"],["进程内存",r.rss_mb==null?"—":r.rss_mb+" MiB"],["文件描述符",r.fd_count],["诊断接口耗时",elapsed+" ms"]])}
       <div class="pc-split">
       ${list("任务调度",[["定时中心",t.scheduler_running===true?"运行中":t.scheduler_running===false?"未运行":"—"],["启用任务",t.enabled_count],["今日待执行",t.today_pending_count],["启用规则",s.automation_enabled],["旧版计划",s.legacy_schedules]])}
-      ${list("运行环境",[["设备适配器",d.adapters?.count],["工作线程",r.thread_count],["异步任务",r.asyncio_task_count],["进程编号",r.pid],["空调在线",d.ac_registry?.online]])}
+      ${list("运行环境",[["进程 CPU · 启动至今单核均值",r.cpu_mean_pct==null?"—":r.cpu_mean_pct+"%"],["设备适配器",d.adapters?.count],["工作线程",r.thread_count],["异步任务",r.asyncio_task_count],["进程编号",r.pid],["空调在线",d.ac_registry?.online]])}
+      ${list("业务读取 · 非完整性检查",[["定时中心摘要",typeof t.total_count==="number"?"读取正常":"未取得"],["规则库计数",typeof s.automation_rules==="number"?"读取正常":"未取得"]])}
       ${list("数据库文件 · 容量",(d.databases||[]).map(x=>[x.name,x.size_kb+" KiB"]))}
-      ${list("已注册适配器",(d.adapters?.items||[]).map(x=>[x.brand||x.adapter_id,x.display_name||x.device_type||"已注册"]))}
+      ${list("已注册适配器",(d.adapters?.items||[]).map(x=>[x.brand||"设备适配器",x.display_name||"已注册"]))}
       </div></div>`;
   };
   pages.diagnostics=async ctx=>{
-    const [devices,samples,acs]=await Promise.all([ctx.catalog(),ctx.get("/api/system/connectivity"),ctx.get("/api/devices?refresh=false")]);
-    for(const d of acs)samples["ac:"+d.id]=d.online;
+    const [devices,samples]=await Promise.all([ctx.catalog(),ctx.get("/api/system/connectivity")]);
     const {esc:e}=ctx;
     grid(ctx,"连接与能力检查",["设备","房间","缓存状态","登记属性","已验证写属性","查看"],devices.map(d=>{
       const v=samples[d.device_id],label=v===true?"在线":v===false?"离线":"未知";

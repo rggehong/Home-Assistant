@@ -55,7 +55,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
 
   // Keep one action in flight per detail; stale DOM and aborted routes cannot send.
   async function run(node){
-    if(busy||!node||!current()||!root.contains(node)||node.disabled)return;
+    if(busy||!node||!current()||!root.contains(node)||node.disabled||node.querySelector?.('button[type="submit"]:disabled'))return;
     const fn=buttons.get(node.dataset.act);
     if(!fn)return;
     busy=true;
@@ -73,7 +73,17 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   ctx.on(root,"submit",e=>{e.preventDefault();run(e.target)});
   async function load(scan=false){
     const fresh=["water-heater","hood","oven"].includes(kind)?"?refresh=true":kind==="xiaomi-scale"&&scan?"?scan_seconds=4":"";
-    const response=await get(endpoint+fresh);
+    let response;
+    try{
+      response=await get(endpoint+fresh);
+    }catch(err){
+      if(current()&&d){
+        buttons.clear();
+        root.innerHTML=section("状态待核实",note("读取设备状态失败，已暂停控制。请稍后用顶部刷新按钮重新加载。"));
+        return;
+      }
+      throw err;
+    }
     if(!current())return;
     d=response;received=Date.now();
     if(kind==="aupu")timers=list(await get("/api/schedules").catch(()=>null));
@@ -83,9 +93,9 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     if(!current())return;
     ready=d.online===true && d.configured!==false && !d.stale && d.can_write!==false;
     buttons.clear();
-    const online=kind==="ais-light"?d.connected:d.online;
+    const online=kind==="ais-light"?d.connected:kind==="purifier"&&!purifierTelemetry(d).online&&d.online!==false?null:d.online;
     const live=kind==="tmall"?ctx.badge("局域网检测","blue"):
-      ctx.badge(d.stale?"状态过期":d.configured===false?"待配置":state(online,"在线","离线"),ready?"green":"gray");
+      ctx.badge(d.stale?"状态过期":d.configured===false?"待配置":state(online,"在线","离线"),online===true&&!d.stale&&d.configured!==false?"green":"gray");
     root.innerHTML=`<div class="pc-controls">
       <div class="pc-control-head wide">${live}<span>${h(d.model||spec.name)}</span>
       <span class="pc-muted">读取于 ${new Date(received).toLocaleTimeString("zh-CN")}</span>
@@ -105,7 +115,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     }catch{
       if(current()){
         toast("未获得操作结果，请刷新核实，未自动重试。",true);
-        if(kind==="purifier")root.replaceChildren();
+        if(kind==="purifier")root.textContent="正在核实净水机状态…";
         await load();
       }
       return;
@@ -115,13 +125,13 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     if(kind==="purifier"){
       const s=reply?.status, ctrl=s?.control;
       const read=key==="heating"?ctrl?.heating:ctrl?.[key]?.value;
-      const ok=s && purifierTelemetry(s).online && !ctrl?.pending &&
+      const ok=s && purifierTelemetry(s).online && typeof ctrl?.heating==="boolean" && !ctrl.pending &&
         !ctrl?.[key]?.pending && read===payload[key];
       warn=true;
       if(ok&&["confirmed","unchanged"].includes(reply.result)){
         warn=false;notice=reply.result==="unchanged"?"设备原本已是目标值。":"净水机已确认目标值。";
       }else notice=reply?.result==="rejected"?"设备拒绝本次调整。":"净水机结果待确认，请勿重复操作。";
-      root.replaceChildren();
+      root.textContent="正在核实净水机状态…";
     }else if(reply?.command_confirmed===false||reply?.confirmed===false||reply?.ok===false){
       notice="设备未确认，请核实状态。";warn=true;
     }else if(suffix==="/timed-mode"){
@@ -140,6 +150,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     const speeds=[["auto","自动"],["low","低风"],["medium_low","中低"],["medium","中风"],["medium_high","中高"],["high","高风"]];
     const speed=String(d.fan_speed||"").replace(/([a-z])([A-Z])/g,"$1_$2").toLowerCase();
     const wind=(key,title,items)=>{
+      items=[["default","默认","Default"],...items];
       const choices=items.filter(([opt])=>list(c[key]).includes(opt));
       const v=items.find(([, ,raw])=>raw===d[key])?.[0]??d[key];
       return choices.length?pick(key,title,choices,v):"";
@@ -162,24 +173,36 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   function tv(){
     const remote=keys=>group(keys.map(([remote,label])=>button(label,()=>command({remote}),!ready)).join(""));
     const apps=[["bilibili","bilibili"],["iqiyi","爱奇艺"],["iptv","IPTV 直播"],["netease","网易云"]];
-    async function foreground(){
+    async function foreground(target=root.querySelector("[data-now]")){
       const info=await get(endpoint+"/foreground");
-      if(current())root.querySelector("[data-now]").textContent=info.available?(info.name||"已连接"):"前台应用不可用";
+      if(current()&&target.isConnected)target.textContent=info.available?(info.name||"已连接"):"前台应用不可用";
     }
-    async function screenshot(){
-      const box=ctx.panel("电视画面",'<div class="pc-tvpreview">正在获取画面…</div>',{wide:true});
-      const img=new Image();
-      img.alt="当前电视画面";
-      img.onload=()=>{if(current()&&box.isConnected)box.querySelector(".pc-tvpreview").replaceChildren(img)};
-      img.onerror=()=>{if(current()&&box.isConnected)box.querySelector(".pc-tvpreview").textContent="画面不可用，可查询前台应用。"};
-      img.src=endpoint+"/screenshot?t="+Date.now();
+    function screenshot(){
+      let img;
+      const box=ctx.panel("电视画面",'<div class="pc-stack"><div class="pc-toolbar"><b>前台应用</b><span>正在读取…</span><button type="button" class="pc-btn">刷新画面</button></div><div class="pc-tvpreview"></div>'+
+        note("单帧截图，受版权保护的内容可能显示为黑屏。")+"</div>",{wide:true,onClose:()=>img?.removeAttribute("src")});
+      const preview=box.querySelector(".pc-tvpreview");
+      const refresh=box.querySelector("button");
+      refresh.onclick=()=>{
+        if(refresh.disabled||!current())return;
+        refresh.disabled=true;
+        const app=box.querySelector("span");
+        foreground(app).catch(()=>{app.textContent="前台应用不可用"});
+        preview.textContent="正在获取画面…";
+        img=new Image();
+        img.alt="当前电视画面";
+        img.onload=()=>{refresh.disabled=false;if(current()&&preview.isConnected)preview.replaceChildren(img)};
+        img.onerror=()=>{refresh.disabled=false;if(current()&&preview.isConnected)preview.textContent="画面不可用，请检查电视调试连接。"};
+        img.src=endpoint+"/screenshot?t="+Date.now();
+      };
+      refresh.onclick();
     }
     return section("电视状态",stats([["电源",d.online?state(d.power,"播放中","待机"):"未知"],["信号源",d.input_title],
       ["音量",d.volume],["静音",state(d.mute)]]),true)+
       section("信号源与应用",toggle("power","电视电源",undefined,!d.configured)+
         (list(d.inputs).length?pick("input_uri","切换信号源",d.inputs.map(x=>[x.uri,x.title+(x.connected?"":"（未连接）")])):"")+
         row("打开应用",apps.map(([key,label])=>button(label,()=>command({},d.power?"":"此操作将开机并启动应用，继续吗？","/apps/"+key),!d.configured)).join(""))+
-        row("前台应用",'<span data-now></span>'+button("查询",foreground,!ready)+button("获取画面",screenshot,!ready)))+
+        row("前台应用",'<span data-now></span>'+button("查询",()=>foreground(),!ready)+button("获取画面",screenshot,!ready)))+
       section("常用操作",remote([["up","上"],["down","下"],["left","左"],["right","右"],["confirm","确定"]])+
         remote([["home","主页"],["back","返回"],["settings","设置"],["menu","菜单"],["input","输入"]])+
         remote([["volume_down","音量 −"],["volume_up","音量 +"],["mute","静音切换"]])+
@@ -194,8 +217,8 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     }).join("");
     return section("工作模式",`<div class="pc-domodes">${modeBtns}</div>`+
       note("切换模式或待机会取消当前定时；右侧按钮仅为对应模式启用 30 分钟。"))+
-      section("设备状态",stats([["运行模式",d.mode_name],["定时关闭",active?.run_at]])+
-        toggle("light","主照明"))+miSetup();
+      section("设备状态",stats([["运行模式",d.mode_name],["定时关闭",active?.run_at?new Date(active.run_at).toLocaleString("zh-CN"):null]])+
+        toggle("light","主照明")+(typeof d.external_light==="boolean"?toggle("external_light","外接照明"):""))+miSetup();
   }
 
   function plug(){
@@ -256,10 +279,14 @@ window.AdminControls = async function AdminControls(ctx, spec) {
 
   function tmall(){
     const speakers=list(d.devices);
-    return section("音箱连接",stats(speakers.map(x=>[x.name,state(x.online,"在线","离线")]))+
+    return section("音箱连接",stats(speakers.map((x,i)=>[x.name||"音箱 "+(i+1),state(x.online,"在线","离线")]))+
       note("局域网连通不等于设备可控，不提供未授权的音箱控制。"))+
       section("语音桥接",stats([["技能授权配置",state(d.voice_bridge?.configured,"已配置","未配置")]])+
-      note("仅展示已有语音技能的配置状态，不代表可控制账号下其他灯具。"));
+      note("仅展示已有语音技能的配置状态，不代表可控制账号下其他灯具。")+
+      row("AliGenie 技能平台",button("复制配置地址",async()=>{
+        await navigator.clipboard.writeText("https://open.bot.tmall.com/");
+        toast("已复制技能平台地址。");
+      })));
   }
   function aisLight(){
     const writable=d.connected===true&&d.paired===true&&d.bonded===true;
@@ -277,7 +304,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   }
   function heater(){
     const has=k=>list(d.capabilities).includes(k);
-    const safe=d.control_ready===true && !d.fault_code && d.machine_safe!==false && d.gas_safe!==false;
+    const safe=ready && d.control_ready===true && d.fault_code==null && d.machine_safe!==false && d.gas_safe!==false;
     const flag=(key,label)=>has(key)?toggle(key,label,x=>change(key,x,"确认"+(x?"开启":"关闭")+label+"？"),!safe):"";
     const modes=[[0,"标准模式"],[1,"厨房模式"],[2,"夏季淋浴"],[3,"冬季泡澡"]];
     return section("热水器状态",stats([["进水温度",value(d.current_temperature," ℃")],["目标温度",value(d.target_temperature," ℃")],
@@ -387,6 +414,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       },"保存偏好",!preferences.display_unit))+
       section("历史趋势",choices("days","统计范围",[[7,"7 天"],[30,"30 天"],[90,"90 天"],[365,"1 年"]],days,async x=>{days=x;await load()},false)+
         stats([["记录数",summary.count],["平均值",metric(summary.average_kg)],["变化",metric(summary.change_kg)],["最低",metric(summary.min_kg)],["最高",metric(summary.max_kg)]])+
+        (summary.count>points.length?note("图表和列表展示最近 "+points.length+" 条，导出包含所选时段的完整记录。"):"")+
         curve+(rows?`<div class="pc-scroll pc-weight-log"><table><thead><tr><th>测量时间</th><th>记录值</th></tr></thead><tbody>${rows}</tbody></table></div>`:note("该时段暂无有效读数。"))+
         group(["csv","json"].map(x=>button("导出 "+x.toUpperCase(),()=>download(x))).join("")),true);
   }

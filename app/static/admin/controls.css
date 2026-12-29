@@ -2,6 +2,9 @@
 .pc .pc-controls .wide {grid-column:1/-1}
 .pc .pc-control-head {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .pc .pc-control-head button {margin-left:auto}
+.pc [aria-busy="true"]>.pc-controls {cursor:progress}
+.pc [aria-busy="true"]>.pc-controls .pc-btn {cursor:wait}
+.pc .pc-control-note {line-height:1.7;overflow-wrap:anywhere}
 .pc .pc-controls .pc-control-box {display:grid;align-content:start;gap:12px}
 .pc .pc-controls .pc-control-box h3,.pc .pc-controls summary {font-size:15px;font-weight:600}
 .pc .pc-controls details:not([open]) {display:block}
@@ -14,7 +17,7 @@
 .pc .pc-controls .pc-btn:disabled[aria-pressed="true"] {cursor:default}
 .pc .pc-controls .pc-btn:not(:disabled,[aria-pressed="true"]):hover {color:var(--pc-brand);border-color:currentColor}
 .pc .pc-dometrics,.pc .pc-domore {display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin:0}
-.pc .pc-dometrics div {overflow-wrap:anywhere}
+.pc .pc-dometrics div,.pc .pc-control-head span {overflow-wrap:anywhere;min-width:0}
 .pc .pc-dometrics dt {font-size:13px;color:var(--pc-muted)}
 .pc .pc-dometrics dd {font-size:18px;font-weight:600;margin:5px 0 0}
 .pc .pc-domore {grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px 30px}

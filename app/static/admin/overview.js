@@ -131,7 +131,9 @@ window.mountAdminOverview = ui => {
     const [caps,data]=await Promise.all(["/api/capabilities","/api/automations/activity"].map(path=>request(path).catch(()=>null)));
     if(!current())return;
     const devices=(caps?.devices||[]).filter(x=>x.device_id!=="ezviz" && x.verification_status!=="unverified");
-    ui.devices=devices.map(x=>[[x.room,x.name].filter(Boolean).join(" · "),target(x)]);
+    const searchable=(caps?.devices||[]).filter(x=>x.device_id!=="ezviz");
+    if(caps&&!searchable.some(x=>x.device_id==="tmall"))searchable.push({name:"天猫精灵",room:"全屋",device_id:"tmall"});
+    ui.devices=searchable.map(x=>[[x.room,x.name].filter(Boolean).join(" · "),target(x)]);
 
     const counts=data?.days.map(x=>x.counts)||[];
     const count=key=>sum(counts.map(x=>x[key]||0));

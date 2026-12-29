@@ -1,0 +1,172 @@
+const fs=require("node:fs"),path=require("node:path");
+const base="http://127.0.0.1:19884";
+function sampleData(){
+  const at="2026-04-05T12:00:01+08:00";
+  const spec=[
+    ["ac:a","ac","客厅空调","客厅"],["ac:b","ac","主卧空调","主卧"],["ac:c","ac","次卧空调","次卧"],
+    ["tv","tv","索尼电视","客厅"],["aupu","bath_heater","奥普浴霸","卫生间"],["water-heater","water_heater","燃气热水器","厨房"],
+    ["purifier","purifier","史密斯净水机","厨房"],["hotata","drying_rack","好太太晾衣机","阳台"],["plug","plug","米家智能插座","客厅"],
+    ["opple","light","欧普照明","餐厅"],["dreame","vacuum","追觅扫地机","客厅"],["hood","hood","史密斯油烟机","厨房"],
+    ["oven","oven","史密斯蒸烤箱","厨房"],["xiaomi-scale","scale","小米体脂秤","主卧"],["ais-light","light","蓝牙灯具","未分配"],
+    ["ezviz:cam0","camera","客厅摄像头","客厅"],["ezviz:cam1","camera","卧室摄像头","卧室"],["tmall","tmall","天猫精灵","全屋"]
+  ];
+  const devices=spec.map(([device_id,device_type,name,room])=>{
+    const key=device_type==="plug"?"on":"power";
+    return {device_id,name,device_type,room,verification_status:device_id==="ais-light"?"unverified":"verified",
+      properties:["ac","tv","plug","light"].includes(device_type)?[{key,label:"电源开关",type:"bool",writable:true,action_supported:true,trigger_supported:true,condition_supported:true,schedule_supported:true,verification_status:"verified"}]:[],actions:[]};
+  });
+  const sceneText=fs.readFileSync(path.resolve(__dirname,"../app/scenes.py"),"utf8");
+  const scenes=Array.from(sceneText.matchAll(/"id": "(\w+)",\s*"name": "(.+?)",\s*"icon": ".+?",\s*"description": "(.+?)",\s*"note": "(.+?)",\s*"confirm": "(.+?)"/g),([,id,name,description,note,confirm])=>({id,name,description,note,confirm}));
+  scenes[0].last_run={executed_at:at,ok_count:1,skipped_count:0,failed_count:0,results:[{target:"客厅空调",action:"关机",status:"ok"}]};
+  const ac=devices.slice(0,3).map((d,i)=>({id:d.device_id.slice(3),room:d.room,online:true,power:i===0,target_temperature:25,current_temperature:24,mode:"Cool",fan_speed:"Auto",
+    capabilities:{vertical_swing:["default","full"],horizontal_swing:i?["default","full"]:[],sleep:true,turbo:true,light:true}}));
+  const cameras=["客厅","卧室"].map((room,i)=>({id:"cam"+i,name:room+"摄像头",online:true,cloud_linked:true,cloud_online:true,privacy_mask:false,defence:true,sd_card_ok:true,indicator_light:true,
+    capabilities:{ptz:true,live_sub:true,live_hd:true,local_capture:true,audio_listen:true,privacy_mask:true,defence:true,indicator_light:true,ptz_presets:true,ptz_mirror:true},presets:[{preset_index:1,name:"门口"}]}));
+  const trigger={type:"device_state",device_id:"ac:a",property:"power",value:true,operator:"EQ",on_enter_only:true};
+  const act={type:"device_set_value",device_id:"opple",property:"power",value:false};
+  const rule={automation_id:"r1",name:"夜间灯光联动",enabled:true,category:"照明",priority:50,triggers:[trigger],trigger_type:"device_state",actions:[act],
+    conditions:{operator:"AND",children:[{operator:"TIME_RANGE",time_windows:[{name:"夜间",start_time:"22:00",end_time:"06:00",enabled:true}]}]},last_status:"completed",last_triggered_at:at};
+  const task={id:"t1",name:"夜间照明关闭",schedule_kind:"daily",time_of_day:"22:00",enabled:true,timezone:"Asia/Shanghai",actions:[{kind:"device",action_type:"device_set_value",device_id:"opple",property:"power",value:false}],last_run_at:at,next_run_at:"2026-04-05T22:00:00+08:00",last_status:"ok"};
+  const summary={scheduler_running:true,total_count:2,enabled_count:1,today_pending_count:1};
+  const conn=Object.fromEntries(devices.slice(3,13).map(d=>[d.device_id,d.device_type!=="vacuum"]));
+  for(const d of ac)conn["ac:"+d.id]=d.online;
+  const data={
+    "/api/auth/status":{authenticated:true},"/api/system/connectivity":conn,
+    "/api/system/diagnostics":{ok:true,version:"2.2.0",platform:{device_count:16,online_count:12,offline_count:1,unknown_count:3},adapters:{count:2,items:[{brand:"格力",protocol:"局域网"},{brand:"索尼",protocol:"IP 控制"}]},databases:[{name:"timers.db",size_kb:120},{name:"automations.db",size_kb:164}],uptime_seconds:21021,runtime:{cpu_mean_pct:2.1,rss_mb:319,fd_count:26,thread_count:8,asyncio_task_count:16,pid:200},schedulers:{timers_v2:summary,automation_enabled:1,automation_rules:1,legacy_schedules:0}},
+    "/api/capabilities":{devices},"/api/devices":ac,"/api/scenes":scenes,
+    "/api/automations":[rule],"/api/automations/capabilities":{devices,scenes},
+    "/api/automations/status/summary":{enabled_rules:1,total_rules:1,ownership:[],pending_tasks:[]},
+    "/api/automations/logs/list":[{automation_name:rule.name,device_id:"opple",created_at:at,status:"ok",summary:"关闭照明"}],
+    "/api/automations/activity":{as_of:at,hours:{"2026-04-05 12":1},days:[{day:"2026-04-05",counts:{completed:1}}],recent:[{name:rule.name,status:"completed",duration_ms:823,started_at:at}]},
+    "/api/timers":[task,{...task,id:"w1",name:"夜间联动",actions:[],enabled:false,workflow_nodes:[{...task.actions[0],type:"device_action"},{type:"delay",seconds:60}]}],
+    "/api/timers/catalog":{devices,condition_devices:devices,templates:[],scenes},"/api/timers/summary":summary,
+    "/api/timers/runs":[{id:"run1",timer_id:"t1",timer_name:task.name,started_at:at,status:"ok",duration_ms:635,confirmed:true}],
+    "/api/ezviz":{cameras},"/api/ezviz/captures":{captures:[]},"/api/ezviz/events":{events:[]},"/api/ezviz/templates":{templates:[]},
+    "/api/alerts":{alerts:[{title:"连续运行提醒",detail:"已达到设置的运行时长",device:"客厅空调",severity:"warning"}],checked_at:at,config:{enabled:true}},
+    "/api/alerts/config":{enabled:true,notify_offline:true,notify_recovery:true,ac_max_hours:8,aupu_max_minutes:45,purifier_filter_min_pct:10,cooldown_minutes:60},
+    "/api/purifier/schedules":[{id:"p1",enabled:true,start_time:"06:30",end_time:"08:00",repeat:"workdays"}],
+    "/api/oven":{online:true,modes:[{id:1,name:"蒸",default_temp:100,min_temp:60,max_temp:100}]},
+    "/api/plug":{online:true,on:true,electric_power:25},
+    "/api/purifier":{online:true,configured:true,state:"connected",control:{heating:false},metrics:[{key:"hot_water_temperature",value:36}],power:true},
+    "/api/aupu":{online:true,mode:0,modes:["待机","弱暖风","强暖风","吹风","换气","干燥","杀菌除臭"].map((name,value)=>({name,value}))},
+    "/api/tv":{online:true,power:true,volume:15,muted:false},"/api/tmall":{devices:[{name:"客厅音箱",online:true,ip:"192.0.2.1"}]},
+  };
+  for(const d of devices)data["/api/"+d.device_id]??={configured:false,online:false};
+  for(const a of ac)data["/api/devices/"+a.id]=a;
+  return {data,devices};
+}
+
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||"playwright");
+const assert=require("node:assert/strict");
+const root=path.resolve(__dirname,"../app/static");
+const out=process.env.PC_EVIDENCE_DIR||".venv/admin-review";
+(async()=>{
+  const browser=await chromium.launch({channel:"chrome"});
+  const errors=[];
+  try{
+    const page=await browser.newPage({serviceWorkers:"block",locale:"zh-CN",timezoneId:"Asia/Shanghai"});
+    const {data,devices}=sampleData();
+    const writes=[],simulations=[];
+    let cold=false;
+    page.setDefaultTimeout(3000);
+    page.on("pageerror",err=>errors.push([page.url(),err.message]));
+    page.on("console",m=>{if(m.type()==="error")errors.push([page.url(),m.text().slice(0,220)])});
+    let accept=false;
+    page.on("dialog",d=>accept?d.accept():d.dismiss());
+    await page.route("**/*",route=>{
+      const req=route.request(),url=new URL(req.url()),p=url.pathname;
+      if(url.origin!==base){errors.push("external request");return route.abort()}
+      if(req.method()==="POST"&&p==="/api/automations/r1/simulate"){simulations.push(p);return route.fulfill({json:{would_execute:false,planned_steps:[]}})}
+      if(cold&&p==="/api/devices")errors.push("implicit discovery");
+      if(cold&&p==="/api/capabilities")return route.fulfill({json:{devices:devices.slice(3)}});
+      if(req.method()!=="GET"){writes.push([p,req.postDataJSON()]);return route.fulfill({json:{}})}
+      if(p.startsWith("/api/")){
+        if(p.includes("live."))errors.push("autoplay");
+        return route.fulfill({json:data[p]??[]});
+      }
+      if(p==="/admin"||p.startsWith("/admin/")){
+        const html=fs.readFileSync(path.join(root,"admin/index.html"),"utf8");
+        return route.fulfill({contentType:"text/html",body:html.replace("<body ",'<body data-snapshot="离线测试样例" ')});
+      }
+      const file=path.join(root,p==="/favicon.ico"?"favicon.ico":p.slice(8));
+      if(!file.startsWith(root+path.sep)||!fs.existsSync(file))return route.abort();
+      return route.fulfill({path:file});
+    });
+    const ready=async()=>{
+      await page.waitForFunction(()=>document.querySelector("#timestamp")?.textContent.includes("测试样例")||document.querySelector("#timestamp")?.textContent==="更新失败");
+      assert.equal(await page.locator("#workspace [role=alert]").count(),0,page.url()+JSON.stringify(errors));
+    };
+    async function shot(name,width,save=true){
+      await ready();
+      const result=await page.evaluate(()=>{
+        const visible=s=>document.querySelector(s)?.getBoundingClientRect().width>0;
+        const bad=[...document.querySelectorAll("a[href]")].filter(x=>!x.pathname.startsWith("/admin")&&!(x.pathname==="/h5"&&x.textContent.includes("手机版"))&&!x.download);
+        return {path:location.pathname,bad:bad.map(x=>x.pathname),frame:!!document.querySelector("iframe,.view-nav"),
+          shell:["aside","header",".pc-crumb","nav a[aria-current]","#workspace"].every(visible),
+          overflow:document.documentElement.scrollWidth-innerWidth,
+          broken:/192\.0\.2\.1|undefined|\bNaN\b/.test(document.querySelector("#workspace").innerText)};
+      });
+      if(result.bad.length||result.frame||!result.shell||result.overflow>1||result.broken||!result.path.startsWith("/admin"))errors.push([width,name,result]);
+      if(save)await page.screenshot({path:out+"/"+width+"/"+name+".png",animations:"disabled"});
+    }
+    const start=async k=>{await page.goto(base+"/admin"+(k?"/"+k:""));await ready()};
+    const click=async sel=>{await page.locator(sel).first().click();await ready()};
+    const close=async()=>{await page.keyboard.press("Escape");await page.waitForSelector("dialog",{state:"hidden"})};
+    for(const [w,h] of [[1366,768],[1440,900],[1920,1080],[2560,1440]]){
+      await page.setViewportSize({width:w,height:h});await start("");
+      const routes=await page.locator("nav a").evaluateAll(links=>links.map(x=>x.pathname));
+      console.log(w,routes.length);
+      for(const path of routes){
+        await click('nav a[href="'+path+'"]');
+        const key=path.split("/")[2]||"overview";
+        await shot(key,w);
+        assert.equal(new URL(page.url()).pathname,path);
+        if(w===1366){
+          await page.reload();await ready();
+          assert.equal(new URL(page.url()).pathname,path);
+          if(key==="schedules"){
+            await click('button:text-is("运行记录")');await click('button:text-is("明细")');await shot("schedule-result",w);await close();
+            await click('button:text-is("等待节点")');await shot("schedule-queue",w);
+            await click('button:text-is("一次性计划")');await shot("legacy-timers",w);
+          }
+          if(key==="rules"){await click('button:text-is("模拟")');await page.waitForSelector("dialog[open]");await shot("rule-simulation",w);await close();await click('button:text-is("更多")');await click('button:text-is("关联")');await shot("rule-link",w);await close()}
+          if(key==="devices"){await click("[data-more]");await shot("device-links",w);await close();await click("#columns");await shot("columns",w);await close();await click("#viewMode");await shot("cards",w);await click("#viewMode")}
+          if(key==="scenes"){await click("[data-scene] button");await shot("scene-info",w);await close()}
+          if(key==="plans"){await click("#newPlan");await shot("plan-form",w);await close();await click("[data-plan-row] button");await shot("plan-edit",w);await close()}
+          if(key==="video"){await click("[data-v=rename]");await shot("preset",w);await close();await click("[data-v=settings]");await shot("camera-settings",w);await close()}
+        }
+      }
+      for(const d of devices){
+        await start("devices/"+encodeURIComponent(d.device_id));
+        await shot("device-"+d.device_id.replace(":","-"),w,w===1366||["ac:a","tv","purifier"].includes(d.device_id));
+      }
+      for(const item of ["rules/r1","rules/new","schedules/t1","schedules/new","workflows/w1","workflows/new","plans?device=water-heater","plans?device=oven"]){
+        await start(item);await shot(item.replace(/[/?=]/g,"-"),w);
+      }
+      await start("devices");
+      await click('a[href="/admin/devices/ac%3Aa"]');
+      await page.goBack();await ready();assert.equal(new URL(page.url()).pathname,"/admin/devices");
+      await page.goForward();await ready();assert.match(page.url(),/devices\/ac/i);
+      console.log("checked",w,errors.slice(0,3));
+    }
+    assert.deepEqual(writes,[]);
+    assert.equal(simulations.length,1);
+    cold=true;
+    await start("diagnostics");await start("devices");
+    await click("#discover");
+    assert.deepEqual(writes,[]);
+    cold=false;
+    await start("devices/plug");
+    const toggle=page.locator('#controlHost button:text-is("关闭")').first();
+    await toggle.click();
+    assert.deepEqual(writes,[]);
+    accept=true;
+    await Promise.all([page.waitForResponse(r=>r.url()===base+"/api/plug/command"),
+      toggle.evaluate(b=>{b.click();b.click()})]);
+    await page.waitForLoadState("networkidle");
+    assert.deepEqual(writes,[["/api/plug/command",{on:false}]]);
+    assert.deepEqual(errors,[]);
+    console.log("Admin routes OK");
+  }catch(err){console.error(errors.slice(-4));throw err}
+  finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -26,7 +26,10 @@
       case "light":metric=val(s.brightness,"%");break;
       case "tv":metric=s.volume!=null?"音量 "+s.volume:"";break;
       case "water_heater":run=s.burning===true?"燃烧中":s.preheat===true?"零冷水":run;break;
-      case "purifier":metric=s.control?.heating===true?"允许加热":s.control?.heating===false?"加热关闭":"";break;
+      case "purifier":{
+        const t=purifierTelemetry(s);
+        run=t.powerText;metric=t.heatText;break;
+      }
       case "camera":run=s.privacy_mask===true?"隐私遮蔽":s.defence===true?"已布防":"—";break;
       case "vacuum":metric=val(s.battery,"%");break;
     }
@@ -39,13 +42,14 @@
     const optional=Object.keys(props).filter(k=>k!=="name");
     let hidden=["via","seen"];
     try{const a=JSON.parse(localStorage.getItem("pc.hidden"));if(Array.isArray(a))hidden=a.filter(k=>optional.includes(k))}catch{}
-    const [ac,online]=await Promise.all([ctx.get("/api/devices?refresh=false").catch(()=>[]),ctx.get("/api/system/connectivity").catch(()=>({}))]);
+    const [ac,online]=await Promise.all([devices.some(d=>d.device_type==="ac")?ctx.get("/api/devices?refresh=false").catch(()=>[]):[],ctx.get("/api/system/connectivity").catch(()=>({}))]);
     if(!ctx.current())return;
     const samples=Object.fromEntries((Array.isArray(ac)?ac:[]).map(a=>["ac:"+a.id,a]));
     const rows=devices.map(d=>({...d,...state(d,samples[d.device_id]||{online:online[d.device_id]})}));
     const options=k=>[...new Set(rows.map(d=>d[k]))].map(x=>`<option ${query.get(k)===x?"selected":""}>${esc(x)}</option>`).join("");
     root.innerHTML=`<section class="pc-box">
       <div class="pc-toolbar"><h2>设备目录</h2><span class="pc-muted" id="total"></span>
+        <button class="pc-btn" id="discover">发现空调</button>
         <button class="pc-btn" id="sync">${icon("refresh")}读取状态</button>
         <button class="pc-btn" id="columns">${icon("switch")}显示列</button>
         <button class="pc-btn" id="viewMode"></button></div>
@@ -94,6 +98,16 @@
     $("#listing").onclick=e=>{
       const b=e.target.closest("[data-more]");
       if(b)ctx.panel(rows[b.dataset.more].name,links(ctx,rows[b.dataset.more]));
+    };
+    $("#discover").onclick=async()=>{
+      if(!await ctx.confirm("现在从家庭网络重新查找格力空调？不会更改运行设置。"))return;
+      const btn=$("#discover");btn.disabled=true;
+      try{
+        const found=await ctx.send("/api/discover");
+        ctx.toast(Array.isArray(found)?"本次发现 "+found.length+" 台空调":"已请求发现，请核对设备目录");
+        ctx.refresh();
+      }catch{ctx.toast("发现失败，请稍后重试",true)}
+      finally{btn.disabled=false}
     };
     $("#sync").onclick=async()=>{
       const btn=$("#sync");btn.disabled=true;

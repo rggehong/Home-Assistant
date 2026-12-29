@@ -45,7 +45,7 @@
       ]);
       const items=timers.filter(t=>!!t.workflow_nodes?.length===workflows&&matches(t,device));
       const related=x=>items.some(t=>t.id===x.timer_id);
-      const filter={q:"",type:"all",enabled:"all",tab:"list",task:"all",state:"all"};
+      const filter={q:"",type:"all",enabled:"all",tab:"list",task:"all",state:"all",source:device||""};
       let more;
       const oldDraft={device_id:legacyDevices[0]?.value||"",action:"off",label:"",run_at:""};
       function oldList(){
@@ -92,7 +92,7 @@
           const steps=t.workflow_nodes?.length?t.workflow_nodes:t.actions||[];
           const week=t.schedule_kind==="weekly"?" · 周"+(t.weekdays||[]).map(n=>"一二三四五六日"[n]).join("、"):"";
           const last=runs.find(x=>x.timer_id===t.id);
-          const tools=b("编辑",()=>go(key+"/"+url(t.id)))+b(t.enabled?"停用":"启用",()=>mutate(path+"/toggle",{enabled:!t.enabled},"POST",t.enabled?"暂停定时任务？":"启用定时任务？"))
+          const tools=b("编辑",()=>go(key+"/"+url(t.id)))+b(t.enabled?"停用":"启用",()=>mutate(path+"/toggle",{enabled:!t.enabled},"POST",t.enabled?"暂停定时任务并取消挂起的后续动作和工作流恢复？":"启用定时任务？"))
             +b("更多",()=>{more=more===t?null:t;paint()});
           return row([
             "<strong>"+e(t.name)+"</strong><small>"+(workflows?"跨设备工作流":"定时任务")+" · "+steps.length+" 步</small>",
@@ -107,6 +107,7 @@
           ]);
         });
         return block(workflows?"跨设备工作流":"计划任务",'<div class="pc-toolbar">'+input(filter,"q","搜索","search",'placeholder="名称或目标设备"')+
+          select(filter,"source","关联设备",[{value:"",label:"全部设备"},...(catalog.condition_devices||catalog.devices||[]).map(d=>({value:d.device_id,label:d.name}))],v=>go(key+(v?"?device="+url(v):"")))+
           select(filter,"type","周期",{all:"全部周期",...kinds})+select(filter,"enabled","状态",{all:"全部状态",yes:"已启用",no:"已停用",pending:"待执行"})+
           (device?b("取消设备筛选",()=>go(key)):"")+'</div><div id="taskGrid">'+
           table(["任务名称","目标与动作","重复周期","上次执行","下次执行","状态","操作"],rows)+"</div>",
@@ -238,7 +239,7 @@
     async function save(){
       if(!valid())return;
       const x=savePayload();
-      if(!await confirm(x.enabled?"确认保存并启用「"+x.name+"」？请核对执行时间和设备动作。":"确认保存为停用任务？"))return;
+      if(!await confirm((existing?"修改任务将取消仍在等待的后续动作和工作流恢复。":"")+(x.enabled?"确认保存并启用「"+x.name+"」？请核对执行时间和设备动作。":"确认保存为停用任务？")))return;
       await send(existing?api+"/"+url(id):api,x,existing?"PUT":"POST");
       if(ctx.current()){toast("任务已保存");go(route)}
     }

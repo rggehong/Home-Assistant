@@ -1,5 +1,7 @@
 # SmartHome Platform 全量开发交接记录 (`docs/handover.md`)
 
+2026-12-29 · PC-03～08 的接手入口：[分支、逐页来源、验证、发布和回退](pc/03-08-migration.md)。生产仍在 PC-02（c170c7d），未提交上线申请。保持 H5/PWA 与 /desktop 兼容，不跨分支覆盖 Antigravity 的工作。
+
 > **交接基线**：分支 `main`、生产 Commit `2ab9d21`（已与 `origin/main` 同步）、生产目录 `/opt/smarthome`、运行服务 `smarthome.service`、267/267 自动化测试通过。
 
 ---

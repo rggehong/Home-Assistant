@@ -56,3 +56,6 @@
 .pc .pc-wrap {overflow-wrap:anywhere;white-space:normal}
 @media(max-width:1190px){.pc .pc-filter {grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:960px){.pc .pc-split {grid-template-columns:minmax(0,1fr)}}
+
+
+.pc .pc-panel input:is([type=checkbox],[type=radio]) {display:inline-block;width:auto;margin:0 5px 0 0;vertical-align:middle}

@@ -16,11 +16,13 @@ function fixture(route,url){
       "/api/automations/activity":{as_of:"2026-04-05T12:00:01+08:00",hours:{"2026-04-05 12":12},
         days:[{day:"2026-04-05",counts:{completed:12}},{day:"2026-04-01",counts:{failed:1}}],
         recent:Array.from({length:12},()=>({name:"<b>规则</b>",started_at:"2026-04-05T04:00:00Z",status:"completed"}))},
+      "/api/alerts":{alerts:[],config:{}},
       "/api/overview":{summary:{},alerts:[],active_devices:[],devices:[]},
       "/api/ezviz":{cameras:[]},"/api/automations/capabilities":{devices:[],scenes:[]},
     };
     return route.fulfill({json:data[p]||[]});
   }
+  if(p.startsWith("/admin/"))return route.fulfill({path:path.join(__dirname,"../app/static/admin/index.html")});
   const file=pages[p]||p.slice(8);
   if((!pages[p]&&!p.startsWith("/static/"))||file.includes("..")||!/^[\w./-]+$/.test(file))return route.abort();
   return route.fulfill({path:path.join(__dirname,"../app/static",file)});
@@ -74,19 +76,16 @@ function fixture(route,url){
     await click("#group button:last-child");
     assert.equal(await page.locator(".pc-legend div").count(),port?6:2);
     await click("#collapse");await page.reload();await page.waitForSelector(".mini");
-    await click("summary");await page.waitForSelector("details[open]");
+    await page.locator("nav summary").first().click();await page.waitForSelector("details[open]");
     await page.reload();await page.waitForSelector("details[open]");
     await page.waitForSelector(".pc-stat");
     await page.keyboard.press("Control+k");
     await page.fill("dialog input","空调");
-    assert.equal(await page.locator('dialog section a[href="/desktop#climate"]').count(),port?4:3);
+    assert.equal(await page.locator('dialog section a[href^="/admin/devices/"]').count(),port?3:2);
     await dismiss();
-    await click('a[href="#status"]');await page.waitForSelector("dialog dl");await dismiss();
-    await click("#account");await page.waitForSelector('dialog a[href="/desktop"]');await dismiss();
-    await click("#bell");await page.waitForSelector('dialog a[href="/desktop#scenes"]');await dismiss();
-    await click('nav a[href="#schedules"]');
-    await page.waitForSelector('dialog a[href="/desktop#timers"]');
-    await page.waitForSelector('dialog a[href="/h5?view=schedule"]');await dismiss();
+    await click("#account");await page.waitForSelector('dialog a[href="/h5?prefer=mobile"]');await dismiss();
+    await click("#bell");await page.waitForURL("**/admin/alerts");
+    await page.goBack();await page.waitForSelector(".pc-stat");
     await click("#expand");await page.waitForFunction(()=>!!document.fullscreenElement);
     await click("#expand");await page.waitForFunction(()=>!document.fullscreenElement);
     await page.route("**/api/automations/activity",r=>r.fulfill({status:503,body:"{}"}));
@@ -107,6 +106,12 @@ function fixture(route,url){
     await page.goto(base+"/");await page.waitForSelector(".view-nav");
     await page.goto(base+"/admin?prefer=desktop");await page.waitForSelector(".pc-stat");
     await page.goto(base+"/");await page.waitForURL("**/admin");
+    await page.evaluate(()=>localStorage.removeItem("smarthome.layout"));
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(base+"/");await page.waitForSelector(".view-nav");
+    await page.setViewportSize({width:1440,height:900});
+    await page.addInitScript(()=>Object.defineProperty(navigator,"standalone",{value:true}));
+    await page.goto(base+"/");await page.waitForSelector(".view-nav");
     assert.deepEqual(errors,[]);
     assert.deepEqual(blocked,[]);
     console.log("PC browser checks passed");

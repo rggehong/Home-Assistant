@@ -19,6 +19,7 @@ logger = get_logger("routers.web_auth")
 
 router = APIRouter()
 _PROCESS_STARTED_AT = time.monotonic()
+_CPU_STARTED_AT = time.process_time()
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -124,6 +125,10 @@ async def system_diagnostics() -> dict[str, Any]:
     except Exception as fallback_error:
         logger.debug("automation counts: %s", type(fallback_error).__name__)
 
+    # Non-blocking process average, per logical core; not a host utilization sample.
+    elapsed = max(0.0, time.monotonic() - _PROCESS_STARTED_AT)
+    cpu_seconds = max(0.0, time.process_time() - _CPU_STARTED_AT)
+
     # SQLite DB presence & size
     data_dir = Path(_os.getenv("SMARTHOME_DATA_DIR") or _os.getenv("GREE_DATA_DIR") or str(Path(__file__).resolve().parents[2] / "data"))
     dbs: list[dict[str, Any]] = []
@@ -134,11 +139,12 @@ async def system_diagnostics() -> dict[str, Any]:
     return {
         "ok": True,
         "version": container.app_version,
-        "uptime_seconds": int(max(0.0, time.monotonic() - _PROCESS_STARTED_AT)),
+        "uptime_seconds": int(elapsed),
         "runtime": {
             "pid": pid,
             "fd_count": fd_count,
             "rss_mb": rss_mb,
+            "cpu_mean_pct": round(100 * cpu_seconds / elapsed, 2) if elapsed >= 1 else None,
             "thread_count": _threading.active_count(),
             "asyncio_task_count": len(_asyncio.all_tasks()),
         },
@@ -166,7 +172,11 @@ async def system_diagnostics() -> dict[str, Any]:
 async def cached_connectivity(response: Response) -> dict[str, bool]:
     """Same freshness policy as platform_health; no device or vendor requests."""
     response.headers["Cache-Control"] = "no-store"
-    return container.alert_monitor.cached_connectivity()
+    samples = dict(container.alert_monitor.cached_connectivity())
+    for ac in container.registry.cached():
+        if ac.get("id") and isinstance(ac.get("online"), bool):
+            samples[f"ac:{ac['id']}"] = ac["online"]
+    return samples
 
 
 @router.post("/api/auth/login")
