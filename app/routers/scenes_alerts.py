@@ -17,7 +17,7 @@ def _check_same_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     site = request.headers.get("sec-fetch-site")
     same_origin = f"{'https' if main._secure_cookie(request) else 'http'}://{request.url.netloc}"
-    public_url = urlsplit(os.getenv("GREE_PUBLIC_URL", ""))
+    public_url = urlsplit((os.getenv("SMARTHOME_PUBLIC_URL") or os.getenv("GREE_PUBLIC_URL", "")))
     trusted_origins = {same_origin}
     if public_url.scheme == "https" and public_url.netloc and not public_url.username:
         trusted_origins.add(f"https://{public_url.netloc}")

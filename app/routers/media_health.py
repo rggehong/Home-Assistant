@@ -15,7 +15,7 @@ router = APIRouter()
 
 
 @router.get("/api/xiaomi-scale", dependencies=[Depends(main.require_token)])
-async def xiaomi_scale_status(scan_seconds: int = 10) -> dict[str, Any]:
+async def xiaomi_scale_status(scan_seconds: int = 0) -> dict[str, Any]:
     return await main.xiaomi_scale.status(scan_seconds=scan_seconds)
 
 

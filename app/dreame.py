@@ -177,10 +177,10 @@ class DreameSettingRequest(BaseModel):
 class DreameController:
     def __init__(self) -> None:
         data_dir = Path(
-            os.getenv(
+            (os.getenv("SMARTHOME_DATA_DIR") or os.getenv(
                 "GREE_DATA_DIR",
                 str(Path(__file__).resolve().parent.parent / "data"),
-            )
+            ))
         )
         self.path = data_dir / "dreame.json"
         self.lock = asyncio.Lock()

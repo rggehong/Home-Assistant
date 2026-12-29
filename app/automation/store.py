@@ -22,7 +22,7 @@ MAX_LOG_ROWS = 2000
 
 
 def _default_db_path() -> Path:
-    data_dir = Path(os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
+    data_dir = Path((os.getenv("SMARTHOME_DATA_DIR") or os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data"))))
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir / "automations.db"
 

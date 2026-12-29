@@ -99,16 +99,34 @@ async def read_device_state(
             }
         if device_id == "purifier":
             raw = await asyncio.wait_for(main_module.purifier.status(), timeout=timeout)
-            ctrl = raw.get("control") or {}
-            metrics = raw.get("metrics") or {}
-            tds = metrics.get("tds")
+            ctrl = raw.get("control") if isinstance(raw.get("control"), dict) else {}
+            metrics = raw.get("metrics")
+            tds_val = None
+            water_temp = None
+            if isinstance(metrics, list):
+                for m in metrics:
+                    if not isinstance(m, dict):
+                        continue
+                    k = str(m.get("key") or "")
+                    if k in ("clean_tds", "tds") and tds_val is None:
+                        tds_val = m.get("value")
+                    elif k == "hot_water_temperature" and water_temp is None:
+                        water_temp = m.get("value")
+            elif isinstance(metrics, dict):
+                tds = metrics.get("clean_tds", metrics.get("tds"))
+                tds_val = tds.get("value") if isinstance(tds, dict) else tds
+                wt = metrics.get("hot_water_temperature")
+                water_temp = wt.get("value") if isinstance(wt, dict) else wt
+            kw = ctrl.get("keep_warm")
+            rf = ctrl.get("refill")
             return {
                 "online": bool(raw.get("online")),
                 "heating": ctrl.get("heating"),
                 "power": ctrl.get("heating"),
-                "keep_warm": ctrl.get("keep_warm"),
-                "refill": ctrl.get("refill"),
-                "tds": tds.get("value") if isinstance(tds, dict) else tds,
+                "keep_warm": kw.get("value") if isinstance(kw, dict) else kw,
+                "refill": rf.get("value") if isinstance(rf, dict) else rf,
+                "tds": tds_val,
+                "hot_water_temperature": water_temp,
             }
         if device_id == "opple":
             # BUG-1 FIX: controller in app.main is `opple_light` (not `opple`)
@@ -122,10 +140,16 @@ async def read_device_state(
             }
         if device_id == "plug":
             raw = await asyncio.wait_for(main_module.plug.status(), timeout=timeout)
+            is_on = raw.get("on") if "on" in raw else raw.get("power")
+            power_w = raw.get("electric_power")
+            if power_w is None:
+                power_w = raw.get("power_w") if raw.get("power_w") is not None else raw.get("power_watts")
             return {
                 "online": bool(raw.get("online")),
-                "power": raw.get("power"),
-                "power_w": raw.get("power_w") or raw.get("power_watts"),
+                "on": is_on,
+                "power": is_on,
+                "power_w": power_w,
+                "electric_power": power_w,
             }
         if device_id == "tv":
             raw = await asyncio.wait_for(main_module.sony_tv.status(), timeout=timeout)
@@ -374,8 +398,9 @@ async def execute_device_action(
             if device_id == "plug":
                 from app.plug import PlugCommand
                 val = True if action_type == "device_on" else (False if action_type == "device_off" else bool(value))
-                res = await asyncio.wait_for(main_module.plug.command(PlugCommand(power=val)), timeout=timeout)
-                ok = bool(res.get("power")) == val
+                res = await asyncio.wait_for(main_module.plug.command(PlugCommand(on=val)), timeout=timeout)
+                observed = res.get("on") if isinstance(res, dict) and "on" in res else (res.get("power") if isinstance(res, dict) else None)
+                ok = observed is not None and bool(observed) == val
                 return {"ok": ok, "confirmed": ok, "offline": False, "state": res, "error": "" if ok else "插座回读不匹配"}
 
             if device_id == "tv":

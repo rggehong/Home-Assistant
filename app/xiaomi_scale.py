@@ -337,7 +337,30 @@ class XiaomiScale:
                 self._last_scan_error = str(exc)
             await asyncio.sleep(self.poll_seconds)
 
+    def cached_status(self) -> dict[str, Any]:
+        if getattr(self, "_last_status", None):
+            return dict(self._last_status)
+        records = self._read_records()
+        latest = records[-1] if records else None
+        return {
+            "configured": True,
+            "mac": self.mac,
+            "name": "MI_SCALE",
+            "service": self.service_uuid,
+            "online": bool(records) or self._last_scan_error is None,
+            "cached": True,
+            "latest": latest,
+            "error": self._last_scan_error,
+            "collector_enabled": self.poll_seconds > 0,
+            "poll_seconds": self.poll_seconds,
+            "last_scan_at": self._last_scan_at,
+            "last_recorded_at": self._last_recorded_at,
+            "history_count": len(records),
+        }
+
     async def status(self, scan_seconds: int = 10) -> dict[str, Any]:
+        if scan_seconds <= 0:
+            return self.cached_status()
         async with self._scan_lock:
             self._last_scan_at = datetime.now(BEIJING_TZ).isoformat(timespec="seconds")
             try:

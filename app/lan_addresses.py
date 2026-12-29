@@ -54,7 +54,7 @@ def candidate_ips(mac: str, configured_ip: str) -> list[str]:
 
 
 def identities() -> dict[str, str]:
-    root = Path(os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data")))
+    root = Path((os.getenv("SMARTHOME_DATA_DIR") or os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))))
     try:
         data = json.loads((root / "lan_identities.json").read_text(encoding="utf-8"))
     except FileNotFoundError:

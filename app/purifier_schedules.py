@@ -52,7 +52,7 @@ class PurifierScheduleUpdate(BaseModel):
 
 
 def _data_dir() -> Path:
-    return Path(os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data")))
+    return Path((os.getenv("SMARTHOME_DATA_DIR") or os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))))
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:

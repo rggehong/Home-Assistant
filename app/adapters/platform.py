@@ -140,15 +140,33 @@ class AOSmithPurifierAdapter(BaseDeviceAdapter):
             raw = await st_fn()
         online = bool(raw.get("online"))
         ctrl = raw.get("control") if isinstance(raw.get("control"), dict) else {}
-        metrics = raw.get("metrics") if isinstance(raw.get("metrics"), dict) else {}
-        tds = metrics.get("tds")
+        metrics = raw.get("metrics")
+        tds_val = None
+        water_temp = None
+        if isinstance(metrics, list):
+            for m in metrics:
+                if not isinstance(m, dict):
+                    continue
+                k = str(m.get("key") or "")
+                if k in ("clean_tds", "tds") and tds_val is None:
+                    tds_val = m.get("value")
+                elif k == "hot_water_temperature" and water_temp is None:
+                    water_temp = m.get("value")
+        elif isinstance(metrics, dict):
+            tds = metrics.get("clean_tds", metrics.get("tds"))
+            tds_val = tds.get("value") if isinstance(tds, dict) else tds
+            wt = metrics.get("hot_water_temperature")
+            water_temp = wt.get("value") if isinstance(wt, dict) else wt
+        kw = ctrl.get("keep_warm")
+        rf = ctrl.get("refill")
         norm = {
             "online": online,
             "heating": ctrl.get("heating"),
             "power": ctrl.get("heating"),
-            "keep_warm": ctrl.get("keep_warm"),
-            "refill": ctrl.get("refill"),
-            "tds": tds.get("value") if isinstance(tds, dict) else tds,
+            "keep_warm": kw.get("value") if isinstance(kw, dict) else kw,
+            "refill": rf.get("value") if isinstance(rf, dict) else rf,
+            "tds": tds_val,
+            "hot_water_temperature": water_temp,
         }
         src = StateSource.REPORTED if force and online else (StateSource.CACHED if online else StateSource.UNKNOWN)
         return DeviceStateSnapshot(
@@ -385,8 +403,9 @@ class MijiaPlugAdapter(BaseDeviceAdapter):
                 if command.action_type == "device_on"
                 else (False if command.action_type == "device_off" else bool(command.value))
             )
-            res = await self.controller.command(PlugCommand(power=val))
-            ok = isinstance(res, dict) and bool(res.get("power")) == val
+            res = await self.controller.command(PlugCommand(on=val))
+            observed = res.get("on") if isinstance(res, dict) and "on" in res else (res.get("power") if isinstance(res, dict) else None)
+            ok = observed is not None and bool(observed) == val
             return ActionResult(
                 ok=ok,
                 confirmed=ok,

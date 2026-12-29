@@ -33,7 +33,7 @@ from app.timer_workflow import (
 
 logger = logging.getLogger("gree_home.timers_v2")
 
-DEFAULT_TIMEZONE = os.getenv("GREE_TIMEZONE", "Asia/Shanghai")
+DEFAULT_TIMEZONE = (os.getenv("SMARTHOME_TIMEZONE") or os.getenv("GREE_TIMEZONE", "Asia/Shanghai"))
 MAX_RUN_HISTORY = 500
 START_GRACE_SECONDS = 120
 COMPENSATE_OFF_GRACE_SECONDS = 900

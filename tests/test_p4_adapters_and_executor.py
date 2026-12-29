@@ -148,8 +148,8 @@ class TestP4PlatformAdaptersAndExecutor(unittest.IsolatedAsyncioTestCase):
 
         plug = MijiaPlugAdapter(
             SimpleNamespace(
-                status=AsyncMock(return_value={"online": True, "power": True}),
-                command=AsyncMock(return_value={"online": True, "power": False}),
+                status=AsyncMock(return_value={"online": True, "on": True, "electric_power": 12}),
+                command=AsyncMock(return_value={"online": True, "on": False, "electric_power": 0}),
             )
         )
         r_plug = await plug.execute(ActionCommand(device_id="plug", action_type="device_off"))

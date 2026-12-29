@@ -53,7 +53,7 @@ class AutomationEngine:
 
     @staticmethod
     def _local_now(now: datetime | None = None) -> datetime:
-        tz = ZoneInfo(os.getenv("GREE_TIMEZONE", "Asia/Shanghai"))
+        tz = ZoneInfo((os.getenv("SMARTHOME_TIMEZONE") or os.getenv("GREE_TIMEZONE", "Asia/Shanghai")))
         if now is not None:
             return now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=tz)
         return datetime.now(tz)
@@ -1073,7 +1073,7 @@ class AutomationEngine:
             "automation_id": rule.get("automation_id"),
             "name": rule.get("name"),
             "evaluated_at": local_dt.isoformat(),
-            "timezone": os.getenv("GREE_TIMEZONE", "Asia/Shanghai"),
+            "timezone": (os.getenv("SMARTHOME_TIMEZONE") or os.getenv("GREE_TIMEZONE", "Asia/Shanghai")),
             "triggers_matched": any_trig,
             "trigger_details": trigger_evals,
             "conditions_matched": cond_ok,
