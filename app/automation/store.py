@@ -172,6 +172,49 @@ class AutomationStore:
                 "SELECT COUNT(*), COUNT(CASE WHEN enabled = 1 THEN 1 END) FROM automations"
             ).fetchone()
 
+    def activity(self, now: datetime) -> dict[str, Any]:
+        """Bounded, read-only projection. Count executions, never individual log lines."""
+        local = now.astimezone(timezone(timedelta(hours=8)))
+        start = (local - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
+        with self._readonly() as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            groups = conn.execute(
+                """SELECT strftime('%Y-%m-%d %H', started_at, '+8 hours') AS bucket,
+                          status, COUNT(*) AS n FROM automation_executions
+                   WHERE julianday(started_at) BETWEEN julianday(?) AND julianday(?)
+                   GROUP BY bucket, status ORDER BY bucket""",
+                (start.isoformat(), local.isoformat()),
+            ).fetchall()
+            recent = conn.execute(
+                """SELECT a.name, e.started_at, e.finished_at, e.status
+                   FROM automation_executions e JOIN automations a USING (automation_id)
+                   WHERE julianday(e.started_at) <= julianday(?)
+                   ORDER BY e.started_at DESC, e.execution_id DESC LIMIT 12""",
+                (local.isoformat(),),
+            ).fetchall()
+        days: dict[str, dict[str, int]] = {}
+        hours: dict[str, int] = {}
+        for row in groups:
+            if not row["bucket"]:
+                continue
+            day = days.setdefault(row["bucket"][:10], {})
+            day[row["status"]] = day.get(row["status"], 0) + row["n"]
+            hours[row["bucket"]] = hours.get(row["bucket"], 0) + row["n"]
+        items = []
+        for row in recent:
+            duration = None
+            if row["finished_at"]:
+                try:
+                    elapsed = datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"])
+                    duration = max(0, round(elapsed.total_seconds() * 1000))
+                except (TypeError, ValueError):
+                    duration = None
+            items.append({"name": row["name"], "started_at": row["started_at"],
+                          "status": row["status"], "duration_ms": duration})
+        return {"as_of": local.isoformat(), "hours": hours, "recent": items,
+                "days": [{"day": key, "counts": counts} for key, counts in days.items()]}
+
     @contextmanager
     def _connect(self):
         path = self.db_path

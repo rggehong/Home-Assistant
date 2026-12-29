@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>系统概览 · SmartHome 智能家居管理平台</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/design_tokens.css?v=2">
+  <link rel="stylesheet" href="/static/admin/shell.css?v=2">
+  <link rel="stylesheet" href="/static/admin/overview.css?v=1">
+  <script src="/static/admin/entry.js?v=1"></script>
+  <script src="/static/ui_utils.js?v=1" defer></script>
+  <script src="/static/request.js?v=3" defer></script>
+  <script src="/static/admin/shell.js?v=3" defer></script>
+  <script src="/static/admin/overview.js?v=1" defer></script>
+</head>
+<body class="pc">
+  <section id="access" class="pc-access">
+    <form id="login" hidden>
+      <strong>SmartHome</strong><h1>登录智能家居管理平台</h1>
+      <label>家庭访问密码<input type="password" required autocomplete="current-password"></label>
+      <button type="submit">登录</button>
+      <output role="alert"></output><a href="/h5?prefer=mobile">使用手机版</a>
+    </form>
+    <span id="checking">正在验证家庭会话…</span>
+  </section>
+  <div id="console" hidden>
+    <aside>
+      <a class="pc-brand" href="/admin" aria-label="SmartHome 系统概览"><b data-icon="home"></b><strong>SmartHome</strong></a>
+      <nav id="menu" aria-label="管理导航"></nav>
+      <footer><a href="/h5?prefer=mobile" title="切换到手机版"><i data-icon="mobile"></i><span>切换到手机版</span><i data-icon="external"></i></a></footer>
+    </aside>
+    <div class="pc-body">
+      <header>
+        <button data-icon="collapse" id="collapse" aria-label="折叠侧栏" title="折叠侧栏"></button>
+        <div class="pc-crumb"><span>管理平台</span><i data-icon="right"></i>系统概览</div>
+        <button id="search" aria-label="搜索菜单和设备"><i data-icon="search"></i><span>搜索菜单、设备</span><kbd>Ctrl K</kbd></button>
+        <button data-icon="refresh" id="refresh" aria-label="刷新概览" title="刷新概览"></button>
+        <button data-icon="expand" id="expand" aria-label="全屏" title="全屏"></button>
+        <button data-icon="bell" id="bell" aria-label="通知" title="通知"></button>
+        <button id="account"><b>家</b><span>家庭账户</span><i data-icon="down"></i></button>
+      </header>
+      <main id="main">
+        <div class="pc-title"><h1>系统概览</h1><span id="timestamp" role="status"></span></div>
+        <div id="workspace"></div>
+      </main>
+    </div>
+  </div>
+  <dialog id="sheet" aria-label="快捷面板"><div id="sheetInner"></div></dialog>
+</body>
+</html>

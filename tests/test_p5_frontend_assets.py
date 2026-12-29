@@ -15,7 +15,7 @@ class TestP5FrontendAssets(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed in test environment")
-        js_files = sorted(STATIC_DIR.glob("*.js"))
+        js_files = sorted(STATIC_DIR.rglob("*.js"))
         self.assertGreaterEqual(len(js_files), 15)
         for js in js_files:
             proc = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
@@ -23,7 +23,7 @@ class TestP5FrontendAssets(unittest.TestCase):
 
     def test_html_referenced_static_assets_exist(self):
         asset_re = re.compile(r'(?:src|href)="/static/([^"?#]+)')
-        for html_name in ("h5.html", "index.html"):
+        for html_name in ("h5.html", "index.html", "admin/index.html"):
             html_path = STATIC_DIR / html_name
             content = html_path.read_text(encoding="utf-8")
             refs = asset_re.findall(content)
