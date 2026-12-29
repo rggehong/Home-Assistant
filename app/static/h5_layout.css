@@ -1,0 +1,182 @@
+/* ==========================================================================
+   SmartHome Platform H5 Core Layout & Shared Shell Primitives (T-18.2)
+   Single source of truth for global viewport shell, AppBar, Bottom Nav,
+   Segmented Room Tabs, and Primary/Secondary action buttons.
+   All visual tokens are sourced from design_tokens.css (zero !important).
+   ========================================================================== */
+
+:root {
+  --v2-pad-x: 14px;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  margin: 0;
+  background-color: var(--ds-bg-page);
+  background-image: none;
+  color: var(--ds-text-primary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 1. Viewport Shell */
+.app-shell {
+  position: relative;
+  z-index: var(--z-base, 1);
+  width: min(100%, 500px);
+  height: 100%;
+  height: 100dvh;
+  min-height: 0;
+  max-height: 100dvh;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: max(8px, env(safe-area-inset-top)) var(--v2-pad-x) 0;
+  background: transparent;
+  box-sizing: border-box;
+}
+
+/* 2. Unified AppBar (52px across Root Tabs & Subpages) */
+.mobile-header,
+.mobile-header.app-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--ds-header-height, 52px);
+  padding: 2px 0 6px;
+  gap: 6px;
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+/* 3. Bottom Tab Navigation Bar */
+.view-nav {
+  position: relative;
+  z-index: var(--z-nav, 20);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 0 calc(var(--v2-pad-x) * -1) 0;
+  padding: 4px 8px max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ds-border);
+  border-radius: 0;
+  background: var(--ds-surface-nav);
+  -webkit-backdrop-filter: blur(var(--mat-nav-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--mat-nav-blur)) saturate(1.4);
+  box-shadow: none;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.view-nav button {
+  position: relative;
+  min-width: 0;
+  min-height: 46px;
+  padding: 4px 2px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-family: var(--font-rounded);
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.view-nav button.active {
+  background: transparent;
+  color: var(--ds-brand-text);
+  font-weight: 500;
+}
+
+/* 4. Segmented Room / Filter Tabs */
+.room-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  gap: 3px;
+  overflow-x: auto;
+  margin: 0 0 8px;
+  padding: 3px;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface-inset);
+  box-shadow: none;
+  scrollbar-width: none;
+}
+
+.room-tabs button {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-family: var(--font-rounded);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+}
+
+.room-tabs button.active {
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  box-shadow: var(--ds-shadow-seg);
+}
+
+/* 5. Shared Primary & Secondary Full-Width Action Buttons */
+.primary-button,
+.secondary-button {
+  width: 100%;
+  padding: 14px;
+  border-radius: 15px;
+  font-weight: 700;
+}
+
+.primary-button {
+  margin-top: 16px;
+  color: #ffffff;
+  border: 1px solid transparent;
+  background: var(--ds-brand-fill);
+  box-shadow: var(--ds-shadow-button);
+}
+
+.secondary-button {
+  margin-top: 13px;
+  color: var(--ds-text-primary);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+}
+
+/* 6. Standardized Compact Height Adaptation (iPhone SE / <=720px height) */
+@media (max-height: 720px) {
+  .app-shell {
+    padding: max(8px, env(safe-area-inset-top)) var(--v2-pad-x) 0;
+  }
+
+  .view-nav {
+    margin: 0 calc(var(--v2-pad-x) * -1) 0;
+    padding: 4px 8px max(6px, env(safe-area-inset-bottom));
+  }
+
+  .view-nav button {
+    min-height: 44px;
+  }
+}

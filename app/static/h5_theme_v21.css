@@ -8,12 +8,6 @@
    - WCAG AA >= 4.5:1 verified contrast across all views
    ========================================================================== */
 
-html,
-body {
-  background-color: var(--ds-bg-page) !important;
-  background-image: none !important;
-  color: var(--ds-text-primary) !important;
-}
 
 /* --------------------------------------------------------------------------
    1. Independent Global Background Layer (#appBgLayer) — Clean Neutral Canvas
@@ -78,11 +72,6 @@ body[data-ambient="light-on"] .app-bg-layer .bg-ambient {
   background: radial-gradient(ellipse 80% 32% at 50% 0%, rgba(217, 119, 6, 0.08) 0%, transparent 70%);
 }
 
-.app-shell {
-  position: relative;
-  z-index: 1;
-  background: transparent !important;
-}
 
 body[data-view="home"] .hd-env-strip {
   display: none !important;
@@ -91,11 +80,6 @@ body[data-view="home"] .hd-env-strip {
 /* --------------------------------------------------------------------------
    2. Seamless Top AppBar & Crisp Bottom TabBar
    -------------------------------------------------------------------------- */
-.mobile-header {
-  background: transparent !important;
-  border-bottom: 0 !important;
-  box-shadow: none !important;
-}
 
 body[data-view="home"] .mobile-header .home-title-stack strong,
 .mobile-header h1,
@@ -146,21 +130,6 @@ body[data-view="home"] .mobile-header .home-title-stack span {
   background: var(--ds-surface-inset) !important;
 }
 
-.view-nav {
-  background: var(--ds-surface-nav) !important;
-  border-top: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
-  -webkit-backdrop-filter: blur(var(--mat-nav-blur)) saturate(1.4) !important;
-  backdrop-filter: blur(var(--mat-nav-blur)) saturate(1.4) !important;
-}
-
-.view-nav button {
-  color: var(--ds-text-secondary) !important;
-}
-
-.view-nav button.active {
-  color: var(--ds-brand-text) !important;
-}
 
 .view-nav button.active::after {
   background: var(--ds-brand) !important;
@@ -408,21 +377,6 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 }
 
 /* Room Switcher Segmented Bar */
-.room-tabs {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
-}
-
-.room-tabs button {
-  color: var(--ds-text-secondary) !important;
-}
-
-.room-tabs button.active {
-  background: var(--ds-surface-card) !important;
-  color: var(--ds-text-primary) !important;
-  box-shadow: var(--ds-shadow-seg) !important;
-}
 
 /* Off-state Power Buttons across Device Detail Pages (WCAG AA 6.85:1) */
 .power-button,
@@ -649,18 +603,6 @@ body[data-view="water-heater"] .wh-quick-btn.is-on,
 .app-netease i  { background: #c92a2a !important; color: #ffffff !important; } /* 5.56:1 */
 
 /* 5i. Primary Buttons, Forms, Badges & Alerts */
-.primary-button {
-  background: var(--ds-brand-fill) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
-  box-shadow: var(--ds-shadow-button) !important;
-}
-
-.secondary-button {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-primary) !important;
-}
 
 input[type="range"] {
   accent-color: var(--ds-brand);
@@ -1043,14 +985,6 @@ dialog#themeDialog::backdrop {
 /* --------------------------------------------------------------------------
    7. Unified AppBar & Context-Aware Back Chevron (All 17 Views)
    -------------------------------------------------------------------------- */
-.mobile-header.app-bar {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  min-height: 44px !important;
-  padding: 0 0 6px !important;
-  gap: 6px !important;
-}
 
 .mobile-header.app-bar .header-overview {
   display: flex !important;
@@ -1233,11 +1167,6 @@ body[data-view="control"] .app-bg-layer .bg-ambient,
   opacity: 0 !important;
 }
 
-.mobile-header.app-bar {
-  align-items: center !important;
-  min-height: var(--ds-header-height, 52px) !important;
-  padding: 2px 0 6px !important;
-}
 
 .header-bell-button,
 .round-button,

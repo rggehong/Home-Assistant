@@ -15,24 +15,10 @@
   --v2-pad-x: 14px;
 }
 
-html,
-body {
-  background: var(--app-bg) !important;
-  color: var(--app-ink) !important;
-}
 
 /* ==========================================================================
    1. Global Viewport Shell, Lightweight Header & Slim Bottom Nav
    ========================================================================== */
-.app-shell {
-  padding: max(8px, env(safe-area-inset-top)) var(--v2-pad-x) 0 !important;
-}
-
-.mobile-header {
-  min-height: 44px !important;
-  padding: 0 0 6px !important;
-  gap: 6px !important;
-}
 
 .mobile-header .header-overview {
   gap: 8px !important;
@@ -94,28 +80,6 @@ body {
 }
 
 /* Lightweight Bottom Navigation Bar (48-52px content + Safe Area) */
-.view-nav {
-  margin: 0 calc(var(--v2-pad-x) * -1) 0 !important;
-  padding: 4px 8px max(8px, env(safe-area-inset-bottom)) !important;
-  border-top: 0.5px solid var(--app-sep) !important;
-  background: var(--app-tabbar) !important;
-  gap: 2px !important;
-}
-
-.view-nav button {
-  position: relative;
-  min-height: 46px !important;
-  padding: 4px 2px 3px !important;
-  border-radius: 10px !important;
-  background: transparent !important;
-  color: var(--app-ink-3) !important;
-  gap: 2px !important;
-}
-
-.view-nav button.active {
-  background: transparent !important;
-  color: var(--app-accent) !important;
-}
 
 .view-nav button.active::after {
   content: "";
@@ -162,29 +126,6 @@ body {
 /* ==========================================================================
    2. AIR CONDITIONER (#controlView) — Single-Screen Zero-Scroll Control Matrix
    ========================================================================== */
-.room-tabs {
-  margin: 0 0 8px !important;
-  padding: 3px !important;
-  border-radius: 12px !important;
-  background: var(--app-inset) !important;
-  gap: 3px !important;
-}
-
-.room-tabs button {
-  min-height: 36px !important;
-  padding: 6px 10px !important;
-  border-radius: 9px !important;
-  font-size: 13.5px !important;
-  font-weight: 500 !important;
-  color: var(--app-ink-2) !important;
-}
-
-.room-tabs button.active {
-  background: var(--app-card) !important;
-  color: var(--app-accent) !important;
-  font-weight: 600 !important;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08) !important;
-}
 
 body[data-view="control"] #controlView {
   gap: 10px !important;

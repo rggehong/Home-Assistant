@@ -3223,40 +3223,6 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
       with proper env(safe-area-inset-bottom) clearance.
    ========================================================================== */
 
-html,
-body {
-  height: 100%;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-
-.app-shell {
-  width: min(100%, 500px) !important;
-  height: 100% !important;
-  height: 100dvh !important;
-  min-height: 0 !important;
-  max-height: 100dvh !important;
-  display: flex !important;
-  flex-direction: column !important;
-  overflow: hidden !important;
-  padding: max(12px, env(safe-area-inset-top)) 15px 0 !important;
-  box-sizing: border-box !important;
-}
-
-.mobile-header,
-.room-tabs,
-.view-nav {
-  flex: 0 0 auto !important;
-  flex-shrink: 0 !important;
-}
-
-.view-nav {
-  position: relative !important;
-  z-index: var(--z-nav, 20);
-  margin: 0 -15px 0 !important;
-  padding: 6px 10px max(10px, env(safe-area-inset-bottom)) !important;
-  box-sizing: border-box !important;
-}
 
 /* Unified Flex Scroll Viewport across ALL 17 H5 views */
 /* Single-card views MUST be display:block when active so CSS Grid row clamping cannot break scrollHeight */
@@ -3405,16 +3371,6 @@ body[data-view="control"] #controlView {
 
 /* Preserve full touch sizes & readable hierarchy on compact-height screens (e.g. 375x667 iPhone SE) */
 @media (max-height: 720px) {
-  .app-shell {
-    padding: max(10px, env(safe-area-inset-top)) 14px 0 !important;
-  }
-  .view-nav {
-    margin: 0 -14px 0 !important;
-    padding: 5px 10px max(8px, env(safe-area-inset-bottom)) !important;
-  }
-  .view-nav button {
-    min-height: 44px !important;
-  }
   #controlView .thermostat {
     min-height: 162px !important;
     padding: 4px 0 6px !important;

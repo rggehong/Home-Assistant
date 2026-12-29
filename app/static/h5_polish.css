@@ -19,11 +19,6 @@
 /* ==========
    1. Context-Aware Top Navigation Bar (Home / Tab / Device Subpage)
    ========================================================================== */
-.mobile-header {
-  min-height: 46px;
-  padding: 2px 0 10px;
-  gap: 8px;
-}
 
 .header-overview {
   display: flex;
@@ -566,42 +561,6 @@ body[data-view="home"] .room-tabs {
 /* ==========================================================================
    3. Fixed 4-Tab Commercial Bottom Navigation Bar (.view-nav)
    ========================================================================== */
-.view-nav {
-  display: grid !important;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-  flex: 0 0 auto;
-  gap: 4px;
-  margin: auto -15px 0;
-  padding: 6px 10px max(9px, env(safe-area-inset-bottom));
-  border-top: 0.5px solid var(--app-sep-strong);
-  border-radius: 0;
-  background: var(--app-tabbar);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
-  box-shadow: none;
-  overflow: visible !important;
-}
-
-.view-nav button {
-  position: relative;
-  min-width: 0;
-  min-height: 46px;
-  padding: 4px 2px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  color: var(--app-ink-3);
-  font-family: var(--font-rounded);
-  font-size: 10.5px;
-  font-weight: 400;
-  line-height: 1.1;
-  cursor: pointer;
-}
 
 .view-nav button .nav-ico {
   position: relative;
@@ -622,11 +581,6 @@ body[data-view="home"] .room-tabs {
   box-shadow: 0 0 0 1.5px var(--app-card);
 }
 
-.view-nav button.active {
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
-  font-weight: 500;
-}
 
 /* ==========================================================================
    4. Unified Commercial Polish Across All Dedicated Device Control Views
@@ -638,34 +592,6 @@ body[data-view="home"] .room-tabs {
   font-family: var(--font-rounded);
 }
 
-.room-tabs {
-  display: flex;
-  gap: 2px;
-  margin-bottom: 10px;
-  padding: 3px;
-  border-radius: 12px;
-  background: var(--app-fill);
-}
-
-.room-tabs button {
-  flex: 1 1 0;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--app-ink-2);
-  font-family: var(--font-rounded);
-  font-size: 13px;
-  font-weight: 400;
-  letter-spacing: 0.015em;
-}
-
-.room-tabs button.active {
-  background: var(--app-seg-active);
-  color: var(--app-ink);
-  font-weight: 500;
-  box-shadow: var(--app-seg-shadow);
-}
 
 .room-tabs button.active::after { display: none !important; content: none !important; }
 
