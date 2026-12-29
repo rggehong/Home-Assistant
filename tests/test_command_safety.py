@@ -116,10 +116,11 @@ class CommandSafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_cannot_report_deleted_during_dispatch(self):
         row = self.store.add(self.payload())
         row.update(device_id="fake-ac", run_at=(datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat())
-        async def blocked(*args):
+        async def blocked(target, command):
             with self.assertRaises(HTTPException) as error:
                 await main.delete_schedule(row["id"])
             self.assertEqual(error.exception.status_code, 409)
+            return {"id": target, "power": command.power}
         with patch.object(main.registry, "command", AsyncMock(side_effect=blocked)) as write:
             await self.run_once()
         write.assert_awaited_once()

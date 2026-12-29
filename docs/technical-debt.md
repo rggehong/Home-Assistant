@@ -6,7 +6,7 @@
 | TD-02 | P1/必须 | 平台环境变量 | 22 个非空调文件散落读取 `GREE_*` | 统一通过 `app/core/config.py` 读取 `SMARTHOME_*`（兼容 `GREE_*`） | **P1 已建基石，P3 渐进替换** |
 | TD-03 | P1/必须 | 设备执行分发 | `device_hub.py` 使用长 `if/elif` 分发各厂商驱动 | 统一迁移至 `app/domain/executor.py` + `BaseDeviceAdapter` | **T-01 自动化、定时设备动作已迁移** |
 | TD-04 | P1/必须 | 工程文档与约束 | 缺少 `AGENTS.md` / `CHANGELOG.md` / `docs/` | 完整工程规范体系 | **P1 已完成** |
-| TD-05 | P2/建议 | 多调度器并存 | 5 套定时存储并存 | 保持 API/数据兼容，内部收敛复用统一执行器 | 规划中（P4/P6） |
+| TD-05 | P2/建议 | 多调度器并存 | 5 套定时存储并存 | 保持 API/数据兼容，内部收敛复用统一执行器 | T-13 完成，保留原存储 |
 | TD-06 | P2/建议 | 前端 CSS 叠加 | H5 端 6 份 CSS 叠加超 1 万行 | 抽取公共组件与 Design Tokens 清理冗余覆盖 | 规划中（P5） |
 | TD-07 | P3/建议 | 静默异常 | 53 处仅 pass 的异常处理、9 个旧日志器 | 仅记录操作与异常类型；统一使用 `get_logger` | T-06 已完成，新增 AST 守卫 |
 | TD-08 | P2/后续 | 线上路径/服务名 | `/opt/gree-ac-control` 与 `gree-ac-control.service` | 窗口期按 `docs/deployment.md` 平滑迁至 `/opt/smarthome` + `smarthome.service` | 方案已就绪，待窗口期执行 |

@@ -2,6 +2,10 @@
 
 All notable changes to the SmartHome Platform are documented in this file.
 
+## 2026-12-29 — T-13
+- Coordinate five independent scheduling lanes; route legacy jobs through the shared executor and event bus without migrating data or changing API contracts.
+- Recheck queued starts, preserve concurrent edits, and isolate result persistence failures. Keep driver safeguards and staged heating readback. Add 13 offline regressions.
+
 ## 2026-12-29 — T-11, T-12, T-06
 - Dispatch scheduled scenes via run_scene. Check actual outcomes in timers, resumed workflows and automations. Do not count a delay or an acknowledgement as a confirmed device operation.
 - Keep legacy AC totals, expose cached platform reachability (including unknown), and calculate total/enabled rules via read-only SQLite. No new polling.

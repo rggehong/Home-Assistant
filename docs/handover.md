@@ -52,7 +52,7 @@
 | **设备能力注册 & 生活语义** | `app/automation/capabilities.py`、`app/automation/semantics.py` | ✅ 单一真相源 | 新增设备能力必须在此同步注册，勿写死在前端 |
 | **DeviceExecutor / EventBus** | `app/domain/executor.py`、`app/domain/events.py` | ⚠️ 待业务接入 | `device_hub.py` 提供了 `execute_via_domain_executor` 桥接，但尚未替代旧 `if/elif` |
 | **智能场景 & 自动化引擎** | `app/scenes.py`、`app/automation/engine.py` | ⚠️ 仍调用 `device_hub` / `main` | 生产运行稳定（`night_bath_zero_cold` 97.3% 成功率），切勿破坏现有规则语义 |
-| **定时任务调度器** | `app/timers.py`（V2）+ 4 套旧定时（`main.ScheduleStore` / `purifier` / `water_heater` / `oven`） | ⚠️ 5 套并存 | 均持久化在 `/opt/smarthome/data/`，禁止私自删除旧定时数据 |
+| **定时任务调度器** | `app/timers.py`（V2）+ 4 套旧定时（`main.ScheduleStore` / `purifier` / `water_heater` / `oven`） | T-13 分支统一调度与设备执行，五套存储保留 | 均持久化在 `/opt/smarthome/data/`，禁止私自删除旧定时数据 |
 | **萤石音视频服务** | `app/ezviz.py`、`app/ezviz_cloud.py`、`app/routers/media_health.py` | ✅ 独立子系统 | 隐私遮蔽开启时后端强制拒流；`ffmpeg` 子进程由 `EzvizController` 托管回收 |
 | **消息与告警通知** | `app/alerts.py`、`app/routers/scenes_alerts.py` | ⚠️ 历史实现 | 支持 Webhook 告警推送，后续可接入 `EventBus` |
 

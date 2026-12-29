@@ -45,7 +45,7 @@
   - `app.main` 负责装配及兼容导出；路由与后台任务共享容器、调度器和浴霸模式锁，不反向加载入口。
   - `automation_engine` & `timer_center` → `app/automation/device_hub.py` → `container.device_executor` → 注册适配器 → 各厂商控制器；执行器经 `container.event_bus` 发布结果。规则状态读取复用同一注册表。
   - `app/main.py` 在启动时将 12 类品牌适配器全部注册到 `container.adapter_registry` 并初始化 `container.device_executor` 与 `container.event_bus`
-- **待渐进收敛链路**：手动业务路由、场景和旧调度器不在此次自动化与定时设备动作迁移范围内（详见 `docs/known-issues.md` 与 `docs/task-board.md`）。
+- **T-13 定时链路**：`lifespan` → `app/scheduling.py:ScheduleCoordinator` → 五个独立轮询通道。四类 JSON 任务持久化执行标记后，经 `ClaimedScheduleCommand` 进入容器的 `DeviceExecutor`；V2 保留原条件、工作流和重试策略。控制结果由执行器发出 `action_executed`，手动业务路由与场景不在此次改动范围内。
 
 ## 5. 运行环境与常用运维命令
 - **生产目录**：`/opt/smarthome`（旧 `/opt/gree-ac-control` 仅保留作只读冷备）

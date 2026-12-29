@@ -101,7 +101,9 @@ from app.core.auth import (
     require_token,
 )
 from app.core.container import container, get_container
+from app.scheduling import ScheduleCoordinator, dispatch_claimed, run_periodic
 from app.legacy_schedules import (
+    power_command,
     AUPU_DEVICE_ID,
     MIJIA_PLUG_DEVICE_ID,
     SONY_TV_DEVICE_ID,
@@ -339,22 +341,18 @@ class ScheduleStore:
                 self._save_pending = True
         return chosen
 
-    async def _dispatch(self, item: dict[str, Any]) -> None:
+    async def _dispatch(self, item: dict[str, Any], executor: Any) -> None:
         target = item["device_id"]
         start = item["action"] == "on"
         item.update(status="executing", claimed_at=datetime.now(timezone.utc).isoformat())
         try:
             if not self._checkpoint() and start:
                 raise OSError("无法保存执行记录，未发送开机指令")
+            result = await dispatch_claimed(executor, power_command(item))
+            if not (result.ok and result.confirmed):
+                raise RuntimeError(result.error or result.code)
             if target == AUPU_DEVICE_ID:
-                await aupu.command(_standby_command(item["action"], item.get("command")))
                 self.cancel_aupu_timers()
-            elif target == SONY_TV_DEVICE_ID:
-                await sony_tv.set_power_verified(start)
-            elif target == MIJIA_PLUG_DEVICE_ID:
-                await plug.command(PlugCommand(on=start))
-            else:
-                await registry.command(target, Command(power=start))
         except Exception as exc:
             item.update(status="failed", error=str(exc) or type(exc).__name__)
             scheduler_logger.error(
@@ -370,25 +368,26 @@ class ScheduleStore:
         item["executed_at"] = datetime.now(timezone.utc).isoformat()
         self._checkpoint()
 
-    async def run(self) -> None:
-        while True:
-            try:
-                if self._save_pending or self._directory_pending:
-                    self._checkpoint()
-                while (item := self._next_due(datetime.now(timezone.utc))) is not None:
-                    if item["device_id"] == AUPU_DEVICE_ID:
-                        async with aupu_mode_lock:
-                            if self.items.get(item["id"]) is item and item["status"] == "pending":
-                                await self._dispatch(item)
-                    else:
-                        await self._dispatch(item)
-                if self._save_pending:
-                    self._checkpoint()
-            except Exception:
-                scheduler_logger.exception("定时任务轮询异常，将在下一轮恢复")
-            await asyncio.sleep(10)
+    async def tick(self, executor: Any) -> None:
+        if self._save_pending or self._directory_pending:
+            self._checkpoint()
+        while (item := self._next_due(datetime.now(timezone.utc))) is not None:
+            if item["device_id"] == AUPU_DEVICE_ID:
+                async with aupu_mode_lock:
+                    if self.items.get(item["id"]) is item and item["status"] == "pending":
+                        await self._dispatch(item, executor)
+            else:
+                await self._dispatch(item, executor)
+        if self._save_pending:
+            self._checkpoint()
+
+    async def run(self, *, executor: Any = None) -> None:
+        if executor is None:
+            executor = container.device_executor
+        await run_periodic("power", lambda: self.tick(executor), interval=10)
 
 
+schedule_coordinator = ScheduleCoordinator()
 schedules = ScheduleStore()
 scene_manager = SceneManager()
 alert_monitor = AlertMonitor()
@@ -433,44 +432,31 @@ async def lifespan(_: FastAPI):
     except Exception as exc:
         # Service remains healthy so discovery can be retried explicitly.
         scheduler_logger.debug("initial AC discovery deferred: %s", exc)
-    schedule_task = asyncio.create_task(schedules.run())
+    schedule_coordinator.start(container)
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
     alert_task = asyncio.create_task(alert_monitor.run_monitor(container))
     wh_mqtt_task = asyncio.create_task(water_heater.start_mqtt_if_authorized())
-    wh_sched_task = asyncio.create_task(zero_cold_schedules.run_loop(water_heater))
-    purifier_sched_task = asyncio.create_task(purifier_schedules.run_loop(purifier))
-    oven_sched_task = asyncio.create_task(oven_schedules.run_loop(steam_oven))
     auto_engine_task = asyncio.create_task(automation_engine.run_loop(container))
-    timer_v2_task = asyncio.create_task(timer_center.run_loop(container))
-    await ezviz.start()
     try:
+        await ezviz.start()
         yield
     finally:
+        await schedule_coordinator.stop()
         water_heater.cancel_auto_off()
         await water_heater.stop_mqtt()
         await ezviz.stop()
-        schedule_task.cancel()
         discovery_task.cancel()
         xiaomi_scale_task.cancel()
         alert_task.cancel()
         wh_mqtt_task.cancel()
-        wh_sched_task.cancel()
-        purifier_sched_task.cancel()
-        oven_sched_task.cancel()
         auto_engine_task.cancel()
-        timer_v2_task.cancel()
         await asyncio.gather(
-            schedule_task,
             discovery_task,
             xiaomi_scale_task,
             alert_task,
             wh_mqtt_task,
-            wh_sched_task,
-            purifier_sched_task,
-            oven_sched_task,
             auto_engine_task,
-            timer_v2_task,
             return_exceptions=True,
         )
         registry.close()

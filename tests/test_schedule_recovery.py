@@ -18,10 +18,11 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, {"GREE_DATA_DIR": folder}))
         self.store = main.ScheduleStore()
         self.now = datetime.now(timezone.utc)
-        self.send = self.enterContext(patch.object(main.registry, "command", AsyncMock()))
-        self.plug = self.enterContext(patch.object(main.plug, "command", AsyncMock()))
+        self.send = self.enterContext(patch.object(main.registry, "command", AsyncMock(
+            side_effect=lambda target, cmd: {"id": target, "power": cmd.power})))
+        self.plug = self.enterContext(patch.object(main.plug, "command", AsyncMock(return_value={"on": False})))
         self.tv = self.enterContext(patch.object(main.sony_tv, "set_power_verified", AsyncMock()))
-        self.bath = self.enterContext(patch.object(main.aupu, "command", AsyncMock()))
+        self.bath = self.enterContext(patch.object(main.aupu, "command", AsyncMock(return_value={"mode": 0})))
         self.enterContext(patch.object(main, "aupu_mode_lock", asyncio.Lock()))
 
     def task(self, action, seconds_ago, device="bedroom"):
@@ -124,8 +125,9 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.task("on", 10, "later")
         seen = []
 
-        async def record(*args):
+        async def record(target, command):
             seen.append([row["status"] for row in self.disk()])
+            return {"id": target, "power": command.power}
 
         self.send.side_effect = record
         await self.tick()
@@ -137,8 +139,9 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.task("on", 5)
         later = self.task("off", -30)
 
-        async def advance(*args):
+        async def advance(target, command):
             later["run_at"] = (self.now - timedelta(seconds=1)).isoformat()
+            return {"id": target, "power": command.power}
 
         self.send.side_effect = advance
         await self.tick()
@@ -153,6 +156,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         async def cancel(target, command):
             if target == "living":
                 self.store.remove([start["id"]])
+            return {"id": target, "power": command.power}
 
         self.send.side_effect = cancel
         await self.tick()
