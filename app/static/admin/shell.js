@@ -112,7 +112,8 @@
   async function api(path,body,method="GET",signal){
     if(!path.startsWith("/api/"))throw Error("无效请求");
     const write=method!=="GET";
-    const tag=method+":"+path;
+    const stopping=body?.action==="stop"&&/^\/api\/(hotata|oven|dreame)\/command$/.test(path);
+    const tag=method+":"+path+(stopping?":stop":"");
     if(write && writes.has(tag))throw Error("操作处理中，请勿重复提交");
     if(write)writes.add(tag);
     try{
@@ -123,7 +124,7 @@
         signal:write?undefined:signal,timeoutMs:write?120000:17000},async r=>{
         if(r.status===401 && logged && !signal?.aborted)lock();
         const data=r.status===204?{}:await r.json().catch(()=>null);
-        if(!r.ok||data==null)throw Error(SmartHomeUI.formatError(data,"请求未完成 · "+r.status));
+        if(!r.ok||data==null)throw Object.assign(Error(SmartHomeUI.formatError(data,"请求未完成 · "+r.status)),{status:r.status});
         return data;
       });
     }finally{writes.delete(tag)}
@@ -216,7 +217,7 @@
       return devices;
     }
     const send=(p,b={},m="POST")=>current()?api(p,b,m,signal):Promise.reject(Error("页面已离开"));
-    owner.context={root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
+    owner.context={profile:ui.profile||"family",root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
       signal,current,catalog,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
       on:(target,event,fn)=>target.addEventListener(event,fn,{signal}),
       panel:(...args)=>current()?panel(...args):document.createElement("div"),close:()=>current()&&close(),

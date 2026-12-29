@@ -13,7 +13,22 @@
     c.online === false ? ctx.badge("离线","red") : ctx.badge("未知");
   const yes = (v,on="开启",off="关闭") => v === true ? on : v === false ? off : "未知";
   const room = c => c.room || (c.name.includes("客厅") ? "客厅" : c.name.includes("卧") ? "卧室" : "安防");
-  const blocked = c => c.privacy_mask === true || c.pendingPrivacy === true;
+  const permitted = (ctx, key) => !ctx.can || ctx.can("video."+key);
+  function denied(ctx,key){
+    if(permitted(ctx,key))return false;
+    ctx.root.innerHTML="<div class='pc-box pc-muted'>当前账号未获此项视频权限。</div>";
+    return true;
+  }
+  const privacyUnknown = c => c.cloud_linked && c.capabilities?.privacy_mask===true && typeof c.privacy_mask!=="boolean";
+  const blocked = c => c.privacy_mask === true || c.pendingPrivacy === true || privacyUnknown(c);
+  const cameraSwitches = [["privacy_mask","隐私遮蔽","privacy"],["defence","布防","defence"],["indicator_light","指示灯","indicator-light"]];
+  function supportsDirection(c,dir){
+    const caps=c.capabilities||{};
+    if(!c.cloud_linked||c.cloud_online===false||blocked(c)||caps.ptz!==true)return false;
+    if(dir==="zoom_in"||dir==="zoom_out")return caps.zoom===true;
+    const axes={up:caps.ptz_top_bottom,down:caps.ptz_top_bottom,left:caps.ptz_left_right,right:caps.ptz_left_right};
+    return dir.split("_").every(axis=>axes[axis]===true);
+  }
   const cameraId = ctx => (ctx.query.get("device") || "").replace(/^ezviz:/,"");
   const missing = "<div class='pc-box pc-muted'>当前未配置摄像头。</div>";
   const fmt = t => Number.isFinite(Date.parse(t)) ? new Date(t).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) : "—";
@@ -37,13 +52,18 @@
     if (all) items.unshift(["","全部摄像头"]);
     return `<select aria-label="摄像头" class="vc-choose">${options(items)}</select>`;
   }
-  function shortcuts(c) {
+  function shortcuts(ctx,c) {
     const suffix = c ? "?device=" + encode("ezviz:" + c.id) : "";
     return [["playback","录像回放"],["gallery","抓拍相册"],["events","监控事件"]]
+      .filter(([path])=>permitted(ctx,path==="gallery"?"capture":path))
       .map(([path,t])=>`<a href="/admin/${path}${suffix}">${t}</a>`).join("");
   }
   pages.video = async ctx => {
+    if(denied(ctx,"live"))return;
     const {root, get, send, toast, current, on, icon} = ctx;
+    const can = key=>permitted(ctx,key);
+    const operation = {sound:"audio",capture:"capture",privacy:"privacy",defence:"settings","indicator-light":"settings",
+      settings:"settings",add:"ptz",remove:"ptz",rename:"ptz",move:"ptz"};
     const [state,catalog] = await Promise.all([get(api),ctx.catalog().catch(()=>[])]);
     if (!current()) return;
     const cams = state.cameras || [];
@@ -69,12 +89,18 @@
         <div class="vc-head"><h2>监控画面</h2><div class="vc-layout">
           ${[1,2,4].map(n=>button("layout",`<i class="vc-layout-${n}"></i>${n} 画面`,n)).join("")}</div></div>
         <div class="vc-stage"><div class="vc-grid"></div><div class="vc-player"></div></div>
-        <div class="vc-under"></div>
+        <div class="vc-under"><div class="vc-links"></div><label class="vc-retry"><input type="checkbox">断线重连（最多 2 次）</label></div>
+        <div class="vc-info" role="status"></div>
       </section>
       <section class="pc-box vc-controls"></section>
     </div>`;
     const q = sel=>root.querySelector(sel);
     const stage=q(".vc-stage"), grid=q(".vc-grid"), controls=q(".vc-controls");
+    const retry=q(".vc-retry input");
+    on(retry,"change",()=>{
+      if(!retry.checked)for(const s of slots)if(s.retry){halt(s);poster(s)}
+      player();
+    });
     const slot=()=>slots[active], cam=()=>slot().cam;
     function tree(){
       const filter=q(".vc-tree input").value.toLowerCase().trim();
@@ -98,6 +124,8 @@
     function halt(s){
       if(s===slot())mute();
       clearTimeout(s.startup);
+      clearTimeout(s.retry);
+      s.retry=null;
       if(s.img){
         s.img.onload=s.img.onerror=null;
         s.img.removeAttribute("src");
@@ -107,17 +135,27 @@
       s.zoom=false;
       s.frame.classList.remove("vc-zoom");
     }
+    function flags(s){
+      const c=s.cam;
+      s.frame.querySelector(".vc-flags")?.remove();
+      if(!c)return;
+      const node=document.createElement("span");
+      node.className="vc-flags";
+      node.textContent=[c.defence===true?"布防中":"",c.sd_card_ok===false?"未检测到存储卡":""].filter(Boolean).join(" · ");
+      if(node.textContent)s.frame.append(node);
+    }
     function poster(s,error=""){
       const c=s.cam;
       s.frame.innerHTML=`<div class="vc-still">${icon("camera")}
-        <span>${!c?"空闲画面":c.pendingPrivacy?"隐私状态待核实，请刷新":blocked(c)?"已开启隐私遮蔽":c.online===false?"设备离线":error||"未播放"}</span>
-        ${c&&canPlay(c)?button("start","开始播放",s.number):""}</div>`;
+        <span>${!c?"空闲画面":c.pendingPrivacy||privacyUnknown(c)?"隐私状态待核实，请刷新":blocked(c)?"已开启隐私遮蔽":c.online===false?"设备离线":error||"未播放"}</span>
+        ${c&&canPlay(c)&&!s.retry?button("start","开始播放",s.number):""}</div>`;
       if(c){
         const tag=document.createElement("span");
         tag.className="vc-name";tag.textContent=c.name;s.frame.append(tag);
+        flags(s);
       }
     }
-    const canPlay = c => !blocked(c) && c.online===true &&
+    const canPlay = c => can("live") && !blocked(c) && c.online===true &&
       (c.capabilities?.live_sub===true || c.capabilities?.live_hd===true);
     function assign(index,c) {
       if(!slots[index]){
@@ -126,13 +164,13 @@
         grid.append(frame);
         slots.push({number:index,frame});
       }
-      const s=slots[index];halt(s);s.cam=c;
+      const s=slots[index];halt(s);s.cam=c;s.info=null;
       s.quality=!c||c.capabilities?.live_sub?"sub":"hd";
       poster(s);
     }
-    function play(s){
+    function play(s,attempt=0){
       const c=s.cam;
-      if(!c||!canPlay(c)||s.img||document.hidden)return;
+      if(!current()||!c||!canPlay(c)||s.img||s.retry||document.hidden)return;
       const img=document.createElement("img");
       img.alt=c.name;
       s.img=img;
@@ -142,7 +180,17 @@
       s.frame.append(img);
       const fail=()=>{
         if(!current()||s.img!==img)return;
-        log("连接失败");halt(s);poster(s,"视频不可用，请检查连接");player();
+        log("连接失败");halt(s);
+        if(retry.checked&&(attempt||!s.frame.querySelector(".vc-still"))&&attempt<2&&!document.hidden&&canPlay(c)){
+          s.retry=setTimeout(()=>{
+            s.retry=null;
+            if(!current()||s.cam!==c)return;
+            poster(s);
+            if(retry.checked)play(s,attempt+1);
+          },2000*(attempt+1));
+          poster(s,"正在重连 · "+(attempt+1)+" / 2");
+        }else poster(s,"视频不可用，请检查连接");
+        player();
       };
       s.startup=setTimeout(fail,15000);
       img.onerror=fail;
@@ -152,20 +200,52 @@
         if(s.frame.querySelector(".vc-still")){
           log("首帧 "+Math.round(performance.now()-started)+" ms");
           s.frame.querySelector(".vc-still").remove();
+          s.frame.querySelector(".vc-name").textContent=c.name+" · 播放中";
+          player();
         }
       };
       img.src=endpoint(c)+"/live.mjpeg?quality="+s.quality+"&t="+Date.now();
       player();
     }
+    function streamInfo(){
+      const s=slot(),c=s.cam,info=s.info;
+      const holder=q(".vc-info");
+      holder.replaceChildren();
+      if(!c||!s.img||!canPlay(c))return;
+      holder.innerHTML=button("codec","检测编码","",info?.pending===true)+"<span></span>";
+      holder.querySelector("span").textContent=!info?"按需检测视频和音轨信息":info.pending?"检测中…":info.error?"未获取到编码信息":
+        [info.video_codec,info.resolution,can("audio")?(info.has_audio===false?"未检测到音轨":info.audio_codec):""]
+          .filter(Boolean).map(v=>v==="unknown"?"未知":v).join(" · ");
+    }
+    async function inspectStream(s){
+      const c=s.cam,quality=s.quality,img=s.img;
+      if(!img||!canPlay(c)||s.info?.pending||document.hidden)return;
+      const pending=s.info={pending:true};
+      streamInfo();
+      let info;
+      try{info=await get(endpoint(c)+"/stream-info?quality="+quality)}catch{}
+      if(!current()||s.info!==pending)return;
+      s.info=info?.camera_id===c.id&&info.quality===quality?info:{error:true};
+      if(s===slot()){
+        if(s.info.has_audio===false)mute();
+        player();
+      }
+    }
+    function canCapture(c){
+      const caps=c?.capabilities||{};
+      return can("capture")&&c&&!blocked(c)&&(caps.local_capture===true&&c.online===true||
+        caps.cloud_capture===true&&c.cloud_linked&&c.cloud_online!==false);
+    }
     function player(){
       const s=slot(), c=cam(), caps=c?.capabilities||{};
+      streamInfo();
       const full=document.fullscreenElement===stage;
       q(".vc-player").innerHTML=`${full?button("fullscreen",`<svg viewBox="0 0 24 24" aria-label="退出全屏"><path d="M20 12H4m7-7-7 7 7 7"/></svg>`,"",false,"vc-back"):""}
-        ${button("play",s.img?"停止":"播放","",!c||!canPlay(c))}
-        ${button("sound",sound?"静音":"监听","",!s.img||!caps.audio_listen)}
-        ${button("quality",s.quality==="sub"?"流畅":"高清","",!caps.live_sub||!caps.live_hd)}
+        ${button("play",s.retry?"取消重连":s.img?"停止":"播放","",!c||!canPlay(c))}
+        ${can("audio")?button("sound",sound?"静音":"监听","",!s.img||!caps.audio_listen||s.info?.has_audio===false):""}
+        ${button("quality",s.quality==="sub"?"流畅":"高清","",!!s.retry||!caps.live_sub||!caps.live_hd)}
         ${button("zoom",s.zoom?"还原":"放大","",!s.img)}
-        ${button("capture","抓拍","",!c||blocked(c)||!(caps.local_capture&&c.online===true||caps.cloud_capture&&c.cloud_linked))}
+        ${can("capture")?button("capture","抓拍","",writing||!canCapture(c)):""}
         ${!full?button("fullscreen",icon("expand")+"全屏","",!stage.requestFullscreen):""}`;
     }
 
@@ -176,29 +256,30 @@
         return;
       }
       const caps=c.capabilities||{};
-      const ptz=c.cloud_linked&&caps.ptz;
-      const switches=[["privacy_mask","隐私遮蔽","privacy"],["defence","布防","defence"],["indicator_light","指示灯","indicator-light"]];
-      const rows=switches.filter(([key])=>c.cloud_linked&&caps[key]===true).map(([key,t,op])=>
-        `<div class="vc-setting"><span>${t}</span>${button(op,yes(c[key]),"",typeof c[key]!=="boolean"||!!c.pendingPrivacy,c[key]===true?"vc-active":"")}</div>`);
+      const ptz=can("ptz")&&c.cloud_linked&&caps.ptz===true;
+      const rows=cameraSwitches.filter(([key,,op])=>can(operation[op])&&c.cloud_linked&&caps[key]===true).map(([key,t,op])=>
+        `<div class="vc-setting"><span>${t}</span>${button(op,key==="privacy_mask"&&c.pendingPrivacy?"待确认":yes(c[key]),"",writing||typeof c[key]!=="boolean"||!!c.pendingPrivacy,c[key]===true?"vc-active":"")}</div>`);
       const dial=[["up_left","左上",315],["up","上",0],["up_right","右上",45],
         ["left","左",270],["stop","停止云台",0],["right","右",90],
         ["down_left","左下",225],["down","下",180],["down_right","右下",135]];
       const presets=Array.isArray(c.presets)?c.presets:[];
       controls.innerHTML=`<div class="vc-head"><h2>${esc(c.name)}</h2>${online(ctx,c)}</div>
-        <div class="vc-details"><span>云端 · ${c.cloud_linked?yes(c.cloud_online,"在线","离线"):"未关联"}</span>${button("settings","设备设置")}</div>
+        <div class="vc-details"><span>云端 · ${c.cloud_linked?yes(c.cloud_online,"在线","离线"):"未关联"}</span>${can("settings")?button("settings","设备设置"):""}</div>
         ${rows.join("")}
+        ${c.pendingPrivacy||privacyUnknown(c)?button("verify","重新核实隐私状态","",writing):""}
         ${ptz?`<div class="vc-section"><div class="vc-head"><h3>云台控制</h3><select aria-label="转动速度" class="vc-speed">
           ${["低速","中速","高速"].map((t,i)=>`<option value="${i}" ${speed===i?"selected":""}>${t}</option>`).join("")}</select></div>
-          <div class="vc-dial">${dial.map(([dir,label,angle])=>`<button type="button" aria-label="${label}" data-dir="${dir}" ${blocked(c)&&dir!=="stop"?"disabled":""}>${dir==="stop"?"<i></i>":`<svg style="transform:rotate(${angle}deg)" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>`}</button>`).join("")}</div>
-          <div class="vc-tip">${blocked(c)?"隐私遮蔽中":"按住转动，松开停止"}</div></div>`:""}
-        ${c.cloud_linked&&caps.ptz_presets?`<div class="vc-section"><div class="vc-head"><h3>预置点</h3>${button("add","添加","",blocked(c))}</div>
+          <div class="vc-dial">${dial.map(([dir,label,angle])=>`<button type="button" aria-label="${label}" data-dir="${dir}" ${dir!=="stop"&&(writing||!supportsDirection(c,dir))?"disabled":""}>${dir==="stop"?"<i></i>":`<svg style="transform:rotate(${angle}deg)" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>`}</button>`).join("")}</div>
+          ${caps.zoom===true?`<div class="vc-lens">${[["zoom_in","拉近"],["zoom_out","拉远"]].map(([dir,t])=>`<button class="pc-btn" data-dir="${dir}" ${writing||!supportsDirection(c,dir)?"disabled":""}>${t}</button>`).join("")}</div>`:""}
+          <div class="vc-tip" role="status">${blocked(c)?"隐私保护中":c.cloud_online===false?"云端离线":!caps.ptz_left_right&&!caps.ptz_top_bottom&&!caps.zoom?"转动方向未确认":"按住操作，松开停止"}</div></div>`:""}
+        ${can("ptz")&&c.cloud_linked&&caps.ptz_presets?`<div class="vc-section"><div class="vc-head"><h3>预置点</h3>${button("add","添加","",blocked(c))}</div>
           ${presets.map(p=>`<div class="vc-preset">${button("move",esc(p.name),p.preset_index,blocked(c))}${button("rename","改名",p.preset_index)}${button("remove","删除",p.preset_index)}</div>`).join("")||'<small class="pc-muted">暂无预置点</small>'}</div>`:""}`;
     }
     function sync(){
       for(const s of slots)s.frame.classList.toggle("vc-current",s===slot());
       for(const b of root.querySelectorAll("[data-v=layout]"))b.setAttribute("aria-pressed",String(Number(b.dataset.value)===layout));
       grid.dataset.layout=String(layout);
-      q(".vc-under").innerHTML=shortcuts(cam());
+      q(".vc-links").innerHTML=shortcuts(ctx,cam());
       player();tree();inspector();
     }
     function rememberSelection(){
@@ -238,21 +319,30 @@
       stopMove();assign(active,c);sync();rememberSelection();
     }
     // A release before the start response must stop the original camera, not the next selection.
+    function motionStatus(c,text){
+      if(!current()||cam()!==c)return;
+      const tip=controls.querySelector(".vc-tip");
+      if(tip)tip.textContent=text;
+    }
     function stopMove(){
       const m=movement;
       if(!m||m.ending)return;
       m.ending=true;
       clearTimeout(m.latch);
-      m.ready.then(()=>ctx.request(endpoint(m.c)+"/ptz/stop",{direction:m.dir}))
+      motionStatus(m.c,"正在提交停止指令…");
+      m.ready.catch(()=>{}).then(()=>ctx.request(endpoint(m.c)+"/ptz/stop",{direction:m.dir}))
+        .then(()=>motionStatus(m.c,"停止指令已提交，请核实画面"))
         .catch(()=>{if(current())toast("云台停止未确认，请检查设备",true)})
         .finally(()=>{if(movement===m)movement=null});
     }
     function startMove(dir){
       const c=cam();
-      if(!c||movement||writing||blocked(c)||!c.cloud_linked||!c.capabilities?.ptz)return;
+      if(!c||movement||writing||!current()||document.hidden||!can("ptz")||!supportsDirection(c,dir))return;
       const m=movement={c,dir};
+      motionStatus(c,"正在提交云台指令…");
       m.ready=send(endpoint(c)+"/ptz/start",{direction:dir,speed,max_seconds:3});
-      m.ready.catch(()=>{if(current())toast("云台启动未确认",true);if(movement===m)movement=null});
+      m.ready.then(()=>{if(!m.ending)motionStatus(c,"指令已提交，松开停止")})
+        .catch(()=>{if(current())toast("云台启动未确认",true);if(movement===m)stopMove()});
       m.latch=setTimeout(stopMove,2800);
     }
     on(controls,"change",e=>{if(e.target.matches(".vc-speed"))speed=Number(e.target.value)});
@@ -270,7 +360,7 @@
     on(controls,"keyup",stopMove);
     on(controls,"focusout",stopMove);
     on(controls,"click",e=>{
-      if(e.target.closest("[data-dir=stop]")){
+      if(can("ptz")&&e.target.closest("[data-dir=stop]")){
         if(movement)stopMove();
         else if(cam())send(endpoint(cam())+"/ptz/stop",{}).catch(()=>{if(current())toast("停止未确认",true)});
       }
@@ -278,6 +368,7 @@
     for(const event of ["lostpointercapture","pointerup","pointercancel"])on(controls,event,stopMove);
     on(window,"blur",stopMove);
     function stopAll(){
+      retry.checked=false;
       stopMove();mute();
       for(const s of slots){halt(s);poster(s)}
       if(current())player();
@@ -289,14 +380,36 @@
       stopMove();mute();slots.forEach(halt);
       if(document.fullscreenElement===stage)document.exitFullscreen().catch(()=>{});
     });
+    async function readback(c){
+      const data=await get(api+"?force=1");
+      if(!current())return;
+      for(const latest of data.cameras||[]){
+        const prev=find(latest.id);
+        if(!prev)continue;
+        Object.assign(prev,latest);
+        if(typeof latest.privacy_mask==="boolean"&&(!prev.pendingPrivacy||latest.privacy_mask===true))prev.pendingPrivacy=false;
+        const s=slots.find(s=>s.cam===prev);
+        if(s&&(blocked(prev)||!s.img&&!s.retry||!canPlay(prev))){halt(s);poster(s)}
+        else if(s)flags(s);
+      }
+      const result=data.cameras?.find(x=>x.id===c.id);
+      if(!result)throw new Error();
+      return result;
+    }
     async function commit(c,path,body,method="POST"){
       if(writing||!current()||cam()!==c)return;
+      const setting=cameraSwitches.find(([, ,op])=>path==="/"+op);
+      const key=path.startsWith("/presets")?"ptz":operation[path.slice(1)]||"settings";
+      if(!can(key)||blocked(c)&&(key==="ptz"||key==="capture"||path==="/mirror"))return;
       writing=true;
+      stopMove();sync();
+      toast("正在提交 · "+c.name);
       try {
         const result=await send(endpoint(c)+path,body,method);
         if(!current())return;
         if(!result?.ok)throw new Error();
         if(path==="/capture"){
+          if(!result.capture?.id)throw new Error();
           toast("抓拍已保存至相册");return;
         }
         if(path.includes("/presets")&&!path.endsWith("/move")){
@@ -305,19 +418,13 @@
           c.presets=data.presets;
           toast("预置点已更新");
         }else{
-          toast("平台已受理，请核实设备状态");
-          const data=await get(api+"?force=1");
+          toast("指令已发送，等待状态回读");
+          const latest=await readback(c);
           if(!current())return;
-          for(const latest of data.cameras||[]){
-            const prev=find(latest.id);
-            if(!prev)continue;
-            Object.assign(prev,latest);prev.pendingPrivacy=false;
-            const s=slots.find(s=>s.cam===prev);
-            if(s&&(blocked(prev)||!s.img||!canPlay(prev))){halt(s);poster(s)}
-          }
+          if(setting&&latest[setting[0]]===body.enabled&&!c.pendingPrivacy)toast(c.name+" · "+setting[1]+"回读："+yes(body.enabled));
+          else toast("平台已受理，设备状态待确认");
         }
-        sync();
-      } finally {writing=false}
+      } finally {writing=false;if(current())sync()}
     }
     function preset(c,index){
       const p=c.presets?.find(x=>String(x.preset_index)===index);
@@ -336,6 +443,7 @@
     }
 
     async function settings(c){
+      const allowTemplates=!ctx.can||ctx.can("automation.manage");
       const details=[
         ["设备序列号",c.serial_masked||"—"],["固件",c.firmware||"—"],
         ["无线信号",Number.isFinite(c.signal)?c.signal+"%":"—"],
@@ -345,11 +453,33 @@
       ];
       const box=ctx.panel("摄像头设置 · "+c.name,`<div class="vc-settings pc-stack">
         <div class="pc-split">${details.map(([label,value])=>`<div>${label}<strong>${esc(value)}</strong></div>`).join("")}</div>
+        <details class="vc-stats"><summary>近 7 天云调用统计 · 全部摄像头</summary><div role="status"></div></details>
         ${c.cloud_linked&&c.capabilities?.ptz_mirror?button("mirror","画面中心翻转","",blocked(c)):""}
-        <h3>安防自动化模板</h3><div class="vc-templates">正在读取…</div>
+        ${allowTemplates?'<h3>安防自动化模板</h3><div class="vc-templates">正在读取…</div>':""}
         <details><summary>播放器诊断</summary><pre></pre>${button("copy","复制诊断")}</details>
         </div>`,{wide:true});
       const log=box.querySelector("pre");
+      const stats=box.querySelector(".vc-stats");
+      stats.ontoggle=async()=>{
+        const target=stats.querySelector("div");
+        if(!stats.open||target.dataset.loaded||!current()||!can("settings"))return;
+        target.dataset.loaded="1";
+        target.textContent="正在查询…";
+        try{
+          const data=await get(api+"/stats?days=6");
+          if(!current()||!box.isConnected)return;
+          const days=new Map();
+          for(const row of data.rows||[]){
+            const item=days.get(row.day)||{calls:0,errors:0};
+            item.calls+=Number(row.call_count)||0;
+            item.errors+=Number(row.error_count)||0;
+            days.set(row.day,item);
+          }
+          target.innerHTML=days.size?`<table><thead><tr><th>日期</th><th>调用次数</th><th>错误次数</th></tr></thead><tbody>${
+            Array.from(days,([day,n])=>`<tr><td>${esc(day)}</td><td>${n.calls}</td><td>${n.errors}</td></tr>`).join("")
+          }</tbody></table>`:"暂无调用记录";
+        }catch{delete target.dataset.loaded;target.textContent="读取失败，请折叠后重试"}
+      };
       log.textContent=diagnostics.join("\n")||"暂无播放记录";
       box.querySelector("[data-v=copy]").onclick=async()=>{
         try{await navigator.clipboard.writeText(log.textContent);toast("诊断已复制")}
@@ -362,24 +492,28 @@
         catch{if(current())toast("翻转未确认",true)}
       };
       const holder=box.querySelector(".vc-templates");
+      if(!holder)return;
       try{
-        const {templates=[]}=await get(api+"/templates");
+        const data=await get(api+"/templates");
         if(!current()||!box.isConnected)return;
+        const templates=(data.templates||[]).filter(t=>t.rule?.actions?.every(a=>
+          a.property==="privacy_mask"?can("privacy"):a.property==="capture"?can("capture"):true));
         holder.innerHTML=templates.map((t,i)=>`<div><span><b>${esc(t.name)}</b><small>${esc(t.description)}</small></span>
           ${button("template","添加规则",i,!t.rule)}</div>`).join("")||"暂无安防模板";
         holder.onclick=async e=>{
           const b=e.target.closest("[data-v=template]");
-          if(!b||b.disabled||!current())return;
+          if(!b||b.disabled||!current()||ctx.can&&!ctx.can("automation.manage"))return;
           const t=templates[Number(b.dataset.value)];
-          if(!await ctx.confirm("添加「"+t.name+"」为停用规则？")||!current())return;
+          if(!await ctx.confirm("添加「"+t.name+"」为停用规则？")||!current()||ctx.can&&!ctx.can("automation.manage"))return;
           b.disabled=true;
           try{await send("/api/automations",{...t.rule,enabled:false});if(current())toast("已添加停用规则，请在自动化中心核对")}
-          catch{if(current())toast("添加未确认，请核实规则列表",true)}
+          catch{if(current()){b.disabled=false;toast("添加未确认，请核实规则列表",true)}}
         };
       }catch{holder.textContent="暂时无法读取模板"}
     }
     listen(ctx,root,async(op,value)=>{
       const c=cam(),s=slot();
+      if(!can(operation[op]||"live"))return;
       if(op==="layout"){stopMove();resize(Number(value));rememberSelection();return}
       if(op==="choose"){choose(find(value));return}
       if(op==="start"){select(Number(value));play(slot());return}
@@ -392,15 +526,26 @@
         return;
       }
       if(!c)return;
-      if(op==="play"){
-        if(s.img){halt(s);poster(s);player()}
+      if(op==="verify"){
+        if(writing)return;
+        writing=true;inspector();
+        try{
+          await readback(c);
+          if(current())toast(c.pendingPrivacy||privacyUnknown(c)?"隐私状态待确认":"隐私遮蔽："+yes(c.privacy_mask));
+        }finally{writing=false;if(current())sync()}
+      }else if(op==="codec"){
+        await inspectStream(s);
+      }else if(op==="play"){
+        if(s.img||s.retry){halt(s);poster(s);player()}
         else play(s);
       }else if(op==="quality"){
+        s.info=null;
         s.quality=s.quality==="hd"?"sub":"hd";
         if(s.img){halt(s);poster(s);play(s)}
         player();
       }else if(op==="sound"){
         if(sound){mute();player();return}
+        if(!s.img||!canPlay(c)||!c.capabilities?.audio_listen||s.info?.has_audio===false||document.hidden)return;
         const a=sound=new Audio();
         a.onerror=()=>{
           if(sound!==a)return;
@@ -412,7 +557,7 @@
         s.zoom=s.frame.classList.toggle("vc-zoom");player();
       }else if(op==="settings")await settings(c);
       else if(op==="add"||op==="rename")preset(c,value);
-      else if(op==="capture"&&!blocked(c)){
+      else if(op==="capture"&&canCapture(c)){
         const source=c.online===true&&c.capabilities.local_capture?"local_rtsp":"cloud";
         await commit(c,"/capture",{source,quality:"hd",note:"手动抓拍"});
       }else if(op==="move"&&!blocked(c))await commit(c,"/presets/"+encode(value)+"/move",{});
@@ -420,10 +565,11 @@
         await commit(c,"/presets/"+encode(value),{},"DELETE");
       }else if(["privacy","defence","indicator-light"].includes(op)){
         const [field,name]={privacy:["privacy_mask","隐私遮蔽"],defence:["defence","布防"],"indicator-light":["indicator_light","指示灯"]}[op];
+        if(writing||typeof c[field]!=="boolean"||c.pendingPrivacy||!c.cloud_linked||!c.capabilities?.[field])return;
         const enabled=!c[field];
         if(!await ctx.confirm("确认"+(enabled?"开启":"关闭")+"「"+c.name+"」的"+name+"？")||!current()||cam()!==c)return;
-        if(op==="privacy"&&enabled){
-          stopMove();halt(s);c.pendingPrivacy=true;poster(s);sync();
+        if(op==="privacy"){
+          stopMove();halt(s);c.pendingPrivacy=enabled;poster(s);sync();
         }
         await commit(c,"/"+op,{enabled});
       }
@@ -450,6 +596,7 @@
     return decoder;
   }
   pages.playback = async ctx => {
+    if(denied(ctx,"playback"))return;
     const {root,current,on,get,send}=ctx;
     const {cameras=[]}=await get(api);
     if(!current())return;
@@ -464,8 +611,9 @@
         <label class="pc-field">开始时间（北京）<input type="datetime-local" name="start" required max="${local}" value="${prev}"></label>
         <label class="pc-field">结束时间（北京）<input type="datetime-local" name="end" required max="${local}" value="${local}"></label>
         <button class="pc-btn primary">查询并回放</button>
+        <small class="pc-muted">录像可能包含音频，默认静音。切换摄像头或离开页面将停止播放。</small>
       </form>
-      <div class="vc-replay"><video controls playsinline preload="none" hidden></video>
+      <div class="vc-replay"><video controls playsinline muted preload="none" hidden></video>
         <p role="status"></p></div>
     </section>`;
     const form=root.querySelector("form"), video=root.querySelector("video");
@@ -475,20 +623,21 @@
     let seq=0,hls=null;
     function detach(){
       if(hls){const old=hls;hls=null;old.destroy()}
-      stopMedia(video);video.hidden=true;
+      stopMedia(video);video.hidden=true;video.muted=true;
     }
     function reset(){
       seq++;
       detach();
       const c=cameras.find(x=>x.id===select.value);
-      source.innerHTML=options([...(c.sd_card_ok?[["local","本地存储卡"]]:[]),...(c.cloud_storage_active?[["cloud","萤石云存储"]]:[])]);
+      source.innerHTML=options([...(c.sd_card_ok===true&&c.capabilities?.local_playback!==false?[["local","本地存储卡"]]:[]),
+        ...(c.cloud_storage_active===true&&c.capabilities?.cloud_playback!==false?[["cloud","萤石云存储"]]:[])]);
       submit.disabled=!source.value||!c.cloud_linked;
       message.textContent=submit.disabled?"尚未确认可用的摄像头存储或云端绑定":"请选择时间范围查询录像";
     }
     on(select,"change",reset);
     on(form,"submit",async e=>{
       e.preventDefault();
-      if(submit.disabled)return;
+      if(submit.disabled||!permitted(ctx,"playback")||document.hidden)return;
       const start=form.elements.start.value,end=form.elements.end.value;
       if(!start||start>=end){message.textContent="结束时间须晚于开始时间";return}
       const token=++seq;
@@ -499,7 +648,7 @@
         const result=await send(api+"/"+encode(select.value)+"/playback",{
           start_time:start.replace("T"," ")+":00",stop_time:end.replace("T"," ")+":00",source:source.value,
         });
-        if(!current()||token!==seq)return;
+        if(!current()||token!==seq||document.hidden||!permitted(ctx,"playback"))return;
         if(!result.url){message.textContent="未返回可播放的录像";return}
         const target=new URL(result.url);
         if(target.protocol!=="https:"||target.username||target.password||target.origin===location.origin){
@@ -544,7 +693,7 @@
       finally{if(current()&&token===seq)submit.disabled=false}
     });
     ctx.cleanup(()=>{seq++;detach()});
-    on(window,"pagehide",()=>{seq++;detach()});
+    on(window,"pagehide",reset);
     on(document,"visibilitychange",()=>{
       if(document.hidden&&(!video.hidden||submit.disabled&&source.value))reset();
     });
@@ -587,6 +736,7 @@
 
   function archive(gallery){
     return async ctx=>{
+      if(denied(ctx,gallery?"capture":"events"))return;
       const {root,get,send,toast,current,on}=ctx;
       const type=gallery?"captures":"events";
       const limit=gallery?100:200;
@@ -649,6 +799,7 @@
       on(search,"input",()=>{page=0;render()});
       if(filter)on(filter,"change",()=>{page=0;render()});
       listen(ctx,root,async(op,v,b)=>{
+        if(!permitted(ctx,gallery?"capture":"events"))return;
         if(op==="before"||op==="after"){page+=op==="before"?-1:1;render();return}
         if(op==="view"){viewer(ctx,filtered,Number(v));return}
         const id=filtered[Number(v)]?.id;

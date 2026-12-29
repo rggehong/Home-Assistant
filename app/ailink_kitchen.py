@@ -412,7 +412,8 @@ class SteamOvenController:
         dev_status = _to_int(out.get("deviceStatus"), 0)
         work_model = _to_int(out.get("workModel"), 0)
         mode_name = OVEN_WORK_MODELS[work_model] if 0 <= work_model < len(OVEN_WORK_MODELS) and OVEN_WORK_MODELS[work_model] else "待机"
-        door_open = _to_int(out.get("doorStatus"), 0) == 1
+        # Only the two documented states attest the interlock; missing is not closed.
+        door_open = {"0": False, "1": True}.get(str(out.get("doorStatus")).strip())
         tank_open = _to_int(out.get("waterTankOnOff"), 0) == 1
         err_code = str(out.get("errorCode") or "0")
         has_error = err_code not in ("0", "") or _to_int(out.get("errorStatus"), 0) != 0 or bool(faults)
@@ -507,7 +508,7 @@ class SteamOvenController:
                     raise KitchenApplianceError(snap["error"] or "蒸烤箱当前不可远程操作")
 
                 action = payload.action
-                if action in ("start", "resume") and snap["door_open"]:
+                if action in ("start", "resume") and snap["door_open"] is not False:
                     raise KitchenApplianceError("蒸烤箱炉门未关闭，安全策略禁止远程启动烹饪")
 
                 if action == "power_off":
