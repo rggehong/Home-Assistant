@@ -696,6 +696,20 @@ function createDesktopDashboard({ state, api, headers, showToast, purifierPanel,
     switchTab("climate", ".desktop-schedules");
   });
   switchTab(activeTab);
+  // Resolve links from the admin shell without creating another control path.
+  const openSection = () => {
+    const name = window.location?.hash?.slice(1);
+    if (name === "automations") {
+      switchTab("scenes");
+      document.querySelector('[data-scenes-tab="automations"]')?.click();
+    } else if (name === "timers" || name === "video") {
+      switchTab(name === "video" ? "living" : "climate", name === "video" ? "#desktopEzviz" : ".desktop-schedules");
+    } else if (Object.prototype.hasOwnProperty.call(TAB_META, name)) {
+      switchTab(name);
+    }
+  };
+  window.addEventListener?.("hashchange", openSection);
+  openSection();
 
   return { load, render, switchTab, syncWaterHeater };
 }

@@ -22,6 +22,7 @@ EXPECTED_ROUTES = [
     ('DELETE', '/api/timers/{timer_id}'),
     ('DELETE', '/api/water-heater/schedules/{rule_id}'),
     ('GET', '/'),
+    ('GET', '/admin'),
     ('GET', '/aligenie/oauth/authorize'),
     ('GET', '/aligenie/{verification_file}'),
     ('GET', '/api/ais-light'),

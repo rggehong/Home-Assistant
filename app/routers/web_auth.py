@@ -46,6 +46,15 @@ async def h5_dashboard() -> FileResponse:
     )
 
 
+@router.get("/admin", include_in_schema=False)
+async def admin_dashboard() -> FileResponse:
+    # The shell is public like /h5. Every business request requires authentication.
+    return FileResponse(
+        container.static_dir / "admin" / "index.html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/desktop", include_in_schema=False)
 async def desktop_dashboard() -> FileResponse:
     return FileResponse(

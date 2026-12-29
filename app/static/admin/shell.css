@@ -1,0 +1,90 @@
+.pc {
+  --pc-bg: #f5f7fa;
+  --pc-card: var(--ds-surface-card);
+  --pc-ink: #1c283d;
+  --pc-muted: var(--ds-text-muted);
+  --pc-line: #e4e9f0;
+  --pc-brand: #2563eb;
+  --pc-selected: #edf3ff;
+  --pc-gap: clamp(16px,1.12vw,22px);
+  --pc-pad: clamp(20px,1.36vw,28px);
+  --pc-radius: 11px;
+  --pc-icon: 19px;
+  margin:0; color:var(--pc-ink); background:var(--pc-bg);
+  font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+.pc * {box-sizing:border-box}
+.pc [hidden],.pc #access[hidden],.pc #console[hidden] {display:none}
+.pc :is(h1,h2,h3,p) {margin:0}
+.pc h1 {font-size:23px;letter-spacing:.02em}
+.pc h2 {font-size:16px}
+.pc button,.pc a,.pc summary {display:inline-flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;color:inherit;text-decoration:none;background:none;padding:0;border:0;font:inherit;border-radius:7px;transition:background .15s,color .15s}
+.pc :is(button,a,summary):hover {color:var(--pc-brand);background:var(--pc-selected)}
+.pc :focus-visible {outline:2px solid var(--pc-brand);outline-offset:2px}
+.pc button:disabled {opacity:.56;cursor:wait}
+.pc svg {display:block;flex:none;width:var(--pc-icon);height:var(--pc-icon);fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.pc #console {display:grid;grid-template-columns:226px minmax(0,1fr);min-height:100vh}
+.pc #console.mini {grid-template-columns:68px minmax(0,1fr)}
+.pc aside {position:sticky;top:0;display:flex;flex-direction:column;height:100vh;background:var(--pc-card);border-right:1px solid var(--pc-line);color:#415069}
+.pc .pc-brand {height:68px;flex:none;gap:11px;padding:0 22px;justify-content:flex-start}
+.pc .pc-brand strong {font:700 21px "Segoe UI",sans-serif;color:var(--pc-ink);letter-spacing:-.55px}
+.pc .pc-brand b {display:grid;place-items:center;background:var(--pc-brand);color:white;border-radius:10px;width:33px;height:33px;--pc-icon:23px}
+.pc nav {overflow:auto;padding:0 13px 14px;flex:1}
+.pc nav small {display:block;font-size:12px;letter-spacing:.05em;color:var(--pc-muted);padding:24px 14px 9px}
+.pc nav small:first-child {padding-top:14px}
+.pc :is(nav,footer) :is(a,summary) {display:flex;justify-content:flex-start;gap:13px;padding:0 14px;min-height:43px;font-weight:500;margin:3px 0}
+.pc nav [aria-current] {background:var(--pc-selected);color:var(--pc-brand);font-weight:600}
+.pc summary::-webkit-details-marker {display:none}
+.pc summary svg:last-child,.pc footer i:last-child {margin-left:auto;--pc-icon:15px}
+.pc details:not([open]) summary svg:last-child {transform:rotate(-90deg)}
+.pc details a {padding-left:46px;font-size:13px;min-height:36px}
+.pc footer {border-top:1px solid var(--pc-line);padding:12px}
+.pc .mini aside :is(strong,span,small,details a,summary svg:last-child,footer i:last-child) {display:none}
+.pc .mini aside :is(a,summary) {justify-content:center;padding:0}
+.pc .mini nav {padding:18px 10px}
+.pc .mini #collapse svg {transform:rotate(180deg)}
+.pc header {height:64px;display:flex;align-items:center;gap:9px;padding:0 var(--pc-pad);background:var(--pc-card);border-bottom:1px solid var(--pc-line);position:sticky;top:0;z-index:var(--z-sticky)}
+.pc header button {width:36px;height:36px;color:#475569}
+.pc .pc-crumb {display:flex;align-items:center;gap:11px;margin-left:8px}
+.pc .pc-crumb span,.pc .pc-crumb i {color:var(--pc-muted)}
+.pc .pc-crumb i {--pc-icon:14px}
+.pc #search {margin-left:auto;margin-right:12px;width:clamp(220px,17vw,310px);background:var(--pc-bg);justify-content:flex-start;font-size:13px;padding:0 12px;color:var(--pc-muted);--pc-icon:16px}
+.pc kbd {margin-left:auto;font:12px "Segoe UI";border:1px solid var(--pc-line);border-radius:4px;background:white;padding:1px 5px}
+.pc #account {width:auto;border-left:1px solid var(--pc-line);margin-left:6px;padding:0 2px 0 20px;border-radius:0;--pc-icon:15px}
+.pc #account b {background:#e6efff;color:var(--pc-brand);width:31px;height:31px;font-size:14px;display:grid;place-items:center;border-radius:50%}
+.pc main {padding:0 var(--pc-pad) var(--pc-pad)}
+.pc .pc-title {display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:clamp(68px,7.5vh,86px)}
+.pc #timestamp {color:var(--pc-muted);font-size:13px}
+.pc article {padding:var(--pc-pad);background:white;border:1px solid var(--pc-line);border-radius:var(--pc-radius)}
+.pc article a,.pc article button {padding:10px}
+.pc article p {margin:18px 0}
+.pc dialog {border:0;max-width:min(460px,92vw);width:100%;padding:0;color:inherit;border-radius:14px;box-shadow:0 18px 60px #13284926}
+.pc dialog::backdrop {background:#12234154}
+.pc .sh-subpage-bar {display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--pc-line);font-size:16px}
+.pc .sh-subpage-back {width:44px;height:44px}
+.pc .pc-panel {padding:14px 20px 21px;overflow:auto;max-height:70vh}
+.pc .pc-panel :is(a,button) {display:flex;justify-content:space-between;width:100%;padding:10px 12px;min-height:40px}
+.pc .pc-panel input,.pc #login input {display:block;width:100%;border:1px solid #bfc9d8;border-radius:7px;padding:10px 12px;font:inherit;margin:6px 0 12px}
+.pc .pc-access {min-height:100vh;display:grid;place-items:center}
+.pc #login {width:min(400px,95vw);background:white;border:1px solid var(--pc-line);border-radius:12px;padding:32px}
+.pc #login strong,.pc #login a {color:var(--pc-brand)}
+.pc #login h1 {margin:10px 0 28px}
+.pc #login button {background:var(--pc-brand);color:white;height:40px;width:100%}
+.pc output {display:block;margin:12px 0;color:var(--ds-state-error-text)}
+@media(max-width:990px){
+ .pc #console {grid-template-columns:180px minmax(0,1fr)}
+ .pc #search {width:36px;justify-content:center}
+ .pc :is(#search,#account) :is(span,kbd),.pc .pc-crumb span,.pc .pc-crumb i {display:none}
+ .pc .pc-brand {padding:0 10px}
+}
+@media(max-width:720px){
+ .pc #console:not(.mini) {display:block}
+ .pc #console:not(.mini) aside {width:100%;position:static;height:auto}
+ .pc nav small,.pc .pc-crumb,.pc #expand {display:none}
+ .pc header {gap:1px;padding:0 10px}
+ .pc #account {padding:0;margin:0}
+ .pc .pc-title {flex-wrap:wrap;gap:0;padding:12px 0}
+ .pc h1 {font-size:20px}
+ .pc main {padding:0 12px 16px}
+}
