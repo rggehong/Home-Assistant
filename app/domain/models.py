@@ -7,6 +7,19 @@ from enum import Enum
 from typing import Any
 
 
+def matches_readback(observed: Any, expected: Any) -> bool:
+    if observed is None or expected is None:
+        return False
+    if isinstance(expected, bool):
+        return observed in (0, 1) and bool(observed) is expected
+    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
+        try:
+            return float(observed) == float(expected)
+        except (TypeError, ValueError):
+            return False
+    return str(observed).strip().lower() == str(expected).strip().lower()
+
+
 class StateSource(str, Enum):
     REPORTED = "reported"  # Confirmed live readback from device/cloud
     CACHED = "cached"      # In-memory/local cache (may lag live state)
@@ -77,3 +90,4 @@ class ActionResult:
     retryable: bool = False
     state: dict[str, Any] = field(default_factory=dict)
     duration_ms: int = 0
+    attempts: int = 0

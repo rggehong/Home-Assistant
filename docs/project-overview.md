@@ -40,12 +40,12 @@
 ```
 
 ## 4. 核心模块调用关系（诚实标注现状）
-- **当前源码链路（T-02，部署状态见项目状态文档）**：
+- **当前源码链路（T-01，发布基线见项目状态文档）**：
   - `H5 / Desktop UI` → `app/routers/*.py`（直接依赖 `app.core.auth` 和 `app.core.container`）→ 通过容器调用各厂商控制器（`registry` / `aupu` / `water_heater` / `purifier` 等）
   - `app.main` 负责装配及兼容导出；路由与后台任务共享容器、调度器和浴霸模式锁，不反向加载入口。
-  - `automation_engine` & `timer_center` → `app/automation/device_hub.py` → 各厂商控制器
+  - `automation_engine` & `timer_center` → `app/automation/device_hub.py` → `container.device_executor` → 注册适配器 → 各厂商控制器；执行器经 `container.event_bus` 发布结果。规则状态读取复用同一注册表。
   - `app/main.py` 在启动时将 12 类品牌适配器全部注册到 `container.adapter_registry` 并初始化 `container.device_executor` 与 `container.event_bus`
-- **待渐进收敛链路**：业务路由与 `device_hub.py` 尚未将控制调用切换至 `container.device_executor`（详见 `docs/known-issues.md` 与 `docs/task-board.md`）。
+- **待渐进收敛链路**：手动业务路由、场景和旧调度器不在此次自动化与定时设备动作迁移范围内（详见 `docs/known-issues.md` 与 `docs/task-board.md`）。
 
 ## 5. 运行环境与常用运维命令
 - **生产目录**：`/opt/smarthome`（旧 `/opt/gree-ac-control` 仅保留作只读冷备）

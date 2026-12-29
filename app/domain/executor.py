@@ -34,81 +34,55 @@ class DeviceExecutor:
         t0 = time.monotonic()
         adapter = self.registry.resolve(command.device_id)
         if adapter is None:
-            return ActionResult(
-                ok=False,
-                confirmed=False,
-                device_id=command.device_id,
-                code="ADAPTER_NOT_FOUND",
-                error=f"未找到设备 {command.device_id} 对应的适配器",
-                duration_ms=int((time.monotonic() - t0) * 1000),
+            final = ActionResult(
+                ok=False, confirmed=False, device_id=command.device_id,
+                code="ADAPTER_NOT_FOUND", error=f"未找到设备 {command.device_id} 对应的适配器",
             )
-
-        attempts = max(1, int(max_retries) + 1)
-        last_res: ActionResult | None = None
-        for attempt in range(1, attempts + 1):
-            try:
-                state = await asyncio.wait_for(
-                    adapter.read_state(command.device_id, force=(attempt > 1)),
-                    timeout=min(timeout, 8.0),
-                )
-                if state.online is False:
-                    last_res = ActionResult(
-                        ok=False,
-                        confirmed=False,
-                        device_id=command.device_id,
-                        code="DEVICE_OFFLINE",
-                        error=f"设备 {command.device_id} 当前离线",
-                        offline=True,
-                        retryable=False,
-                        duration_ms=int((time.monotonic() - t0) * 1000),
+        else:
+            attempts = max(1, int(max_retries) + 1) if adapter.retry_writes else 1
+            for attempt in range(1, attempts + 1):
+                try:
+                    state = await asyncio.wait_for(
+                        adapter.read_state(command.device_id, force=(attempt > 1)),
+                        timeout=min(timeout, 8.0),
+                    )
+                except Exception as exc:
+                    # An unavailable preflight was historically an offline result, never a write.
+                    logger.debug("device read failed device=%s type=%s", command.device_id, type(exc).__name__)
+                    state = None
+                if state is None or state.online is not True:
+                    final = ActionResult(
+                        ok=False, confirmed=False, device_id=command.device_id,
+                        code="DEVICE_OFFLINE", error=f"设备 {command.device_id} 当前离线",
+                        offline=True, state={"online": False},
                     )
                     break
 
-                res = await asyncio.wait_for(adapter.execute(command), timeout=timeout)
-                res.duration_ms = int((time.monotonic() - t0) * 1000)
-                last_res = res
-                if res.ok or not res.retryable:
+                try:
+                    final = await asyncio.wait_for(adapter.execute(command), timeout=timeout)
+                except asyncio.TimeoutError:
+                    final = ActionResult(
+                        ok=False, confirmed=False, device_id=command.device_id,
+                        code="COMMAND_TIMEOUT", error=f"设备 {command.device_id} 控制超时 ({timeout:g}s)",
+                        retryable=True,
+                    )
+                except SmartHomeError as exc:
+                    final = ActionResult(
+                        ok=False, confirmed=False, device_id=command.device_id, code=exc.code,
+                        error=exc.message, offline=exc.code == "DEVICE_OFFLINE", retryable=exc.retryable,
+                    )
+                except Exception as exc:
+                    logger.warning("executor error device=%s type=%s", command.device_id, type(exc).__name__)
+                    final = ActionResult(
+                        ok=False, confirmed=False, device_id=command.device_id,
+                        code="EXECUTION_ERROR", error=type(exc).__name__, retryable=isinstance(exc, OSError),
+                    )
+                if final.ok or final.offline or not final.retryable or attempt == attempts:
                     break
-            except asyncio.TimeoutError:
-                last_res = ActionResult(
-                    ok=False,
-                    confirmed=False,
-                    device_id=command.device_id,
-                    code="COMMAND_TIMEOUT",
-                    error=f"设备 {command.device_id} 控制超时 ({timeout:.0f}s)",
-                    retryable=True,
-                    duration_ms=int((time.monotonic() - t0) * 1000),
-                )
-            except SmartHomeError as exc:
-                last_res = ActionResult(
-                    ok=False,
-                    confirmed=False,
-                    device_id=command.device_id,
-                    code=exc.code,
-                    error=exc.message,
-                    offline=(exc.code == "DEVICE_OFFLINE"),
-                    retryable=exc.retryable,
-                    duration_ms=int((time.monotonic() - t0) * 1000),
-                )
-                if not exc.retryable:
-                    break
-            except Exception as exc:
-                logger.warning("executor unexpected error device=%s attempt=%d err=%s", command.device_id, attempt, exc)
-                last_res = ActionResult(
-                    ok=False,
-                    confirmed=False,
-                    device_id=command.device_id,
-                    code="EXECUTION_ERROR",
-                    error=str(exc) or type(exc).__name__,
-                    retryable=True,
-                    duration_ms=int((time.monotonic() - t0) * 1000),
-                )
-            if attempt < attempts:
-                await asyncio.sleep(0.3)
+                await asyncio.sleep(0.4)
+            final.attempts = attempt
 
-        final = last_res or ActionResult(
-            ok=False, confirmed=False, device_id=command.device_id, code="UNKNOWN_ERROR", error="未知执行错误"
-        )
+        final.duration_ms = int((time.monotonic() - t0) * 1000)
         await self.bus.publish(
             DomainEvent(
                 event_type="action_executed",
@@ -120,6 +94,8 @@ class DeviceExecutor:
                     "ok": final.ok,
                     "confirmed": final.confirmed,
                     "code": final.code,
+                    "attempts": final.attempts,
+                    "offline": final.offline,
                 },
             )
         )
