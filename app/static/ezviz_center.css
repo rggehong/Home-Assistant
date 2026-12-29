@@ -119,6 +119,10 @@
   object-fit: contain;
   display: block;
   background: #000000;
+  transition: object-fit 0.15s ease;
+}
+.ezc-stage.is-fit-cover > img {
+  object-fit: cover;
 }
 
 /* Top HUD (minimal status + abnormal-only alert pills) */
@@ -402,36 +406,57 @@
   display: none;
 }
 
-/* ---------- 4. Landscape Immersive Fullscreen ---------- */
+/* ---------- 4. Landscape Immersive Fullscreen (Top-Level Body Portal) ---------- */
+html.ezc-fullscreen-open,
 body.ezc-fullscreen-open {
   overflow: hidden !important;
+  overscroll-behavior: none !important;
+  background: #000000 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  touch-action: none;
+}
+
+/* Completely hide ALL non-fullscreen app layers (top bar, bottom tabbar, main shell, floating controls) */
+body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#toast) {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.ezc-fs-portal {
+  position: fixed !important;
+  inset: 0;
+  z-index: 2147483000 !important;
+  background: #000000 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
   touch-action: none;
 }
 
 .ezc-stage.is-app-fullscreen,
 .ezc-stage:fullscreen,
 .ezc-stage:-webkit-full-screen {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100dvh !important;
+  position: absolute !important;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   max-width: none !important;
   max-height: none !important;
   aspect-ratio: auto !important;
   border-radius: 0 !important;
-  z-index: 9999 !important;
+  z-index: 1 !important;
   background: #000000 !important;
+  overflow: hidden !important;
 }
 
-/* 90-degree simulated landscape for portrait-locked iPhone Safari & PWA */
+/* 90-degree simulated landscape: JS sets exact visualViewport W/H; CSS anchors center cleanly */
 .ezc-stage.is-app-fullscreen.is-rotated-landscape {
-  top: 50% !important;
-  left: 50% !important;
   right: auto !important;
   bottom: auto !important;
-  width: 100dvh !important;
-  height: 100vw !important;
-  transform: translate(-50%, -50%) rotate(90deg) !important;
   transform-origin: center center !important;
 }
 
@@ -457,14 +482,15 @@ body.ezc-fullscreen-open {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 22px max(12px, env(safe-area-inset-left));
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.28) 65%, transparent 100%);
+  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 22px max(16px, env(safe-area-inset-left));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.24) 65%, transparent 100%);
   color: #ffffff;
   transition: opacity 0.25s ease;
 }
 
+/* In 90deg clockwise rotation: screen top -> container left, screen bottom -> container right */
 .ezc-stage.is-rotated-landscape .ezc-fs-topbar {
-  padding: 12px max(20px, env(safe-area-inset-bottom)) 20px max(20px, env(safe-area-inset-top));
+  padding: 12px max(24px, calc(env(safe-area-inset-bottom) + 12px)) 20px max(20px, calc(env(safe-area-inset-top) + 10px));
 }
 
 .ezc-fs-left {
@@ -479,7 +505,7 @@ body.ezc-fullscreen-open {
   gap: 10px;
 }
 .ezc-fs-meta strong {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: #ffffff;
   white-space: nowrap;
@@ -488,15 +514,15 @@ body.ezc-fullscreen-open {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.84);
   white-space: nowrap;
 }
 .ezc-fs-qual-badge {
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #ffffff;
   white-space: nowrap;
@@ -504,16 +530,16 @@ body.ezc-fullscreen-open {
 
 .ezc-stage.is-app-fullscreen .ezc-player-bar,
 .ezc-stage:fullscreen .ezc-player-bar {
-  padding: 26px max(18px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  padding: 24px max(20px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
 }
 .ezc-stage.is-rotated-landscape .ezc-player-bar {
-  padding: 24px max(20px, env(safe-area-inset-bottom)) 14px max(20px, env(safe-area-inset-top));
+  padding: 22px max(24px, calc(env(safe-area-inset-bottom) + 12px)) 14px max(20px, calc(env(safe-area-inset-top) + 10px));
 }
 
-/* Collapsible Right-Side Floating PTZ Dial (shown ONLY when user toggles it!) */
+/* Collapsible Right-Side Floating PTZ Dial (strictly inside safe area, never overlaps top/bottom bars!) */
 .ezc-stage.is-fs-ptz-open .ezc-fs-ptz-wrap {
   position: absolute;
-  right: max(18px, env(safe-area-inset-right));
+  right: max(20px, calc(env(safe-area-inset-right) + 14px));
   top: 50%;
   transform: translateY(-50%);
   z-index: 8;
@@ -521,7 +547,7 @@ body.ezc-fullscreen-open {
   transition: opacity 0.25s ease;
 }
 .ezc-stage.is-rotated-landscape.is-fs-ptz-open .ezc-fs-ptz-wrap {
-  right: max(22px, env(safe-area-inset-bottom));
+  right: max(24px, calc(env(safe-area-inset-bottom) + 16px));
 }
 
 /* ---------- 5. High-Frequency 4-Card Quick Controls ---------- */
@@ -701,26 +727,26 @@ body.ezc-fullscreen-open {
   color: var(--ds-brand, #007aff);
 }
 
-/* Compact Translucent Glass Dial for Landscape Fullscreen */
+/* Compact Translucent Glass Dial for Landscape Fullscreen (adaptive 132-152px) */
 .ezc-dial.is-compact {
-  width: 148px;
-  height: 148px;
-  background: rgba(15, 23, 42, 0.56);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-color: rgba(255, 255, 255, 0.18);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  width: clamp(132px, 34vmin, 152px);
+  height: clamp(132px, 34vmin, 152px);
+  background: rgba(15, 23, 42, 0.44);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
 }
 .ezc-dial.is-compact .ezc-dial-dir {
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   color: #ffffff;
 }
 .ezc-dial.is-compact .ezc-dial-stop {
-  width: 46px;
-  height: 46px;
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.22);
+  width: 44px;
+  height: 44px;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
 }
 

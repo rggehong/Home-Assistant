@@ -47,6 +47,8 @@
     refresh: svg('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', 16),
     info: svg('<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', 19),
     zap: svg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', 18),
+    fitContain: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="9 9 7 9 7 11"/><polyline points="15 15 17 15 17 13"/>', 19),
+    fitCover: svg('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>', 19),
   };
 
   const state = {
@@ -77,9 +79,13 @@
     audioClickTs: 0,
     streamInfoByCam: {},
 
-    // Unified Controls Auto-Hide & Fullscreen Manager State
+    // Unified Controls Auto-Hide & Fullscreen Portal Manager State
     fullscreenMode: "none", // "none" | "native" | "app"
     fsPtzVisible: false, // Hidden by default in landscape fullscreen for unobstructed view!
+    videoFit: "contain", // "contain" (default full frame) | "cover" (fill screen)
+    fsPlaceholder: null,
+    fsPortal: null,
+    savedThemeColor: null,
     settingsOpen: false,
     savedScrollY: 0,
     controlsHideTimer: null,
@@ -215,11 +221,13 @@
     clearControlsHideTimer();
     if (!target) return;
     target.classList.remove("is-controls-hidden");
-    // Only auto-hide when actively playing OR in fullscreen, and NEVER while user holds PTZ!
+    // Only auto-hide when actively playing OR in fullscreen, and NEVER while user operates PTZ or error overlay is visible!
     if (!isActivePlaybackState() && state.fullscreenMode === "none") return;
+    if (state.playerState === "network_error" || state.playerState === "auth_error" || state.playerState === "unsupported") return;
     state.controlsHideTimer = setTimeout(() => {
       if (!target.isConnected) return;
-      if (state.activePtzDir) return; // Never hide while user is operating PTZ
+      if (state.activePtzDir || state.settingsOpen) return;
+      if (state.playerState === "network_error" || state.playerState === "auth_error") return;
       if (isActivePlaybackState() || state.fullscreenMode !== "none") {
         target.classList.add("is-controls-hidden");
       }
@@ -368,6 +376,7 @@
     const stage = document.getElementById("ezcStage");
     const fsBtn = document.getElementById("ezcFsBtn");
     const ptzToggle = document.getElementById("ezcFsPtzToggleBtn");
+    const fitBtn = document.getElementById("ezcFitBtn");
     const active = state.fullscreenMode !== "none";
     if (fsBtn) {
       fsBtn.innerHTML = active ? ICONS.minimize : ICONS.maximize;
@@ -376,9 +385,29 @@
     }
     if (stage) {
       stage.classList.toggle("is-fs-ptz-open", active && state.fsPtzVisible);
+      stage.classList.toggle("is-fit-cover", state.videoFit === "cover");
     }
     if (ptzToggle) {
       ptzToggle.classList.toggle("is-active", state.fsPtzVisible);
+    }
+    if (fitBtn) {
+      const isCover = state.videoFit === "cover";
+      fitBtn.innerHTML = isCover ? ICONS.fitContain : ICONS.fitCover;
+      fitBtn.classList.toggle("is-active", isCover);
+      fitBtn.setAttribute("aria-label", isCover ? "适应屏幕" : "填满屏幕");
+      fitBtn.title = isCover ? "当前：填满屏幕，点击恢复适应屏幕" : "当前：适应屏幕，点击填满屏幕";
+    }
+  }
+
+  function setImmersiveThemeColor(enable) {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) return;
+    if (enable) {
+      if (state.savedThemeColor === null) state.savedThemeColor = meta.getAttribute("content") || "#f5f5f7";
+      meta.setAttribute("content", "#000000");
+    } else if (state.savedThemeColor !== null) {
+      meta.setAttribute("content", state.savedThemeColor);
+      state.savedThemeColor = null;
     }
   }
 
@@ -387,10 +416,43 @@
     if (!stage) return;
     if (state.fullscreenMode !== "app") {
       stage.classList.remove("is-rotated-landscape");
+      stage.style.width = "";
+      stage.style.height = "";
+      stage.style.left = "";
+      stage.style.top = "";
+      stage.style.transform = "";
       return;
     }
-    const isPortrait = window.innerHeight > window.innerWidth;
+    const vv = window.visualViewport;
+    const vw = Math.round(vv ? vv.width : window.innerWidth);
+    const vh = Math.round(vv ? vv.height : window.innerHeight);
+    const offsetLeft = Math.round(vv ? vv.offsetLeft : 0);
+    const offsetTop = Math.round(vv ? vv.offsetTop : 0);
+
+    if (state.fsPortal) {
+      state.fsPortal.style.left = `${offsetLeft}px`;
+      state.fsPortal.style.top = `${offsetTop}px`;
+      state.fsPortal.style.width = `${vw}px`;
+      state.fsPortal.style.height = `${vh}px`;
+    }
+
+    const isPortrait = vh > vw;
     stage.classList.toggle("is-rotated-landscape", isPortrait);
+    if (isPortrait) {
+      // Unified 90deg simulated landscape: swap W/H cleanly inside visualViewport!
+      stage.style.width = `${vh}px`;
+      stage.style.height = `${vw}px`;
+      stage.style.left = "50%";
+      stage.style.top = "50%";
+      stage.style.transform = "translate(-50%, -50%) rotate(90deg)";
+    } else {
+      // Physical landscape: fill exact visualViewport with ZERO double rotation!
+      stage.style.width = `${vw}px`;
+      stage.style.height = `${vh}px`;
+      stage.style.left = "0px";
+      stage.style.top = "0px";
+      stage.style.transform = "none";
+    }
   }
 
   function tryLockLandscape() {
@@ -412,15 +474,37 @@
 
   function enterAppFullscreen(stage) {
     if (!stage) return;
+    if (state.fullscreenMode === "app") return;
     state.savedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     state.fullscreenMode = "app";
     state.fsPtzVisible = false;
+
+    // Mount top-level Portal directly under document.body (completely escapes parent stacking contexts & bottom tabbar!)
+    if (stage.parentNode && stage.parentNode.id !== "ezcFsPortal") {
+      const ph = document.createElement("div");
+      ph.className = "ezc-stage-placeholder";
+      ph.style.height = `${stage.offsetHeight || 200}px`;
+      stage.parentNode.insertBefore(ph, stage);
+      state.fsPlaceholder = ph;
+    }
+    let portal = document.getElementById("ezcFsPortal");
+    if (!portal) {
+      portal = document.createElement("div");
+      portal.id = "ezcFsPortal";
+      portal.className = "ezc-fs-portal";
+      document.body.appendChild(portal);
+    }
+    state.fsPortal = portal;
+    portal.appendChild(stage);
+
     stage.classList.add("is-app-fullscreen");
+    document.documentElement.classList.add("ezc-fullscreen-open");
     document.body.classList.add("ezc-fullscreen-open");
+    setImmersiveThemeColor(true);
     syncLandscapeRotation();
     syncFullscreenUI();
     showControlsAndScheduleHide(stage);
-    logDiag("fullscreen_enter", `mode=app_landscape rotated=${stage.classList.contains("is-rotated-landscape")}`);
+    logDiag("fullscreen_enter", `mode=app_portal_landscape rotated=${stage.classList.contains("is-rotated-landscape")}`);
   }
 
   function exitFullscreen() {
@@ -439,10 +523,27 @@
     }
     state.fullscreenMode = "none";
     state.fsPtzVisible = false;
+    state.videoFit = "contain";
     if (stage) {
-      stage.classList.remove("is-app-fullscreen", "is-rotated-landscape", "is-controls-hidden", "is-fs-ptz-open");
+      stage.classList.remove("is-app-fullscreen", "is-rotated-landscape", "is-controls-hidden", "is-fs-ptz-open", "is-fit-cover");
+      stage.style.width = "";
+      stage.style.height = "";
+      stage.style.left = "";
+      stage.style.top = "";
+      stage.style.transform = "";
+      // Restore stage node back to its exact original slot (zero player teardown!)
+      if (state.fsPlaceholder && state.fsPlaceholder.parentNode) {
+        state.fsPlaceholder.replaceWith(stage);
+      }
     }
+    state.fsPlaceholder = null;
+    if (state.fsPortal) {
+      state.fsPortal.remove();
+      state.fsPortal = null;
+    }
+    document.documentElement.classList.remove("ezc-fullscreen-open");
     document.body.classList.remove("ezc-fullscreen-open");
+    setImmersiveThemeColor(false);
     if (prevMode === "app" && state.savedScrollY > 0) {
       window.scrollTo(0, state.savedScrollY);
     }
@@ -508,6 +609,10 @@
   document.addEventListener("webkitfullscreenchange", onNativeFullscreenChange);
   window.addEventListener("resize", syncLandscapeRotation);
   window.addEventListener("orientationchange", syncLandscapeRotation);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncLandscapeRotation);
+    window.visualViewport.addEventListener("scroll", syncLandscapeRotation);
+  }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (state.settingsOpen) closeSettingsSheet();
@@ -1155,6 +1260,22 @@
         doCapture(cam);
       });
 
+      // Landscape-only Video Fit toggle (适应屏幕 contain / 填满屏幕 cover)
+      const fitBtn = document.createElement("button");
+      fitBtn.id = "ezcFitBtn";
+      fitBtn.type = "button";
+      fitBtn.className = "ezc-ctrl-ico ezc-only-fs";
+      fitBtn.innerHTML = ICONS.fitCover;
+      fitBtn.setAttribute("aria-label", "填满屏幕");
+      fitBtn.title = "适应/填满屏幕";
+      fitBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.videoFit = state.videoFit === "cover" ? "contain" : "cover";
+        syncFullscreenUI();
+        showControlsAndScheduleHide(stage);
+        toast(state.videoFit === "cover" ? "已切换：填满屏幕" : "已恢复：适应屏幕");
+      });
+
       // Landscape-only PTZ overlay toggle button (replaces duplicate exit button!)
       if (cam.capabilities && cam.capabilities.ptz) {
         const ptzToggle = document.createElement("button");
@@ -1186,7 +1307,7 @@
         toggleFullscreen(stage);
       });
 
-      right.append(qualBtn, capBtn, fsBtn);
+      right.append(fitBtn, qualBtn, capBtn, fsBtn);
       bar.append(left, right);
       stage.append(bar);
 
@@ -2023,6 +2144,9 @@
     enterFullscreenForTest() {
       const st = document.getElementById("ezcStage");
       if (st) enterAppFullscreen(st);
+    },
+    exitFullscreenForTest() {
+      exitFullscreen();
     },
     getDiagnostics() {
       return {
