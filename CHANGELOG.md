@@ -38,3 +38,14 @@ All notable changes to the SmartHome Platform are documented in this file.
 - **P5**: Added shared `app/static/ui_utils.js` (`window.SmartHomeUI`), removed legacy Gree meta description in `index.html`, and added automated frontend syntax & asset gate tests.
 - **P6**: Added `config.example.env`, read-only `scripts/health_check.py` (HTTP + SQLite integrity check), `docs/api-standard.md`, and `docs/testing.md`.
 - **P7**: Replaced silent exceptions in `app/main.py` with debug logs, completed `docs/coding-standard.md`, `docs/device-capabilities.md`, `docs/automation-engine.md`, and updated `docs/technical-debt.md`.
+
+## [2.3.0] - 2026-12-29 (P9–P13 Audit, Production Migration & Camera UI/UX Redesign)
+### Added
+- **T-07.1 (`b94b585`)**: Commercial-grade mobile UI/UX redesign for Ezviz camera center (`app/static/ezviz_center.js`, `ezviz_center.css`, `h5.html`) — 100% Lucide-style SVG icons (zero Emoji), unified top switcher, translucent auto-hiding player controls, circular PTZ dial, collapsible landscape PTZ overlay, and iOS-style More Settings bottom sheet.
+- **P11–P13 (`2dcdc80`, `84aee95`, `2ab9d21`)**: Headless Chrome CDP E2E suite (`scripts/e2e_browser_check.py`), authenticated `GET /api/system/diagnostics`, 5-minute stability monitor (`smarthome-monitor.timer`), and zero-conflict production migration to `/opt/smarthome` + `smarthome.service`.
+- **Dual-Agent Handover (`8f0d2a7`)**: Added 8 shared handover/collaboration docs in `docs/` and updated `AGENTS.md` for Codex + Antigravity collaboration.
+
+### Fixed
+- **P9-Fix (`764870f`)**: Fixed P0 purifier list `metrics` parsing and P0 Mijia plug `on`/`electric_power` fields in `device_hub.py` & `platform.py`; unified `SMARTHOME_*` env fallback across 17 modules; made `GET /api/xiaomi-scale` non-blocking (`2ms` cached).
+- **T-03 / T-04 (`9a0096a`)**: Auto-start Huawei water heater MQTT push subscription on service startup and extended purifier scheduled OFF staged `force=True` readback window.
+- **T-07 / T-09 (`a62247f`, `2371ed5`)**: Consolidated frontend `esc()` helpers onto `window.SmartHomeUI.escHtml` and closed real iPhone Safari/PWA acceptance checklist.
