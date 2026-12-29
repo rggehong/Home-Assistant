@@ -106,6 +106,9 @@ async def execute_device_action(
     source: str = "automation",
 ) -> dict[str, Any]:
     """Validate the rule once. Only DeviceExecutor may retry or dispatch it."""
+    from app.admin_policy import permit_action
+    if not permit_action(device_id, action_type, prop, value):
+        return _rejected("PERMISSION_REVOKED", "任务授权失效或设备已停用")
     spec = get_device_spec(device_id, main_module)
     if spec is None:
         return _rejected("UNKNOWN_DEVICE", f"未识别的设备 {device_id}")

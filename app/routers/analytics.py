@@ -14,8 +14,7 @@ Grain = Literal["raw", "hour", "day", "week", "month"]
 
 
 def scope(request: Request) -> set[str] | None:
-    """The current single-admin session has full access. PC-13 supplies member scopes."""
-    return None
+    return getattr(request.state, "allowed_devices", None)
 
 
 class Selector(BaseModel):

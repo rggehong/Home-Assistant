@@ -191,7 +191,7 @@
       const abort=()=>cancel.abort();
       ctx.signal.addEventListener("abort",abort,{once:true});
       try{
-        const response=await fetch(api+"/history.csv?"+csv,{credentials:"same-origin",signal:cancel.signal,redirect:"error",cache:"no-store"});
+        const response=await fetch(api+"/history.csv?"+csv,{headers:{"X-Control-Surface":"desktop"},credentials:"same-origin",signal:cancel.signal,redirect:"error",cache:"no-store"});
         if(!response.ok||!response.headers.get("content-type")?.startsWith("text/csv")){
           if(response.status===401)return ctx.refresh();
           throw Error(response.status===422?"请缩短区间或汇总后导出，最多支持 50000 行":response.status===403?"当前账户无导出权限":"未取得有效的 CSV 文件");

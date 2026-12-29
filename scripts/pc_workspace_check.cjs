@@ -65,6 +65,10 @@ function sampleData(){
   const empty={quality:"missing",kwh:null};
   data[base+"energy"]={start,end,devices:[],trend:[],rooms:[],today:empty,yesterday:empty,week:empty,month:empty,selected:empty};
   data[base+"performance"]={start,end,daily:[],devices:[],operations:{}};
+  const me={id:"legacy",username:"legacy",role:"super",enabled:true,all_devices:true,name:"家庭管理员",permissions:["device.view","device.control","device.configure","resource.manage","scene.run","automation.manage","timer.manage","data.read","data.export","system.manage","user.manage","role.manage","audit.read","video.live","video.playback","video.privacy","video.ptz","video.audio","video.capture","video.events","video.settings","health.read"],devices:[],rooms:[],scenes:[]};
+  data["/api/admin/me"]=me;
+  data["/api/admin/users"]={users:[me],roles:[{id:"super",name:"超级管理员",permissions:me.permissions,allowed:me.permissions}],permissions:me.permissions,sessions:[],devices:devices.map(d=>({id:d.device_id,name:d.name})),rooms,scenes};
+  data["/api/admin/audit"]={items:[],more:false,total:0,offset:0,limit:50};
   return {data,devices};
 }
 

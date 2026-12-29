@@ -339,6 +339,11 @@ class EzvizStore:
             out.append(item)
         return out
 
+    def capture_owner(self, capture_id: str):
+        with self._connect() as conn:
+            row = conn.execute("SELECT camera_id FROM ezviz_captures WHERE id=?", (capture_id,)).fetchone()
+        return row[0] if row else None
+
     def get_capture_file(self, capture_id: str) -> Path | None:
         with self._connect() as conn:
             row = conn.execute("SELECT file_path FROM ezviz_captures WHERE id = ?", (capture_id,)).fetchone()

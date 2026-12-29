@@ -49,3 +49,21 @@ class MigrationTests(unittest.TestCase):
             with open_db(path, "ro") as db:
                 self.assertEqual(db.execute("SELECT name FROM admin_rooms").fetchone()[0], "测试")
                 self.assertEqual(db.execute("SELECT raw_days FROM analytics_config").fetchone()[0], 90)
+
+    def test_v12_to_v13_and_rollback_preserve_samples(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"admin.db"
+            with patch("app.admin_db.VERSION", 12):
+                migrate(path)
+            with open_db(path,"rw") as db:
+                db.execute("INSERT INTO samples VALUES(1,'plug','electric_power','12','W',6,7,'lan','measured')")
+                db.commit()
+            old = path.with_suffix(".v12")
+            self.assertEqual(migrate(path, old)["version"], 13)
+            with open_db(path,"ro") as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM admin_users").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT value FROM samples").fetchone()[0], "12")
+            rollback(path, path.with_suffix(".v13"), old)
+            self.assertEqual(inspect(path)["version"], 12)
+            self.assertEqual(inspect(path)["tables"]["samples"], 1)

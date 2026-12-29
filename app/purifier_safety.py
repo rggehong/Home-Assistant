@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from app.control_context import provenance
+from app.control_context import native_command_id, provenance
 from app.core.logging import get_logger
 from app.purifier_data import CHINA
 from app.purifier_storage import atomic_write_json
@@ -154,7 +154,9 @@ class PurifierSafety:
                 ("source", "actor", "surface", "schedule_id", "scene_id", "timer_id", "run_id",
                  "automation_id", "execution_id", "task_id", "trigger")
                 if context.get(k)}
-        return {"command_id": uuid.uuid4().hex, "at": stamp(), "source": "internal",
+        command_id = uuid.uuid4().hex
+        native_command_id(command_id)
+        return {"command_id": command_id, "at": stamp(), "source": "internal",
                 **refs, "field": field, "target": target, "method": identifier,
                 "code": code, "vendor": "not_sent", "result": "blocked"}
 

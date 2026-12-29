@@ -24,6 +24,7 @@ login_failures: dict[str, list[float]] = {}
 
 
 class LoginRequest(BaseModel):
+    username: str = Field(default="", max_length=48)
     password: str = Field(min_length=1, max_length=256)
 
 
@@ -70,10 +71,10 @@ def _valid_session(value: str | None) -> bool:
         expires_at = int(expires_text)
     except (TypeError, ValueError):
         return False
-    if version != "v1" or expires_at < int(time.time()):
+    if version != "v1" or expires_text != str(expires_at) or not int(time.time()) < expires_at <= 4102444800:
         return False
     expected_signature = _session_value(expires_at).rsplit(":", 1)[1]
-    return hmac.compare_digest(supplied_signature, expected_signature)
+    return _same_secret(supplied_signature, expected_signature)
 
 
 def _is_trusted_proxy(request: Request) -> bool:
@@ -175,12 +176,18 @@ def require_token(
     x_api_token: str | None = Header(default=None),
     gree_home_session: str | None = Cookie(default=None),
 ) -> None:
+    from app import admin_identity
+    from app.admin_policy import authorize
+
     expected = _api_token()
     supplied = x_api_token
     if authorization and authorization.lower().startswith("bearer "):
         supplied = authorization[7:]
     if supplied and _same_secret(supplied, expected):
-        return
-    if _valid_session(gree_home_session):
-        return
-    raise HTTPException(status_code=401, detail="authentication required")
+        principal = admin_identity.load_principal("legacy")
+    else:
+        principal = admin_identity.session(gree_home_session)
+    if not principal:
+        raise HTTPException(status_code=401, detail="authentication required")
+    request.state.principal = principal
+    authorize(request, principal)

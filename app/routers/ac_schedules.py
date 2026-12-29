@@ -21,6 +21,10 @@ router = APIRouter()
 
 @router.get("/api/devices", dependencies=[Depends(auth.require_token)])
 async def devices(refresh: bool = True) -> list[dict[str, Any]]:
+    from app.admin_policy import allowed
+    scope = allowed()
+    if scope is not None:
+        return [d for d in container.registry.cached() if "ac:" + d["id"] in scope]
     if not container.registry.devices:
         return await container.registry.discover(recovery=True)
     if refresh:

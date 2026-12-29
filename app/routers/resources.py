@@ -96,7 +96,19 @@ def _write(action, *args, **kwargs):
 
 @router.get("")
 def overview():
-    return resources.overview()
+    from app.admin_policy import allowed, has, principal
+    data = resources.overview()
+    scope = allowed()
+    if scope is not None or principal() and not has(principal(), "resource.manage"):
+        fields = {"device_id","name","room","room_id","category_id","brand","hidden","removed",
+                  "enabled","sort_order","favorite","device_type","connection","available"}
+        devices = [{k:v for k,v in d.items() if k in fields}
+                   for d in data["devices"] if scope is None or d["device_id"] in scope]
+        return {"devices": devices, "brands": [],
+                "rooms": [{"id":r["id"], "name":r["name"]} for r in data["rooms"]
+                          if any(d["room_id"] == r["id"] for d in devices)],
+                "categories": [c for c in data["categories"] if any(d["category_id"] == c["id"] for d in devices)]}
+    return data
 
 
 @router.post("/devices", dependencies=WRITE)

@@ -1,5 +1,16 @@
 # SmartHome Platform 双智能体任务看板 (`docs/task-board.md`)
 
+## 2026-12-30 · Codex 本地分支，未合入生产
+
+|任务|状态|验收入口|
+|---|---|---|
+|PC-10 功能与反馈|隔离通过|[设备矩阵](pc/10-feature-completion.md)|
+|PC-11 资源管理|隔离通过|[台账](pc/11-device-management.md)|
+|PC-12 数据中心|隔离通过|[计算口径](pc/12-data-analytics.md)|
+|PC-13 权限与审计|隔离通过，待独立复审|[权限与追踪](pc/13-rbac-audit.md)|
+
+PC-09、PC-14、ThingsPanel 不在本轮。请按 [交接与发布门禁](pc/acceptance-report.md) 核对基线，未获得明确授权不得推送、迁移或发布。
+
 > 本看板供 **Codex** 与 **Antigravity** 协同认领任务，避免重复开发或并行修改同一核心文件。
 
 ## 一、待开发 / 待治理任务队列

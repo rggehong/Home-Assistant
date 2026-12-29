@@ -19,3 +19,9 @@ admin_devices 用 device_id 作为不可改主键，仅覆盖名称、类别、�
 按 16 个设备、每台 6 个指标、每 5 分钟一次上限基线估算每日约 2.76 万行，90 天约 249 万行；变化和事件可能更多。按每行含索引约 200 B 粗估原始 0.50 GB，另预留聚合、备份、临时空间；应以实际 page_count × page_size、增量和可用空间修订保留策略。保留期不是自动删除授权。
 
 清理独立执行，默认 python scripts/telemetry_retention.py preview；先停止写入、复核预览，授权后执行 apply --offline-confirm --confirm 预览确认值 --save 新备份路径。预览变化、汇总不完整、复用备份等拒绝。先核验备份再清理，恢复时用上述 rollback 并校验备份截止点以后新增数据的差异。
+
+## v13
+
+在 v12 后创建 admin_users、admin_roles、admin_sessions、legacy_identity、legacy_revocations、job_grants、job_editors、admin_audit 及相关索引。无明文会话、无默认成员、无自动扩权；legacy 来自原配置。job_grants（原授权人）、job_editors（后续修改人）指向现有业务任务 ID，不在定时库、规则库加列。验证旧数据行数、PRAGMA integrity_check、foreign_key_check 和代表性资源 ID、样本值、回退后版本，详见 tests/test_pc_migrations.py。验收为人工合成的脱敏副本，不含生产数据。
+
+**撤回约束**：只能在全应用停写后操作。v13 新建规则、定时、检查点若直接配旧代码或丢失管理库会失去归属约束。须先按任务清单核对并隔离新计划、保留必要关断；原账户旧签名和回退后会话需复核，必要时单独授权轮换。完整保留升级后配置和所有库的加密快照，绝不能只删 admin.db。回退后以不带真实控制的健康/登录/读取复核，人工确认安全后恢复服务。

@@ -2,6 +2,8 @@
 window.AdminControls = async function AdminControls(ctx, spec) {
   "use strict";
   const {root,esc,toast,confirm,get,send,current} = ctx;
+  const can=k=>ctx.can?.(k)!==false;
+  const configure=can("device.configure");
   const id = spec.device_id;
   const kind = id.startsWith("ac:") ? "ac" : id;
   const endpoint = kind==="ac" ? "/api/devices/"+encodeURIComponent(id.slice(3)) : "/api/"+encodeURIComponent(id);
@@ -95,7 +97,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     }
     if(!current()||version!==epoch)return;
     d=response;received=Date.now();
-    if(kind==="aupu")timers=list(await get("/api/schedules").catch(()=>null));
+    if(kind==="aupu"&&can("timer.manage"))timers=list(await get("/api/schedules").catch(()=>null));
     if(kind==="xiaomi-scale"){
       [preferences,summary,records]=await Promise.all(["preferences","summary?days="+days,"history?limit=2"].map(p=>get(endpoint+"/"+p).catch(()=>({}))));
     }
@@ -167,6 +169,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     });
   }
   async function command(payload,why="",suffix="/command",method="POST"){
+    if(!can("device.control")||(["/setting","/settings"].includes(suffix)&&!configure))return;
     const before=epoch;
     if(why&&!await confirm(why))return;
     if(!current()||before!==epoch)return;
@@ -272,7 +275,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       section("信号源与应用",toggle("power","电视电源",undefined,!ready||!d.configured,d.online?d.power:null)+
         (list(d.inputs).length?pick("input_uri","切换信号源",d.inputs.map(x=>[x.uri,x.title+(x.connected?"":"（未连接）")])):"")+
         row("打开应用",apps.map(([key,label])=>`<span data-tv-app="${key}">${button(label,()=>command({},d.power?"":"此操作将开机并启动应用，继续吗？","/apps/"+key),!ready||!d.configured)}</span>`).join(""))+
-        row("前台应用",'<span data-now></span>'+button("查询",()=>showApp(),!ready||!d.power)+button("获取画面",screenshot,!ready||!d.power)))+
+        row("前台应用",'<span data-now></span>'+button("查询",()=>showApp(),!ready||!d.power)+(can("video.capture")?button("获取画面",screenshot,!ready||!d.power):"")))+
       section("常用操作",remote([["up","上"],["down","下"],["left","左"],["right","右"],["confirm","确定"]])+
         remote([["home","主页"],["back","返回"],["settings","设置"],["menu","菜单"],["input","输入"]])+
         remote([["volume_down","音量 −"],["volume_up","音量 +"],["mute","静音切换"]])+
@@ -283,7 +286,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     const modeBtns=modes.map(m=>{
       const timed=!!active&&d.mode===m.value&&m.value!==0;
       return `<div>${button(m.label||m.name,()=>change("mode",m.value),!ready,m.value===d.mode)}
-      ${m.value?button("30 分钟",()=>command({mode:m.value},"","/timed-mode"),!ready,timed):""}</div>`;
+      ${m.value&&can("device.control")?button("30 分钟",()=>command({mode:m.value},"","/timed-mode"),!ready,timed):""}</div>`;
     }).join("");
     return section("工作模式",`<div class="pc-domodes">${modeBtns}</div>`+
       note("切换模式或待机会取消当前定时；右侧按钮仅为对应模式启用 30 分钟。"))+
@@ -327,7 +330,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       vals=>command({best_position:Number(vals.best_position),full_travel_seconds:Number(vals.full_travel_seconds)},"","/settings","PUT"),"保存",!d.configured);
     return section("升降控制",stats([["状态",d.motor_text],["估算高度",value(d.simulated_position," %")],["最佳收衣点",value(d.best_position," %")]])+group(move)+
       note("估算高度不是实时测距。使用最佳收衣点前请先校准全程时长。"))+
-      section("照明与消毒",controls)+section("行程校准",settings,true)+login("好太太","手机号");
+      section("照明与消毒",controls)+(configure?section("行程校准",settings,true):"")+login("好太太","手机号");
   }
 
   function dreame(){
@@ -343,18 +346,18 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     return section("清扫概况",stats([["运行状态",d.state_text],["剩余电量",value(d.battery," %")],
       ["已清扫",value(d.cleaned_area," ㎡")],["清扫时长",value(d.cleaning_time," 分钟")],["累计清扫",value(d.cleaning_count," 次")]])+
       actions({start:"开始清扫",pause:"暂停",charge:"回充",stop:"停止",locate:"寻找设备"}),true)+
-      section("清洁参数",choice("cleaning_mode","清洁方式",[[0,"仅扫地"],[1,"仅拖地"],[2,"扫拖同步"],[3,"先扫后拖"]],d.cleaning_mode_value)+
+      (configure?section("清洁参数",choice("cleaning_mode","清洁方式",[[0,"仅扫地"],[1,"仅拖地"],[2,"扫拖同步"],[3,"先扫后拖"]],d.cleaning_mode_value)+
         choice("suction_level","吸力",[[0,"安静"],[1,"标准"],[2,"强力"],[3,"超强"]])+
         choice("wetness_level","湿度",[[5,"偏干"],[16,"适中"],[27,"湿润"]])+
         choice("mop_wash_level","拖布清洗",[[0,"节水"],[1,"日常"],[2,"深度"]])+
-        (has("volume")?numeric("volume","提示音量","%",0,100,1,d.volume,set("volume")):""))+
+        (has("volume")?numeric("volume","提示音量","%",0,100,1,d.volume,set("volume")):"")):"")+
       section("基站管理",stats([["基站状态",d.base_status_text],
         ["清水箱",d.clean_water_tank_status==null?"未知":[0,3].includes(d.clean_water_tank_status)?"正常":"需检查"],
         ["污水箱",d.dirty_water_tank_status==null?"未知":d.dirty_water_tank_status===0?"正常":"需检查"]])+
         actions({auto_empty:"一键集尘",wash_mop:"清洗拖布",dry_mop:"烘干拖布",
           ...(d.base_status===1?{stop_washing:"停止清洗"}:d.base_status===2?{stop_drying:"停止烘干"}:{})}))+
       section("耗材剩余",supplies.length?stats(supplies):"",true)+
-      (advanced?setup("高级清扫选项",`<div class="pc-domore">${advanced}</div>`):"")+login("Dreamehome","已绑定邮箱");
+      (configure&&advanced?setup("高级清扫选项",`<div class="pc-domore">${advanced}</div>`):"")+login("Dreamehome","已绑定邮箱");
   }
 
   function tmall(){
@@ -377,7 +380,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
         const reply=await send(endpoint+"/bind");
         toast(reply?.state==="bound"?"已收到绑定回执":"未确认绑定，请核对蓝牙配对及授权。",reply?.state!=="bound");
         await load();
-      },d.connected!==true))+
+      },d.connected!==true||!configure))+
       section("灯光调节",note("当前设备未验证，不具备物理回执。")+
         (writable("power")?choices("power","电源",[[true,"开灯"],[false,"关灯"]],null,undefined,false):"")+
         (writable("brightness")?numeric("brightness","亮度","%",1,100,1,null,undefined,false):"")+
@@ -508,22 +511,22 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       ["相比上次",delta==null?"—":(delta>0?"+":"")+metric(delta)],["目标进度",gap==null?"—":gap<=0?"已达成":"还差 "+metric(gap)],
       ["稳定度",state(d.advertisement?.stable,"稳定","测量中")],["最后记录",latest?.measured_at||d.last_recorded_at||summary.latest_at]])+
         button("扫描读数",()=>load(true))+note("仅扫描蓝牙广播，读数稳定后自动记录。"))+
-      section("显示与偏好",form(settings,async vals=>{
+      (configure?section("显示与偏好",form(settings,async vals=>{
         if(vals.enabled&&!vals.target)return toast("启用目标前请填写体重。",true);
         await send(endpoint+"/preferences",{display_unit:vals.display_unit,target_enabled:!!vals.enabled,
           target_weight_kg:vals.target?Number(vals.target):null},"PUT");await load();
-      },"保存偏好",!preferences.display_unit))+
+      },"保存偏好",!preferences.display_unit)):"")+
       section("采集器",stats([["自动采集",state(d.collector_enabled,interval,"已关闭")],["最近扫描",d.last_scan_at],
         ["采集状态",d.last_scan_error||d.error?"扫描异常":d.last_scan_at?"已扫描":"等待扫描"],["历史记录",d.history_count]]),true)+
       section("历史趋势",choices("days","统计范围",[[7,"7 天"],[30,"30 天"],[90,"90 天"],[365,"1 年"]],days,async x=>{days=x;await load()},false)+
         stats([["记录数",summary.count],["平均值",metric(summary.average_kg)],["变化",metric(summary.change_kg)],["最低",metric(summary.min_kg)],["最高",metric(summary.max_kg)]])+
         (summary.count>points.length?note("图表和列表展示最近 "+points.length+" 条，导出包含所选时段的完整记录。"):"")+
         curve+(rows?`<div class="pc-scroll pc-weight-log"><table><thead><tr><th>测量时间</th><th>记录值</th></tr></thead><tbody>${rows}</tbody></table></div>`:note("该时段暂无有效读数。"))+
-        group(["csv","json"].map(x=>button("导出 "+x.toUpperCase(),()=>download(x))).join("")),true);
+        (can("data.export")?group(["csv","json"].map(x=>button("导出 "+x.toUpperCase(),()=>download(x))).join("")):""),true);
   }
   async function download(format){
     if(!await confirm("导出包含个人测量记录和设备标识，请妥善保管。是否继续？"))return;
-    const blob=await homeRequest(endpoint+"/export?format="+format+"&days="+days,{signal:ctx.signal,timeoutMs:16000},r=>{
+    const blob=await homeRequest(endpoint+"/export?format="+format+"&days="+days,{signal:ctx.signal,headers:{"X-Control-Surface":"desktop"},timeoutMs:16000},r=>{
       if(!r.ok)throw Error();
       return r.blob();
     });
@@ -537,12 +540,14 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   const credentials=(name,label)=>field(label,name,kind==="dreame"?'type="email" autocomplete="username"':'autocomplete="username"')+
     field("密码","password",'type="password" autocomplete="current-password"');
   function login(label,account){
+    if(!configure)return "";
     const zone=kind==="dreame"?select("区域","country",[["cn","中国大陆"],["sg","亚洲"],["eu","欧洲"],["us","美国"],["ru","俄罗斯"],["kr","韩国"]],"cn"):"";
     return setup(label+" 授权",form(credentials("username",account)+zone,async (vals,node)=>{
       node.reset();await send(endpoint+"/login",vals);await load();
     },"连接账号"));
   }
   function miSetup(){
+    if(!configure)return "";
     return setup("米家授权",form(select("区域","locale",[["cn","中国大陆"],["tw","中国台湾"],["sg","新加坡"],["us","美国"],["de","欧洲"],["ru","俄罗斯"],["i2","印度"]],"cn"),
       async vals=>{
         const qr=await send("/api/aupu/qr/start",vals);
@@ -569,6 +574,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   }
   let challenge;
   function huaweiSetup(){
+    if(!configure)return "";
     const controls=form(credentials("account","华为账号"),async (vals,node)=>{
       node.reset();const result=await send(endpoint+"/auth/begin",vals);
       if(!current())return;
@@ -598,6 +604,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       },false,false,"danger"):""));
   }
   function purifierSetup(){
+    if(!configure)return "";
     const phone=field("手机号","mobile",'type="tel" pattern="1[0-9]{10}" autocomplete="tel"');
     return setup("AI-LiNK 授权",form(phone,async ({mobile})=>{
       if(!window.TencentCaptcha)await new Promise((resolve,reject)=>{

@@ -1,7 +1,7 @@
 """Opt-in passive telemetry. No device IO, polling or command dispatch."""
 import asyncio
 import json
-import logging
+from app.core.logging import get_logger
 import sqlite3
 import time
 from datetime import datetime
@@ -32,7 +32,7 @@ INSERT INTO retention_state VALUES(1,0);
 """
 
 
-log = logging.getLogger(__name__)
+log = get_logger("telemetry")
 UNITS = {
     **dict.fromkeys(("online", "power", "mode", "fault", "burning", "looping", "preheat",
                      "heating_enabled", "light", "wind_speed", "mute", "volume"), ""),
@@ -204,4 +204,7 @@ def operations(device_ids, start, end):
                     result.update(automation_count=db.execute(sql, args).fetchone()[0])
         except sqlite3.Error:
             continue
+    from app.admin_audit import command_stats
+    if admin_db.database().is_file():
+        result.update(command_stats(device_ids, start, end))
     return result

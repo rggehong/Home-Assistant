@@ -16,6 +16,7 @@
     const {planner,matches,dt,url}=window.pcPlanner;
     const {get,send,root,esc:e,query,id,key,go,toast,panel,confirm,refresh}=ctx;
     const workflows=key==="workflows",device=query.get("device");
+    const legacyWrite=ctx.principal?.id==="legacy";
     const [timers,catalog]=await Promise.all([get(api),get(api+"/catalog")]);
     if(!ctx.current())return;
     const {button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe,known,links,linked,reorder,result,message,valid,paint,block}=planner(ctx,catalog);
@@ -35,6 +36,7 @@
     const duration=window.AdminGrid.duration;
     const route=key+(device?"?device="+url(device):"");
     const mutate=async(path,body={},method="POST",ask)=>{
+      if(path.startsWith(legacy)&&!legacyWrite)return;
       if(ask&&!await confirm(ask))return;
       const r=await send(path,body,method);
       if(!ctx.current())return;
@@ -61,14 +63,15 @@
           if(!await confirm("新增一次性计划，会在指定时间操作真实设备，确认保存？"))return;
           await mutate(legacy,{...oldDraft,run_at:oldDraft.run_at+":00+08:00"});
         };
-        return block("一次性开关计划",'<div class="pc-toolbar">'+
+        return block("一次性开关计划",(legacyWrite?'<div class="pc-toolbar">'+
           select(oldDraft,"device_id","目标设备",legacyDevices,()=>oldDraft.action="off")+
           select(oldDraft,"action","动作",oldDraft.device_id===legacyIds.aupu?{off:"待机"}:{off:"关闭",on:"开启"})+
           input(oldDraft,"run_at","执行时间 · 北京时间","datetime-local","required")+
-          input(oldDraft,"label","备注","text","maxlength=60")+b("添加计划",create,"primary",!legacyDevices.length)+'</div>'+
+          input(oldDraft,"label","备注","text","maxlength=60")+b("添加计划",create,"primary",!legacyDevices.length)+'</div>':
+          '<div class="pc-muted">只读权限 · 原一次性计划仅原家庭管理员可维护。</div>')+
           table(["计划名称","设备","动作","执行时间","状态","操作"],old.filter(t=>!filter.source||legacyDevices.some(d=>d.device===filter.source&&d.value===t.device_id)).map(t=>row([
             e(t.label||"定时开关"),e(legacyName(t.device_id)),t.action==="on"?"开启":"关闭",dt(t.run_at),result(t.status),
-            t.status==="pending"?b("取消",()=>mutate(legacy+"/"+url(t.id),{},"DELETE","取消该计划？"),"danger"):"—"
+            legacyWrite&&t.status==="pending"?b("取消",()=>mutate(legacy+"/"+url(t.id),{},"DELETE","取消该计划？"),"danger"):"—"
           ]))));
       }
       function queues(){

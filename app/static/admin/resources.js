@@ -24,6 +24,9 @@
   async function resources(ctx){
     const {root,key,query,esc:e,icon,badge,send,get,toast}=ctx;
     const manage=ctx.can?.("resource.manage")!==false;
+    const configure=manage&&ctx.can?.("device.configure")!==false;
+    const readable=d=>ctx.deviceAllowed?.(d.device_id)!==false&&
+      (!d.device_id.startsWith("ezviz:")||["live","playback","capture","events","settings"].some(k=>ctx.can?.("video."+k)!==false));
     const data=await ctx.resources();
     if(!ctx.current())return;
     if(!data){
@@ -168,7 +171,7 @@
           return [d.removed||!manage?"":`<input type="checkbox" data-select="${i}" aria-label="选择 ${e(d.name)}" ${selected.has(d)?"checked":""}>`,
             title(d),e(roomFor(d)),badge(...connectionLabel(d.connection)),state(d),e(d.sort_order),`<span class="rs-note">${text(d.notes)}</span>`,
             actions(editButton(d,i,"编辑"),act("impact","关联",i),
-              !d.hidden&&d.enabled&&!d.removed&&d.available!==false?link("devices/"+url(d.device_id),"详情"):"",
+              !d.hidden&&d.enabled&&!d.removed&&d.available!==false&&readable(d)?link("devices/"+url(d.device_id),"详情"):"",
               !d.removed&&d.registered?op("remove","移除",i,"rs-delete"):"")];
         })):'<div class="pc-empty">没有匹配的设备，重置筛选后重试。</div>';
         const all=$("[data-all]");
@@ -273,6 +276,7 @@
       draw();
     }
     function statusUrl(d){
+      if(!configure||!readable(d))return "";
       const id=d.device_id;
       if(id.startsWith("ac:"))return "/api/devices/"+url(id.slice(3));
       if(id.startsWith("ezviz:"))return "/api/ezviz";
@@ -303,6 +307,7 @@
       }catch(err){output.textContent=err.status===403?"权限不足":"无法读取连接状态，请稍后重试"}
     }
     async function discover(){
+      if(!configure)return;
       if(!await ctx.confirm("确认在家庭局域网查找空调？可能更新设备发现清单，不会开关空调。"))return;
       const results=await send("/api/discover");
       if(ctx.current()){
@@ -311,7 +316,7 @@
       }
     }
     function access(d){
-      if(!manage||d.removed)return "";
+      if(!configure||d.removed||!readable(d))return "";
       const target=["oven","hood"].includes(d.device_id)?devices.find(x=>x.device_id==="purifier"):d;
       if(!target||target.hidden||target.removed||!target.enabled||target.available===false)return "";
       if(Object.hasOwn(setupDetails,target.device_id))return link("devices/"+url(target.device_id),setupDetails[target.device_id]);
@@ -333,8 +338,8 @@
         ${field("厂商品牌",select("brand",brands,brand.id,null))}
         ${field("接入方式",select("method",modes.map(id=>({id,name:methods[id]})),choice,"全部方式"))}
         <div class="rs-summary"><strong>${text(adapter(brand))}</strong><small>${text(protocol(brand))}</small></div>
-        ${section==="discovery"?op("discover","发现空调","","pc-btn primary"):""}</div>
-        <p class="rs-tint">${e(guidance[section]||"接入方式由对应适配器提供。")}</p></section>
+        ${section==="discovery"&&configure?op("discover","发现空调","","pc-btn primary"):""}</div>
+        <p class="rs-tint">${configure?e(guidance[section]||"接入方式由对应适配器提供。"):"可以维护现有设备台账。接入、验证连接和重新授权需要设备配置权限。"}</p></section>
         <section class="pc-box pc-stack"><div class="pc-toolbar"><h2>${e(brand.name)} · 账户信息</h2>
           ${op("alias","设置别名",brands.indexOf(brand),"pc-btn")}</div>
           <dl class="rs-dl">${[["别名",text(brand.alias||"未设置")],["关联设备",e(brand.count)],["授权",badge(...authorizationLabel(brand.authorization))],["令牌",tokenLabel(brand)],["最近连接",dt(brand.last_connection)],["最近同步",dt(brand.last_sync)]].map(([k,v])=>"<div><dt>"+k+"</dt><dd>"+v+"</dd></div>").join("")}</dl>

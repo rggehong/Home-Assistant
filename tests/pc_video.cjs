@@ -23,6 +23,7 @@ async function checkVideo() {
     const sample={id:"photo",camera_id:"cam0",camera_name:"客厅摄像头"};
     const responses={
       "/api/auth/status":{authenticated:true},
+      "/api/admin/me":{id:"legacy",username:"legacy",role:"super",all_devices:true,permissions:["device.view","device.control","device.configure","resource.manage","scene.run","automation.manage","timer.manage","data.read","data.export","system.manage","user.manage","role.manage","audit.read","video.live","video.playback","video.privacy","video.ptz","video.audio","video.capture","video.events","video.settings","health.read"]},
       "/api/ezviz":{cameras},
       "/api/ezviz/templates":{templates:[]},
       "/api/ezviz/stats":{rows:[{day:"2026-02-01",call_count:4,error_count:0},{day:"2026-02-01",call_count:5,error_count:1}]},

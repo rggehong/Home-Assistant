@@ -5,6 +5,7 @@
   window.AdminPages.plans=async ctx=>{
     const {root,get,esc:e,send,badge}=ctx;
     const active=ctx.query.get("device");
+    const writable=ctx.principal?.id==="legacy";
     const key=Object.hasOwn(plans,active)?active:"purifier";
     const url="/api/"+key+"/schedules",oven=key==="oven";
     const rows=await get(url);
@@ -28,14 +29,15 @@
         ${events?`<h3>最近执行 · 加热开关回读</h3><div class="pc-scroll"><table><thead><tr><th>时间</th><th>请求</th><th>结果</th><th>耗时</th><th>开关回读</th><th>说明</th></tr></thead>
         <tbody>${events}</tbody></table></div><p class="pc-muted">回读只表示开关状态，不代表加热器正在运行。</p>`:""}
         <div class="pc-toolbar"><a class="pc-btn" href="/admin/devices/${key}">设备详情</a>
-          <a class="pc-btn" href="/admin/operations?device=${key}">设备操作记录</a></div></div>`,{wide:true});
+          ${ctx.can("system.manage")?`<a class="pc-btn" href="/admin/operations?device=${key}">设备操作记录</a>`:""}</div></div>`,{wide:true});
     }
     root.innerHTML=`<div class="pc-stack"><section class="pc-toolbar">
       ${Object.entries(plans).map(([k,l])=>`<a class="pc-btn ${key===k?"primary":""}" href="/admin/plans?device=${k}">${l}</a>`).join("")}
     </section><section class="pc-box pc-stack"><div class="pc-toolbar"><h2>${plans[key]} · 专属计划</h2><span class="pc-muted">北京时间</span>
     <select aria-label="重复周期" id="plan-repeat"><option value="">全部周期</option>${Object.entries(repeats).filter(([k])=>oven||k!=="once").map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select>
     <select aria-label="计划状态" id="plan-state"><option value="">全部状态</option><option value="on">已启用</option><option value="off">已暂停</option><option value="alert">失败或待确认</option></select>
-    <button class="pc-btn primary" id="newPlan">新建计划</button></div>
+    <button class="pc-btn primary" id="newPlan" ${writable?"":"disabled"}>新建计划</button></div>
+    ${writable?"":note("只读权限 · 现有专属计划仅原家庭管理员可维护。")}
     <div class="pc-scroll"><table><thead><tr><th>执行时段</th><th>重复</th><th>内容</th><th>状态</th><th>下次执行</th><th>最近结果</th><th>管理</th></tr></thead><tbody>
     ${rows.map((r,i)=>`<tr><td>${e(r.start_time||r.time)} ${r.end_time?"– "+(r.end_time<r.start_time?"次日 ":"")+e(r.end_time):""}</td><td>${e(repeats[r.repeat])}</td>
     <td>${oven?e(r.mode_name+" · "+r.temperature+"℃ / "+r.minutes+" 分钟"):e(r.action_label||plans[key])}${note(r.conflict_note)}</td><td>${r.enabled?badge("已启用","green"):badge("已暂停")}
@@ -59,6 +61,7 @@
       return key==="purifier"&&(item.heating_owned||item.protection_pending)&&action!=="启用";
     }
     async function persist(item,action,data){
+      if(!writable)return;
       const method=action==="删除"?"DELETE":item.id?"PUT":"POST";
       let stop=false;
       if(checkStop(item,action)){
@@ -107,14 +110,15 @@
         persist(item,item.id?"编辑":"创建",data);
       };
     }
-    root.querySelector("#newPlan").onclick=()=>edit();
+    if(writable)root.querySelector("#newPlan").onclick=()=>edit();
     root.querySelectorAll("[data-plan-row]").forEach(node=>{
       const item=rows[node.dataset.planRow];
       const [editBtn,enable,remove,details]=node.querySelectorAll("button");
+      details.onclick=()=>inspect(item);
+      if(!writable){editBtn.disabled=enable.disabled=remove.disabled=true;return}
       editBtn.onclick=()=>edit(item);
       enable.onclick=()=>persist(item,enable.textContent,{enabled:!item.enabled});
       remove.onclick=()=>persist(item,"删除");
-      details.onclick=()=>inspect(item);
     });
   };
 })();

@@ -348,6 +348,9 @@ async def delete_oven_schedule(rule_id: str, response: Response) -> dict[str, bo
 async def water_heater_status(response: Response, refresh: bool = False) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     state = await container.water_heater.status(force=refresh)
+    from app.admin_policy import principal, has
+    if principal() and not has(principal(), "device.configure"):
+        state = {k:v for k,v in state.items() if k not in {"discovered_devices","services","auth","account","mqtt"}}
     from app.telemetry import observe
     observe("water-heater", state, "cloud")
     return state
@@ -443,6 +446,10 @@ async def delete_water_heater_schedule(rule_id: str, response: Response) -> dict
 @router.get("/api/tmall", dependencies=[Depends(auth.require_token)])
 async def tmall_devices_status() -> dict[str, Any]:
     result = await container.tmall_status()
+    from app.admin_policy import principal, has
+    if principal() and not has(principal(), "system.manage"):
+        return {"devices": [{k:v for k,v in d.items() if k in {"name", "online", "model"}}
+                            for d in result.get("devices", [])]}
     result["voice_bridge"] = container.aligenie_oauth.setup()
     return result
 

@@ -217,6 +217,13 @@ class AutomationEngine:
         mono = time.monotonic() if now_mono is None else now_mono
         local_dt = self._local_now(now_local)
 
+        from app.admin_policy import executable, validate_invoker
+        if trigger_device == "manual":
+            validate_invoker("automation", rule)
+        if not executable("automation", aid, rule):
+            self.store.add_log(automation_id=aid, automation_name=name, phase="trigger", status="skipped",
+                               summary="执行授权失效")
+            return {"automation_id": aid, "status": "skipped", "reason": "permission_revoked"}
         lock = self._rule_lock(aid)
         if lock.locked() and policy.get("overlap_policy", "ignore") == "ignore":
             self.store.add_log(

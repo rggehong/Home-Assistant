@@ -73,7 +73,11 @@
       sort="";desc=false;page=1;draw();
     };
     $("#density").onclick=()=>{dense=!dense;draw()};
-    $("#exportRows").onclick=()=>{
+    $("#exportRows").hidden=!ctx.can("data.export");
+    $("#discover").hidden=!ctx.can("device.configure");
+    $("#exportRows").onclick=async()=>{
+      if(!ctx.can("data.export"))return;
+      try{await ctx.logExport("devices")}catch{return ctx.toast("导出未获授权或审计不可用",true)}
       const keys=Object.keys(props).filter(k=>!hidden.includes(k));
       const csv=[keys.map(k=>props[k]),...result.map(r=>keys.map(k=>r[k]))].map(row=>row.map(x=>{
         let s=String(x??"").replaceAll('"','""');
@@ -178,7 +182,7 @@
     const suffix="?device="+encodeURIComponent(d.device_id);
     return [...(d.meta?[["ledger","设备台账"]]:[]),["realtime","实时数据"],["history","历史数据"],["scenes","关联场景"],["rules","关联规则"],["schedules","关联定时"],["workflows","工作流"],["operations","操作记录"],["diagnostics","设备诊断"],
       ...(["water-heater","purifier","oven"].includes(d.device_id)?[["plans","专属计划"]]:[])]
-      .map(([k,v])=>`<a class="pc-btn" href="/admin/${k}${suffix}">${v}</a>`).join("");
+      .filter(([k])=>ctx.permitted(k)).map(([k,v])=>`<a class="pc-btn" href="/admin/${k}${suffix}">${v}</a>`).join("");
   }
   const pages=window.AdminPages;
   pages.devices=async ctx=>{
@@ -196,10 +200,18 @@
       return;
     }
     if(d.device_type==="camera"){
+      if(!ctx.permitted("video")){
+        host.innerHTML='<section class="pc-box">该账号未获直播权限。</section>';
+        return;
+      }
       host.innerHTML=`<section class="pc-box pc-toolbar"><h2>摄像头控制</h2><a class="pc-btn primary" href="/admin/video?device=${encodeURIComponent(d.device_id)}">进入监控工作台</a></section>`;
       return;
     }
     await window.AdminControls({...ctx,root:host},d);
+    if(!ctx.can("device.control")){
+      for(const field of host.querySelectorAll("input,button,select,textarea"))field.disabled=true;
+      host.insertAdjacentHTML("afterbegin",'<div class="pc-box">只读授权 · 不可下发设备指令</div>');
+    }
     if(ctx.query.get("setup")==="1"){
       const setup=[...host.querySelectorAll("details.pc-control-box")].find(x=>x.querySelector("summary")?.textContent.includes("授权"));
       if(setup){setup.open=true;setup.scrollIntoView({block:"center"})}

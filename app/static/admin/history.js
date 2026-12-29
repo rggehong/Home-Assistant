@@ -57,6 +57,7 @@
   pages.scenes=async ctx=>{
     const {root,esc:e,get,send,confirm,toast}=ctx;
     const all=await get("/api/scenes");
+    const rulesAllowed=ctx.can("automation.manage"),timersAllowed=ctx.can("timer.manage");
     const selected=ctx.query.get("device");
     const scenes=selected?all.filter(s=>s.device_ids?.includes(selected)):all;
     const targets=s=>[...new Set((s.last_run?.results||[]).map(x=>x.target).filter(Boolean))];
@@ -64,7 +65,7 @@
       tag:s.last_run?s.last_run.failed_count?"有失败":"有记录":"未执行",
       targets:targets(s),search:targets(s).join(" "),elapsed:elapsed(s.last_run),
       cells:[`<strong>${e(s.name)}</strong>`,e(s.description),dt(s.last_run?.executed_at),e(outcome(s.last_run)),duration(s.last_run),
-        `<div class="pc-toolbar" data-scene="${i}"><button>详情</button><button>关联</button><button>执行</button></div>`]
+        `<div class="pc-toolbar" data-scene="${i}"><button>详情</button>${rulesAllowed||timersAllowed?"<button>关联</button>":""}${ctx.can("device.control")?"<button>执行</button>":""}</div>`]
     });
     function render(){
       const options=[...new Set(scenes.flatMap(targets))];
@@ -75,12 +76,12 @@
     }
     render();
     async function relations(s){
-      const [rules,timers]=await Promise.all([get("/api/automations"),get("/api/timers")]);
+      const [rules,timers]=await Promise.all([rulesAllowed?get("/api/automations"):[],timersAllowed?get("/api/timers"):[]]);
       if(!ctx.current())return;
       const refs=items=>items.filter(x=>window.pcPlanner.references(x,"scene_id",s.id));
       const link=(x,key,id)=>`<a class="pc-link" href="/admin/${key}/${encodeURIComponent(id)}">${e(x.name)} · ${x.enabled?"已启用":"已停用"}</a>`;
       ctx.panel("关联 · "+s.name,`<div class="pc-stack"><h3>最近一次动作目标</h3><p>${e(clean(targets(s).join("、")||"无执行记录"))}</p>
-        <h3>引用此场景的规则与任务</h3>${refs(rules).map(x=>link(x,"rules",x.automation_id)).join("")+refs(timers).map(x=>link(x,x.workflow_nodes?.length?"workflows":"schedules",x.id)).join("")||"无直接引用"}</div>`);
+        <h3>授权范围内引用此场景的规则与任务</h3>${refs(rules).map(x=>link(x,"rules",x.automation_id)).join("")+refs(timers).map(x=>link(x,x.workflow_nodes?.length?"workflows":"schedules",x.id)).join("")||"无直接引用"}</div>`);
     }
     function details(s){
       const r=s.last_run;
@@ -98,7 +99,7 @@
         try{await relations(s)}catch(err){toast(err.message,true)}finally{b.disabled=false}
         return;
       }
-      if(b.textContent!=="执行"||!await confirm(s.confirm||"执行该场景？"))return;
+      if(b.textContent!=="执行"||!ctx.can("device.control")||!await confirm(s.confirm||"执行该场景？"))return;
       b.disabled=true;
       toast("正在提交场景，请等待执行结果");
       try{
@@ -113,7 +114,7 @@
   };
   pages.executions=async ctx=>{
     const {get,esc:e}=ctx;
-    const [rules,timers,scenes]=await Promise.all([get("/api/automations/activity"),get("/api/timers/runs?limit=200"),get("/api/scenes")]);
+    const [rules,timers,scenes]=await Promise.all([get("/api/automations/activity"),get("/api/timers/runs?limit=200"),ctx.can("scene.run")?get("/api/scenes"):[]]);
     const rows=[];
     function add(tag,name,r,detail){
       rows.push({tag,time:Date.parse(r.started_at||r.executed_at),elapsed:elapsed(r),state:r.status,cells:[tag,e(name),dt(r.started_at||r.executed_at),
@@ -125,7 +126,7 @@
     grid(ctx,"最近执行",["来源","名称","执行时间","耗时","状态","说明"],rows.sort((a,b)=>b.time-a.time),{
       filter:"来源",actions:'<select aria-label="执行状态" id="executionState"><option value="">全部状态</option><option value="failed">失败</option><option value="partial_success">部分成功</option><option value="skipped">跳过</option><option value="waiting_delay">延时中</option><option value="done">完成</option></select>',
       match:(r,$)=>{const s=$("#executionState").value;return !s||s===r.state||s==="done"&&["ok","success","completed"].includes(r.state)},
-      before:'<div class="pc-muted">最近 12 条自动化、200 条定时任务和每个内置场景的最后一次结果。</div>'});
+      before:'<div class="pc-muted">最近 12 条自动化、200 条定时任务'+(ctx.can("scene.run")?"和每个内置场景的最后一次结果":"")+'。</div>'});
   };
   window.AdminGrid={grid,facts,status,clean,dt,elapsed,duration};
 })();
