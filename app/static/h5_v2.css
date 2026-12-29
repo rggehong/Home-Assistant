@@ -21,7 +21,7 @@
    ========================================================================== */
 
 .mobile-header .header-overview {
-  gap: 8px !important;
+  gap: 8px;
 }
 
 .mobile-header .home-title-stack h1 {
@@ -40,11 +40,11 @@
 }
 
 .subpage-back-btn {
-  min-height: 36px !important;
+  min-height: 36px;
   padding: 0 10px 0 6px !important;
   border: 0 !important;
   background: transparent !important;
-  box-shadow: none !important;
+  box-shadow: none;
   color: var(--app-ink) !important;
   font-size: 14px !important;
   font-weight: 500 !important;
@@ -55,12 +55,12 @@
 .round-button,
 .avatar-button {
   width: 40px !important;
-  height: 40px !important;
+  height: 40px;
   min-width: 40px !important;
-  min-height: 40px !important;
+  min-height: 40px;
   border: 0 !important;
   background: transparent !important;
-  box-shadow: none !important;
+  box-shadow: none;
   color: var(--app-ink-2) !important;
   border-radius: 12px !important;
 }
@@ -72,7 +72,7 @@
 }
 
 .mobile-header .status-line {
-  padding: 3px 9px !important;
+  padding: 3px 9px;
   font-size: 11px !important;
   background: var(--app-accent-soft) !important;
   color: var(--app-accent) !important;
@@ -95,7 +95,7 @@
 
 .view-nav button .nav-label {
   font-size: 10.5px !important;
-  font-weight: 500 !important;
+  font-weight: 500;
 }
 
 .view-nav button.active .nav-label {
@@ -158,7 +158,7 @@ body[data-view="control"] #controlView {
 
 #controlView .power-button {
   width: 44px !important;
-  height: 44px !important;
+  height: 44px;
 }
 
 #controlView .thermostat {
@@ -168,7 +168,7 @@ body[data-view="control"] #controlView {
 
 #controlView .temperature-ring {
   width: clamp(138px, 18.2vh, 156px) !important;
-  height: clamp(138px, 18.2vh, 156px) !important;
+  height: clamp(138px, 18.2vh, 156px);
 }
 
 #controlView .ring-inner strong {
@@ -185,7 +185,7 @@ body[data-view="control"] #controlView {
 
 #controlView .temp-button {
   width: 44px !important;
-  height: 44px !important;
+  height: 44px;
   font-size: 20px !important;
 }
 
@@ -205,7 +205,7 @@ body[data-view="control"] #controlView {
 
 #controlView .mode-strip button svg {
   width: 16px !important;
-  height: 16px !important;
+  height: 16px;
 }
 
 /* Compact Airflow 3-Col + 4-Column Control Matrix Panel (~230px total) */
@@ -231,7 +231,7 @@ body[data-view="control"] #controlView {
 
 #controlView .select-grid {
   display: grid !important;
-  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)) !important;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
   gap: 7px !important;
 }
 
@@ -239,8 +239,8 @@ body[data-view="control"] #controlView {
   padding: 7px 9px 6px !important;
   border-radius: 11px !important;
   gap: 2px !important;
-  background: var(--app-inset) !important;
-  border: 0.5px solid var(--app-sep) !important;
+  background: var(--app-inset);
+  border: 0.5px solid var(--app-sep);
 }
 
 #controlView .select-grid label > span {
@@ -268,7 +268,7 @@ body[data-view="control"] #controlView {
 /* 4-Column Compact Icon + Label Control Matrix (replaces giant toggle cards!) */
 #controlView .switch-grid {
   display: grid !important;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 7px !important;
 }
 
@@ -283,7 +283,7 @@ body[data-view="control"] #controlView {
   border-radius: 12px !important;
   background: var(--app-inset) !important;
   border: 0.5px solid transparent !important;
-  text-align: center !important;
+  text-align: center;
   cursor: pointer;
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
 }
@@ -302,7 +302,7 @@ body[data-view="control"] #controlView {
   align-items: center !important;
   justify-content: center !important;
   gap: 4px !important;
-  text-align: center !important;
+  text-align: center;
   width: 100% !important;
 }
 
@@ -317,7 +317,7 @@ body[data-view="control"] #controlView {
   font-size: 11.5px !important;
   font-weight: 500 !important;
   color: var(--app-ink-2) !important;
-  line-height: 1.15 !important;
+  line-height: 1.15;
   white-space: nowrap;
 }
 
@@ -328,7 +328,7 @@ body[data-view="control"] #controlView {
 /* Active state using modern :has(input:checked) */
 #controlView .switch-grid .switch-card:has(input:checked) {
   background: var(--app-accent-soft) !important;
-  border-color: var(--app-accent-border) !important;
+  border-color: var(--app-accent-border);
 }
 
 #controlView .switch-grid .switch-card:has(input:checked) .ac-m-ico,
@@ -869,7 +869,7 @@ body[data-view="control"] #controlView {
 }
 
 #plugView .plug-toggles {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 7px !important;
 }
 
@@ -909,7 +909,7 @@ body[data-view="control"] #controlView {
 
 #plugView .plug-toggles .switch-card:has(input:checked) {
   background: var(--app-accent-soft) !important;
-  border-color: var(--app-accent-border) !important;
+  border-color: var(--app-accent-border);
 }
 
 #plugView .plug-toggles .switch-card:has(input:checked) .plug-m-ico,
@@ -941,7 +941,7 @@ body[data-view="control"] #controlView {
 #hoodView .dev-surface-card {
   padding: 12px !important;
   gap: 9px !important;
-  border-radius: var(--v2-radius-card) !important;
+  border-radius: var(--v2-radius-card);
 }
 
 #hoodView .hood-stage {
@@ -953,25 +953,25 @@ body[data-view="control"] #controlView {
 }
 
 #hoodView .hood-feature-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px !important;
 }
 
 #hoodView .hood-feature-tile,
 #hoodView .hood-feature-tile.is-full {
-  grid-column: auto !important;
+  grid-column: auto;
   flex-direction: column !important;
-  align-items: center !important;
+  align-items: center;
   justify-content: center !important;
   gap: 4px !important;
   padding: 10px 6px !important;
-  border-radius: 13px !important;
-  text-align: center !important;
+  border-radius: 13px;
+  text-align: center;
   min-height: 76px !important;
 }
 
 #hoodView .hood-feature-tile .hf-top {
-  width: auto !important;
+  width: auto;
   flex-direction: column !important;
   gap: 4px !important;
 }
@@ -988,7 +988,7 @@ body[data-view="control"] #controlView {
 #ovenView .dev-surface-card {
   padding: 11px 12px !important;
   gap: 8px !important;
-  border-radius: var(--v2-radius-card) !important;
+  border-radius: var(--v2-radius-card);
 }
 
 #ovenView .oven-cavity-hero {
@@ -1001,7 +1001,7 @@ body[data-view="control"] #controlView {
 }
 
 #ovenView .oven-safety-strip {
-  padding-top: 7px !important;
+  padding-top: 7px;
 }
 
 #ovenView .ka-pill-wrap {
@@ -1024,33 +1024,33 @@ body[data-view="control"] #controlView {
 
 /* 4f. Sony TV (#tvView) — Zero-Scroll Compact Ergonomic Remote (~670px) */
 #tvView .tv-remote {
-  padding: 12px 14px 14px !important;
-  gap: 9px !important;
+  padding: 12px 14px 14px;
+  gap: 9px;
   border-radius: 22px !important;
 }
 
 #tvView .tv-status-row {
-  padding: 7px 10px !important;
+  padding: 7px 10px;
 }
 
 #tvView .tv-app-section {
-  padding: 8px 9px !important;
+  padding: 8px 9px;
 }
 
 #tvView .tv-app-heading {
-  margin-bottom: 6px !important;
+  margin-bottom: 6px;
 }
 
 #tvView .tv-app-button {
   min-height: 52px !important;
-  padding: 6px 3px !important;
-  gap: 3px !important;
+  padding: 6px 3px;
+  gap: 3px;
 }
 
 #tvView .remote-dpad {
   width: 168px !important;
   height: 168px !important;
-  margin: 0 auto !important;
+  margin: 0 auto;
 }
 
 #tvView .remote-ok {
@@ -1059,12 +1059,12 @@ body[data-view="control"] #controlView {
 }
 
 #tvView .remote-lower-controls {
-  gap: 8px !important;
-  margin-top: 0 !important;
+  gap: 8px;
+  margin-top: 0;
 }
 
 #tvView .remote-control-column {
-  gap: 7px !important;
+  gap: 7px;
 }
 
 #tvView .remote-control-column .remote-key {
@@ -1072,11 +1072,11 @@ body[data-view="control"] #controlView {
 }
 
 #tvView .remote-volume-rocker {
-  grid-template-rows: 38px 14px 38px !important;
+  grid-template-rows: 38px 14px 38px;
 }
 
 #tvView .tv-input-field {
-  padding: 7px 10px !important;
+  padding: 7px 10px;
 }
 
 /* 4g. Hotata Airer (#hotataView) — Compact Zero-Scroll (~510px) */
@@ -1196,7 +1196,7 @@ body[data-view="control"] #controlView {
 }
 
 #ezvizView .ezviz-viewport {
-  aspect-ratio: 16 / 8.5 !important;
+  aspect-ratio: 16 / 8.5;
 }
 
 #ezvizView .ezviz-footer {
@@ -1205,7 +1205,7 @@ body[data-view="control"] #controlView {
 
 /* 4l. Home View (#homeView) — Tighter Commercial Density */
 body[data-view="home"] #homeView {
-  gap: 12px !important;
+  gap: 12px;
 }
 
 .hd-tile {
@@ -1220,19 +1220,19 @@ body[data-view="home"] #homeView {
 /* Compact fold summary height */
 .dev-fold > summary {
   padding: 10px 13px !important;
-  min-height: 44px !important;
+  min-height: 44px;
 }
 
 
 /* Labeled quick-action toggle pills on Home device tiles (加热 / 零冷水) */
 .hd-tile-power.is-labeled {
   display: inline-flex !important;
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: center !important;
-  width: auto !important;
-  height: 32px !important;
-  padding: 0 10px !important;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: 32px;
+  padding: 0 10px;
   border-radius: 999px !important;
   gap: 4px;
   font-size: 11.5px;

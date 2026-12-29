@@ -513,7 +513,7 @@
     rgba(244, 200, 110, 0.96) var(--range-pct, 50%),
     var(--dev-track) var(--range-pct, 50%),
     var(--dev-track) 100%
-  ) !important;
+  );
 }
 
 #oppleColor {
@@ -523,7 +523,7 @@
     #f7cf86 35%,
     #f4f5f7 68%,
     #b7d8f8 100%
-  ) !important;
+  );
 }
 
 #oppleView input[type="range"]::-webkit-slider-thumb {
@@ -2465,7 +2465,7 @@ body[data-view="purifier"] .wh-btn.danger,
 #plugView .plug-quick-bar .plug-health {
   min-width: 0;
   flex: 1 1 auto;
-  width: auto !important;
+  width: auto;
 }
 
 #plugView .plug-schedule-button {
@@ -2487,8 +2487,8 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 /* Sony TV remote border, heading contrast, and centered lower cluster */
 #tvView .tv-app-section {
-  border: 0.5px solid var(--app-sep) !important;
-  box-shadow: none !important;
+  border: 0.5px solid var(--app-sep);
+  box-shadow: none;
 }
 
 #tvView .tv-app-heading,
@@ -2529,7 +2529,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 /* Hotata stop icon visibility on soft pink button */
 #hotataView .hotata-motor .hotata-stop b {
-  color: var(--app-danger) !important;
+  color: var(--app-danger);
 }
 
 #hotataView .hotata-motor button b {
@@ -2539,8 +2539,8 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 /* Schedule time picker select spacing & primary CTA contrast */
 #scheduleView .schedule-time-picker select {
-  padding-left: 8px !important;
-  padding-right: 18px !important;
+  padding-left: 8px;
+  padding-right: 18px;
   font-size: 13.5px !important;
 }
 
@@ -2589,7 +2589,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
   min-height: 0 !important;
   display: flex !important;
   flex-direction: column !important;
-  align-content: start !important;
+  align-content: start;
   justify-content: flex-start !important;
   gap: 12px !important;
 }
@@ -2659,7 +2659,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 /* Restore intentional semantic tints on active cards & hero surfaces */
 #purifierView .purifier-metrics > div:first-child {
   background: var(--dev-aqua-soft) !important;
-  border-color: var(--dev-aqua-border) !important;
+  border-color: var(--dev-aqua-border);
 }
 
 #aupuView .aupu-current[data-aupu-mood="heat"] {
@@ -2674,12 +2674,12 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #waterHeaterView .wh-quick-btn.is-on {
   background: var(--app-warm-soft) !important;
-  border-color: rgba(201, 133, 59, 0.42) !important;
+  border-color: rgba(201, 133, 59, 0.42);
 }
 
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on {
   background: var(--app-ok-soft) !important;
-  border-color: var(--ds-brand-border) !important;
+  border-color: var(--ds-brand-border);
 }
 
 #hoodView .hood-feature-tile.active {
@@ -2694,7 +2694,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #hotataView .hotata-motor .hotata-stop {
   background: var(--app-danger-soft) !important;
-  border-color: rgba(209, 77, 77, 0.25) !important;
+  border-color: rgba(209, 77, 77, 0.25);
 }
 
 /* Inner nested cells inside white floating cards use subtle inset fill */
@@ -2719,7 +2719,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #ovenView .oven-cavity-hero.is-cooking {
   background: var(--dev-heat-soft) !important;
-  border-color: rgba(204, 122, 52, 0.36) !important;
+  border-color: rgba(204, 122, 52, 0.36);
 }
 
 #hoodView .hood-stage.is-active {
@@ -2734,11 +2734,11 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 /* 2. AC (#controlView): Balanced Auto-Fit Select Grid + Centered Dial Copy */
 #controlView .select-grid {
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) !important;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
 }
 
 #controlView .select-grid select {
-  min-height: 36px !important;
+  min-height: 36px;
   font-size: 14.5px !important;
 }
 
@@ -2804,7 +2804,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #aupuView .aupu-mode-row > button:first-child.active {
   background: var(--app-accent) !important;
-  color: #ffffff !important;
+  color: #ffffff;
 }
 
 #aupuView .aupu-timer-button {
@@ -2902,11 +2902,11 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 /* 7. Hood & Oven (#hoodView & #ovenView): Touch Heights + 2-Row Oven Sched */
 .hood-delay-row {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .hood-delay-row .ka-pill {
-  min-height: 40px !important;
+  min-height: 40px;
 }
 
 .hood-delay-row .ka-pill.is-preset {
@@ -2917,7 +2917,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 .ka-step-btn {
   width: 36px !important;
-  height: 36px !important;
+  height: 36px;
 }
 
 .oven-sched-form {
@@ -2940,7 +2940,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 .oven-sched-submit {
   width: 100%;
-  min-height: 42px !important;
+  min-height: 42px;
   border-radius: 12px !important;
   font-size: 13.5px !important;
   font-weight: 600 !important;
@@ -2948,9 +2948,9 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 /* 8. Sony TV (#tvView): Scrollable Full Remote Chassis + Centered Cluster */
 #tvView {
-  overflow-y: auto !important;
-  -webkit-overflow-scrolling: touch !important;
-  padding-bottom: 22px !important;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 22px;
   scrollbar-width: none;
 }
 #tvView::-webkit-scrollbar { display: none; }
@@ -2962,40 +2962,40 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #tvView .tv-remote {
   width: 100% !important;
-  max-width: 360px !important;
+  max-width: 360px;
   height: auto !important;
-  margin: 0 auto !important;
+  margin: 0 auto;
   display: flex !important;
-  flex-direction: column !important;
-  gap: 14px !important;
-  padding: 18px 16px 20px !important;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 16px 20px;
 }
 
 #tvView .tv-screen-open {
-  min-height: 36px !important;
+  min-height: 36px;
 }
 
 #tvView .remote-control-cluster {
   display: grid !important;
-  grid-template-columns: 1fr 64px 1fr !important;
+  grid-template-columns: 1fr 64px 1fr;
   align-items: center !important;
-  justify-items: center !important;
+  justify-items: center;
   width: 100% !important;
-  gap: 10px !important;
+  gap: 10px;
 }
 
 #tvView .remote-control-column {
   display: flex !important;
-  flex-direction: column !important;
+  flex-direction: column;
   align-items: center !important;
-  gap: 10px !important;
+  gap: 10px;
   width: 100% !important;
 }
 
 #tvView .remote-control-column .remote-key {
   width: 100% !important;
-  max-width: 84px !important;
-  min-height: 46px !important;
+  max-width: 84px;
+  min-height: 46px;
 }
 
 #tvView .remote-volume-rocker {
@@ -3006,19 +3006,19 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
-  gap: 10px !important;
+  gap: 10px;
 }
 
 #tvView .tv-input-field select {
-  flex: 1 1 auto !important;
-  min-width: 130px !important;
+  flex: 1 1 auto;
+  min-width: 130px;
   min-height: 38px !important;
   text-align: right;
 }
 
 /* 9. Hotata (#hotataView): Safe 8%–86% Rod Mapping + Scale Ticks + 36px Slider */
 .hotata-track-area {
-  margin: 6px 0 6px 32px !important;
+  margin: 6px 0 6px 32px;
 }
 
 .hotata-scale-ticks {
@@ -3035,16 +3035,16 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 }
 
 .hotata-rod {
-  bottom: clamp(6%, calc(var(--rack-pos, 100%) * 0.82 + 4%), 86%) !important;
+  bottom: clamp(6%, calc(var(--rack-pos, 100%) * 0.82 + 4%), 86%);
 }
 
 .hotata-best-marker {
-  bottom: clamp(6%, calc(var(--best-pos, 50%) * 0.82 + 4%), 86%) !important;
+  bottom: clamp(6%, calc(var(--best-pos, 50%) * 0.82 + 4%), 86%);
 }
 
 #hotataBestPosition,
 #dreameVolume {
-  min-height: 34px !important;
+  min-height: 34px;
 }
 
 /* 10. Dreame (#dreameDeviceView): Remove Green Borders, Fix Inline %, 2-Col Life */
@@ -3056,7 +3056,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 
 #dreameDeviceView .dreame-consumables {
   display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px !important;
 }
 
@@ -3067,7 +3067,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 #dreameDeviceView .dreame-life-row b,
 #dreameDeviceView .dreame-life-row b span {
   display: inline !important;
-  width: auto !important;
+  width: auto;
   padding: 0 !important;
   margin: 0 !important;
   border: 0 !important;
@@ -3090,7 +3090,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 }
 
 #xiaomiScaleView .xiaomi-scale-metrics {
-  grid-template-columns: 1fr 1fr 1.25fr !important;
+  grid-template-columns: 1fr 1fr 1.25fr;
 }
 
 #xiaomiScaleView .xiaomi-scale-metrics strong {
@@ -3122,22 +3122,22 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 #scheduleView .schedule-time-fields,
 #scheduleView .schedule-time-picker {
   display: grid !important;
-  grid-template-columns: 1.15fr 1fr 1fr !important;
-  gap: 6px !important;
+  grid-template-columns: 1.15fr 1fr 1fr;
+  gap: 6px;
 }
 
 #scheduleView .schedule-time-picker select,
 /* Final Round-2 Micro-Fixes: TV chassis max-height & centering, Dark Aupu, Dreame label, Schedule selects */
 #tvView .tv-remote {
-  max-height: none !important;
+  max-height: none;
   overflow: visible !important;
 }
 
 #tvView .remote-lower-controls,
 #tvView .tv-input-field {
-  align-self: stretch !important;
+  align-self: stretch;
   width: 100% !important;
-  box-sizing: border-box !important;
+  box-sizing: border-box;
 }
 
 #aupuView .aupu-mode-action {
@@ -3160,7 +3160,7 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 #aupuView .aupu-mode-row > button:first-child:not(.active) {
   background: transparent !important;
   border: 0 !important;
-  color: var(--app-ink) !important;
+  color: var(--app-ink);
 }
 
 #aupuView .aupu-mode-action.is-standby > button:first-child:not(.active) {
@@ -3172,8 +3172,8 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 #aupuView .aupu-mode-action > button:first-child.active {
   background: var(--app-accent) !important;
   border-color: transparent !important;
-  color: #ffffff !important;
-  font-weight: 600 !important;
+  color: #ffffff;
+  font-weight: 600;
 }
 
 #dreameDeviceView .dreame-life-row > span {
@@ -3189,24 +3189,24 @@ body[data-view="water-heater"] .wh-quick-btn.is-on small {
 #scheduleView .schedule-time-picker,
 #scheduleView .schedule-time-selects {
   display: grid !important;
-  grid-template-columns: 1fr 1fr 1fr !important;
-  gap: 5px !important;
-  width: 100% !important;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 5px;
+  width: 100%;
 }
 
 #scheduleView #scheduleDay,
 #scheduleView #scheduleHour,
 #scheduleView #scheduleMinute {
-  -webkit-appearance: none !important;
-  appearance: none !important;
-  min-height: 38px !important;
-  padding: 0 18px 0 7px !important;
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 38px;
+  padding: 0 18px 0 7px;
   font-size: 13px !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: right 5px center !important;
-  min-width: 0 !important;
-  width: 100% !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 5px center;
+  min-width: 0;
+  width: 100%;
 }
 
 /* ==========================================================================
@@ -3263,7 +3263,7 @@ body[data-view="scenes"] #scenesView {
   flex: 1 1 0% !important;
   min-height: 0 !important;
   overflow-y: auto !important;
-  overflow-x: hidden !important;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch !important;
   overscroll-behavior-y: contain;
   padding-bottom: 24px !important;
@@ -3289,13 +3289,13 @@ body[data-view="control"] #controlView {
 
 #controlView .climate-card {
   flex: 0 0 auto !important;
-  height: auto !important;
+  height: auto;
   min-height: 0 !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 12px !important;
   padding: 16px 16px 15px !important;
-  overflow: hidden !important; /* Clips ambient ::before glow only; height is auto so zero content clipping */
+  overflow: hidden; /* Clips ambient ::before glow only; height is auto so zero content clipping */
 }
 
 #controlView .thermostat {
@@ -3303,14 +3303,14 @@ body[data-view="control"] #controlView {
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  position: relative !important;
+  position: relative;
   padding: 6px 0 8px !important;
   min-height: 176px !important;
 }
 
 #controlView .temperature-ring {
   width: 164px !important;
-  height: 164px !important;
+  height: 164px;
   flex: 0 0 auto !important;
 }
 
@@ -3320,21 +3320,21 @@ body[data-view="control"] #controlView {
 
 #controlView .room-temperature {
   font-size: 11.5px !important;
-  margin-top: 2px !important;
+  margin-top: 2px;
 }
 
 #controlView .temp-button {
-  position: absolute !important;
-  top: 50% !important;
-  bottom: auto !important;
-  transform: translateY(-50%) !important;
+  position: absolute;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
   width: 46px !important;
-  height: 46px !important;
+  height: 46px;
   z-index: 3;
 }
 
-#controlView #tempDown { left: 6px !important; }
-#controlView #tempUp { right: 6px !important; }
+#controlView #tempDown { left: 6px; }
+#controlView #tempUp { right: 6px; }
 
 #controlView .mode-strip {
   flex: 0 0 auto !important;
@@ -3347,11 +3347,11 @@ body[data-view="control"] #controlView {
 
 #controlView .control-panel {
   flex: 0 0 auto !important;
-  height: auto !important;
+  height: auto;
   min-height: 0 !important;
-  margin-top: 0 !important;
+  margin-top: 0;
   padding: 16px !important;
-  overflow: visible !important;
+  overflow: visible;
   display: flex !important;
   flex-direction: column !important;
   gap: 12px !important;
@@ -3359,14 +3359,14 @@ body[data-view="control"] #controlView {
 
 #controlView .control-panel .section-title {
   display: flex !important;
-  margin-bottom: 0 !important;
+  margin-bottom: 0;
 }
 
 #controlView .switch-grid {
   display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px !important;
-  margin-top: 0 !important;
+  margin-top: 0;
 }
 
 /* Preserve full touch sizes & readable hierarchy on compact-height screens (e.g. 375x667 iPhone SE) */
@@ -3377,7 +3377,7 @@ body[data-view="control"] #controlView {
   }
   #controlView .temperature-ring {
     width: 152px !important;
-    height: 152px !important;
+    height: 152px;
   }
   #controlView .ring-inner strong {
     font-size: 42px !important;
@@ -3399,11 +3399,11 @@ body[data-view="control"] #controlView {
 /* Ensure Schedule panel never clips its task list or submit button */
 body[data-view="schedule"] #scheduleView {
   display: flex !important;
-  flex-direction: column !important;
-  gap: 14px !important;
+  flex-direction: column;
+  gap: 14px;
   background: transparent !important;
   border: 0 !important;
-  box-shadow: none !important;
+  box-shadow: none;
   padding: 2px 0 24px !important;
 }
 

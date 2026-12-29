@@ -285,7 +285,7 @@
   padding: 8px 18px;
   border: none;
   border-radius: 999px;
-  background: var(--ds-brand, #007aff);
+  background: var(--ds-brand, var(--ds-brand));
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 600;
@@ -590,7 +590,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 
 .ezc-quick-card.is-active .ezc-q-well {
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand, #007aff);
+  color: var(--ds-brand, var(--ds-brand));
 }
 .ezc-quick-card.is-active {
   border-color: rgba(0, 122, 255, 0.28);
@@ -615,7 +615,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
   white-space: nowrap;
 }
 .ezc-quick-card.is-active .ezc-q-state {
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   font-weight: 500;
 }
 
@@ -643,7 +643,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 }
 .ezc-subtab.is-active {
   background: var(--ds-surface-card, #ffffff);
-  color: var(--ds-brand, #007aff);
+  color: var(--ds-brand, var(--ds-brand));
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
@@ -700,7 +700,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 
 .ezc-dial-dir.is-pressing,
 .ezc-dial-dir:active {
-  background: var(--ds-brand, #007aff);
+  background: var(--ds-brand, var(--ds-brand));
   color: #ffffff;
 }
 
@@ -724,7 +724,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 }
 .ezc-dial-stop:active {
   transform: translate(-50%, -50%) scale(0.93);
-  color: var(--ds-brand, #007aff);
+  color: var(--ds-brand, var(--ds-brand));
 }
 
 /* Compact Translucent Glass Dial for Landscape Fullscreen (adaptive 132-152px) */
@@ -798,7 +798,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
 }
 .ezc-speed-opt.is-active {
   background: var(--ds-surface-card, #ffffff);
-  color: var(--ds-brand, #007aff);
+  color: var(--ds-brand, var(--ds-brand));
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
@@ -836,7 +836,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
   border: none;
   border-radius: 10px;
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   font-size: 12.5px;
   font-weight: 600;
   display: inline-flex;
@@ -920,7 +920,7 @@ body.ezc-fullscreen-open > *:not(#ezcFsPortal):not(#ezcLightboxPortal):not(#ezcC
   height: 34px;
   border-radius: 10px;
   background: var(--ds-surface-card, #ffffff);
-  color: var(--ds-brand, #007aff);
+  color: var(--ds-brand, var(--ds-brand));
   display: inline-flex;
   align-items: center;
   justify-content: center;

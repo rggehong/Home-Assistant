@@ -180,3 +180,10 @@ body {
     min-height: 44px;
   }
 }
+
+/* 7. Subpage Duplicate Title Suppression (T-18.4 — AppBar already displays device name) */
+body[data-view="aupu"] #aupuView .aupu-header h2,
+body[data-view="purifier"] #purifierView .purifier-header h2,
+body[data-view="water-heater"] #waterHeaterView .purifier-header h2 {
+  display: none;
+}

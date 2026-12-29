@@ -58,3 +58,11 @@
 ## 6. 前端二级页面与统一返回导航红线（强制验收项）
 - **所有新增的二级及以上页面、详情页、相册页、设置页与全屏预览**，必须提供**明确、统一、可见的返回入口**（左上角线性左箭头矢量图标，有效触控区域 ≥ `44×44px`，优先复用 `SmartHomeUI.createSubpageBar`）。
 - 所有弹窗、大图预览、全屏模式与二级页面必须注册到 `SmartHomeUI.backStack`，严格遵循**单次返回仅退出最上层一层**的优先级（确认弹窗 → 底部抽屉/设置 → 大图预览/全屏 → 二级功能页 → 设备主页 → 首页），兼容浏览器历史返回与 iPhone 侧滑返回，严禁跨级直跳首页或重复注册 `popstate`。
+
+## 7. 前端设计规范与 CSS 工程约束（T-18 强制验收项）
+- 所有 H5 与桌面端样式开发必须遵守 `docs/frontend-design-system.md`：
+  - `design_tokens.css` 为唯一主题与 Z-index 变量真源，`h5_layout.css` 为 H5 公共壳层真源（顶栏统一 `52px`、底部导航 `--z-nav: 20`、全局提示 `--z-toast: 50`），禁止重复覆盖 `:root` 公共变量或新增全量补丁式 CSS 文件；
+  - 禁止硬编码品牌色（`#005dc2` / `#0066cc` / `#007aff` 统一使用 `var(--ds-brand)` / `var(--ds-brand-fill)`），禁止新增无必要 `!important`；
+  - 二级页面顶栏已展示设备名时，卡片内部不得重复展示大字设备名；普通用户界面不得直接暴露内网 IP、底层协议枚举值或 Emoji 表情图标；
+  - 修改共享 CSS（`design_tokens.css`、`scenes_alerts.css`、`automations.css`、`purifier.css`、`water_heater.css`）必须同步验证桌面端 `/desktop` 零回归，并在 `h5.html` / `index.html` 递增 `?v=N` 缓存版本号；
+  - Headless Chrome E2E（`chrome_headless_e2e`）仅用于布局与回归基线验证，**不可替代**真实 iPhone Safari / PWA 音视频、手势与横屏全屏实机验收。

@@ -95,7 +95,7 @@
   padding: 0 14px;
   border-radius: 12px;
   border: 0;
-  background: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
   color: #ffffff;
   font-size: 14px;
   font-weight: 600;
@@ -141,7 +141,7 @@
 }
 
 .tc-stat-val.is-brand {
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .tc-stat-val.is-error {
@@ -233,7 +233,7 @@
   padding: 5px 10px;
   border-radius: 999px;
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   border: 1px solid var(--ds-brand-border, rgba(0, 122, 255, 0.24));
   font-size: 12px;
   font-weight: 600;
@@ -319,7 +319,7 @@
 }
 
 .tc-switch.is-on {
-  background: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
 }
 
 .tc-switch::after {
@@ -362,7 +362,7 @@
 
 .tc-badge.is-brand {
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .tc-badge.is-success {
@@ -428,7 +428,7 @@
 
 .tc-btn-ghost.is-brand {
   border-color: var(--ds-brand-border, rgba(0, 122, 255, 0.24));
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   background: var(--ds-brand-soft, #ebf4ff);
 }
 
@@ -508,7 +508,7 @@
   height: 48px;
   border-radius: 14px;
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -689,8 +689,8 @@ dialog.tc-dialog::backdrop {
 }
 
 .tc-pill-btn.is-active {
-  background: var(--ds-brand-fill, #0066cc);
-  border-color: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
+  border-color: var(--ds-brand-fill, var(--ds-brand-fill));
   color: #ffffff;
 }
 
@@ -798,7 +798,7 @@ dialog.tc-dialog::backdrop {
   border-radius: 12px;
   background: var(--ds-brand-soft, #ebf4ff);
   border: 1px solid var(--ds-brand-border, rgba(0, 122, 255, 0.24));
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   font-size: 13px;
   font-weight: 600;
   line-height: 1.45;
@@ -879,7 +879,7 @@ dialog.tc-dialog::backdrop {
 
 .tc-mode-btn.is-active {
   background: var(--ds-surface-card, #ffffff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
@@ -910,7 +910,7 @@ dialog.tc-dialog::backdrop {
 .tc-tpl-chip strong {
   font-size: 12px;
   font-weight: 700;
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .tc-tpl-chip small {
@@ -969,7 +969,7 @@ dialog.tc-dialog::backdrop {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
@@ -982,7 +982,7 @@ dialog.tc-dialog::backdrop {
   font-size: 11px;
   font-weight: 600;
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .tc-wf-tag.is-delay {
@@ -1026,7 +1026,7 @@ dialog.tc-dialog::backdrop {
   border-radius: 10px;
   border: 1px dashed var(--ds-brand-border, rgba(0, 122, 255, 0.35));
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -1046,6 +1046,6 @@ dialog.tc-dialog::backdrop {
   font-size: 10px;
   font-weight: 700;
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   margin-right: 5px;
 }

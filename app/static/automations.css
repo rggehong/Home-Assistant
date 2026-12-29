@@ -64,7 +64,7 @@
   padding: 0 14px;
   border-radius: 11px;
   border: 0;
-  background: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
@@ -95,7 +95,7 @@
 
 .auto-btn-ghost.is-brand {
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   border-color: var(--ds-brand-border, rgba(0, 122, 255, 0.24));
 }
 
@@ -129,7 +129,7 @@
 }
 
 .auto-stat strong.is-brand {
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .auto-stat span {
@@ -179,8 +179,8 @@
 }
 
 .auto-cat-pill.is-active {
-  background: var(--ds-brand-fill, #0066cc);
-  border-color: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
+  border-color: var(--ds-brand-fill, var(--ds-brand-fill));
   color: #ffffff;
 }
 
@@ -240,7 +240,7 @@
 
 .auto-badge.is-brand {
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .auto-badge.is-ok {
@@ -305,7 +305,7 @@
 }
 
 .auto-switch.is-on {
-  background: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
 }
 
 .auto-switch::after {
@@ -350,7 +350,7 @@
   border-radius: 14px;
   background: var(--ds-brand-soft, #ebf4ff);
   border: 1px solid var(--ds-brand-border, rgba(0, 122, 255, 0.24));
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
@@ -388,7 +388,7 @@
   font-size: 11px;
   font-weight: 700;
   background: var(--ds-brand-soft, #ebf4ff);
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
 }
 
 .auto-step-tag.is-cond {
@@ -437,8 +437,8 @@
 }
 
 .auto-enum-pill.is-active {
-  background: var(--ds-brand-fill, #0066cc);
-  border-color: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
+  border-color: var(--ds-brand-fill, var(--ds-brand-fill));
   color: #ffffff;
 }
 
@@ -561,7 +561,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  background: var(--ds-brand-fill, #0066cc);
+  background: var(--ds-brand-fill, var(--ds-brand-fill));
   opacity: 0.88;
   border-radius: 999px;
 }
@@ -602,7 +602,7 @@
   border-radius: 10px;
   background: var(--ds-brand-soft, #ebf4ff);
   border: 1px solid var(--ds-brand-border, rgba(0, 122, 255, 0.24));
-  color: var(--ds-brand-text, #005dc2);
+  color: var(--ds-brand-text, var(--ds-brand-fill));
   font-size: 12px;
   line-height: 1.4;
   display: flex;
