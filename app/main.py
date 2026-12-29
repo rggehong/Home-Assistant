@@ -450,6 +450,7 @@ async def lifespan(_: FastAPI):
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
     alert_task = asyncio.create_task(alert_monitor.run_monitor(sys.modules[__name__]))
+    wh_mqtt_task = asyncio.create_task(water_heater.start_mqtt_if_authorized())
     wh_sched_task = asyncio.create_task(zero_cold_schedules.run_loop(water_heater))
     purifier_sched_task = asyncio.create_task(purifier_schedules.run_loop(purifier))
     oven_sched_task = asyncio.create_task(oven_schedules.run_loop(steam_oven))
@@ -460,11 +461,13 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         water_heater.cancel_auto_off()
+        await water_heater.stop_mqtt()
         await ezviz.stop()
         schedule_task.cancel()
         discovery_task.cancel()
         xiaomi_scale_task.cancel()
         alert_task.cancel()
+        wh_mqtt_task.cancel()
         wh_sched_task.cancel()
         purifier_sched_task.cancel()
         oven_sched_task.cancel()
@@ -475,6 +478,7 @@ async def lifespan(_: FastAPI):
             discovery_task,
             xiaomi_scale_task,
             alert_task,
+            wh_mqtt_task,
             wh_sched_task,
             purifier_sched_task,
             oven_sched_task,

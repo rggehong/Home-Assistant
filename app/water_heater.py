@@ -1184,6 +1184,27 @@ class WaterHeaterController:
         )
         await self._mqtt.async_start(settings)
 
+    async def start_mqtt_if_authorized(self) -> bool:
+        """Start Huawei MQTT push subscription on startup when an OAuth session exists."""
+        try:
+            async with self.lock:
+                store = self._load_store()
+                if not store.get("session") and not store.get("oauth_access_token"):
+                    return False
+                session = await self._ensure_session(store, need_oauth=True)
+                await self._ensure_mqtt_connected(session)
+                logger.info("Huawei water heater MQTT push connected on startup")
+                return True
+        except Exception as exc:
+            logger.warning("Huawei water heater MQTT startup deferred: %s", exc)
+            return False
+
+    async def stop_mqtt(self) -> None:
+        try:
+            await self._mqtt.async_stop()
+        except Exception as exc:
+            logger.debug("Huawei water heater MQTT stop ignored: %s", exc)
+
     async def command(self, payload: WaterHeaterCommand) -> dict[str, Any]:
         async with self.lock:
             store = self._load_store()

@@ -308,9 +308,12 @@ class PurifierScheduleStore:
                                 status_val, err_val = "ok", None
                                 confirmed_heating = obs
                             else:
-                                # Bounded fresh cloud readback (bypass stale cache)
+                                # Bounded fresh cloud readback (bypass stale cache).
+                                # Cloud OFF propagation occasionally exceeds 12s; use staged windows up to +20s.
                                 status_val, err_val = "unconfirmed", "指令已下发，等待设备上报确认"
-                                for wait_s in (3.0, 4.0):
+                                wait_schedule = (3.0, 4.0, 5.0) if want_on else (3.0, 4.0, 6.0, 7.0)
+                                last_observed = obs
+                                for wait_s in wait_schedule:
                                     await asyncio.sleep(wait_s)
                                     latest = await _read_controller_status(controller)
                                     if not latest:
@@ -322,10 +325,14 @@ class PurifierScheduleStore:
                                         status_val, err_val = "offline", "净水机当前离线"
                                         break
                                     obs_latest = _extract_heating(latest)
+                                    if obs_latest is not None:
+                                        last_observed = obs_latest
                                     if obs_latest is want_on:
                                         status_val, err_val = "ok", None
                                         confirmed_heating = obs_latest
                                         break
+                                if status_val == "unconfirmed" and last_observed is not None:
+                                    err_val = f"指令已下发，回读仍为{'开启' if last_observed else '关闭'}"
                     except Exception as exc:
                         msg = str(exc) or type(exc).__name__
                         if "离线" in msg:
