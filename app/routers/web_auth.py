@@ -49,9 +49,17 @@ async def desktop_dashboard() -> FileResponse:
 
 @router.get("/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "device_count": len(main.registry.devices),
-            "online_count": sum(device.recently_online and key not in main.registry._offline
-                                for key, device in main.registry.devices.items())}
+    adapters = [item["adapter_id"] for item in main.container.adapter_registry.list_adapters()]
+    return {
+        "ok": True,
+        "device_count": len(main.registry.devices),
+        "online_count": sum(
+            device.recently_online and key not in main.registry._offline
+            for key, device in main.registry.devices.items()
+        ),
+        "adapter_count": len(adapters),
+        "adapters": adapters,
+    }
 
 
 @router.post("/api/auth/login")

@@ -564,3 +564,43 @@ async def execute_device_action(
             await asyncio.sleep(0.4)
 
     return {"ok": False, "confirmed": False, "offline": False, "state": {}, "error": last_error or "执行失败"}
+
+
+async def execute_via_domain_executor(
+    *,
+    device_id: str,
+    action_type: str,
+    prop: str | None = None,
+    value: Any = None,
+    params: dict[str, Any] | None = None,
+    source: str = "automation",
+    timeout: float = 15.0,
+    max_retries: int = 1,
+) -> dict[str, Any]:
+    """Unified execution bridge delegating directly to ``container.device_executor``."""
+    from app.core.container import container
+    from app.domain.models import ActionCommand
+
+    if container.device_executor is None:
+        return {"ok": False, "confirmed": False, "offline": False, "state": {}, "error": "DeviceExecutor未初始化"}
+    res = await container.device_executor.execute(
+        ActionCommand(
+            device_id=device_id,
+            action_type=action_type,
+            property=prop,
+            value=value,
+            params=dict(params or {}),
+            source=source,
+        ),
+        timeout=timeout,
+        max_retries=max_retries,
+    )
+    return {
+        "ok": res.ok,
+        "confirmed": res.confirmed,
+        "offline": res.offline,
+        "state": res.state,
+        "error": res.error,
+        "code": res.code,
+        "duration_ms": res.duration_ms,
+    }

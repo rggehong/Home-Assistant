@@ -117,6 +117,9 @@ class AppContainer:
                 device_ids=bound_ids,
                 prefixes=("gree:", "ac:"),
             )
+        from app.adapters.platform import register_platform_adapters
+
+        register_platform_adapters(self)
         return self
 
     def summary(self) -> dict[str, Any]:

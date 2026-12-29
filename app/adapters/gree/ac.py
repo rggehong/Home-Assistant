@@ -673,9 +673,14 @@ class GreeACAdapter(BaseDeviceAdapter):
             )
         return devices
 
+    @staticmethod
+    def _raw_id(device_id: str) -> str:
+        return device_id.split(":", 1)[1] if ":" in device_id else device_id
+
     async def read_state(self, device_id: str, *, force: bool = False) -> DeviceStateSnapshot:
-        if force and device_id in self.registry.devices:
-            items = await self.registry.refresh(device_id)
+        ac_id = self._raw_id(device_id)
+        if force and ac_id in self.registry.devices:
+            items = await self.registry.refresh(ac_id)
             snap = items[0] if items else {}
             return DeviceStateSnapshot(
                 online=bool(snap.get("online", False)),
@@ -683,7 +688,7 @@ class GreeACAdapter(BaseDeviceAdapter):
                 source=StateSource.REPORTED if snap else StateSource.UNKNOWN,
                 error=snap.get("error"),
             )
-        snap = next((d for d in self.registry.cached() if d.get("id") == device_id), {})
+        snap = next((d for d in self.registry.cached() if d.get("id") == ac_id), {})
         return DeviceStateSnapshot(
             online=bool(snap.get("online", False)) if snap else None,
             cached=snap,
@@ -693,6 +698,7 @@ class GreeACAdapter(BaseDeviceAdapter):
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
+        ac_id = self._raw_id(command.device_id)
         params = dict(command.params or {})
         action_type = (command.action_type or "").strip().lower()
         prop = (command.property or "").strip().lower()
@@ -705,7 +711,7 @@ class GreeACAdapter(BaseDeviceAdapter):
 
         try:
             cmd = Command(**params)
-            state = await self.registry.command(command.device_id, cmd)
+            state = await self.registry.command(ac_id, cmd)
             return ActionResult(
                 ok=True,
                 confirmed=True,
