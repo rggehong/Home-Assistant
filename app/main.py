@@ -443,9 +443,9 @@ container.bind_platform_services(
 async def lifespan(_: FastAPI):
     try:
         await registry.discover()
-    except Exception:
+    except Exception as exc:
         # Service remains healthy so discovery can be retried explicitly.
-        pass
+        scheduler_logger.debug("initial AC discovery deferred: %s", exc)
     schedule_task = asyncio.create_task(schedules.run())
     discovery_task = asyncio.create_task(maintain_discovery())
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
@@ -498,8 +498,8 @@ async def maintain_discovery() -> None:
                 await asyncio.gather(*(registry.refresh(key) for key in stale))
             if registry.missing_target_ips():
                 await registry.discover(recovery=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            scheduler_logger.debug("background discovery cycle deferred: %s", exc)
 
 
 app = FastAPI(

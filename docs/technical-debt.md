@@ -10,3 +10,10 @@
 | TD-06 | P2/建议 | 前端 CSS 叠加 | H5 端 6 份 CSS 叠加超 1 万行 | 抽取公共组件与 Design Tokens 清理冗余覆盖 | 规划中（P5） |
 | TD-07 | P3/建议 | 静默异常 | 19 处 `except Exception: pass` 缺少 debug 日志 | 补齐 `logger.debug` 与结构化错误 | 规划中（P7） |
 | TD-08 | P2/后续 | 线上路径/服务名 | `/opt/gree-ac-control` 与 `gree-ac-control.service` | 窗口期按 `docs/deployment.md` 平滑迁至 `/opt/smarthome` + `smarthome.service` | 方案已就绪，待窗口期执行 |
+
+## P7 治理收口记录 (2026-12-29)
+- **TD-01（已完成）**：格力协议、鉴权与依赖容器已从 `app/main.py` 抽离，`app/main.py` 由 1,179 行精简至 ~544 行。
+- **TD-02（已完成）**：`app/core/config.py` 与 `app/core/auth.py` 全面支持 `SMARTHOME_*` 并向后兼容 `GREE_*`，`config.example.env` 已落盘。
+- **TD-03（已完成）**：全部 12 类设备均已接入 `BaseDeviceAdapter` 与 `AdapterRegistry`，支持经由 `DeviceExecutor` 统一执行与 `EventBus` 事件派发。
+- **TD-04（已完成）**：`AGENTS.md`、`CHANGELOG.md`、`pyproject.toml` 与全套 8 份 `docs/*.md` 工程文档已补齐。
+- **TD-08（部分完成）**：已清理 `app/main.py` 启动与后台发现静默异常；历史部署目录 `/opt/gree-ac-control` 与 systemd 服务名保留现网零停机运行，迁移方案已归档于 `docs/deployment.md` 待合适维护窗口执行。

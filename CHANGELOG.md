@@ -23,3 +23,13 @@ All notable changes to the SmartHome Platform are documented in this file.
 - Multi-time-window automations, 5-tier conflict detection & reversible smart merge.
 - Timer Center V2.0 with cross-device visual workflow orchestration and persistent checkpoints.
 - Global minimalist Design System & mobile navigation/AC/TV UX upgrades.
+
+## [2.2.0] - 2026-12-29 (Architecture Upgrade P1–P7)
+### Added
+- **P1**: `app/core/` (`config.py`, `errors.py`, `logging.py`), `AGENTS.md`, `pyproject.toml`, and core `docs/`.
+- **P2**: `app/domain/` (`UnifiedDevice`, `DeviceStateSnapshot`, `BaseDeviceAdapter`, `AdapterRegistry`, `DeviceExecutor`, `EventBus`).
+- **P3**: Extracted Gree AC protocol/registry into `app/adapters/gree/ac.py`, unified auth/CSRF into `app/core/auth.py`, and introduced `app/core/container.py` (`AppContainer`).
+- **P4**: Registered all 12 brand adapters in `app/adapters/platform.py` + `GreeACAdapter`, wired `DeviceExecutor`, and enriched `GET /health` with adapter diagnostics.
+- **P5**: Added shared `app/static/ui_utils.js` (`window.SmartHomeUI`), removed legacy Gree meta description in `index.html`, and added automated frontend syntax & asset gate tests.
+- **P6**: Added `config.example.env`, read-only `scripts/health_check.py` (HTTP + SQLite integrity check), `docs/api-standard.md`, and `docs/testing.md`.
+- **P7**: Replaced silent exceptions in `app/main.py` with debug logs, completed `docs/coding-standard.md`, `docs/device-capabilities.md`, `docs/automation-engine.md`, and updated `docs/technical-debt.md`.
