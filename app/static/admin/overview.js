@@ -1,7 +1,7 @@
 // Read-only desktop projections. Never poll a device or execute an action here.
 window.mountAdminOverview = ui => {
   "use strict";
-  const {el,icon,esc,panel,request} = ui;
+  const {el,icon,esc,request} = ui;
   const num = v => Number.isFinite(v) ? v.toLocaleString("zh-CN") : "—";
   const sum = values => values.reduce((a,b)=>a+b,0);
   const empty = label => `<div class="pc-empty">${label}</div>`;
@@ -38,13 +38,7 @@ window.mountAdminOverview = ui => {
     ["照明电源",["light","plug"]],
   ];
   function target(d){
-    switch(d.device_type){
-      case "ac":case "tv":return "/desktop#climate";
-      case "camera":return "/desktop#video";
-      case "bath_heater":case "hood":case "oven":case "purifier":case "water_heater":return "/desktop#kitchen";
-      case "scale":return "/h5?view=xiaomi-scale";
-      default:return "/desktop#living";
-    }
+    return "/admin/devices/"+encodeURIComponent(d.device_id);
   }
   function distribution(devices,room){
     if(!devices.length)return empty("暂无可分类的设备");
@@ -137,8 +131,8 @@ window.mountAdminOverview = ui => {
     const [caps,data]=await Promise.all(["/api/capabilities","/api/automations/activity"].map(path=>request(path).catch(()=>null)));
     if(!current())return;
     const devices=(caps?.devices||[]).filter(x=>x.device_id!=="ezviz" && x.verification_status!=="unverified");
-    ui.devices=devices.map(x=>[[x.room,x.name].filter(Boolean).join(" · ")+(x.device_type==="scale"?"（手机版）":""),target(x)]);
-    ui.status=()=>panel("系统状态",system(d,true));
+    ui.devices=devices.map(x=>[[x.room,x.name].filter(Boolean).join(" · "),target(x)]);
+
     const counts=data?.days.map(x=>x.counts)||[];
     const count=key=>sum(counts.map(x=>x[key]||0));
     const finished=count("completed")+count("exited")+count("failed");
@@ -147,7 +141,7 @@ window.mountAdminOverview = ui => {
       <section class="pc-panels">
         <article>${head("自动化执行趋势",tabs("period",["近 24 小时","近 7 天"]))}<div id="trend"></div></article>
         <article>${head("设备分布",tabs("group",["分类","房间"]))}<div id="split"></div></article>
-        <article class="pc-records">${head("最近自动化执行",rate+`<a href="/desktop#automations">管理规则${icon("right")}</a>`)}${records(data)}</article>
+        <article class="pc-records">${head("最近自动化执行",rate+`<a href="/admin/rules">管理规则${icon("right")}</a>`)}${records(data)}</article>
         <article class="pc-service">${head("系统状态",d.ok===true?badge("服务在线","green"):badge("状态待核实","amber"))}${system(d)}</article>
       </section>`;
     bind("#period",i=>el("#trend").innerHTML=chart(data,i));

@@ -46,6 +46,7 @@ async def h5_dashboard() -> FileResponse:
     )
 
 
+@router.get("/admin/{page:path}", include_in_schema=False)
 @router.get("/admin", include_in_schema=False)
 async def admin_dashboard() -> FileResponse:
     # The shell is public like /h5. Every business request requires authentication.
@@ -159,6 +160,13 @@ async def system_diagnostics() -> dict[str, Any]:
         },
         "databases": dbs,
     }
+
+
+@router.get("/api/system/connectivity", dependencies=[Depends(auth.require_token)])
+async def cached_connectivity(response: Response) -> dict[str, bool]:
+    """Same freshness policy as platform_health; no device or vendor requests."""
+    response.headers["Cache-Control"] = "no-store"
+    return container.alert_monitor.cached_connectivity()
 
 
 @router.post("/api/auth/login")

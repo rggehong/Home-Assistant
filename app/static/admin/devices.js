@@ -1,0 +1,173 @@
+(() => {
+  "use strict";
+  const meta={
+    ac:["空调","格力","本地网络"],bath_heater:["浴霸","奥普","本地网络"],
+    water_heater:["燃气热水器","史密斯","华为智慧生活"],purifier:["净水机","史密斯","厂商云"],
+    hood:["油烟机","史密斯","厂商云"],oven:["蒸烤箱","史密斯","厂商云"],
+    tv:["电视","索尼","本地网络"],light:["照明","欧普","本地网络"],plug:["插座","米家","本地网络"],
+    vacuum:["扫地机","追觅","厂商云"],drying_rack:["晾衣机","好太太","厂商云"],
+    scale:["体脂秤","小米","蓝牙"],camera:["摄像机","萤石","本地与云端"],tmall:["语音助手","天猫精灵","技能桥接"]
+  };
+  function enrich(d){
+    const [type,brand,via]=d.device_id==="ais-light"?["照明","未识别","蓝牙"]:meta[d.device_type]||["其他","未识别","未知"];
+    return {...d,type,brand,via,room:d.room||"未分配",url:"/admin/devices/"+encodeURIComponent(d.device_id)};
+  }
+  const val=(x,unit="")=>x!=null?String(x)+unit:"—";
+  const date=t=>t&&Number.isFinite(Date.parse(t))?new Date(t).toLocaleString("zh-CN",{hour12:false,timeZone:"Asia/Shanghai"}):"—";
+  function state(d,s={}){
+    const power=d.device_type==="plug"?s.on:s.power;
+    const online=s.configured===false?"未配置":s.online===true?"在线":s.online===false?"离线":"未知";
+    let run=power===true?"已开启":power===false?(d.device_type==="tv"?"待机":"已关闭"):"—";
+    let metric="";
+    switch(d.device_type){
+      case "ac":metric="设定 "+val(s.target_temperature,"℃")+" · 室温 "+val(s.current_temperature,"℃");break;
+      case "bath_heater":run=["待机","弱暖风","强暖风","吹风","换气","干燥","杀菌除臭"][s.mode]||"—";break;
+      case "plug":metric=val(s.electric_power," W");break;
+      case "light":metric=val(s.brightness,"%");break;
+      case "tv":metric=s.volume!=null?"音量 "+s.volume:"";break;
+      case "water_heater":run=s.burning===true?"燃烧中":s.preheat===true?"零冷水":run;break;
+      case "purifier":metric=s.control?.heating===true?"允许加热":s.control?.heating===false?"加热关闭":"";break;
+      case "camera":run=s.privacy_mask===true?"隐私遮蔽":s.defence===true?"已布防":"—";break;
+      case "vacuum":metric=val(s.battery,"%");break;
+    }
+    return {online,run:online==="在线"?run:"—",metric:online==="在线"?metric||"—":"—",seen:date(s.updated_at||s.last_seen||s.checked_at)};
+  }
+  async function list(ctx,devices){
+    const {root,esc,icon,badge,query}=ctx;
+    const filters={type:"类型",brand:"品牌",room:"房间",online:"连接状态",via:"接入方式"};
+    const props={name:"设备名称",type:"类型",brand:"品牌",room:"房间",via:"接入方式",online:"连接状态",run:"运行状态",metric:"关键参数",seen:"状态时间"};
+    const optional=Object.keys(props).filter(k=>k!=="name");
+    let hidden=["via","seen"];
+    try{const a=JSON.parse(localStorage.getItem("pc.hidden"));if(Array.isArray(a))hidden=a.filter(k=>optional.includes(k))}catch{}
+    const [ac,online]=await Promise.all([ctx.get("/api/devices?refresh=false").catch(()=>[]),ctx.get("/api/system/connectivity").catch(()=>({}))]);
+    if(!ctx.current())return;
+    const samples=Object.fromEntries((Array.isArray(ac)?ac:[]).map(a=>["ac:"+a.id,a]));
+    const rows=devices.map(d=>({...d,...state(d,samples[d.device_id]||{online:online[d.device_id]})}));
+    const options=k=>[...new Set(rows.map(d=>d[k]))].map(x=>`<option ${query.get(k)===x?"selected":""}>${esc(x)}</option>`).join("");
+    root.innerHTML=`<section class="pc-box">
+      <div class="pc-toolbar"><h2>设备目录</h2><span class="pc-muted" id="total"></span>
+        <button class="pc-btn" id="sync">${icon("refresh")}读取状态</button>
+        <button class="pc-btn" id="columns">${icon("switch")}显示列</button>
+        <button class="pc-btn" id="viewMode"></button></div>
+      <div class="pc-filter"><input type="search" aria-label="搜索设备" placeholder="搜索设备名称" value="${esc(query.get("q"))}">
+        ${Object.entries(filters).map(([k,v])=>`<select aria-label="${v}" name="${k}"><option value="">全部${v}</option>${options(k)}</select>`).join("")}</div>
+      <div id="listing"></div><div id="pager" class="pc-pages"></div>
+      <div class="pc-muted" id="syncNote">连接状态来自平台缓存。选择“读取状态”查询最新参数，未返回的数据以 — 表示。</div>
+    </section>`;
+    const $=s=>root.querySelector(s);
+    let page=Number(query.get("page"))||1,tiles=query.get("view")==="cards";
+    const label=d=>`<div class="pc-item"><i>${icon(d.device_type==="camera"?"camera":d.device_type==="light"?"signal":"device")}</i><strong>${esc(d.name)}</strong></div>`;
+    const pill=d=>badge(d.online,d.online==="在线"?"green":d.online==="离线"?"red":"gray");
+    function draw(){
+      const search=$("input").value.trim().toLowerCase();
+      const criteria=[...root.querySelectorAll("select")];
+      const filtered=rows.filter(d=>d.name.toLowerCase().includes(search)&&criteria.every(e=>!e.value||d[e.name]===e.value));
+      const size=tiles?12:10;
+      const pages=Math.max(1,Math.ceil(filtered.length/size));page=Math.max(1,Math.min(page,pages));
+      const slice=filtered.slice((page-1)*size,page*size);
+      const cols=Object.keys(props).filter(k=>!hidden.includes(k));
+      $("#total").textContent=`${filtered.length} 项 · 含接入服务`;
+      $("#viewMode").innerHTML=tiles?"列表视图":icon("grid")+"卡片视图";
+      const actions=d=>`<a href="${esc(d.url)}">详情与控制</a><button data-more="${rows.indexOf(d)}">关联</button>`;
+      $("#listing").innerHTML=!slice.length?'<div class="pc-empty">没有匹配的设备</div>':tiles?
+        `<div class="pc-tiles">${slice.map(d=>`<a class="pc-box" href="${esc(d.url)}">${label(d)}<div class="pc-toolbar">${pill(d)} ${esc(d.room)} · ${esc(d.run)}</div></a>`).join("")}</div>`:
+        `<div class="pc-scroll"><table class="pc-list"><thead><tr>${cols.map(k=>`<th>${props[k]}</th>`).join("")}<th>操作</th></tr></thead><tbody>
+        ${slice.map(d=>`<tr>${cols.map(k=>`<td>${k==="name"?label(d):k==="online"?pill(d):esc(d[k])}</td>`).join("")}<td>${actions(d)}</td></tr>`).join("")}</tbody></table></div>`;
+      $("#pager").innerHTML=`<span class="pc-muted">共 ${filtered.length} 项</span><button class="pc-btn" ${page===1?"disabled":""}>上一页</button>${page} / ${pages}<button class="pc-btn" ${page===pages?"disabled":""}>下一页</button>`;
+      $("#pager button").onclick=()=>{page--;draw()};
+      $("#pager button:last-child").onclick=()=>{page++;draw()};
+      const q=new URLSearchParams();
+      for(const c of criteria)if(c.value)q.set(c.name,c.value);
+      if(page>1)q.set("page",page);if(search)q.set("q",search);if(tiles)q.set("view","cards");
+      if(ctx.current())history.replaceState(history.state,"","/admin/devices"+(q.size?"?"+q:""));
+    }
+    $(".pc-filter").oninput=()=>{page=1;draw()};
+    $("#viewMode").onclick=()=>{tiles=!tiles;page=1;draw()};
+    $("#columns").onclick=()=>{
+      const form=ctx.panel("显示列",`<div class="pc-stack">${optional.map(k=>`<label><input type="checkbox" value="${k}" ${hidden.includes(k)?"":"checked"}> ${props[k]}</label>`).join("")}</div>`);
+      form.onchange=()=>{
+        hidden=[...form.querySelectorAll(":not(:checked)[type=checkbox]")].map(x=>x.value);
+        try{localStorage.setItem("pc.hidden",JSON.stringify(hidden))}catch{}
+        draw();
+      };
+    };
+    $("#listing").onclick=e=>{
+      const b=e.target.closest("[data-more]");
+      if(b)ctx.panel(rows[b.dataset.more].name,links(ctx,rows[b.dataset.more]));
+    };
+    $("#sync").onclick=async()=>{
+      const btn=$("#sync");btn.disabled=true;
+      const paths=[...new Set(rows.map(d=>d.device_type==="ac"?"devices":d.device_type==="camera"?"ezviz":d.device_id))];
+      let missed=0;
+      async function worker(){
+        while(ctx.current()&&paths.length){
+          const key=paths.shift();
+          try{
+            const res=await ctx.get("/api/"+encodeURIComponent(key));
+            const map=key==="devices"?res.map(x=>["ac:"+x.id,x]):key==="ezviz"?res.cameras.map(x=>["ezviz:"+x.id,x]):[[key,res]];
+            for(const [id,x] of map){
+              const d=rows.find(r=>r.device_id===id);
+              if(d)Object.assign(d,state(d,x));
+            }
+          }catch{missed++}
+        }
+      }
+      await Promise.all([worker(),worker(),worker()]);
+      if(!ctx.current())return;
+      btn.disabled=false;
+      $("#syncNote").textContent=`查询结束 · ${new Date().toLocaleTimeString("zh-CN")} · ${missed} 个接口未更新，保留原缓存`;
+      const select=$('[name="online"]'),v=select.value;
+      select.innerHTML='<option value="">全部连接状态</option>'+options("online");
+      select.value=v;draw();
+    };
+    draw();
+  }
+  function links(ctx,d){
+    const suffix="?device="+encodeURIComponent(d.device_id);
+    return [["rules","关联规则"],["schedules","关联定时"],["workflows","工作流"],["operations","操作记录"],
+      ...(["water-heater","purifier","oven"].includes(d.device_id)?[["plans","专属计划"]]:[])]
+      .map(([k,v])=>`<a class="pc-btn" href="/admin/${k}${suffix}">${v}</a>`).join("");
+  }
+  const pages=window.AdminPages;
+  pages.devices=async ctx=>{
+    const devices=(await ctx.catalog()).map(enrich);
+    if(!ctx.id)return list(ctx,devices);
+    const d=devices.find(x=>x.device_id===ctx.id);
+    if(!d)throw Error("设备不存在");
+    const {root,esc}=ctx;
+    root.innerHTML=`<div class="pc-stack"><div class="pc-box pc-toolbar"><h2>${esc(d.name)}</h2>
+      <span class="pc-muted pc-push">${esc([d.brand,d.room,d.via].join(" · "))}</span>${links(ctx,d)}</div>
+      <div class="pc-stack" id="controlHost"></div></div>`;
+    const host=root.querySelector("#controlHost");
+    if(d.device_type==="camera"){
+      host.innerHTML=`<section class="pc-box pc-toolbar"><h2>摄像头控制</h2><a class="pc-btn primary" href="/admin/video?device=${encodeURIComponent(d.device_id)}">进入监控工作台</a></section>`;
+      return;
+    }
+    await window.AdminControls({...ctx,root:host},d);
+  };
+  pages.categories=pages.rooms=async ctx=>{
+    const {root,key,esc}=ctx, devices=(await ctx.catalog()).map(enrich),by=key==="rooms"?"room":"type";
+    const groups=[...new Set(devices.map(d=>d[by]))];
+    root.innerHTML=`<div class="pc-stack"><div class="pc-muted">${groups.length} 个${by==="room"?"房间标签":"设备分类"} · 依据已登记的设备能力归类</div>
+    <div class="pc-tiles">${groups.map(k=>{
+      const list=devices.filter(d=>d[by]===k);
+      return `<section class="pc-box pc-stack"><div class="pc-toolbar"><h2>${esc(k)}</h2><a class="pc-link" href="/admin/devices?${by}=${encodeURIComponent(k)}">${list.length} 项 ›</a></div>
+        ${list.map(d=>`<a class="pc-toolbar" href="${esc(d.url)}"><span class="pc-push">${esc(d.name)}</span>${ctx.icon("right")}</a>`).join("")}</section>`;
+    }).join("")}</div></div>`;
+  };
+  pages.capabilities=async ctx=>{
+    const {root,esc,badge}=ctx,devices=(await ctx.catalog()).map(enrich);
+    root.innerHTML=`<section class="pc-box pc-stack"><div class="pc-toolbar"><h2>能力清单</h2>
+      <select aria-label="设备">${devices.map((d,i)=>`<option value="${i}">${esc(d.name)}</option>`).join("")}</select></div><div class="pc-scroll"></div></section>`;
+    const select=root.querySelector("select");
+    function draw(){
+      const d=devices[select.value];
+      const flags=["trigger_supported","condition_supported","action_supported","schedule_supported"];
+      root.querySelector(".pc-scroll").innerHTML=d?.properties?.length?
+        `<table><thead><tr><th>属性</th><th>值域</th><th>触发</th><th>条件</th><th>动作</th><th>定时</th><th>操作保护</th></tr></thead><tbody>
+        ${d.properties.map(p=>`<tr><td>${esc(p.label)}</td><td>${esc(p.options?.map(o=>o.label).join(" / ")||(p.min!=null?p.min+" – "+p.max+(p.unit||""):"—"))}</td>
+        ${flags.map(k=>`<td>${p[k]?badge("支持","green"):"—"}</td>`).join("")}<td>${p.confirmation_required?badge("需确认","amber"):"—"}</td></tr>`).join("")}</tbody></table>`:"暂无已登记的联动属性";
+    }
+    select.onchange=draw;draw();
+  };
+})();
