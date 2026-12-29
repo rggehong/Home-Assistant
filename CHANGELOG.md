@@ -2,7 +2,13 @@
 
 All notable changes to the SmartHome Platform are documented in this file.
 
-## [Unreleased]
+## 2026-12-29 — T-01
+### Unified automation and timer dispatch (T-01)
+- Route rule, timer and workflow device actions through the container's DeviceExecutor and publish one final result via EventBus. Reuse registered adapter snapshots for rule evaluation.
+- Keep timer restrictions and privacy guards, respect zero retries, and distinguish command acceptance from matching feedback. No schema migration or manual API change.
+- Add 23 isolated execution and regression tests. No live device writes were performed during validation.
+
+## 2026-12-29 — T-02 (main `f66b486`)
 ### Router dependencies (T-02)
 - Decoupled all nine router modules from the application entrypoint. Requests and background workers share the existing container; legacy entrypoint exports and API contracts are preserved.
 - Added eight offline checks covering import isolation, route guards, compatibility exports, sessions, skill secrets, origin checks, manual automation runs and worker wiring.

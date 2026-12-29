@@ -13,6 +13,8 @@ class BaseDeviceAdapter(ABC):
     adapter_id: str = ""
     brand: str = ""
     protocol: str = ""
+    # An ambiguous timeout must never replay a relative or multi-stage operation.
+    retry_writes: bool = True
 
     @abstractmethod
     async def list_devices(self) -> list[UnifiedDevice]:
@@ -21,6 +23,14 @@ class BaseDeviceAdapter(ABC):
     @abstractmethod
     async def read_state(self, device_id: str, *, force: bool = False) -> DeviceStateSnapshot:
         """Read current device state (distinguishing reported vs cached vs unknown)."""
+
+    async def refresh_capabilities(self) -> bool:
+        """Return True if a cold dynamic capability catalog can be checked again."""
+        return False
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        """Project observed values onto the rule engine's stable field names, never desired values."""
+        return {**snapshot.cached, **snapshot.reported, "online": snapshot.online is True}
 
     @abstractmethod
     async def execute(self, command: ActionCommand) -> ActionResult:

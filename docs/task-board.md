@@ -6,8 +6,8 @@
 
 | 优先级 | 任务编号 | 任务描述 | 涉及模块 | 建议负责人 | 状态 |
 | :---: | :---: | :--- | :--- | :---: | :---: |
-| **P1** | **T-01** | **统一执行器真实接管 `device_hub.py`**：消除 `device_hub.py` 与 `app/adapters/platform.py` 的 400 行重复分发逻辑，让 `automation_engine` 与 `timer_center` 真正经由 `container.device_executor` 执行并触发 `EventBus` | `app/automation/device_hub.py`、`app/adapters/platform.py`、`app/domain/executor.py` | **Codex** | 待认领 |
-| **P1** | **T-02** | **9 个 Router 解除对 `app.main` 的反向依赖**：直接使用 `core.auth` 与 `core.container`，保留入口兼容导出 | `app/routers/`、`app/main.py`、`app/core/container.py`、`app/legacy_schedules.py`、编排调用与测试 | **Codex** | ✅ 已完成（Python 312/312，Node 69/69） |
+| **P1** | **T-01** | **统一执行器真实接管 `device_hub.py`**：消除 `device_hub.py` 与 `app/adapters/platform.py` 的 400 行重复分发逻辑，让 `automation_engine` 与 `timer_center` 真正经由 `container.device_executor` 执行并触发 `EventBus` | `app/automation/device_hub.py`、`app/adapters/platform.py`、`app/domain/executor.py` | **Codex** | ✅ T-01 交付（Python 335/335，Node 69/69） |
+| **P1** | **T-02** | **9 个 Router 解除对 `app.main` 的反向依赖**：直接使用 `core.auth` 与 `core.container`，保留入口兼容导出 | `app/routers/`、`app/main.py`、`app/core/container.py`、`app/legacy_schedules.py`、编排调用与测试 | **Codex** | ✅ 已上线 `f66b486`（Python 312/312，Node 69/69） |
 | **P1** | **T-03** | **排查华为燃气热水器重启后 MQTT `connection_state=stopped` 问题**：已新增 `start_mqtt_if_authorized()` 并在 `lifespan` 异步启动 + 停服关闭 | `app/water_heater.py`、`app/main.py` | **Antigravity** | ✅ 已完成（待重启实机复核） |
 | **P1** | **T-04** | **优化净水机定时关机（OFF）云端延迟确认**：已扩展 OFF 分段回读窗口 `(3,4,6,7)s` 并记录原始回读状态，单测通过 | `app/purifier_schedules.py` | **Antigravity** | ✅ 已完成（待次日 06:00 实机观察） |
 | **P2** | **T-05** | **ASGI 集成与驱动契约测试**：定时中心、场景告警、电视、媒体健康、追觅、小米秤；新增 33 项，含导入期存储隔离回归 | `tests/` | **Codex** | ✅ 已完成（Python 304/304，Node 69/69） |
@@ -17,5 +17,5 @@
 | **P3** | **T-09** | **真实 iPhone Safari / PWA 人工实机验收**：按 `docs/p11-iphone-acceptance-checklist.md` 核验摄像头音视频、90° 全屏与电视开机同步 | 人工实机 | **用户 + Antigravity** | ✅ 已完成（2026-12-29 实机销项） |
 | **P3** | **T-10** | **观察 7 天稳定后清理冷备旧目录 `/opt/gree-ac-control` 与旧 `gree-ac-control.service`** | 生产运维 | **用户确认后执行** | 等待观察 |
 
-## 二、当前进行中任务
-- 暂无。T-02 回归范围及遗留问题见 [项目状态](project-status.md#测试覆盖率与门禁现状)。
+## 二、当前任务与交接
+- T-01：Codex，`codex/t01-device-executor`，基于 `f66b486`；自动化、单步定时和工作流设备动作已完成隔离回归。2026-12-29 获准合并发布；设备写操作未实机验收。复验、交接及回退说明见 [项目状态](project-status.md#测试覆盖率与门禁现状)。

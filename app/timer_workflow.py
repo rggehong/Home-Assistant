@@ -284,6 +284,7 @@ async def _exec_single_device_action(
 ) -> dict[str, Any]:
     try:
         res = await execute_device_action(
+            source="timer",
             device_id=node["device_id"],
             action_type=node["action_type"],
             prop=node.get("property"),

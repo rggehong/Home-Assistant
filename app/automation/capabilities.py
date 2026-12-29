@@ -1328,6 +1328,9 @@ def build_capability_registry(main_module: Any) -> list[DeviceSpec]:
 
 
 def get_device_spec(device_id: str, main_module: Any) -> DeviceSpec | None:
+    for spec in STATIC_DEVICE_SPECS:
+        if spec.device_id == device_id:
+            return spec
     for spec in build_capability_registry(main_module):
         if spec.device_id == device_id:
             return spec
@@ -1369,13 +1372,15 @@ def validate_action_against_registry(
     prop: str | None,
     value: Any,
     main_module: Any,
+    *,
+    spec: DeviceSpec | None = None,
 ) -> tuple[bool, str]:
     """Validate an action against registry metadata when the device/property is registered.
 
     Conservatively returns ``(True, "")`` if a dynamic device isn't currently loaded
     in memory so existing test mocks continue to operate smoothly.
     """
-    spec = get_device_spec(device_id, main_module)
+    spec = spec or get_device_spec(device_id, main_module)
     if spec is None:
         return True, ""
     if action_type in ("device_on", "device_off"):
@@ -1417,6 +1422,8 @@ def is_timer_action_allowed(
     prop: str | None,
     value: Any,
     main_module: Any,
+    *,
+    spec: DeviceSpec | None = None,
 ) -> tuple[bool, str]:
     """Validate whether a device action is safe and supported for scheduled Timer execution."""
     if device_id in ("ezviz", "xiaomi-scale", "ais-light"):
@@ -1435,10 +1442,10 @@ def is_timer_action_allowed(
         if not uri.startswith("extInput:"):
             return False, "电视信号源 URI 必须以 extInput: 开头"
         return True, ""
-    valid, reason = validate_action_against_registry(device_id, action_type, prop, value, main_module)
+    spec = spec or get_device_spec(device_id, main_module)
+    valid, reason = validate_action_against_registry(device_id, action_type, prop, value, main_module, spec=spec)
     if not valid:
         return False, reason
-    spec = get_device_spec(device_id, main_module)
     if spec is None:
         return False, f"未识别的设备 {device_id}"
     if prop:

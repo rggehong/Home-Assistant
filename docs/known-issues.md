@@ -1,12 +1,12 @@
 # SmartHome Platform 已知问题、技术债务与遗留限制 (`docs/known-issues.md`)
 
-> 本清单如实记录当前生产版本（`2ab9d21`）中**尚未彻底解决的 Bug、暂未实机验证的修复及架构遗留债务**，严禁掩盖或将未实机验证项标为完全正常。
+> 本清单如实记录T-01 及此前版本中**尚未彻底解决的 Bug、暂未实机验证的修复及架构遗留债务**，严禁掩盖或将未实机验证项标为完全正常。
 
 ## 一、尚未彻底解决的问题（Active Issues）
 
 | 编号 | 级别 | 模块与位置 | 现象与根因 | 当前状态与建议处理 |
 | :--- | :---: | :--- | :--- | :--- |
-| **KI-01** | **P1** | `app/automation/device_hub.py`、`app/adapters/platform.py` | 控制主路径仍未统一委托给 `DeviceExecutor` / `EventBus`。T-02 分支已移除 9 个 Router 对 `app.main` 的反向导入，未改变执行器路径 | T-01 独立跟进 |
+| **KI-01** | **P1** | `app/automation/device_hub.py`、`app/adapters/platform.py` | T-01 已让自动化与定时设备动作经 `DeviceExecutor` / `EventBus`，手动控制与场景不在本次范围 | 隔离回归通过，待授权实机验证 |
 | **KI-02** | **P1** | `app/routers/web_auth.py`（`GET /health`） | `/health` 中的 `device_count` / `online_count` 仅统计格力空调注册表（3 台），未涵盖其余 12 台多品牌设备 | 保留字段向后兼容；详细全平台健康请使用鉴权接口 `GET /api/system/diagnostics` |
 | **KI-03** | **P2** | `app/purifier_schedules.py` | 实机 `06:00` 净水机关机任务偶发 `12.82s` 后仍返回 `unconfirmed` | **T-04 已修复**（OFF 分段回读扩至 +20s 并记录原始观测态），待实机定时复核 |
 | **KI-04** | **P2** | `app/water_heater.py` | 服务重启后实机 `/api/water-heater` 显示 MQTT 未自动启动 | **T-03 已修复**（`lifespan` 启动期异步调用 `start_mqtt_if_authorized()`），待重启实机复核 |

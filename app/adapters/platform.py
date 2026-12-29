@@ -12,6 +12,7 @@ import inspect
 import time
 from typing import Any
 
+from app.automation.capabilities import allowed_option_values
 from app.domain.adapter import BaseDeviceAdapter
 from app.domain.models import (
     ActionCommand,
@@ -19,24 +20,12 @@ from app.domain.models import (
     DeviceStateSnapshot,
     StateSource,
     UnifiedDevice,
+    matches_readback,
 )
 
 
 def _norm(val: Any) -> str:
     return str(val or "").strip().lower()
-
-
-def _matches(observed: Any, expected: Any) -> bool:
-    if expected is None:
-        return True
-    if isinstance(expected, bool):
-        return bool(observed) is expected
-    if isinstance(expected, (int, float)) and not isinstance(expected, bool):
-        try:
-            return float(observed) == float(expected)
-        except (TypeError, ValueError):
-            return False
-    return _norm(observed) == _norm(expected)
 
 
 def _err_result(device_id: str, exc: Exception, started: float, *, offline: bool = False) -> ActionResult:
@@ -85,6 +74,21 @@ class HuaweiWaterHeaterAdapter(BaseDeviceAdapter):
             error=raw.get("error"),
         )
 
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": bool(raw.get("online")),
+            "power": raw.get("power"),
+            "preheat": raw.get("preheat"),
+            "boost": raw.get("boost"),
+            "burning": raw.get("burning"),
+            "target_temperature": raw.get("target_temperature"),
+            "current_temperature": raw.get("current_temperature"),
+            "mode": raw.get("mode"),
+            "mode_name": raw.get("mode_name"),
+            "fault_code": raw.get("fault_code"),
+        }
+
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
         from app.water_heater import WaterHeaterCommand
@@ -97,7 +101,7 @@ class HuaweiWaterHeaterAdapter(BaseDeviceAdapter):
             val = int(val)
         try:
             res = await self.controller.command(WaterHeaterCommand(**{field: val}))
-            confirmed = bool(res.get("command_confirmed", True)) and _matches(res.get(field), val)
+            confirmed = bool(res.get("command_confirmed", True)) and matches_readback(res.get(field), val)
             return ActionResult(
                 ok=confirmed,
                 confirmed=confirmed,
@@ -112,6 +116,7 @@ class HuaweiWaterHeaterAdapter(BaseDeviceAdapter):
 
 
 class AOSmithPurifierAdapter(BaseDeviceAdapter):
+    retry_writes = False
     adapter_id = "aosmith_purifier"
     brand = "aosmith"
     protocol = "aosmith_cloud_http"
@@ -226,7 +231,7 @@ class AOSmithPurifierAdapter(BaseDeviceAdapter):
                     elif field in ("keep_warm", "refill"):
                         sub = ctrl.get(field)
                         obs = sub.get("value") if isinstance(sub, dict) else sub
-                        ok = _matches(obs, expected_val)
+                        ok = matches_readback(obs, expected_val)
             return ActionResult(
                 ok=ok,
                 confirmed=ok,
@@ -267,9 +272,21 @@ class AupuBathHeaterAdapter(BaseDeviceAdapter):
         return DeviceStateSnapshot(
             online=online,
             reported=raw if online else {},
+            cached={} if online else raw,
             source=StateSource.REPORTED if online else StateSource.UNKNOWN,
             error=raw.get("error"),
         )
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": bool(raw.get("online")),
+            "mode": raw.get("mode"),
+            "mode_name": raw.get("mode_name"),
+            "light": raw.get("light"),
+            "external_light": raw.get("external_light"),
+            "power": raw.get("mode") not in (None, 0),
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -290,7 +307,7 @@ class AupuBathHeaterAdapter(BaseDeviceAdapter):
                 cmd = AupuCommand(mode=mode_v)
                 expect_k, expect_v = "mode", mode_v
             res = await self.controller.command(cmd)
-            ok = isinstance(res, dict) and _matches(res.get(expect_k), expect_v)
+            ok = isinstance(res, dict) and matches_readback(res.get(expect_k), expect_v)
             return ActionResult(
                 ok=ok,
                 confirmed=ok,
@@ -331,9 +348,19 @@ class OppleLightAdapter(BaseDeviceAdapter):
         return DeviceStateSnapshot(
             online=online,
             reported=raw if online else {},
+            cached={} if online else raw,
             source=StateSource.REPORTED if online else StateSource.UNKNOWN,
             error=raw.get("error"),
         )
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": bool(raw.get("online")),
+            "power": raw.get("power"),
+            "brightness": raw.get("brightness"),
+            "color_temperature": raw.get("color_temperature"),
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -348,7 +375,7 @@ class OppleLightAdapter(BaseDeviceAdapter):
                 field = command.property or "power"
                 v = bool(command.value) if field == "power" else int(command.value)
             res = await self.controller.command(OppleCommand(**{field: v}))
-            ok = isinstance(res, dict) and _matches(res.get(field), v)
+            ok = isinstance(res, dict) and matches_readback(res.get(field), v)
             return ActionResult(
                 ok=ok,
                 confirmed=ok,
@@ -389,9 +416,24 @@ class MijiaPlugAdapter(BaseDeviceAdapter):
         return DeviceStateSnapshot(
             online=online,
             reported=raw if online else {},
+            cached={} if online else raw,
             source=StateSource.REPORTED if online else StateSource.UNKNOWN,
             error=raw.get("error"),
         )
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        is_on = raw.get("on") if "on" in raw else raw.get("power")
+        power_w = raw.get("electric_power")
+        if power_w is None:
+            power_w = raw.get("power_w") if raw.get("power_w") is not None else raw.get("power_watts")
+        return {
+            "online": bool(raw.get("online")),
+            "on": is_on,
+            "power": is_on,
+            "power_w": power_w,
+            "electric_power": power_w,
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -405,7 +447,7 @@ class MijiaPlugAdapter(BaseDeviceAdapter):
             )
             res = await self.controller.command(PlugCommand(on=val))
             observed = res.get("on") if isinstance(res, dict) and "on" in res else (res.get("power") if isinstance(res, dict) else None)
-            ok = observed is not None and bool(observed) == val
+            ok = matches_readback(observed, val)
             return ActionResult(
                 ok=ok,
                 confirmed=ok,
@@ -420,6 +462,7 @@ class MijiaPlugAdapter(BaseDeviceAdapter):
 
 
 class SonyTVAdapter(BaseDeviceAdapter):
+    retry_writes = False
     adapter_id = "sony_tv"
     brand = "sony"
     protocol = "bravia_ip_http"
@@ -446,9 +489,20 @@ class SonyTVAdapter(BaseDeviceAdapter):
         return DeviceStateSnapshot(
             online=online,
             reported=raw if online else {},
+            cached={} if online else raw,
             source=StateSource.REPORTED if online else StateSource.UNKNOWN,
             error=raw.get("error"),
         )
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": bool(raw.get("online") or raw.get("reachable")),
+            "power": bool(raw.get("power")),
+            "volume": raw.get("volume"),
+            "mute": raw.get("mute"),
+            "input_uri": raw.get("input_uri"),
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -459,24 +513,27 @@ class SonyTVAdapter(BaseDeviceAdapter):
             if command.action_type in ("device_on", "device_off") or prop == "power":
                 val = True if command.action_type == "device_on" else (False if command.action_type == "device_off" else bool(command.value))
                 res = await self.controller.set_power_verified(val)
-                ok = isinstance(res, dict) and _matches(res.get("power"), val)
+                ok = isinstance(res, dict) and matches_readback(res.get("power"), val)
                 return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "UNCONFIRMED", error="" if ok else "电视电源回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             if prop == "volume":
                 vol = int(command.value)
                 res = await self.controller.command(TVCommand(volume=vol))
-                confirmed = isinstance(res, dict) and _matches(res.get("volume"), vol)
+                confirmed = isinstance(res, dict) and matches_readback(res.get("volume"), vol)
                 ok = isinstance(res, dict) and (res.get("volume") is None or confirmed)
                 return ActionResult(ok=ok, confirmed=confirmed, device_id=command.device_id, code="OK" if ok else "UNCONFIRMED", error="" if ok else "电视音量回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             if prop == "mute":
                 muted = bool(command.value)
                 res = await self.controller.command(TVCommand(mute=muted))
-                confirmed = isinstance(res, dict) and _matches(res.get("mute"), muted)
+                confirmed = isinstance(res, dict) and matches_readback(res.get("mute"), muted)
                 ok = isinstance(res, dict) and (res.get("mute") is None or confirmed)
                 return ActionResult(ok=ok, confirmed=confirmed, device_id=command.device_id, code="OK" if ok else "UNCONFIRMED", error="" if ok else "电视静音回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             if prop == "launch_app":
                 res = await self.controller.launch_app(_norm(command.value))
                 ok = isinstance(res, dict) and not res.get("error")
-                return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "ERROR", error="" if ok else "电视启动应用失败", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
+                foreground = res.get("foreground") if ok else None
+                confirmed = bool(ok and res.get("package") and isinstance(foreground, dict)
+                                 and foreground.get("package") == res["package"])
+                return ActionResult(ok=ok, confirmed=confirmed, device_id=command.device_id, code="OK" if ok else "ERROR", error="" if ok else "电视启动应用失败", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             if prop == "input_uri":
                 uri = str(command.value or "").strip()
                 res = await self.controller.command(TVCommand(input_uri=uri))
@@ -493,6 +550,7 @@ class SonyTVAdapter(BaseDeviceAdapter):
 
 
 class AilinkKitchenAdapter(BaseDeviceAdapter):
+    retry_writes = False
     adapter_id = "ailink_kitchen"
     brand = "aosmith_ailink"
     protocol = "ailink_cloud_http"
@@ -515,10 +573,29 @@ class AilinkKitchenAdapter(BaseDeviceAdapter):
         online = bool(raw.get("online"))
         return DeviceStateSnapshot(
             online=online,
-            cached=raw if online else {},
+            cached=raw,
             source=StateSource.CACHED if online else StateSource.UNKNOWN,
             error=raw.get("error"),
         )
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        if device_id == "hood":
+            return {
+                "online": bool(raw.get("online")),
+                "power": bool(raw.get("power")),
+                "light": bool(raw.get("light")),
+                "wind_speed": raw.get("wind_speed") if raw.get("wind_speed") is not None else raw.get("fan_speed"),
+                "delay_minutes": raw.get("delay_minutes"),
+                "linkage": raw.get("linkage"),
+                "cleaning_lock": raw.get("cleaning_lock"),
+            }
+        return {
+            "online": bool(raw.get("online")),
+            "power": bool(raw.get("power")),
+            "door_open": bool(raw.get("door_open")),
+            "device_status": raw.get("device_status"),
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -534,23 +611,39 @@ class AilinkKitchenAdapter(BaseDeviceAdapter):
                     field = command.property or "power"
                     v = bool(command.value) if field in ("power", "light", "linkage", "cleaning_lock") else int(command.value)
                 res = await self.range_hood.command(RangeHoodCommand(**{field: v}))
-                ok = _matches(res.get(field), v) if isinstance(res, dict) and field in res else (isinstance(res, dict) and res.get("online", True) is not False)
+                ok = isinstance(res, dict) and matches_readback(res.get(field), v)
                 return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "UNCONFIRMED", error="" if ok else "油烟机回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             if command.device_id == "oven":
                 act = "power_off" if command.action_type == "device_off" else str(command.value or (command.params or {}).get("action") or "")
+                if act not in allowed_option_values("oven", "action"):
+                    return ActionResult(False, False, command.device_id, code="UNSUPPORTED_ACTION", error=f"蒸烤箱不支持动作 {act}")
                 res = await self.steam_oven.command(SteamOvenCommand(action=act))
-                confirmed = isinstance(res, dict) and res.get("online", True) is not False
-                if act == "power_off" and isinstance(res, dict) and "power" in res:
-                    confirmed = res.get("power") is False
-                elif act == "power_on" and isinstance(res, dict) and "power" in res:
-                    confirmed = res.get("power") is True
+                field, expected = {
+                    "power_off": ("power", False), "power_on": ("power", True),
+                    "light_on": ("light", True), "light_off": ("light", False),
+                    "pause": ("device_status", 2), "resume": ("device_status", 1),
+                    "stop": ("device_status", 0),
+                }[act]
+                confirmed = (isinstance(res, dict) and res.get("online") is not False
+                             and matches_readback(res.get(field), expected))
                 return ActionResult(ok=confirmed, confirmed=confirmed, device_id=command.device_id, code="OK" if confirmed else "UNCONFIRMED", error="" if confirmed else "蒸烤箱回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             return ActionResult(ok=False, confirmed=False, device_id=command.device_id, code="UNKNOWN_DEVICE", error=f"未知厨电设备 {command.device_id}", duration_ms=int((time.monotonic() - started) * 1000))
         except Exception as exc:
             return _err_result(command.device_id, exc, started)
 
 
+def _command_accepted(response: Any) -> bool:
+    return (isinstance(response, dict) and bool(response) and not response.get("error")
+            and response.get("ok") is not False and response.get("online") is not False)
+
+
 class DreameVacuumAdapter(BaseDeviceAdapter):
+    # Status codes reported by app.dreame.STATE_NAMES. Transient actions may have no readback.
+    _target_states = {
+        "start": (1, 7, 12, "cleaning"), "pause": (3,), "charge": (5, 6, 13),
+        "stop": (2,), "auto_empty": (22,), "wash_mop": (9,), "dry_mop": (8,),
+    }
+    retry_writes = False
     adapter_id = "dreame_vacuum"
     brand = "dreame"
     protocol = "dreame_cloud_http"
@@ -565,7 +658,15 @@ class DreameVacuumAdapter(BaseDeviceAdapter):
     async def read_state(self, device_id: str, *, force: bool = False) -> DeviceStateSnapshot:
         raw = await self.controller.status()
         online = bool(raw.get("online"))
-        return DeviceStateSnapshot(online=online, cached=raw if online else {}, source=StateSource.CACHED if online else StateSource.UNKNOWN, error=raw.get("error"))
+        return DeviceStateSnapshot(online=online, cached=raw, source=StateSource.CACHED if online else StateSource.UNKNOWN, error=raw.get("error"))
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": bool(raw.get("online")),
+            "state": raw.get("state") or raw.get("status_text"),
+            "battery": raw.get("battery"),
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -574,13 +675,19 @@ class DreameVacuumAdapter(BaseDeviceAdapter):
         try:
             act = str(command.value or (command.params or {}).get("action") or "charge")
             res = await self.controller.command(DreameCommand(action=act))
-            confirmed = isinstance(res, dict) and not res.get("error")
-            return ActionResult(ok=confirmed, confirmed=confirmed, device_id=command.device_id, code="OK" if confirmed else "ERROR", error="" if confirmed else "追觅指令未被确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
+            ok = _command_accepted(res)
+            confirmed = ok and res.get("state") in self._target_states.get(act, ())
+            return ActionResult(
+                ok=ok, confirmed=confirmed, device_id=command.device_id,
+                code="OK" if ok else "ERROR", error="" if ok else "追觅指令失败",
+                state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000),
+            )
         except Exception as exc:
             return _err_result(command.device_id, exc, started)
 
 
 class HotataDryerAdapter(BaseDeviceAdapter):
+    retry_writes = False
     adapter_id = "hotata_dryer"
     brand = "hotata"
     protocol = "hotata_cloud_http"
@@ -595,7 +702,16 @@ class HotataDryerAdapter(BaseDeviceAdapter):
     async def read_state(self, device_id: str, *, force: bool = False) -> DeviceStateSnapshot:
         raw = await self.controller.status(force=False)
         online = bool(raw.get("online"))
-        return DeviceStateSnapshot(online=online, cached=raw if online else {}, source=StateSource.CACHED if online else StateSource.UNKNOWN, error=raw.get("error"))
+        return DeviceStateSnapshot(online=online, cached=raw, source=StateSource.CACHED if online else StateSource.UNKNOWN, error=raw.get("error"))
+
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": bool(raw.get("online")),
+            "light": raw.get("light"),
+            "disinfection": raw.get("disinfection"),
+            "motor_mode": raw.get("motor_mode"),
+        }
 
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
@@ -605,17 +721,26 @@ class HotataDryerAdapter(BaseDeviceAdapter):
             if command.property in ("light", "disinfection"):
                 enabled = bool(command.value)
                 res = await self.controller.command(HotataCommand(action=command.property, enabled=enabled))
-                ok = isinstance(res, dict) and not res.get("error") and _matches(res.get(command.property), enabled)
+                ok = _command_accepted(res) and matches_readback(res.get(command.property), enabled)
                 return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "UNCONFIRMED", error="" if ok else "晾衣机回读未确认", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             act = _norm(command.value or (command.params or {}).get("action"))
+            if act not in allowed_option_values("hotata", "action"):
+                return ActionResult(False, False, command.device_id, code="UNSUPPORTED_ACTION", error=f"晾衣机不支持动作 {act}")
             res = await self.controller.command(HotataCommand(action=act))
-            ok = isinstance(res, dict) and not res.get("error")
-            return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "ERROR", error="" if ok else "晾衣机指令失败", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
+            ok = _command_accepted(res)
+            target = {"stop": 0, "up": 1, "down": 2}.get(act)
+            confirmed = ok and target is not None and matches_readback(res.get("motor_mode"), target)
+            return ActionResult(
+                ok=ok, confirmed=confirmed, device_id=command.device_id,
+                code="OK" if ok else "ERROR", error="" if ok else "晾衣机指令失败",
+                state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000),
+            )
         except Exception as exc:
             return _err_result(command.device_id, exc, started)
 
 
 class EzvizCameraAdapter(BaseDeviceAdapter):
+    retry_writes = False
     adapter_id = "ezviz_camera"
     brand = "ezviz"
     protocol = "ezviz_hybrid_rtsp_cloud"
@@ -650,6 +775,10 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
             )
         return out
 
+    async def refresh_capabilities(self) -> bool:
+        await self.controller.cloud.sync(self.controller.cameras, force=False)
+        return True
+
     async def read_state(self, device_id: str, *, force: bool = False) -> DeviceStateSnapshot:
         raw = await self.controller.status(force_cloud=force)
         cams = raw.get("cameras") if isinstance(raw.get("cameras"), list) else []
@@ -671,6 +800,23 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
             source=StateSource.REPORTED if force else StateSource.CACHED,
         )
 
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        if device_id == "ezviz":
+            total = raw["total_count"]
+            return {**raw, "all_online": total > 0 and raw["online_count"] == total}
+        if not snapshot.reported and not snapshot.cached:
+            return {"online": False}
+        events = self.controller.cloud.store.list_events(camera_id=device_id.split(":", 1)[1], limit=1)
+        return {
+            "online": raw["online"],
+            "privacy_mask": raw.get("privacy_mask"),
+            "defence": raw.get("defence"),
+            "indicator_light": raw.get("indicator_light"),
+            "sd_card_ok": raw.get("sd_card_ok"),
+            "last_event_type": events[0].get("event_type") if events else None,
+        }
+
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
         if command.device_id == "ezviz":
@@ -680,6 +826,11 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
         try:
             cam = self.controller._get_camera(cam_id)
             await self.controller.cloud.sync(self.controller.cameras, force=False)
+            if field in ("preset_index", "capture") and (
+                self.controller.cloud.is_privacy_enabled(cam_id)
+                or self.controller.cloud.camera_cloud_info(cam_id).get("privacy_mask") is True
+            ):
+                return ActionResult(False, False, command.device_id, code="PRIVACY_LOCKED", error="镜头遮蔽中，禁止抓拍或移动云台")
             if field == "privacy_mask":
                 res = await self.controller.cloud.set_privacy(cam_id, cam.name, bool(command.value))
             elif field == "defence":
@@ -689,7 +840,7 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
             elif field == "preset_index":
                 res = await self.controller.cloud.move_preset(cam_id, int(command.value))
             elif field == "capture":
-                res = await self.controller.capture_and_save(cam_id, quality="hd", note="平台统一执行抓拍")
+                res = await self.controller.capture_and_save(cam_id, quality="hd", note="自动化/定时抓拍")
                 ok = isinstance(res, dict) and bool(res.get("id"))
                 return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "ERROR", error="" if ok else "抓拍失败", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
             else:
@@ -716,6 +867,15 @@ class XiaomiScaleAdapter(BaseDeviceAdapter):
         raw = self.controller.summary()
         return DeviceStateSnapshot(online=True, cached=raw, source=StateSource.CACHED)
 
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": True,
+            "latest_kg": raw.get("latest_kg"),
+            "count": raw.get("count", 0),
+            "latest_at": raw.get("latest_at"),
+        }
+
     async def execute(self, command: ActionCommand) -> ActionResult:
         return ActionResult(
             ok=False,
@@ -727,28 +887,43 @@ class XiaomiScaleAdapter(BaseDeviceAdapter):
         )
 
 
-def register_platform_adapters(container: Any) -> None:
+def register_platform_adapters(container: Any, *, controllers: Any = None) -> None:
     """Instantiate and register all brand adapters into ``container.adapter_registry``."""
     reg = container.adapter_registry
-    if container.water_heater is not None:
-        reg.register(HuaweiWaterHeaterAdapter(container.water_heater), device_ids=("water-heater",))
-    if container.purifier is not None:
-        reg.register(AOSmithPurifierAdapter(container.purifier), device_ids=("purifier",))
-    if container.aupu is not None:
-        reg.register(AupuBathHeaterAdapter(container.aupu), device_ids=("aupu",))
-    if container.opple_light is not None:
-        reg.register(OppleLightAdapter(container.opple_light), device_ids=("opple",))
-    if container.plug is not None:
-        reg.register(MijiaPlugAdapter(container.plug), device_ids=("plug",))
-    if container.sony_tv is not None:
-        reg.register(SonyTVAdapter(container.sony_tv), device_ids=("tv",))
-    if container.range_hood is not None or container.steam_oven is not None:
-        reg.register(AilinkKitchenAdapter(container.range_hood, container.steam_oven), device_ids=("hood", "oven"))
-    if container.dreame is not None:
-        reg.register(DreameVacuumAdapter(container.dreame), device_ids=("dreame",))
-    if container.hotata is not None:
-        reg.register(HotataDryerAdapter(container.hotata), device_ids=("hotata",))
-    if container.ezviz is not None:
-        reg.register(EzvizCameraAdapter(container.ezviz), device_ids=("ezviz",), prefixes=("ezviz:",))
-    if container.xiaomi_scale is not None:
-        reg.register(XiaomiScaleAdapter(container.xiaomi_scale), device_ids=("xiaomi-scale",))
+    services = container if controllers is None else controllers
+    if (ctrl := getattr(services, "water_heater", None)) is not None:
+        reg.register(HuaweiWaterHeaterAdapter(ctrl), device_ids=("water-heater",))
+    if (ctrl := getattr(services, "purifier", None)) is not None:
+        reg.register(AOSmithPurifierAdapter(ctrl), device_ids=("purifier",))
+    if (ctrl := getattr(services, "aupu", None)) is not None:
+        reg.register(AupuBathHeaterAdapter(ctrl), device_ids=("aupu",))
+    if (ctrl := getattr(services, "opple_light", None) or getattr(services, "opple", None)) is not None:
+        reg.register(OppleLightAdapter(ctrl), device_ids=("opple",))
+    if (ctrl := getattr(services, "plug", None)) is not None:
+        reg.register(MijiaPlugAdapter(ctrl), device_ids=("plug",))
+    if (ctrl := getattr(services, "sony_tv", None)) is not None:
+        reg.register(SonyTVAdapter(ctrl), device_ids=("tv",))
+    hood = getattr(services, "range_hood", None)
+    oven = getattr(services, "steam_oven", None)
+    if hood is not None or oven is not None:
+        reg.register(AilinkKitchenAdapter(hood, oven), device_ids=("hood", "oven"))
+    if (ctrl := getattr(services, "dreame", None)) is not None:
+        reg.register(DreameVacuumAdapter(ctrl), device_ids=("dreame",))
+    if (ctrl := getattr(services, "hotata", None)) is not None:
+        reg.register(HotataDryerAdapter(ctrl), device_ids=("hotata",))
+    if (ctrl := getattr(services, "ezviz", None)) is not None:
+        reg.register(EzvizCameraAdapter(ctrl), device_ids=("ezviz",), prefixes=("ezviz:",))
+    if (ctrl := getattr(services, "xiaomi_scale", None)) is not None:
+        reg.register(XiaomiScaleAdapter(ctrl), device_ids=("xiaomi-scale",))
+
+
+def isolated_executor(controllers: Any):
+    """Compatibility for callers supplying just controllers; never use live singletons."""
+    from app.adapters.gree.ac import GreeACAdapter
+    from app.core.container import AppContainer
+
+    isolated = AppContainer()
+    if (registry := getattr(controllers, "registry", None)) is not None:
+        isolated.adapter_registry.register(GreeACAdapter(registry), prefixes=("ac:",))
+    register_platform_adapters(isolated, controllers=controllers)
+    return isolated.device_executor

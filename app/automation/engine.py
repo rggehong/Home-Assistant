@@ -340,7 +340,7 @@ class AutomationEngine:
         exec_ver = ctx["execution_version"]
         policy = rule.get("execution_policy") or {}
         timeout = float(policy.get("timeout_seconds") or 15.0)
-        max_retries = int(policy.get("max_retries") or 1)
+        max_retries = int(policy["max_retries"]) if policy.get("max_retries") is not None else 1
 
         for act in actions:
             atype = act.get("type")
@@ -593,6 +593,7 @@ class AutomationEngine:
                     value=val,
                     params=act.get("params") or {},
                     main_module=self._main,
+                    source="automation",
                     timeout=timeout,
                     max_retries=max_retries,
                 )
@@ -608,6 +609,7 @@ class AutomationEngine:
                     elif act.get("require_ownership"):
                         self.store.release_ownership(rk, automation_id=aid)
 
+                    receipt = "回读已确认" if res.get("confirmed") else "指令已下发，未确认回读"
                     self.store.add_log(
                         automation_id=aid,
                         automation_name=name,
@@ -615,7 +617,7 @@ class AutomationEngine:
                         device_id=dev_id,
                         phase="readback",
                         status="ok",
-                        summary=f"已执行 {dev_id}.{prop or atype} -> {val if val is not None else atype}（回读已确认）",
+                        summary=f"已执行 {dev_id}.{prop or atype} -> {val if val is not None else atype}（{receipt}）",
                         detail={"confirmed": res.get("confirmed"), "resource_key": rk},
                     )
                 else:

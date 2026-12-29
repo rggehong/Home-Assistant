@@ -854,6 +854,7 @@ class TimerCenter:
             else:
                 did = str(act.get("device_id") or "")
                 res = await execute_device_action(
+                    source="timer",
                     device_id=did,
                     action_type=str(act.get("action_type") or "device_off"),
                     prop=act.get("property"),

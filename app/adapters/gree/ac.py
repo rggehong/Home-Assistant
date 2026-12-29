@@ -34,6 +34,7 @@ from app.domain.models import (
     DeviceStateSnapshot,
     StateSource,
     UnifiedDevice,
+    matches_readback,
 )
 from app.gree_feedback import ConfirmedDevice
 from app.lan_addresses import candidate_ips, compact_mac, identities
@@ -635,6 +636,10 @@ class Registry:
                 device.close()
 
 
+def _norm(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
 class GreeACAdapter(BaseDeviceAdapter):
     """Domain-layer adapter wrapping ``Registry`` into ``BaseDeviceAdapter``."""
 
@@ -696,28 +701,71 @@ class GreeACAdapter(BaseDeviceAdapter):
             error=snap.get("error"),
         )
 
+    def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
+        if not snapshot.reported and not snapshot.cached:
+            return {"online": False}
+        raw = super().automation_state(device_id, snapshot)
+        return {
+            "online": raw.get("online") is not False,
+            "power": bool(raw.get("power")),
+            "mode": _norm(raw.get("mode")),
+            "target_temperature": raw.get("target_temperature"),
+            "current_temperature": raw.get("current_temperature"),
+            "fan_speed": _norm(raw.get("fan_speed")),
+            "vertical_swing": _norm(raw.get("vertical_swing")),
+            "horizontal_swing": _norm(raw.get("horizontal_swing")),
+            "sleep": raw.get("sleep"),
+            "light": raw.get("light"),
+            "quiet": raw.get("quiet"),
+            "lower_outlet": raw.get("lower_outlet"),
+            "anti_direct": raw.get("anti_direct"),
+            "turbo": raw.get("turbo"),
+            "xfan": raw.get("xfan"),
+            "health": raw.get("health"),
+            "auxiliary_heat_mode": raw.get("auxiliary_heat_mode"),
+            "steady_heat": raw.get("steady_heat"),
+            "defrost": raw.get("defrost"),
+            "auto_clean": raw.get("auto_clean"),
+            "mode_constraints": bool((raw.get("capabilities") or {}).get("mode_constraints")),
+        }
+
     async def execute(self, command: ActionCommand) -> ActionResult:
         started = time.monotonic()
         ac_id = self._raw_id(command.device_id)
-        params = dict(command.params or {})
-        action_type = (command.action_type or "").strip().lower()
-        prop = (command.property or "").strip().lower()
-        if action_type == "device_on":
-            params.setdefault("power", True)
-        elif action_type == "device_off":
-            params.setdefault("power", False)
-        elif prop and command.value is not None:
-            params.setdefault(prop, command.value)
+        action_type = _norm(command.action_type)
+        prop = _norm(command.property)
+        value = command.value
+        # A rule's free-form params must never override an approved action.
+        if action_type in ("device_on", "device_off"):
+            params = {"power": action_type == "device_on"}
+        elif prop == "mode" or (not prop and action_type == "device_set_mode"):
+            params = {"power": True, "mode": _norm(value)}
+        elif prop in ("fan_speed", "vertical_swing", "horizontal_swing", "auxiliary_heat_mode"):
+            params = {prop: _norm(value)}
+        elif prop == "target_temperature":
+            params = {prop: value}
+        elif prop in ("power", "sleep", "light", "quiet", "lower_outlet", "anti_direct", "turbo", "xfan", "health"):
+            params = {prop: value}
+        elif command.source not in ("automation", "timer") and command.params:
+            params = dict(command.params)
+        else:
+            return ActionResult(False, False, command.device_id, code="UNSUPPORTED_PROPERTY", error=f"空调不支持属性 {prop}")
 
         try:
             cmd = Command(**params)
+            expected = cmd.model_dump(exclude_none=True)
+            if not expected:
+                return ActionResult(False, False, command.device_id, code="EMPTY_COMMAND", error="空调控制参数为空")
+            current = next((d for d in self.registry.cached() if d.get("id") == ac_id), {})
+            if (current.get("capabilities") or {}).get("mode_constraints"):
+                _validate_kfr72lw_mode_constraints(cmd.mode or current.get("mode"), cmd)
             state = await self.registry.command(ac_id, cmd)
+            confirmed = isinstance(state, dict) and all(matches_readback(state.get(k), v) for k, v in expected.items())
             return ActionResult(
-                ok=True,
-                confirmed=True,
-                device_id=command.device_id,
-                code="OK",
-                state=state,
+                ok=confirmed, confirmed=confirmed, device_id=command.device_id,
+                code="OK" if confirmed else "UNCONFIRMED",
+                error="" if confirmed else "空调回读与目标不一致",
+                state=state if isinstance(state, dict) else {},
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
         except HTTPException as exc:
