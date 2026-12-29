@@ -1,5 +1,5 @@
 .pc .pc-body,.pc article {min-width:0}
-.pc #workspace {
+.pc #workspace[data-page=""] {
   --pad:clamp(16px,1.28vw,25px);
   --chart:clamp(175px,22vh,315px);
   display:grid;gap:var(--pc-gap)
@@ -7,7 +7,7 @@
 .pc .pc-stats,.pc .pc-panels {display:grid;gap:var(--pc-gap)}
 .pc .pc-stats {grid-template-columns:repeat(6,minmax(0,1fr))}
 .pc .pc-panels {grid-template-columns:minmax(0,1.9fr) minmax(360px,1fr)}
-.pc #workspace article {padding:var(--pad);box-shadow:0 2px 5px #20345103}
+.pc #workspace[data-page=""] article {padding:var(--pad);box-shadow:0 2px 5px #20345103}
 .pc .pc-stat {display:flex;justify-content:space-between;align-items:center;color:var(--pc-muted);font-size:14px}
 .pc .pc-stat strong,.pc .pc-donut strong {display:block;color:var(--pc-ink);font-size:clamp(28px,1.8vw,34px);line-height:1.17;font-weight:650;letter-spacing:-.6px}
 .pc .pc-stat strong {margin-top:6px}
@@ -46,10 +46,10 @@
 .pc .pc-legend div {display:flex;align-items:center;gap:10px;color:#46566d;padding:clamp(3px,.56vh,9px) 2px}
 .pc .pc-legend i {flex:none;width:9px;height:9px;border-radius:3px}
 .pc .pc-legend b {margin-left:auto;color:var(--pc-ink)}
-.pc .pc-legend span,.pc td span:first-child:not(.pc-badge) {display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.pc .pc-legend span,.pc .pc-table td span:first-child:not(.pc-badge) {display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .pc .pc-info {display:grid;grid-template-rows:repeat(5,1fr);margin:12px 0 0}
 .pc .pc-info div {display:flex;align-items:center;justify-content:space-between;min-height:34px;border-bottom:1px solid #edf0f5}
-.pc .pc-info div:last-child,.pc tr:last-child td {border:none}
+.pc .pc-info div:last-child,.pc .pc-table tr:last-child td {border:none}
 .pc .pc-info dt,.pc .pc-rate {color:var(--pc-muted)}
 .pc .pc-rate {font-size:13px}
 .pc .pc-rate b {color:var(--pc-ink)}
@@ -57,38 +57,38 @@
 .pc .pc-service {display:flex;flex-direction:column}
 .pc .pc-service dl {flex:1}
 .pc .pc-table {margin-top:12px;overflow:auto;max-height:clamp(174px,calc(66vh - 330px),480px)}
-.pc table {width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;white-space:nowrap;min-width:540px;text-align:left}
-.pc td,.pc th {height:clamp(44px,4.7vh,52px);padding:0 14px}
-.pc th {position:sticky;top:0;background:var(--pc-bg);font-weight:500;font-size:13px;color:#52617a;height:38px;z-index:1}
-.pc th:first-child {width:30%;border-radius:6px 0 0 6px}
-.pc th:nth-child(2) {width:31%}
-.pc th:last-child {width:20%;border-radius:0 6px 6px 0}
-.pc td {border-bottom:1px solid #edf0f5;color:#4a5a72}
-.pc td:first-child {color:var(--pc-ink);font-weight:500}
-.pc tr:hover td {background:#f8faff}
+.pc .pc-table table {width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;white-space:nowrap;min-width:540px;text-align:left}
+.pc .pc-table td,.pc .pc-table th {height:clamp(44px,4.7vh,52px);padding:0 14px}
+.pc .pc-table th {position:sticky;top:0;background:var(--pc-bg);font-weight:500;font-size:13px;color:#52617a;height:38px;z-index:1}
+.pc .pc-table th:first-child {width:30%;border-radius:6px 0 0 6px}
+.pc .pc-table th:nth-child(2) {width:31%}
+.pc .pc-table th:last-child {width:20%;border-radius:0 6px 6px 0}
+.pc .pc-table td {border-bottom:1px solid #edf0f5;color:#4a5a72}
+.pc .pc-table td:first-child {color:var(--pc-ink);font-weight:500}
+.pc .pc-table tr:hover td {background:#f8faff}
 .pc .pc-badge {display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 9px;border-radius:20px;white-space:nowrap}
 .pc .pc-badge::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 @media(min-width:1261px) and (min-height:760px){
- .pc #workspace {min-height:calc(100vh - 64px - clamp(68px,7.5vh,86px) - var(--pc-pad));grid-template-rows:auto 1fr}
+ .pc #workspace[data-page=""] {min-height:calc(100vh - 64px - clamp(68px,7.5vh,86px) - var(--pc-pad));grid-template-rows:auto 1fr}
  .pc .pc-panels {grid-template-rows:auto 1fr}
  .pc .pc-records {display:flex;flex-direction:column}
  .pc .pc-table {flex:1 0 0;max-height:none;min-height:135px;container-type:size}
- .pc td {height:clamp(44px,calc((100cqh - 39px) / 6),52px)}
- @container (height >= 347px) { .pc td {height:calc((100cqh - 39px) / 7)} }
- @container (height >= 391px) { .pc td {height:calc((100cqh - 39px) / 8)} }
- @container (height >= 435px) { .pc td {height:calc((100cqh - 39px) / 9)} }
- @container (height >= 479px) { .pc td {height:calc((100cqh - 39px) / 10)} }
- @container (height >= 523px) { .pc td {height:calc((100cqh - 39px) / 11)} }
- @container (height >= 567px) { .pc td {height:min(52px,calc((100cqh - 39px) / 12))} }
- @container (height < 303px) { .pc td {height:calc((100cqh - 39px) / 5)} }
- @container (height < 259px) { .pc td {height:calc((100cqh - 39px) / 4)} }
- @container (height < 215px) { .pc td {height:calc((100cqh - 39px) / 3)} }
- @container (height < 171px) { .pc td {height:calc((100cqh - 39px) / 2)} }
+ .pc .pc-table td {height:clamp(44px,calc((100cqh - 39px) / 6),52px)}
+ @container (height >= 347px) { .pc .pc-table td {height:calc((100cqh - 39px) / 7)} }
+ @container (height >= 391px) { .pc .pc-table td {height:calc((100cqh - 39px) / 8)} }
+ @container (height >= 435px) { .pc .pc-table td {height:calc((100cqh - 39px) / 9)} }
+ @container (height >= 479px) { .pc .pc-table td {height:calc((100cqh - 39px) / 10)} }
+ @container (height >= 523px) { .pc .pc-table td {height:calc((100cqh - 39px) / 11)} }
+ @container (height >= 567px) { .pc .pc-table td {height:min(52px,calc((100cqh - 39px) / 12))} }
+ @container (height < 303px) { .pc .pc-table td {height:calc((100cqh - 39px) / 5)} }
+ @container (height < 259px) { .pc .pc-table td {height:calc((100cqh - 39px) / 4)} }
+ @container (height < 215px) { .pc .pc-table td {height:calc((100cqh - 39px) / 3)} }
+ @container (height < 171px) { .pc .pc-table td {height:calc((100cqh - 39px) / 2)} }
  .pc .pc-info div {min-height:29px}
- .pc #workspace :is(.pc-records,.pc-service) {padding-block:clamp(12px,calc(5vh - 27px),24px)}
+ .pc #workspace[data-page=""] :is(.pc-records,.pc-service) {padding-block:clamp(12px,calc(5vh - 27px),24px)}
 }
 @media(min-width:1261px) and (max-height:820px){
- .pc #workspace {--chart:165px;--pad:16px}
+ .pc #workspace[data-page=""] {--chart:165px;--pad:16px}
  .pc .pc-table,.pc .pc-info {margin-top:7px}
  .pc .pc-legend div {padding:2px}
 }

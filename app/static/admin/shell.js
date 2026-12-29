@@ -26,86 +26,156 @@
   };
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
   document.querySelectorAll("[data-icon]").forEach(node => node.innerHTML = icon(node.dataset.icon));
-  const links = [
-    ["系统概览","grid","/admin"],["设备控制","device","/desktop"],
-    ["智能场景","scene","/desktop#scenes"],["自动化规则","flow","/desktop#automations"],
-    ["定时任务","clock","#schedules"],["视频监控","camera","/desktop#video"],
-    ["告警与消息","bell","#alerts"],["系统状态","pulse","#status"],
+  const pages=window.AdminPages=window.AdminPages||{};
+  const groups=[
+    ["工作台",[["","系统概览","grid"]]],
+    ["设备管理",[["devices","全部设备","device"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
+    ["自动化中心",[["scenes","智能场景","scene"],["rules","自动化规则","flow"],["schedules","定时任务","clock"],["workflows","工作流管理","flow"],["plans","专属计划","clock"],["executions","执行记录","pulse"]]],
+    ["视频监控",[["video","实时监控","camera"],["playback","录像回放","clock"],["gallery","抓拍相册","grid"],["events","监控事件","bell"]]],
+    ["告警中心",[["alerts","当前告警","alert"],["notifications","通知设置","bell"]]],
+    ["系统运维",[["system","系统状态","server"],["diagnostics","设备诊断","pulse"],["operations","操作记录","clock"],["analysis","运行分析","grid"]]],
   ];
-  const controls = [["空调与电视","/desktop#climate"],["厨卫家电","/desktop#kitchen"],["全屋与影音","/desktop#living"]];
-  const anchor = ([name,key,url],i) => `<a href="${esc(url)}" title="${esc(name)}" ${i===0?'aria-current="page"':""}>${icon(key)}<span>${esc(name)}</span></a>`;
-  const remember = (key,val) => {try {localStorage.setItem("pc."+key,String(val))} catch {}};
-  const read = key => {try {return localStorage.getItem("pc."+key)==="true"}catch{return false}};
-  el("#menu").innerHTML = `<small>工作台</small>${anchor(links[0],0)}
-    <small>设备与联动</small><details ${read("devices")?"open":""}>
-    <summary title="设备控制">${icon("device")}<span>设备控制</span>${icon("down")}</summary>
-    ${[["全部控制","/desktop"],...controls].map(([name,url])=>`<a href="${url}">${name}</a>`).join("")}</details>
-    ${links.slice(2,5).map(x=>anchor(x)).join("")}<small>监控与运维</small>${links.slice(5).map(x=>anchor(x)).join("")}`;
-  const folder=el("details");
-  folder.ontoggle=()=>remember("devices",folder.open);
-  function collapse(value){
-    el("#console").classList.toggle("mini",value);
-    const button=el("#collapse");
-    button.title=value?"展开侧栏":"折叠侧栏";
-    button.setAttribute("aria-label",button.title);
-    button.setAttribute("aria-expanded",String(!value));
+  const names=new Map(groups.flatMap(([group,links])=>links.map(([key,title])=>[key,{title,group}])));
+  const read=k=>{try{return localStorage.getItem("pc."+k)==="true"}catch{return false}};
+  const save=(k,v)=>{try{localStorage.setItem("pc."+k,String(v))}catch{}};
+  const path=k=>"/admin"+(k?"/"+k:"");
+  el("#menu").innerHTML=groups.map(([group,links],i)=>{
+    const nav=links.map(([key,title,ico])=>`<a href="${path(key)}" title="${title}">${icon(ico)}<span>${title}</span></a>`).join("");
+    if(!i)return nav;
+    return `<details data-group="${i}" ${read("fold."+i)?"":"open"}><summary title="${group}">${icon(links[0][2])}<span>${group}</span>${icon("down")}</summary>${nav}</details>`;
+  }).join("");
+  const mini=()=>el("#console").classList.contains("mini");
+  function collapse(v){
+    el("#console").classList.toggle("mini",v);
+    const b=el("#collapse"); b.title=v?"展开侧栏":"折叠侧栏";
+    b.setAttribute("aria-label",b.title);b.setAttribute("aria-expanded",String(!v));
+    save("mini",v);
   }
   collapse(read("mini"));
-  el("#collapse").onclick=()=>{const next=!el("#console").classList.contains("mini");collapse(next);remember("mini",next)};
-  el("summary").onclick=()=>{if(el("#console").classList.contains("mini")){collapse(false);remember("mini",false);folder.open=false}};
-  const sheet=el("#sheet"), inner=el("#sheetInner");
-  function close(){
-    if(history.state?.pcLayer) history.back();
-    else sheet.close();
-  }
-  function panel(title,body){
-    inner.replaceChildren(SmartHomeUI.createSubpageBar({title,onBack:close}));
-    const content=document.createElement("div");
-    content.className="pc-panel";content.innerHTML=body;inner.append(content);
-    if(!sheet.open){
-      history.pushState({pcLayer:true},"");
-      SmartHomeUI.backStack.push("pc-panel",()=>sheet.close());
-      sheet.showModal();
-    }
-    return content;
-  }
-  sheet.oncancel=e=>{e.preventDefault();close()};
-  sheet.onkeydown=e=>{
-    if(e.key==="Escape"&&!e.isComposing){e.preventDefault();close()}
-  };
-  sheet.onclick=e=>{if(e.target===sheet)close()};
-  sheet.onclose=()=>SmartHomeUI.backStack.remove("pc-panel");
-  window.addEventListener("popstate",()=>{if(sheet.open) SmartHomeUI.backStack.popTop()});
-  el("#expand").onclick=async()=>{
-    try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}
-    catch{el("#timestamp").textContent="浏览器未允许全屏"}
-  };
-  document.onfullscreenchange=()=>{
-    const button=el("#expand");
-    button.title=document.fullscreenElement?"退出全屏":"全屏";
-    button.setAttribute("aria-label",button.title);
-    if(document.fullscreenElement)SmartHomeUI.backStack.push("pc-fullscreen",()=>document.exitFullscreen());
-    else SmartHomeUI.backStack.remove("pc-fullscreen");
-  };
-  let session=0;
-  function lock(){
-    session++;
-    ui.devices=[];ui.status=null;
+  el("#collapse").onclick=()=>collapse(!mini());
+  el("#menu").querySelectorAll("details").forEach(d=>{
+    d.ontoggle=()=>save("fold."+d.dataset.group,!d.open);
+    d.querySelector("summary").onclick=e=>{
+      if(mini()){e.preventDefault();collapse(false);d.open=true}
+    };
+  });
+  const sheet=el("#sheet"),inner=el("#sheetInner"),stack=SmartHomeUI.backStack;
+  let closingLayer=false,disposePanel,active,logged=false,toastTimer;
+  const writes=new Set();
+  function destroyPanel(){
     if(sheet.open)sheet.close();
-    el("#workspace").replaceChildren();inner.replaceChildren();
+    stack.remove("pc-panel");
+    disposePanel?.();disposePanel=null;
+    inner.replaceChildren();sheet.className="";
+  }
+  function close(){
+    if(!sheet.open)return;
+    destroyPanel();
+    if(history.state?.pcLayer){closingLayer=true;history.back()}
+  }
+  function panel(title,body,options={}){
+    const replace=sheet.open;
+    destroyPanel();
+    if(!replace)history.pushState({...history.state,pcLayer:true},"");
+    inner.append(SmartHomeUI.createSubpageBar({title,onBack:close}));
+    const box=document.createElement("div");
+    sheet.className=options.drawer?"drawer":options.wide?"wide":"";
+    box.className="pc-panel";box.innerHTML=body;inner.append(box);
+    disposePanel=options.onClose;
+    stack.push("pc-panel",destroyPanel);sheet.showModal();
+    return box;
+  }
+  sheet.onkeydown=e=>{
+    if(e.key==="Escape"&&!e.isComposing){e.preventDefault();e.stopPropagation();close()}
+  };
+  sheet.oncancel=e=>{e.preventDefault();close()};
+  sheet.onclick=e=>{if(e.target===sheet)close()};
+  function toast(message,bad=false){
+    const node=el("#notice");
+    node.className=bad?"red":"blue";node.textContent=message;
+    (sheet.open?sheet:document.body).append(node);node.hidden=false;
+    clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.hidden=true,3900);
+  }
+  function leave(){
+    destroyPanel();
+    active?.abort();active=null;
+    stack.remove("pc-detail");
+    el("#workspace").replaceChildren();
+    el("#workspace").onclick=null;
+    el("#workspace").onsubmit=null;
+  }
+  function lock(){
+    leave();logged=false;ui.devices=[];
     el("#console").hidden=true;el("#access").hidden=false;el("#checking").hidden=true;
     el("#login").hidden=false;el("#login input").focus();
   }
-  const request=(path,body)=>homeRequest(path,{timeoutMs:10000,...(body?{
-    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
-  }:{})},async response=>{
-    if(response.status===401)lock();
-    if(!response.ok)throw new Error(String(response.status));
-    return response.json();
+  async function api(path,body,method="GET",signal){
+    if(!path.startsWith("/api/"))throw Error("无效请求");
+    const write=method!=="GET";
+    const tag=method+":"+path;
+    if(write && writes.has(tag))throw Error("操作处理中，请勿重复提交");
+    if(write)writes.add(tag);
+    try{
+      const headers={};
+      if(body!=null)headers["Content-Type"]="application/json";
+      if(path==="/api/purifier/command")headers["X-Control-Surface"]="desktop";
+      return await homeRequest(path,{method,headers,body:body==null?undefined:JSON.stringify(body),
+        signal:write?undefined:signal,timeoutMs:write?120000:17000},async r=>{
+        if(r.status===401 && logged && !signal?.aborted)lock();
+        const data=r.status===204?{}:await r.json().catch(()=>null);
+        if(!r.ok||data==null)throw Error(SmartHomeUI.formatError(data,"请求未完成 · "+r.status));
+        return data;
+      });
+    }finally{writes.delete(tag)}
+  }
+  const request=(p,b)=>api(p,b,b?"POST":"GET");
+  const ui={el,icon,esc,panel,request};
+  function go(dest){
+    const url=new URL(dest.startsWith("/")?dest:path(dest),location.origin);
+    if(url.origin!==location.origin||!/^\/admin(?:\/|$)/.test(url.pathname))return;
+    const same=location.href===url.href;
+    const wasOpen=sheet.open;
+    if(same){if(wasOpen)close();return}
+    if(wasOpen)destroyPanel();
+    else history.replaceState({...history.state,y:scrollY},"");
+    history[wasOpen?"replaceState":"pushState"]({pcNav:true},"",url);
+    render();
+  }
+  function back(){
+    if(history.state?.pcNav)history.back();
+    else go(location.pathname.split("/")[2]||"");
+  }
+  document.addEventListener("click",e=>{
+    const a=e.target.closest('a[href^="/admin"]');
+    if(a&&!e.defaultPrevented&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.button===0){
+      e.preventDefault();go(a.getAttribute("href"));
+    }
   });
-  const ui={el,icon,esc,panel,request,links,controls};
+  history.scrollRestoration="manual";
+  window.addEventListener("popstate",()=>{
+    if(closingLayer){closingLayer=false;return}
+    if(sheet.open){destroyPanel();return}
+    if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});return}
+    if(history.state?.pcLayer||history.state?.pcFull)history.replaceState({pcNav:history.state.pcNav},"");
+    if(logged)render(history.state?.y||0);
+  });
+  el("#expand").onclick=async()=>{
+    try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}
+    catch{toast("浏览器未允许全屏",true)}
+  };
+  document.onfullscreenchange=()=>{
+    const b=el("#expand"),full=!!document.fullscreenElement;
+    b.title=full?"退出全屏":"全屏";b.setAttribute("aria-label",b.title);
+    if(full){
+      history.pushState({...history.state,pcFull:true},"");
+      stack.push("pc-fullscreen",()=>document.exitFullscreen());
+    }else{
+      stack.remove("pc-fullscreen");
+      if(history.state?.pcFull&&!sheet.open){closingLayer=true;history.back()}
+    }
+  };
   el("#account").onclick=()=>{
-    const box=panel("家庭账户",`<a href="/h5?prefer=mobile">切换到手机版</a><a href="/desktop">打开原版控制台</a><button>退出登录</button><output></output>`);
+    const box=panel("家庭账户",'<a href="/h5?prefer=mobile">切换到手机版</a><button>退出登录</button><output></output>');
     box.querySelector("button").onclick=async()=>{
       try{await request("/api/auth/logout",{});lock()}
       catch{box.querySelector("output").textContent="退出失败，请重试"}
@@ -115,53 +185,105 @@
     const box=panel("全局搜索",'<input type="search" placeholder="搜索菜单、设备或房间" aria-label="搜索"><section></section>');
     const input=box.querySelector("input");input.focus();
     input.oninput=()=>{
-      const data=[...links.map(([name,,url])=>[name,url]),...controls,...(ui.devices||[])];
+      const data=[...Array.from(names,([key,{title}])=>[title,path(key)]),...(ui.devices||[])];
       const found=data.filter(([n])=>n.toLowerCase().includes(input.value.trim().toLowerCase()));
       box.querySelector("section").innerHTML=found.length?found.map(([name,url])=>`<a href="${esc(url)}">${esc(name)}${icon("right")}</a>`).join(""):"没有匹配的项目";
-    };input.oninput();
+    };
+    input.oninput();
+    if(!ui.devices?.length)active?.context.catalog().then(()=>input.oninput()).catch(()=>{});
   }
   el("#search").onclick=search;
   window.addEventListener("keydown",e=>{
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&!el("#console").hidden){e.preventDefault();search()}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&logged&&!sheet.open){e.preventDefault();search()}
   });
-  const alerts=()=>panel("告警与消息",`<a href="/desktop#scenes">全屋告警与通知设置${icon("right")}</a>
-    <a href="/desktop#automations">自动化规则与执行记录${icon("right")}</a>`);
-  el("#bell").onclick=alerts;
-  document.addEventListener("click",e=>{
-    if(e.target.closest('a[href="#schedules"]')){
-      e.preventDefault();
-      panel("定时任务",`<a href="/h5?view=schedule">定时中心 V2 与工作流（手机版）${icon("external")}</a>
-        <a href="/desktop#timers">旧版定时计划（桌面版）${icon("right")}</a>`);
-    }else if(e.target.closest('a[href="#alerts"]')){
-      e.preventDefault();alerts();
-    }else if(e.target.closest('a[href="#status"]')){
-      e.preventDefault();
-      if(ui.status)ui.status();else panel("系统状态","暂无运行数据，请刷新概览");
+  el("#bell").onclick=()=>go("alerts");
+  const badge=(text,tone="gray")=>`<span class="pc-badge ${esc(tone)}">${esc(text)}</span>`;
+  function context(key,id){
+    const root=document.createElement("div");root.className="pc-view";
+    const owner=active=new AbortController(),{signal}=owner;
+    const current=()=>!signal.aborted;
+    const inflight=new Map();
+    function get(p){
+      if(!inflight.has(p))inflight.set(p,api(p,undefined,"GET",signal).finally(()=>inflight.delete(p)));
+      return inflight.get(p);
     }
-  });
-  async function refresh(){
-    const button=el("#refresh");
-    const current=++session;
-    button.disabled=true;
-    el("#timestamp").textContent="正在更新…";
-    try{
-      const data=await request("/api/system/diagnostics");
-      if(current!==session)return;
-      await ui.render(data,()=>session===current);
-      if(current===session)el("#timestamp").textContent=document.body.dataset.snapshot?
-        "脱敏快照 · "+document.body.dataset.snapshot:"更新于 "+new Date().toLocaleTimeString("zh-CN");
-    }catch{
-      if(current===session){
-        ui.devices=[];ui.status=null;
-        el("#workspace").innerHTML='<article role="alert">暂时无法读取概览，请重试。<button>重新加载</button></article>';
-        el("#workspace button").onclick=refresh;el("#timestamp").textContent="更新失败";
-      }
-    }finally{button.disabled=false}
+    let directory;
+    async function catalog(){
+      const result=await (directory??=get("/api/capabilities"));
+      const devices=(result.devices||[]).filter(d=>d.device_id!=="ezviz");
+      if(!devices.some(d=>d.device_id==="tmall"))devices.push({device_id:"tmall",device_type:"tmall",name:"天猫精灵",room:"全屋",properties:[],actions:[]});
+      if(current())ui.devices=devices.map(d=>[[d.room,d.name].filter(Boolean).join(" · "),path("devices/"+encodeURIComponent(d.device_id))]);
+      return devices;
+    }
+    const send=(p,b={},m="POST")=>current()?api(p,b,m,signal):Promise.reject(Error("页面已离开"));
+    owner.context={root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
+      signal,current,catalog,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
+      on:(target,event,fn)=>target.addEventListener(event,fn,{signal}),
+      panel:(...args)=>current()?panel(...args):document.createElement("div"),close:()=>current()&&close(),
+      toast:(...args)=>current()&&toast(...args),confirm:async msg=>current()&&window.confirm(msg),
+      refresh:()=>current()&&render(scrollY),go:k=>current()&&go(k),back};
+    return owner.context;
   }
-  el("#refresh").onclick=refresh;
+  function highlight(key,id){
+    const {title,group}=names.get(key);
+    const link=el(`nav a[href="${path(key)}"]`);
+    el("nav [aria-current]")?.removeAttribute("aria-current");
+    link.setAttribute("aria-current","page");
+    const folder=link.closest("details");
+    if(folder)folder.open=true;
+    if(!mini())link.scrollIntoView({block:"nearest"});
+    const sub=id?(id==="new"?"新建":key==="devices"?"设备详情":"编辑"):"";
+    document.title=(sub||title)+" · SmartHome 智能家居管理平台";
+    el(".pc-crumb").innerHTML=`<span>${group}</span>${icon("right")}<a href="${path(key)}">${title}</a>${sub?icon("right")+sub:""}`;
+    const page=el(".pc-title h1");
+    page.textContent=title;
+    if(id){
+      page.replaceChildren(SmartHomeUI.createSubpageBar({title:sub,onBack:back}));
+      stack.push("pc-detail",back);
+    }
+  }
+  async function render(y=0){
+    leave();
+    const [, ,raw="",detail=""]=location.pathname.split("/");
+    const key=names.has(raw)?raw:"";
+    let id="";try{id=decodeURIComponent(detail)}catch{}
+    const ctx=context(key,id);
+    highlight(key,id);
+    const ws=el("#workspace");
+    ws.dataset.page=key;
+    ws.replaceChildren(ctx.root);
+    ctx.root.innerHTML='<div class="pc-box pc-muted">正在读取数据…</div>';
+    window.scrollTo(0,0);
+    const stamp=el("#timestamp");
+    stamp.textContent="正在更新…";el("#refresh").disabled=true;
+    try{
+      if(key)await pages[key](ctx);
+      else {
+        ui.request=ctx.get;
+        window.mountAdminOverview(ui);
+        const diag=await ctx.get("/api/system/diagnostics");
+        if(!ctx.current())return;
+        await ui.render(diag,ctx.current);
+      }
+      if(!ctx.current())return;
+      stamp.textContent=document.body.dataset.snapshot?document.body.dataset.snapshot:"更新于 "+new Date().toLocaleTimeString("zh-CN");
+      if(y)window.scrollTo(0,y);
+    }catch(err){
+      if(!ctx.current())return;
+      ws.replaceChildren(ctx.root);
+      ctx.root.innerHTML='<div class="pc-box" role="alert">暂时无法加载，请稍后重试。 <button class="pc-btn">重新加载</button></div>';
+      ctx.root.querySelector("button").onclick=()=>render();
+      stamp.textContent="更新失败";
+      if(err instanceof TypeError)console.error(err);
+    }finally{if(ctx.current())el("#refresh").disabled=false}
+  }
+  el("#refresh").onclick=()=>render(scrollY);
+  window.addEventListener("pagehide",leave);
   function enter(){
+    logged=true;
     el("#access").hidden=true;el("#console").hidden=false;
-    refresh();
+    history.replaceState({pcNav:history.state?.pcNav},"");
+    render();
   }
   el("#login").onsubmit=async e=>{
     e.preventDefault();
@@ -175,7 +297,6 @@
   };
   window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
   window.addEventListener("DOMContentLoaded",async()=>{
-    window.mountAdminOverview?.(ui);
     try{if((await request("/api/auth/status")).authenticated)enter();else lock()}
     catch{lock();el("#login output").textContent="会话验证失败，请检查连接"}
   });

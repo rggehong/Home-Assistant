@@ -1,0 +1,51 @@
+.pc .plan-root {min-width:0}
+.pc .plan-root :is(.pc-stack,.pc-box,.pc-field,.pc-scroll) {min-width:0}
+.pc .plan-root .pc-box:not(.pc-toolbar) {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}
+.pc .plan-root>.pc-box.pc-toolbar {align-items:end}
+.pc .plan-root>.pc-box.pc-toolbar .pc-field {flex:1 1 140px;max-width:245px}
+.pc .plan-root>.pc-box.pc-toolbar .plan-check {align-self:end}
+.pc .plan-root .pc-box>.pc-toolbar {align-items:end}
+.pc .plan-head,.pc .plan-ops,.pc .plan-days {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pc .plan-head {justify-content:space-between;gap:10px}
+.pc .plan-root :is(.plan-ops,td) .pc-btn {height:29px;padding:0 9px;font-size:13px}
+.pc .plan-root table {table-layout:auto;min-width:780px;width:100%}
+.pc .plan-root :is(td,th){width:auto;white-space:normal;overflow-wrap:anywhere}
+.pc .plan-root :is(th,td):first-child,.pc .plan-root th:nth-child(2),.pc .plan-root th:last-child {width:auto}
+.pc .plan-root td {padding:12px 10px}
+.pc .plan-root td:has(.plan-ops) {min-width:220px;max-width:330px}
+.pc .plan-root .plan-ops+.plan-ops {margin-top:6px}
+.pc .plan-root small {display:block;color:var(--pc-muted);font-size:12px;line-height:1.6;margin-top:4px}
+.pc .plan-root .plan-empty {height:82px;text-align:center;color:var(--pc-muted)}
+.pc .plan-check,.pc .plan-days label {display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:32px;font-size:13px}
+.pc .plan-root input[type=checkbox] {accent-color:var(--pc-brand);width:15px;height:15px;margin:0}
+.pc .plan-root :is(select,input):not([type=checkbox]){width:100%;min-width:0}
+.pc .plan-root select[multiple] {height:auto}
+.pc .plan-layout {display:grid;grid-template-columns:minmax(200px,1fr) minmax(435px,2.5fr) minmax(270px,1.25fr);align-items:start;gap:16px}
+.pc .plan-root [data-plan-scroll] {max-height:max(500px,calc(100vh - 292px));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-width:0}
+.pc .plan-root [data-source] {border-top:1px solid var(--pc-line);padding-top:13px;overflow-wrap:anywhere}
+.pc .plan-root [data-source] .plan-ops {margin:7px 0}
+.pc .plan-root [data-source] button {padding:0 6px;font-size:12px}
+.pc .plan-node {display:grid;grid-template-columns:minmax(0,1fr);padding:14px;gap:11px;border:1px solid var(--pc-line);border-radius:9px;background:var(--pc-bg);min-width:0}
+.pc .plan-node .plan-node {padding:10px;background:var(--pc-card);border-left:3px solid var(--pc-line)}
+.pc .plan-node .plan-node .plan-node {border:0;border-left:2px solid var(--pc-line);padding:6px 0 6px 10px;border-radius:0}
+.pc .plan-fields {display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));align-items:end}
+.pc .plan-days {gap:12px}
+.pc .plan-push {flex:1}
+.pc .plan-root #rulePreview {border-left:3px solid var(--pc-brand);padding:12px;background:var(--pc-selected);line-height:1.9;overflow-wrap:anywhere}
+.pc .plan-root #ruleCheck {font-size:13px;color:var(--pc-muted);overflow-wrap:anywhere}
+.pc .plan-root .plan-node.plan-current {border-color:var(--pc-brand)}
+.pc .plan-root #ruleFocus {display:grid;gap:4px;font-size:13px}
+.pc .plan-root #ruleFocus button {justify-content:start;text-align:left;background:none;border:0;padding:5px 0;color:var(--pc-brand);cursor:pointer;overflow-wrap:anywhere}
+.pc .plan-root .plan-clock {display:block;width:100%;height:8px;border-radius:4px;background:var(--pc-line);stroke:none;fill:var(--pc-brand)}
+.pc .plan-root .plan-hours {display:flex;justify-content:space-between;font-size:11px;color:var(--pc-muted);margin-top:4px}
+.pc .plan-root .plan-days .plan-ops {width:100%;gap:6px}
+.pc .plan-root .plan-days .pc-btn {font-size:12px;padding:0 6px}
+.pc .plan-root .pc-toolbar .pc-field:has(select) {max-width:215px}
+.pc .plan-root #ruleFocus button:hover {text-decoration:underline}
+@media(max-width:1200px){
+ .pc .plan-layout {grid-template-columns:195px minmax(0,1fr)}
+ .pc .plan-layout>[data-plan-scroll]:last-child {grid-column:1/-1;grid-template-columns:1fr 1fr;max-height:none}
+}
+@media(max-width:860px){
+ .pc .plan-layout,.pc .plan-layout>[data-plan-scroll]:last-child {grid-template-columns:minmax(0,1fr)}
+}

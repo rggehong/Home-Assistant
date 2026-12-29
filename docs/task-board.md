@@ -23,7 +23,8 @@
 | **P0** | **T-14** | 净水机加热时段退出保护、指令审计、状态语义及告警 | 净水机、调度、前端 | **Codex** | ✅ 已完成，纳入 main 发布 |
 
 ## 二、当前任务与交接
-- PC-00～02：Codex，独立分支 codex/pc-00-02-admin，基线 5067da8。[审查](pc/00-audit.md)、独立桌面壳与[只读概览原型](pc/01-02-review.md)完成，待视觉确认，未部署。PC-03～08 未开始；H5/PWA 由 Antigravity 维护，保留 /desktop。
+- PC-03～08：Codex，codex/pc-03-08-workspace，基线 c170c7d。[21 个菜单及详情与编辑页](pc/03-08-migration.md)已完成离线回归，未发布。待确认云端授权、真实媒体、设备操作及实机 PWA。场景和房间按已有后端能力交付。
+- PC-00～02：Codex，[审查](pc/00-audit.md)、独立桌面壳与[概览](pc/01-02-review.md)已随 c170c7d 发布。H5/PWA 由 Antigravity 维护，保留 /desktop。
 - T-14：Codex，`codex/t14-purifier-safety`，基线 `f1e6f75`。2026-12-29 断网专项 90、Python 386、Node 73 通过。与 T-18.1 合并回归通过，发布前未发现运行中的旧加热时段；后续待自然触发验证，见 [交接](handover.md#t-14-净水机控制安全及审计)。
 - T-13：Codex，`codex/t13-unified-scheduler`，基于 `093406f`。2026-12-29 获准发布；定向 101、Python 全量 364、Node 69 通过，未操作真实设备。见 [项目状态](project-status.md#测试覆盖率与门禁现状)。
 - T-11 / T-12 / T-06：Codex，`codex/t11-t12-t06`，基于 T-01 正式提交 `3ed94a9`。Python 351/351、Node 69/69。仅断网模拟场景，不补发旧任务；验收和回退见 [项目状态](project-status.md#测试覆盖率与门禁现状)。

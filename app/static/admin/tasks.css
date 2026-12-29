@@ -1,0 +1,7 @@
+.pc .task-layout {display:grid;align-items:start;grid-template-columns:minmax(315px,1fr) minmax(0,2fr);gap:16px}
+.pc .task-layout .pc-box {grid-template-columns:minmax(0,1fr)}
+.pc .plan-root .plan-tabs {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pc .plan-steps {display:block;max-width:240px;line-height:1.7}
+.pc .plan-root .task-layout .plan-ops {justify-content:flex-start}
+.pc .task-layout .plan-node .pc-btn {justify-self:start}
+@media(max-width:1040px){.pc .task-layout{grid-template-columns:minmax(0,1fr)}}
