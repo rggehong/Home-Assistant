@@ -57,6 +57,7 @@ EXPECTED_ROUTES = [
     ('GET', '/api/automations/capabilities'),
     ('GET', '/api/automations/logs/list'),
     ('GET', '/api/automations/merges'),
+    ('GET', '/api/automations/runs'),
     ('GET', '/api/automations/status/summary'),
     ('GET', '/api/automations/tasks/list'),
     ('GET', '/api/automations/{automation_id}'),

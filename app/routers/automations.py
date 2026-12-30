@@ -159,6 +159,19 @@ async def extend_delayed_task(
     return updated
 
 
+
+@router.get("/api/automations/runs", dependencies=[Depends(auth.require_token)])
+async def query_automation_runs(
+    automation_id: str | None = None,
+    result_code: str | None = None,
+    limit: int = Query(default=40, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    return container.automation_engine.store.list_execution_runs(
+        automation_id=automation_id,
+        result_code=result_code,
+        limit=limit,
+    )
+
 @router.get("/api/automations/logs/list", dependencies=[Depends(auth.require_token)])
 async def query_automation_logs(
     automation_id: str | None = None,

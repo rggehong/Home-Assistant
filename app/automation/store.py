@@ -1132,6 +1132,246 @@ class AutomationStore:
             emit("automation.log", automation_id, automation_id=automation_id, status=status)
         return log_id
 
+
+    def completed_delay_keys_for_latest_execution(self, automation_id: str) -> tuple[str | None, set[str]]:
+        """Return (execution_id, resource_keys) for the latest non-exit execution whose delayed tasks already settled."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT execution_id, status
+                FROM automation_executions
+                WHERE automation_id = ? AND trigger_reason NOT LIKE '退出条件%'
+                ORDER BY started_at DESC
+                LIMIT 1
+                """,
+                (automation_id,),
+            ).fetchone()
+            if not row or row["status"] not in ("completed", "cancelled", "exited"):
+                return None, set()
+            eid = row["execution_id"]
+            task_rows = conn.execute(
+                """
+                SELECT resource_key, action_json, status
+                FROM automation_delayed_tasks
+                WHERE execution_id = ?
+                """,
+                (eid,),
+            ).fetchall()
+            settled_keys: set[str] = set()
+            for tr in task_rows:
+                if tr["status"] not in ("completed", "cancelled"):
+                    continue
+                if tr["resource_key"]:
+                    settled_keys.add(tr["resource_key"])
+                try:
+                    payload = json.loads(tr["action_json"] or "{}")
+                    for act in payload.get("actions") or []:
+                        did = act.get("device_id")
+                        prop = act.get("property") or ("power" if act.get("type") in ("device_on", "device_off") else None)
+                        if did and prop:
+                            settled_keys.add(f"{did}:{prop}")
+                except Exception:
+                    pass
+            return eid, settled_keys
+
+    def list_execution_runs(
+        self,
+        *,
+        automation_id: str | None = None,
+        result_code: str | None = None,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        """Aggregate automation_executions + logs + delayed_tasks into user-friendly per-run summaries."""
+        _RESULT_LABELS = {
+            "running": "执行中",
+            "waiting": "等待执行",
+            "completed": "正常完成",
+            "early_completed": "提前完成",
+            "noop": "无需操作",
+            "manual_override": "手动接管",
+            "partial_failed": "部分失败",
+            "failed": "执行失败",
+        }
+        with self._lock, self._connect() as conn:
+            rule_names = {
+                r["automation_id"]: r["name"]
+                for r in conn.execute("SELECT automation_id, name FROM automations")
+            }
+            clauses = []
+            params: list[Any] = []
+            if automation_id:
+                clauses.append("automation_id = ?")
+                params.append(automation_id)
+            where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+            fetch_limit = max(limit * 3, 60) if result_code else limit
+            exec_rows = conn.execute(
+                f"""
+                SELECT * FROM automation_executions
+                {where}
+                ORDER BY started_at DESC
+                LIMIT ?
+                """,
+                (*params, fetch_limit),
+            ).fetchall()
+            if not exec_rows:
+                return []
+            eids = [r["execution_id"] for r in exec_rows]
+            placeholders = ",".join("?" for _ in eids)
+            log_rows = conn.execute(
+                f"""
+                SELECT * FROM automation_logs
+                WHERE execution_id IN ({placeholders})
+                ORDER BY created_at ASC
+                """,
+                eids,
+            ).fetchall()
+            task_rows = conn.execute(
+                f"""
+                SELECT task_id, execution_id, status, scheduled_at, cancel_reason, resource_key
+                FROM automation_delayed_tasks
+                WHERE execution_id IN ({placeholders})
+                ORDER BY created_at ASC
+                """,
+                eids,
+            ).fetchall()
+
+        logs_by_eid: dict[str, list[dict[str, Any]]] = {}
+        for lr in log_rows:
+            d = dict(lr)
+            try:
+                d["detail"] = json.loads(d.get("detail_json") or "{}")
+            except Exception:
+                d["detail"] = {}
+            logs_by_eid.setdefault(d.get("execution_id") or "", []).append(d)
+
+        tasks_by_eid: dict[str, list[dict[str, Any]]] = {}
+        for tr in task_rows:
+            tasks_by_eid.setdefault(tr["execution_id"] or "", []).append(dict(tr))
+
+        runs: list[dict[str, Any]] = []
+        for er in exec_rows:
+            eid = er["execution_id"]
+            aid = er["automation_id"]
+            raw_status = er["status"] or "completed"
+            elogs = logs_by_eid.get(eid, [])
+            etasks = tasks_by_eid.get(eid, [])
+            codes = [str((lg.get("detail") or {}).get("code") or "") for lg in elogs if (lg.get("detail") or {}).get("code")]
+            has_pending_task = any(t["status"] in ("pending", "running") for t in etasks)
+            has_failed_log = any(lg.get("status") in ("failed", "unconfirmed") for lg in elogs)
+            has_ok_action = any(lg.get("phase") in ("readback", "action") and lg.get("status") == "ok" for lg in elogs)
+
+            if raw_status == "waiting_delay" or has_pending_task:
+                rcode = "waiting"
+            elif raw_status == "running":
+                rcode = "running"
+            elif "manual_override" in codes:
+                rcode = "manual_override"
+            elif raw_status == "failed" or (has_failed_log and not has_ok_action):
+                rcode = "failed"
+            elif has_failed_log and has_ok_action:
+                rcode = "partial_failed"
+            elif raw_status == "exited":
+                rcode = "early_completed"
+            elif raw_status == "skipped" or (
+                raw_status in ("completed", "cancelled")
+                and not has_ok_action
+                and ("already_active" in codes or "missing_owner" in codes or "other_owner" in codes)
+            ):
+                rcode = "noop"
+            else:
+                rcode = "completed"
+
+            if result_code and rcode != result_code:
+                continue
+
+            # Build concise plain-Chinese step timeline
+            steps: list[str] = []
+            issue_reason: str | None = None
+            for lg in elogs:
+                phase = lg.get("phase") or ""
+                st_val = lg.get("status") or ""
+                code = str((lg.get("detail") or {}).get("code") or "")
+                summary = lg.get("summary") or ""
+                if phase == "readback" and code == "claimed":
+                    steps.append("已执行设备动作并确认生效")
+                elif phase == "readback" and code == "released":
+                    steps.append("已自动恢复设备状态并释放控制权")
+                elif phase == "delay_create":
+                    steps.append(summary)
+                elif phase == "delay_cancel":
+                    steps.append("提前结束，已取消待执行延时任务")
+                elif phase == "action" and code == "already_active":
+                    steps.append("设备已处于目标状态，无需重复操作")
+                elif phase == "action" and code == "manual_override":
+                    msg = "检测到您已手动接管设备，保持手动状态"
+                    steps.append(msg)
+                    issue_reason = msg
+                elif phase in ("action", "readback", "exit", "delay_fire") and st_val in ("failed", "unconfirmed"):
+                    steps.append(summary)
+                    if not issue_reason:
+                        issue_reason = summary
+                elif phase == "action" and code == "missing_owner":
+                    msg = "未持有设备控制权，未执行自动恢复"
+                    steps.append(msg)
+                    if not issue_reason:
+                        issue_reason = msg
+
+            if not steps:
+                steps.append(er["trigger_reason"] or _RESULT_LABELS.get(rcode, raw_status))
+
+            duration_sec: float | None = None
+            try:
+                if er["started_at"] and er["finished_at"]:
+                    t0 = datetime.fromisoformat(er["started_at"])
+                    t1 = datetime.fromisoformat(er["finished_at"])
+                    duration_sec = round(max(0.0, (t1 - t0).total_seconds()), 1)
+            except Exception:
+                pass
+
+            try:
+                owned_res = json.loads(er["owned_resources_json"] or "[]")
+            except Exception:
+                owned_res = []
+
+            runs.append({
+                "run_id": eid,
+                "execution_id": eid,
+                "automation_id": aid,
+                "automation_name": rule_names.get(aid) or (elogs[0].get("automation_name") if elogs else aid),
+                "rule_version": er["execution_version"],
+                "trigger_device": er["trigger_device"],
+                "trigger_reason": er["trigger_reason"],
+                "result_code": rcode,
+                "result_label": _RESULT_LABELS.get(rcode, raw_status),
+                "raw_status": raw_status,
+                "started_at": er["started_at"],
+                "finished_at": er["finished_at"],
+                "duration_seconds": duration_sec,
+                "steps": steps,
+                "issue_reason": issue_reason,
+                "details": {
+                    "execution_id": eid,
+                    "rule_version": er["execution_version"],
+                    "reason_codes": list(dict.fromkeys(codes)),
+                    "owned_resources": owned_res,
+                    "delayed_tasks": etasks,
+                    "raw_logs": [
+                        {
+                            "phase": lg.get("phase"),
+                            "status": lg.get("status"),
+                            "summary": lg.get("summary"),
+                            "device_id": lg.get("device_id"),
+                            "detail": lg.get("detail"),
+                            "created_at": lg.get("created_at"),
+                        }
+                        for lg in elogs
+                    ],
+                },
+            })
+            if len(runs) >= limit:
+                break
+        return runs
+
     def query_logs(
         self,
         *,

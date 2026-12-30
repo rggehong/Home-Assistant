@@ -1146,10 +1146,29 @@
       `;
     }
 
+    const RUN_RESULT_META = {
+      running: { label: "执行中", cls: "info" },
+      waiting: { label: "等待执行", cls: "info" },
+      completed: { label: "正常完成", cls: "ok" },
+      early_completed: { label: "提前完成", cls: "ok" },
+      noop: { label: "无需操作", cls: "" },
+      manual_override: { label: "手动接管", cls: "warn" },
+      partial_failed: { label: "部分失败", cls: "warn" },
+      failed: { label: "执行失败", cls: "err" },
+    };
+
+    function fmtDuration(sec) {
+      if (typeof sec !== "number" || !isFinite(sec)) return "";
+      if (sec < 60) return `${Math.round(sec)}秒`;
+      const m = Math.floor(sec / 60);
+      const s = Math.round(sec % 60);
+      return s > 0 ? `${m}分${s}秒` : `${m}分钟`;
+    }
+
     function renderLogsView() {
-      const filtered = logs.filter((l) => {
-        if (logFilter.automation_id && l.automation_id !== logFilter.automation_id) return false;
-        if (logFilter.status && l.status !== logFilter.status) return false;
+      const filtered = logs.filter((r) => {
+        if (logFilter.automation_id && r.automation_id !== logFilter.automation_id) return false;
+        if (logFilter.status && (r.result_code || r.status) !== logFilter.status) return false;
         return true;
       });
       return `
@@ -1159,40 +1178,54 @@
             ${rules.map((r) => `<option value="${esc(r.automation_id)}"${logFilter.automation_id === r.automation_id ? " selected" : ""}>${esc(r.name)}</option>`).join("")}
           </select>
           <select class="auto-select" data-log-filter="status">
-            <option value="">全部状态</option>
-            <option value="ok"${logFilter.status === "ok" ? " selected" : ""}>成功</option>
-            <option value="failed"${logFilter.status === "failed" ? " selected" : ""}>失败</option>
-            <option value="skipped"${logFilter.status === "skipped" ? " selected" : ""}>已跳过</option>
-            <option value="cancelled"${logFilter.status === "cancelled" ? " selected" : ""}>已取消</option>
+            <option value="">全部结果</option>
+            <option value="completed"${logFilter.status === "completed" ? " selected" : ""}>正常完成</option>
+            <option value="early_completed"${logFilter.status === "early_completed" ? " selected" : ""}>提前完成</option>
+            <option value="waiting"${logFilter.status === "waiting" ? " selected" : ""}>等待执行</option>
+            <option value="noop"${logFilter.status === "noop" ? " selected" : ""}>无需操作</option>
+            <option value="manual_override"${logFilter.status === "manual_override" ? " selected" : ""}>手动接管</option>
+            <option value="partial_failed"${logFilter.status === "partial_failed" ? " selected" : ""}>部分失败</option>
+            <option value="failed"${logFilter.status === "failed" ? " selected" : ""}>执行失败</option>
           </select>
         </div>
         ${
           filtered.length
             ? `<div class="auto-list">${filtered
-                .map((l) => {
-                  const st = STATUS_META[l.status] || { label: l.status || "记录", cls: "" };
-                  const friendly = (l.status === "failed" || l.status === "skipped") ? humanizeFailureText(l.summary) : null;
+                .map((r) => {
+                  const rcode = r.result_code || "completed";
+                  const st = RUN_RESULT_META[rcode] || { label: r.result_label || rcode, cls: "" };
+                  const dur = fmtDuration(r.duration_seconds);
+                  const steps = Array.isArray(r.steps) ? r.steps : [];
+                  const det = r.details || {};
+                  const rawLogs = Array.isArray(det.raw_logs) ? det.raw_logs : [];
                   return `
-                    <article class="auto-card" style="padding:11px 13px;gap:5px">
+                    <article class="auto-card" style="padding:11px 13px;gap:6px">
                       <div class="auto-card-head">
-                        <strong style="font-size:13px">${esc(l.automation_name || l.automation_id)}</strong>
-                        <span class="auto-badge ${st.cls}">${esc(st.label)}</span>
+                        <strong style="font-size:13px">${esc(r.automation_name || r.automation_id)}</strong>
+                        <span class="auto-badge ${st.cls}">${esc(r.result_label || st.label)}</span>
                       </div>
                       <div class="auto-badges">
-                        <span class="auto-badge">${esc(PHASE_LABELS[l.phase] || l.phase)}</span>
-                        ${l.device_id ? `<span class="auto-badge">${esc(deviceName(l.device_id))}</span>` : ""}
-                        <span class="auto-hint">${esc(fmtTime(l.created_at))}</span>
+                        <span class="auto-hint">${esc(fmtTime(r.started_at))}</span>
+                        ${dur ? `<span class="auto-badge">耗时 ${esc(dur)}</span>` : ""}
                       </div>
                       <div class="auto-nl-summary" style="font-size:12px">
-                        ${friendly ? `<strong>${esc(friendly.title)}</strong>：${esc(friendly.reason)}<div class="auto-hint" style="margin-top:3px">建议：${esc(friendly.suggestion)}</div>` : esc(l.summary)}
+                        ${steps.map((s) => `<div>• ${esc(s)}</div>`).join("")}
+                        ${r.issue_reason ? `<div class="auto-hint" style="margin-top:3px;color:var(--warn,#d97706)">提示：${esc(r.issue_reason)}</div>` : ""}
                       </div>
-                      ${friendly ? `<div class="auto-hint">${esc(l.summary)}</div>` : ""}
-                      <div class="auto-hint auto-log-detail">${esc(global.SceneEditor.logText(l))}</div>
+                      <details class="auto-details">
+                        <summary class="auto-hint" style="cursor:pointer;font-size:11px">展开执行详情（${esc(r.run_id || "")} · v${esc(r.rule_version || 1)}）</summary>
+                        <div class="auto-hint auto-log-detail" style="margin-top:4px;font-size:11px;line-height:1.5">
+                          <div>执行编号：${esc(det.execution_id || r.run_id || "-")} · 规则版本：v${esc(det.rule_version || r.rule_version || 1)}</div>
+                          ${det.reason_codes && det.reason_codes.length ? `<div>原因码：${esc(det.reason_codes.join(", "))}</div>` : ""}
+                          ${det.owned_resources && det.owned_resources.length ? `<div>控制权资源：${esc(det.owned_resources.join(", "))}</div>` : ""}
+                          ${rawLogs.map((lg) => `<div>[${esc(fmtTime(lg.created_at))}] ${esc(PHASE_LABELS[lg.phase] || lg.phase)} · ${esc(lg.summary || "")}</div>`).join("")}
+                        </div>
+                      </details>
                     </article>
                   `;
                 })
                 .join("")}</div>`
-            : `<div class="auto-empty"><strong>暂无执行日志</strong><span class="auto-hint">规则触发、条件跳过、手动优先移交与设备回读都会完整记录</span></div>`
+            : `<div class="auto-empty"><strong>暂无执行记录</strong><span class="auto-hint">每次场景触发、延时恢复、提前结束与手动接管都会按完整轮次聚合记录</span></div>`
         }
       `;
     }
@@ -1763,7 +1796,7 @@
 
     async function loadLogs() {
       try {
-        logs = await api("/api/automations/logs/list?limit=100", { headers: headers ? headers() : {} });
+        logs = await api("/api/automations/runs?limit=40", { headers: headers ? headers() : {} });
       } catch {
         logs = [];
       }

@@ -36,6 +36,7 @@ class AutomationEngine:
         self._edges = {}
         self._generations = {}
         self._device_states: dict[str, dict[str, Any]] = {}
+        self._last_online_states: dict[str, dict[str, Any]] = {}
         self._state_since: dict[tuple[str, str], float] = {}
         self._rule_locks: dict[str, asyncio.Lock] = {}
         self._last_rule_fire: dict[str, float] = {}
@@ -111,6 +112,8 @@ class AutomationEngine:
             for k, v in clean_new.items():
                 self._state_since[(device_id, k)] = mono
             self._device_states[device_id] = clean_new
+            if clean_new.get("online") is not False:
+                self._last_online_states[device_id] = dict(clean_new)
             # First baseline observation does not fire spurious transition events
             return []
 
@@ -119,6 +122,17 @@ class AutomationEngine:
                 changed_fields.append(k)
                 self._state_since[(device_id, k)] = mono
         self._device_states[device_id] = clean_new
+
+        # If a polled device transiently went offline (missing props) and recovered online
+        # with the exact same pre-offline state, compare against last online state to avoid
+        # spurious on_enter_only rising-edge retriggers.
+        effective_prev = prev_state
+        if prev_state.get("online") is False and clean_new.get("online") is True:
+            last_online = self._last_online_states.get(device_id)
+            if last_online:
+                effective_prev = last_online
+        if clean_new.get("online") is not False:
+            self._last_online_states[device_id] = dict(clean_new)
 
         if not changed_fields:
             return []  # Strict dedup: repeated identical reports never re-trigger
@@ -134,7 +148,7 @@ class AutomationEngine:
                 self._evaluate_rule_for_event(
                     rule=rule,
                     device_id=device_id,
-                    prev_state=prev_state,
+                    prev_state=effective_prev,
                     new_state=clean_new,
                     changed_fields=changed_fields,
                     source=source,
@@ -476,6 +490,8 @@ class AutomationEngine:
                     return log("manual_override", "用户已经手动接管，不再恢复")
                 if label == "other":
                     return log("other_owner", "其他规则已接管，不再恢复")
+                if label == "none" and key in (ctx.get("settled_delay_keys") or set()):
+                    return
                 if label != "automation" or owner["execution_version"] != version:
                     return log("missing_owner", "未获得本版本的控制权，不恢复设备")
                 if ctx.get("delayed") and owner["execution_id"] != eid:
@@ -758,6 +774,10 @@ class AutomationEngine:
                 prop = act.get("property")
                 follow_actions = act.get("then_actions") or []
                 rk = resource_key_for(dev_id, prop, "device_set_value") if dev_id else None
+                if follow_actions and all(fa.get("require_ownership") for fa in follow_actions):
+                    follow_keys = set(action_keys(follow_actions)) | ({rk} if rk else set())
+                    if follow_keys and not any(owner_label(self.store.get_ownership(k), aid) == "automation" for k in follow_keys):
+                        continue
                 task = self.store.create_delayed_task(
                     automation_id=aid,
                     execution_id=exec_id,
@@ -891,6 +911,16 @@ class AutomationEngine:
         stamps = {k: self.fences.changes[k] for k in action_keys(exit_cfg.get("actions") or [])}
 
         async with self._rule_lock(aid):
+            pending_tasks = self.store.list_delayed_tasks(automation_id=aid, status="pending", limit=20)
+            exit_actions = exit_cfg.get("actions") or []
+            _, settled_delay_keys = self.store.completed_delay_keys_for_latest_execution(aid)
+            if not pending_tasks and exit_actions and settled_delay_keys:
+                all_guarded = all(a.get("require_ownership") for a in exit_actions)
+                exit_keys = list(action_keys(exit_actions))
+                any_owned = any(owner_label(self.store.get_ownership(k), aid) == "automation" for k in exit_keys)
+                if all_guarded and exit_keys and not any_owned and all(k in settled_delay_keys for k in exit_keys):
+                    return {"automation_id": aid, "status": "already_completed", "reason": "delay_already_completed"}
+
             if exit_cfg.get("verify_real_state", True) and self._main:
                 verified = await read_device_state(device_id, self._main, force=True)
                 if (self._edges.get(key, 0) != edge[1] or verified.get("_unverified") or verified.get("stale")
@@ -959,6 +989,7 @@ class AutomationEngine:
                 "execution_version": exec_ver,
                 "exit_trigger": exit_trigger, "stamps": stamps, "edge": edge, "source": "exit:" + source,
                 "owned_resources": [],
+                "settled_delay_keys": settled_delay_keys,
                 "had_failure": False,
                 "had_delay": False,
                 "now_local": now_local,
@@ -1019,6 +1050,13 @@ class AutomationEngine:
 
     async def execute_delayed_task(self, task_id: str) -> dict[str, Any]:
         """Idempotently execute a due persistent delayed task with version & ownership checks."""
+        task = self.store.get_delayed_task(task_id)
+        if not task or task["status"] != "pending":
+            return {"task_id": task_id, "status": "skipped", "reason": "not_pending"}
+        async with self._rule_lock(task["automation_id"]):
+            return await self._execute_delayed_task_locked(task_id)
+
+    async def _execute_delayed_task_locked(self, task_id: str) -> dict[str, Any]:
         task = self.store.get_delayed_task(task_id)
         if not task or task["status"] != "pending":
             return {"task_id": task_id, "status": "skipped", "reason": "not_pending"}
