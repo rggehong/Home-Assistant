@@ -407,3 +407,61 @@ class CameraPrivacy(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.state["privacy_revision"], before["privacy_revision"] + 1)
         self.assertEqual(self.writes, [1])
         self.assertEqual(reads, 2)
+
+
+class RuleDiagnosticsPolishTests(unittest.TestCase):
+    def test_rule_diagnostics_friendly_name_and_no_stale_skip(self):
+        from app.automation.engine import AutomationEngine
+
+        class FakeStore:
+            def __init__(self, logs):
+                self._logs = logs
+
+            def query_logs(self, automation_id=None, limit=30):
+                return self._logs
+
+            def list_delayed_tasks(self, automation_id=None, status=None, limit=20):
+                return []
+
+            def list_ownership(self):
+                return []
+
+        # Case 1: Latest run is ok -> stale older skip_reason must NOT appear
+        eng = AutomationEngine()
+        eng.store = FakeStore([
+            {"phase": "readback", "status": "ok", "summary": "设备状态变化已确认，本规则取得控制权", "detail": {}, "created_at": "2026-12-30T21:00:00+08:00"},
+            {"phase": "action", "status": "skipped", "summary": "设备已处于目标状态，无需重复操作", "detail": {"code": "already_active"}, "created_at": "2026-12-30T20:00:00+08:00"},
+        ])
+        eng._device_states = {"opple": {"online": True, "power": True}}
+        rule = {
+            "automation_id": "auto_test_1",
+            "version": 1,
+            "triggers": [{"device_id": "opple"}],
+            "actions": [],
+            "exit_conditions": {"actions": []},
+            "last_status": "ok",
+        }
+        diag = eng.rule_diagnostics(rule)
+        self.assertEqual(diag["latest_device_state_text"], "欧普照明: 已开启")
+        self.assertIsNone(diag["skip_reason"])
+        self.assertIn("已确认", diag["last_result_text"])
+
+        # Case 2: Exit wrapper skipped + specific action skipped -> prefer specific code
+        eng2 = AutomationEngine()
+        eng2.store = FakeStore([
+            {"phase": "exit", "status": "skipped", "summary": "退出动作有跳过项，请查看具体原因", "detail": {}, "created_at": "2026-12-30T21:05:00+08:00"},
+            {"phase": "action", "status": "skipped", "summary": "未持有控制权", "detail": {"code": "missing_owner"}, "created_at": "2026-12-30T21:05:00+08:00"},
+        ])
+        eng2._device_states = {"aupu": {"online": True, "mode_name": "待机"}}
+        rule2 = {
+            "automation_id": "auto_test_2",
+            "version": 1,
+            "triggers": [{"device_id": "aupu"}],
+            "actions": [],
+            "exit_conditions": {"actions": []},
+            "last_status": "skipped",
+        }
+        diag2 = eng2.rule_diagnostics(rule2)
+        self.assertEqual(diag2["latest_device_state_text"], "奥普浴霸: 待机")
+        self.assertEqual(diag2["skip_reason"], "本场景未持有设备控制权，暂未执行自动恢复")
+        self.assertEqual(diag2["last_result_text"], "本场景未持有设备控制权，暂未执行自动恢复")

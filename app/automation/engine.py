@@ -1432,6 +1432,18 @@ class AutomationEngine:
         skip_reason = None
         restore_failure_reason = None
 
+        def _skip_text(code: str, summary: str) -> str:
+            if code == "missing_owner":
+                return "本场景未持有设备控制权，暂未执行自动恢复"
+            if code == "manual_override":
+                return "检测到您已手动接管设备，本次保持现状"
+            if code == "already_active":
+                return "设备已处于目标状态，无需重复操作"
+            return summary
+
+        _generic_exit_skip = "退出动作有跳过项"
+        latest_run_settled = False
+        fallback_skip: str | None = None
         for entry in logs:
             phase = entry.get("phase") or ""
             status = entry.get("status") or ""
@@ -1441,25 +1453,39 @@ class AutomationEngine:
             if last_exited_at is None and phase == "exit":
                 last_exited_at = entry.get("created_at")
             if not last_result_text and phase in ("readback", "action", "exit", "trigger"):
-                last_result_text = summary
-            if skip_reason is None and status == "skipped" and phase in ("action", "exit", "condition"):
-                if code == "missing_owner":
-                    skip_reason = "本场景未持有设备控制权，暂未执行自动恢复"
-                elif code == "manual_override":
-                    skip_reason = "检测到您已手动接管设备，本次保持现状"
-                elif code == "already_active":
-                    skip_reason = "设备已处于目标状态，无需重复操作"
-                elif summary:
-                    skip_reason = summary
-            if restore_failure_reason is None and status in ("failed", "unconfirmed") and phase in ("readback", "action", "exit"):
-                if code == "restore_failed":
-                    restore_failure_reason = summary or "自动恢复未确认，请检查设备连接"
-                elif code == "unconfirmed":
-                    restore_failure_reason = "指令已发送但未确认真实状态，未取得控制权"
-                elif code in ("offline", "unknown"):
-                    restore_failure_reason = summary or "未获取到有效设备状态，暂未执行操作"
+                if not (phase == "exit" and status == "skipped" and _generic_exit_skip in summary):
+                    last_result_text = _skip_text(code, summary) if status == "skipped" else summary
+            if not latest_run_settled:
+                if status == "ok" and phase in ("readback", "action", "exit"):
+                    latest_run_settled = True
+                elif skip_reason is None and status == "skipped" and phase in ("action", "exit", "condition"):
+                    if phase == "exit" and not code and _generic_exit_skip in summary:
+                        if fallback_skip is None:
+                            fallback_skip = summary
+                    else:
+                        skip_reason = _skip_text(code, summary)
+                elif restore_failure_reason is None and status in ("failed", "unconfirmed") and phase in ("readback", "action", "exit"):
+                    if code == "restore_failed":
+                        restore_failure_reason = summary or "自动恢复未确认，请检查设备连接"
+                    elif code == "unconfirmed":
+                        restore_failure_reason = "指令已发送但未确认真实状态，未取得控制权"
+                    elif code in ("offline", "unknown"):
+                        restore_failure_reason = summary or "未获取到有效设备状态，暂未执行操作"
+        if skip_reason is None and fallback_skip is not None:
+            skip_reason = fallback_skip
+        if not last_result_text and skip_reason:
+            last_result_text = skip_reason
 
         # Summarize latest known trigger device state in plain Chinese
+        _friendly_names = {
+            "opple": "欧普照明",
+            "aupu": "奥普浴霸",
+            "water-heater": "海尔热水器",
+            "purifier": "净水机",
+            "tv": "海信电视",
+            "ezviz:cam-living": "客厅摄像头",
+            "ezviz:cam-bedroom": "卧室摄像头",
+        }
         trig_devices = []
         for t in (rule.get("triggers") or []):
             did = t.get("device_id")
@@ -1470,15 +1496,16 @@ class AutomationEngine:
         for did in trig_devices:
             st = self._device_states.get(did)
             if isinstance(st, dict) and st:
+                label = str(st.get("name") or _friendly_names.get(did) or did)
                 latest_device_state[did] = {
                     k: v for k, v in st.items() if k in ("online", "power", "mode", "mode_name", "privacy_mask")
                 }
                 if st.get("online") is False:
-                    state_parts.append(f"{did}: 离线")
+                    state_parts.append(f"{label}: 离线")
                 elif "mode_name" in st and st.get("mode_name"):
-                    state_parts.append(f"{did}: {st['mode_name']}")
+                    state_parts.append(f"{label}: {st['mode_name']}")
                 elif "power" in st and isinstance(st.get("power"), bool):
-                    state_parts.append(f"{did}: {'已开启' if st['power'] else '已关闭'}")
+                    state_parts.append(f"{label}: {'已开启' if st['power'] else '已关闭'}")
 
         if is_owned_by_rule:
             ownership_status = "automation"

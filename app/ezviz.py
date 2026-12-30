@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import base64
 import contextlib
 import hashlib
@@ -240,6 +241,10 @@ class EzvizService:
                     summary=f"{name} 已{'开启镜头遮蔽（隐私模式）' if enabled else '关闭镜头遮蔽'}",
                     source="control", raw={"privacy_mask": enabled},
                 )
+                if enabled:
+                    self.stop_camera_streams(camera_id)
+                    with contextlib.suppress(Exception):
+                        await self.playback.stop_camera_sessions(camera_id, reason="privacy_enabled")
                 return result
             # Only retry readback when cloud still reports the pre-transition boolean (eventual consistency lag).
             if idx + 1 >= len(delays):
@@ -272,11 +277,11 @@ class EzvizService:
         self._bg_task = None
         await self.cloud.stop_all_watchdogs()
         await self.playback.shutdown()
-        for proc in list(self._active_streams):
-            if proc.returncode is None:
-                with contextlib.suppress(Exception):
-                    proc.terminate()
+        procs = list(self._active_streams)
+        for proc in procs:
+            await self._reap_process(proc, timeout=2.0)
         self._active_streams.clear()
+        self._active_by_key.clear()
 
     async def _verified(self, camera: CameraConfig, *, use_cache: bool = False) -> CameraConfig:
         if use_cache:
@@ -307,11 +312,55 @@ class EzvizService:
         if self.cloud.is_privacy_enabled(camera_id):
             raise PermissionError("镜头遮蔽已开启或状态未确认，已暂停视频画面")
 
+    STREAM_READ_TIMEOUT = 15.0
+
+    @staticmethod
+    def _force_kill_process(proc: asyncio.subprocess.Process) -> None:
+        if proc.returncode is None:
+            with contextlib.suppress(Exception):
+                proc.kill()
+
+    def _schedule_force_kill(self, proc: asyncio.subprocess.Process, delay: float = 2.0) -> None:
+        if proc.returncode is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            loop.call_later(delay, self._force_kill_process, proc)
+        except RuntimeError:
+            self._force_kill_process(proc)
+
+    async def _reap_process(self, proc: asyncio.subprocess.Process, *, timeout: float = 2.0) -> None:
+        if proc.returncode is None:
+            with contextlib.suppress(Exception):
+                proc.terminate()
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=timeout)
+            except BaseException:
+                self._force_kill_process(proc)
+                exc_val = sys.exc_info()[1]
+                if isinstance(exc_val, (asyncio.TimeoutError, TimeoutError, Exception)):
+                    with contextlib.suppress(BaseException):
+                        await asyncio.wait_for(proc.wait(), timeout=1.0)
+                else:
+                    raise
+
+    def stop_camera_streams(self, camera_id: str) -> int:
+        stopped = 0
+        for key, proc in list(self._active_by_key.items()):
+            if key[0] == camera_id and proc.returncode is None:
+                with contextlib.suppress(Exception):
+                    proc.terminate()
+                self._schedule_force_kill(proc, delay=2.0)
+                stopped += 1
+        return stopped
+
     def _register_stream(self, key: tuple[str, str], proc: asyncio.subprocess.Process) -> None:
         old = self._active_by_key.get(key)
         if old and old is not proc and old.returncode is None:
             with contextlib.suppress(Exception):
                 old.terminate()
+            self._schedule_force_kill(old, delay=2.0)
         self._active_by_key[key] = proc
         self._active_streams.add(proc)
 
@@ -342,16 +391,21 @@ class EzvizService:
         self._register_stream(skey, process)
         try:
             assert process.stdout is not None
-            while chunk := await process.stdout.read(64 * 1024):
-                if self.cloud.is_privacy_enabled(camera_id):
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(
+                        process.stdout.read(64 * 1024), timeout=self.STREAM_READ_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    break
+                if not chunk or self.cloud.is_privacy_enabled(camera_id):
                     break
                 yield chunk
         finally:
-            self._unregister_stream(skey, process)
-            if process.returncode is None:
-                process.terminate()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(process.wait(), timeout=5)
+            try:
+                await self._reap_process(process, timeout=2.0)
+            finally:
+                self._unregister_stream(skey, process)
 
     async def audio_stream(self, camera_id: str):
         """Ultra-low-latency live MP3 audio stream from local RTSP /ch1/sub (TTFB ~350ms)."""
@@ -389,16 +443,21 @@ class EzvizService:
         self._register_stream(skey, process)
         try:
             assert process.stdout is not None
-            while chunk := await process.stdout.read(2048):
-                if self.cloud.is_privacy_enabled(camera_id):
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(
+                        process.stdout.read(2048), timeout=self.STREAM_READ_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    break
+                if not chunk or self.cloud.is_privacy_enabled(camera_id):
                     break
                 yield chunk
         finally:
-            self._unregister_stream(skey, process)
-            if process.returncode is None:
-                process.terminate()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(process.wait(), timeout=5)
+            try:
+                await self._reap_process(process, timeout=2.0)
+            finally:
+                self._unregister_stream(skey, process)
 
     async def probe_stream_info(self, camera_id: str, quality: str = "sub") -> dict[str, object]:
         """Read-only ffprobe of real video/audio codec & resolution (cached 5 min, zero credentials leaked)."""
@@ -490,19 +549,25 @@ class EzvizService:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        self._active_streams.add(process)
+        skey = (camera_id, "fmp4")
+        self._register_stream(skey, process)
         try:
             assert process.stdout is not None
-            while chunk := await process.stdout.read(64 * 1024):
-                if self.cloud.is_privacy_enabled(camera_id):
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(
+                        process.stdout.read(64 * 1024), timeout=self.STREAM_READ_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    break
+                if not chunk or self.cloud.is_privacy_enabled(camera_id):
                     break
                 yield chunk
         finally:
-            self._active_streams.discard(process)
-            if process.returncode is None:
-                process.terminate()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(process.wait(), timeout=5)
+            try:
+                await self._reap_process(process, timeout=2.0)
+            finally:
+                self._unregister_stream(skey, process)
 
     def _get_camera(self, camera_id: str) -> CameraConfig:
         for camera in self.cameras:

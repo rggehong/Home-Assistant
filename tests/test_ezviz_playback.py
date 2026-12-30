@@ -144,13 +144,16 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx2.exception.status_code, 403)
 
         # Session media file route enforces per-camera ownership via session_owner()
-        with patch.object(container.ezviz.playback, "session_owner", return_value="cam-bedroom"):
-            admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
-            admin_policy.authorize(make_req("DELETE", "/api/ezviz/playback/sessions/{session_id}", {"session_id": "a" * 24}), pb_actor)
-        with patch.object(container.ezviz.playback, "session_owner", return_value="cam-living"):
-            with self.assertRaises(HTTPException) as ctx3:
+        from types import SimpleNamespace
+        stub_ezviz = container.ezviz or SimpleNamespace(playback=SimpleNamespace(session_owner=lambda sid: None))
+        with patch.object(container, "ezviz", stub_ezviz):
+            with patch.object(stub_ezviz.playback, "session_owner", return_value="cam-bedroom"):
                 admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
-            self.assertEqual(ctx3.exception.status_code, 403)
+                admin_policy.authorize(make_req("DELETE", "/api/ezviz/playback/sessions/{session_id}", {"session_id": "a" * 24}), pb_actor)
+            with patch.object(stub_ezviz.playback, "session_owner", return_value="cam-living"):
+                with self.assertRaises(HTTPException) as ctx3:
+                    admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
+                self.assertEqual(ctx3.exception.status_code, 403)
 
     async def test_9048_slate_detection_on_single_ffmpeg_stderr_and_zero_double_pull(self):
         from app.ezviz_cloud import EzvizCloudError
@@ -237,6 +240,73 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(spawned[-1].returncode, 0)
             self.assertEqual(list(mgr.temp_root.iterdir()), [])
         await mgr.shutdown()
+
+
+
+class LiveStreamReaperTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reap_process_falls_back_to_kill_on_stubborn_ffmpeg(self):
+        from app.ezviz import EzvizService
+
+        class StubbornProc:
+            def __init__(self):
+                self.returncode = None
+                self.terminated = False
+                self.killed = False
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.killed = True
+                self.returncode = -9
+
+            async def wait(self):
+                while self.returncode is None:
+                    await asyncio.sleep(0.05)
+                return self.returncode
+
+        svc = EzvizService()
+        proc = StubbornProc()
+        svc._register_stream(("cam-living", "video"), proc)
+        await svc._reap_process(proc, timeout=0.05)
+        svc._unregister_stream(("cam-living", "video"), proc)
+
+        self.assertTrue(proc.terminated)
+        self.assertTrue(proc.killed)
+        self.assertEqual(proc.returncode, -9)
+        self.assertEqual(len(svc._active_by_key), 0)
+        self.assertEqual(len(svc._active_streams), 0)
+
+    async def test_stop_camera_streams_terminates_matching_camera_only(self):
+        from app.ezviz import EzvizService
+
+        class DummyProc:
+            def __init__(self):
+                self.returncode = None
+                self.terminated = False
+                self.killed = False
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.killed = True
+                self.returncode = -9
+
+        svc = EzvizService()
+        p1 = DummyProc()
+        p2 = DummyProc()
+        svc._register_stream(("cam-living", "video"), p1)
+        svc._register_stream(("cam-bedroom", "video"), p2)
+
+        stopped = svc.stop_camera_streams("cam-living")
+        self.assertEqual(stopped, 1)
+        self.assertTrue(p1.terminated)
+        self.assertFalse(p2.terminated)
+        # Clean up p2
+        p1.returncode = 0
+        p2.returncode = 0
+
 
 if __name__ == "__main__":
     unittest.main()
