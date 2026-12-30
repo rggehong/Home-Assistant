@@ -502,10 +502,14 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     // 6. Aupu Bath Heater (/api/aupu uses `mode_name` and `light`)
     const aupu = snapshot.aupu || model.aupu;
     const aupuOnline = Boolean(aupu && aupu.online);
-    const aupuModeOn = aupuOnline && aupu.mode != null && aupu.mode !== 0;
+    const aupuModeNum = aupuOnline ? Number(aupu.mode || 0) : 0;
+    const aupuModeOn = aupuOnline && aupuModeNum !== 0;
     const aupuLightOn = aupuOnline && Boolean(aupu.light);
     const aupuActive = aupuModeOn || aupuLightOn;
     const aupuSum = buildDeviceTelemetrySummary("aupu", aupu);
+    const whNow = snapshot.waterHeater || model.waterHeater;
+    const whLinkActive = Boolean(aupuOnline && (aupuModeNum === 1 || aupuModeNum === 2) && whNow && whNow.online && (whNow.preheat || whNow.zero_cold));
+    const aupuStateText = whLinkActive ? `${aupu.mode_name || "暖风"} · 零冷水联动` : aupuSum.text;
     tiles.push({
       key: "aupu",
       name: "奥普浴霸",
@@ -515,10 +519,15 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
       tone: aupuActive ? "warm" : "neutral",
       online: aupu ? aupuOnline : true,
       on: aupuActive,
-      stateText: aupuSum.text,
+      stateText: aupuStateText,
       alert: aupuSum.alert,
       canQuickToggle: false,
       actionView: "aupu",
+      aupuQuickPills: aupuOnline ? [
+        { id: "bath", label: "洗澡", active: aupuModeNum === 2 && aupuLightOn },
+        { id: "dry", label: "干燥", active: aupuModeNum === 5 },
+        { id: "leave", label: "全关", active: aupuModeNum === 0 && !aupuLightOn },
+      ] : null,
     });
 
     // 8. Hotata Drying Rack (Never background-polled to protect official app session)
@@ -832,6 +841,11 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
                   <span>${esc(isBusy ? "执行中…" : t.stateText)}</span>
                 </span>
               </div>
+              ${t.aupuQuickPills ? `
+                <div class="hd-aupu-pills" role="group" aria-label="浴霸快捷场景">
+                  ${t.aupuQuickPills.map((p) => `<button type="button" class="hd-aupu-pill${p.active ? " is-active" : ""}" data-hd-aupu-scene="${esc(p.id)}" ${isBusy ? "disabled" : ""}>${esc(p.label)}</button>`).join("")}
+                </div>
+              ` : ""}
             </article>
           `;
         }).join("")
@@ -914,6 +928,45 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
         e.stopPropagation();
         const tile = tiles.find((item) => item.key === btn.dataset.hdToggle);
         if (tile) quickToggle(tile);
+      });
+    });
+
+    container.querySelectorAll("[data-hd-aupu-scene]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sc = btn.dataset.hdAupuScene;
+        if (!sc || busyKeys.has("aupu")) return;
+        busyKeys.add("aupu");
+        render();
+        try {
+          let url = "/api/aupu/command";
+          let body = { mode: 0, light: false };
+          let msg = "浴霸已全部关闭";
+          if (sc === "bath") {
+            body = { mode: 2, light: true };
+            msg = "已开启准备洗澡（强暖风 + 主照明）";
+          } else if (sc === "dry") {
+            url = "/api/aupu/timed-mode";
+            body = { mode: 5, light: false, minutes: 30 };
+            msg = "已开启干燥 30 分钟，到时自动关闭";
+          }
+          const res = await api(url, {
+            method: "POST",
+            headers: headers(true),
+            body: JSON.stringify(body),
+          });
+          const dev = (res && res.device) ? res.device : res;
+          if (dev) {
+            snapshot.aupu = dev;
+            model.aupu = dev;
+          }
+          showToast(msg);
+        } catch (err) {
+          showToast(err && err.message ? err.message : "浴霸操作失败");
+        } finally {
+          busyKeys.delete("aupu");
+          render();
+        }
       });
     });
 

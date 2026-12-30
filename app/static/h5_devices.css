@@ -3586,3 +3586,44 @@ body[data-view="schedule"] #scheduleView {
   line-height: 1.3;
   color: var(--app-muted);
 }
+
+
+/* Home Dashboard Aupu Quick Scene Pills */
+.hd-aupu-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.hd-aupu-pill {
+  border: 0.5px solid var(--app-sep);
+  background: var(--app-surface, rgba(255, 255, 255, 0.72));
+  color: var(--app-ink);
+  border-radius: 999px;
+  padding: 4px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  min-height: 26px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hd-aupu-pill:active {
+  transform: scale(0.96);
+}
+
+.hd-aupu-pill.is-active {
+  background: var(--dev-heat-soft);
+  border-color: rgba(204, 122, 52, 0.45);
+  color: var(--dev-heat);
+  font-weight: 600;
+}
+
+.hd-aupu-pill[data-hd-aupu-scene="leave"].is-active {
+  background: var(--app-inset);
+  border-color: var(--app-sep);
+  color: var(--app-muted);
+}
