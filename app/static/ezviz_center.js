@@ -163,9 +163,10 @@
     }
     const sid = state.pbSessionId;
     state.pbSessionId = null;
+    let stopPromise = Promise.resolve();
     if (sid) {
       try {
-        fetch(`/api/ezviz/playback/sessions/${encodeURIComponent(sid)}`, {
+        stopPromise = fetch(`/api/ezviz/playback/sessions/${encodeURIComponent(sid)}`, {
           method: "DELETE",
           credentials: "same-origin",
           keepalive: true,
@@ -176,6 +177,7 @@
       state.pbLoading = false;
       state.pbStatusText = "";
     }
+    return stopPromise;
   }
 
   function backStack() {
@@ -2226,7 +2228,8 @@
       }
       const reqToken = ++state.pbReqSeq;
       state.pbActiveSeg = { start_time: startTime, stop_time: stopTime };
-      stopPlaybackSession({ keepUi: true });
+      await stopPlaybackSession({ keepUi: true });
+      if (reqToken !== state.pbReqSeq) return;
       state.pbLoading = true;
       setOverlay("正在加载历史录像…", { show: true });
       try {

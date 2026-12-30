@@ -73,6 +73,7 @@ class PlaybackSession:
     started_at_str: str = field(default_factory=_iso_cst)
     created_at: float = field(default_factory=time.monotonic)
     last_access: float = field(default_factory=time.monotonic)
+    transport: str = "cloud_hls"
     exit_reason: str = ""
 
 
@@ -194,6 +195,7 @@ class PlaybackSessionManager:
         start_time: str,
         stop_time: str,
         source: str = "local",
+        transport: str | None = None,
     ) -> dict[str, Any]:
         """Start (or reuse) a SINGLE-CONNECTION on-demand H.264+AAC HLS transcoding session."""
         async with self._start_lock:
@@ -218,6 +220,7 @@ class PlaybackSessionManager:
                             "stop_time": stop_time,
                             "codec": "h264+aac",
                             "mode": "compat_hls",
+                            "transport": sess.transport,
                             "hls_url": f"/api/ezviz/playback/sessions/{sess.session_id}/index.m3u8",
                         }
 
@@ -240,14 +243,23 @@ class PlaybackSessionManager:
             playlist = work_dir / "index.m3u8"
             seg_pattern = str(work_dir / "seg_%05d.ts")
 
+            is_rtsp = source_url.lower().startswith("rtsp://")
+            resolved_transport = transport or ("local_rtsp" if is_rtsp else "cloud_hls")
+            input_flags = (
+                ["-rtsp_transport", "tcp", "-rw_timeout", "15000000"]
+                if is_rtsp
+                else [
+                    "-rw_timeout", "15000000",
+                    "-reconnect", "1",
+                    "-reconnect_streamed", "1",
+                    "-reconnect_delay_max", "3",
+                ]
+            )
             cmd = [
                 "ffmpeg",
                 "-hide_banner",
                 "-loglevel", "info",
-                "-rw_timeout", "15000000",
-                "-reconnect", "1",
-                "-reconnect_streamed", "1",
-                "-reconnect_delay_max", "3",
+                *input_flags,
                 "-i", source_url,
                 "-map", "0:v:0",
                 "-map", "0:a:0?",
@@ -314,16 +326,18 @@ class PlaybackSessionManager:
                 work_dir=work_dir,
                 process=proc,
                 stderr_task=stderr_task,
+                transport=resolved_transport,
             )
             async with self._lock:
                 self._sessions[sid] = sess
             self._ensure_reaper()
 
-            deadline = time.monotonic() + self.STARTUP_WAIT_SEC
+            startup_budget = 8.0 if is_rtsp else self.STARTUP_WAIT_SEC
+            deadline = time.monotonic() + startup_budget
             ready = False
             slate_info = None
             while time.monotonic() < deadline:
-                if header_done.is_set() and header_lines:
+                if not is_rtsp and header_done.is_set() and header_lines:
                     slate_info = _detect_slate_from_stderr(header_lines)
                     if slate_info:
                         break
@@ -331,7 +345,7 @@ class PlaybackSessionManager:
                     try:
                         content = playlist.read_text(encoding="utf-8", errors="ignore")
                         if "seg_" in content and ".ts" in content:
-                            if header_lines:
+                            if not is_rtsp and header_lines:
                                 slate_info = _detect_slate_from_stderr(header_lines)
                             ready = not bool(slate_info)
                             break
@@ -357,7 +371,7 @@ class PlaybackSessionManager:
                 await self.stop_session(sid, reason="startup_timeout_or_empty")
                 raise EzvizCloudError("当前时间段暂无可播放录像或转码初始化超时", code="PLAYBACK_INIT_FAILED", status_code=502)
 
-            logger.info("playback session started (single upstream): sid=%s camera=%s source=%s", sid[:8], camera_id, source)
+            logger.info("playback session started (single upstream): sid=%s camera=%s source=%s transport=%s", sid[:8], camera_id, source, resolved_transport)
             return {
                 "ok": True,
                 "reused": False,
@@ -368,6 +382,7 @@ class PlaybackSessionManager:
                 "stop_time": stop_time,
                 "codec": "h264+aac",
                 "mode": "compat_hls",
+                "transport": resolved_transport,
                 "hls_url": f"/api/ezviz/playback/sessions/{sid}/index.m3u8",
             }
 

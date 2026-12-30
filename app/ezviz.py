@@ -713,6 +713,29 @@ class EzvizService:
         self._stream_cache[cache_key] = (time.monotonic(), uri)
         return uri
 
+    async def local_playback_uri(self, camera_id: str, start_time: str, stop_time: str) -> str:
+        """Build local LAN RTSP SD-card playback URI (/Streaming/tracks/101), bypassing Ezviz Cloud 9048 limits."""
+        self._assert_not_private(camera_id)
+        camera = await self._verified(self._get_camera(camera_id), use_cache=True)
+        self._assert_not_private(camera_id)
+        dt_start = datetime.datetime.strptime(start_time.strip(), "%Y-%m-%d %H:%M:%S")
+        dt_stop = datetime.datetime.strptime(stop_time.strip(), "%Y-%m-%d %H:%M:%S")
+        if dt_stop <= dt_start:
+            raise ValueError("stop_time 必须晚于 start_time")
+        st_str = dt_start.strftime("%Y%m%dT%H%M%SZ")
+        et_str = dt_stop.strftime("%Y%m%dT%H%M%SZ")
+        raw_uri = f"rtsp://{camera.ip}:554/Streaming/tracks/101?starttime={st_str}&endtime={et_str}"
+        parsed = _endpoint(camera, raw_uri, {"rtsp"})
+        return urlunsplit(
+            (
+                "rtsp",
+                f"admin:{quote(camera.password, safe='')}@{parsed.hostname}:{parsed.port or 554}",
+                parsed.path,
+                parsed.query,
+                "",
+            )
+        )
+
     async def _stream_uri(self, camera: CameraConfig, quality: str = "sub") -> str:
         q = "hd" if str(quality).lower() == "hd" else "sub"
         if camera.protocol == "onvif":

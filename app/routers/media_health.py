@@ -561,6 +561,27 @@ async def ezviz_playback_session_start(camera_id: str, payload: dict[str, Any]) 
         if not start_time or not stop_time:
             raise ValueError("start_time 和 stop_time 不能为空")
         source = str(payload.get("source") or "local")
+        # For SD-card local recordings, prefer direct LAN RTSP playback (/Streaming/tracks/101):
+        # zero Ezviz Cloud concurrency quota (never hits 9048) and zero cloud bandwidth cost.
+        if source == "local":
+            try:
+                local_uri = await container.ezviz.local_playback_uri(camera_id, start_time, stop_time)
+                return await container.ezviz.playback.start_session(
+                    camera_id,
+                    local_uri,
+                    start_time=start_time,
+                    stop_time=stop_time,
+                    source=source,
+                    transport="local_rtsp",
+                )
+            except PermissionError:
+                raise
+            except Exception as lan_exc:
+                logger.warning(
+                    "Local LAN RTSP playback unavailable for %s (%s), falling back to Ezviz Cloud HLS",
+                    camera_id,
+                    type(lan_exc).__name__,
+                )
         addr = await container.ezviz.cloud.get_playback_address(camera_id, start_time, stop_time, source=source)
         upstream_url = str(addr.get("url") or "").strip()
         if not upstream_url:
@@ -571,6 +592,7 @@ async def ezviz_playback_session_start(camera_id: str, payload: dict[str, Any]) 
             start_time=start_time,
             stop_time=stop_time,
             source=source,
+            transport="cloud_hls",
         )
     except Exception as exc:
         _handle_ezviz_error(exc)

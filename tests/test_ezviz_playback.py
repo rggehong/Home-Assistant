@@ -243,6 +243,62 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+
+
+    async def test_local_rtsp_transport_uses_rtsp_flags_and_skips_cloud_slate(self):
+        from app.ezviz_playback import PlaybackSessionManager
+        import tempfile, shutil
+        from pathlib import Path
+        from unittest.mock import patch
+
+        tmp = Path(tempfile.mkdtemp(prefix="pb_rtsp_test_"))
+        mgr = PlaybackSessionManager(temp_root=tmp)
+        captured_cmds = []
+
+        class FakeProc:
+            def __init__(self, work_dir):
+                self.returncode = None
+                self.stderr = None
+                (work_dir / "index.m3u8").write_text("#EXTM3U\n#EXTINF:2.0,\nseg_00000.ts\n", encoding="utf-8")
+                (work_dir / "seg_00000.ts").write_bytes(b"tsdata")
+
+            def terminate(self):
+                self.returncode = 0
+
+            def kill(self):
+                self.returncode = -9
+
+            async def wait(self):
+                self.returncode = 0
+                return 0
+
+        async def fake_exec(*cmd, **kwargs):
+            captured_cmds.append(list(cmd))
+            playlist = Path(cmd[-1])
+            return FakeProc(playlist.parent)
+
+        try:
+            with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
+                res = await mgr.start_session(
+                    "cam-bedroom",
+                    "rtsp://admin:test@192.168.0.117:554/Streaming/tracks/101?starttime=20261230T174028Z&endtime=20261230T174110Z",
+                    start_time="2026-12-30 17:40:28",
+                    stop_time="2026-12-30 17:41:10",
+                    source="local",
+                    transport="local_rtsp",
+                )
+            self.assertEqual(res["transport"], "local_rtsp")
+            self.assertEqual(len(captured_cmds), 1)
+            cmd = captured_cmds[0]
+            self.assertIn("-rtsp_transport", cmd)
+            self.assertIn("tcp", cmd)
+            self.assertNotIn("-reconnect", cmd)
+            await mgr.stop_session(res["session_id"])
+        finally:
+            await mgr.shutdown()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class LiveStreamReaperTests(unittest.IsolatedAsyncioTestCase):
     async def test_reap_process_falls_back_to_kill_on_stubborn_ffmpeg(self):
         from app.ezviz import EzvizService
