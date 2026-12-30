@@ -69,6 +69,15 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _publish(kind: str, key: str, severity: str) -> None:
+    """Invalidate desktop views without coupling notification delivery to a subscriber."""
+    try:
+        from app.realtime import emit
+        emit(kind, key, severity=severity)
+    except Exception as exc:
+        logger.debug("alert event unavailable: %s", type(exc).__name__)
+
+
 def _data_dir() -> Path:
     return Path((os.getenv("SMARTHOME_DATA_DIR") or os.getenv("GREE_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))))
 
@@ -156,9 +165,18 @@ class AlertMonitor:
         self._aupu_active_since: float | None = None
         self._last_notified: dict[str, float] = {}
         self._active_alerts: dict[str, dict[str, Any]] = {}
+        # Separate from the delivery/cooldown map: an explicit overview read must not
+        # consume a recovery that still has to be sent by evaluate_and_notify().
+        self._observed_alerts: dict[str, dict[str, Any]] = {}
         self._last_check_at: str | None = None
         self._last_push_at: str | None = None
         self._last_push_error: str | None = None
+
+    def cached_alerts(self) -> dict[str, Any]:
+        rows = [dict(item) for item in self._observed_alerts.values()]
+        return {"alerts": rows, "checked_at": self._last_check_at,
+                "count": len(rows) if self._last_check_at else None,
+                "last_push_at": self._last_push_at, "last_push_error": bool(self._last_push_error)}
 
     def observe_connectivity(self, key: str, state: Any, *, now_mono: float | None = None) -> None:
         """Retain only reachability, never a vendor payload or its credentials."""
@@ -245,6 +263,7 @@ class AlertMonitor:
         if payload.notify_recovery is not None:
             cfg["notify_recovery"] = payload.notify_recovery
         _atomic_write_json(self._config_path(), cfg)
+        _publish("notification.updated", "settings", "info")
         return self.public_config()
 
     async def send_test(self) -> dict[str, Any]:
@@ -259,9 +278,15 @@ class AlertMonitor:
             f"**时间**：{now_str}",
             "**状态**：飞书告警通道测试成功，后续将自动推送设备离线、久开与净水机滤芯低寿命提醒。",
         ]
-        await asyncio.to_thread(_post_feishu_sync, url, "智能家居 · 飞书告警测试", lines, secret=secret, level="green")
+        try:
+            await asyncio.to_thread(_post_feishu_sync, url, "智能家居 · 飞书告警测试", lines, secret=secret, level="green")
+        except Exception:
+            self._last_push_error = "测试推送未成功"
+            _publish("notification.created", "test", "error")
+            raise
         self._last_push_at = _now_iso()
         self._last_push_error = None
+        _publish("notification.created", "test", "info")
         return {"sent": True, "pushed_at": self._last_push_at}
 
     async def send_notice(
@@ -276,9 +301,15 @@ class AlertMonitor:
         if not url:
             return {"sent": False, "channel": "feishu", "detail": "未配置飞书 Webhook 地址"}
         secret = str(cfg.get("webhook_secret") or "")
-        await asyncio.to_thread(_post_feishu_sync, url, title, lines, secret=secret, level=level)
+        try:
+            await asyncio.to_thread(_post_feishu_sync, url, title, lines, secret=secret, level=level)
+        except Exception:
+            self._last_push_error = "消息推送未成功"
+            _publish("notification.created", "notice", "error")
+            raise
         self._last_push_at = _now_iso()
         self._last_push_error = None
+        _publish("notification.created", "notice", "info")
         return {"sent": True, "channel": "feishu", "pushed_at": self._last_push_at}
 
     async def _safe_call(self, coro: Any, timeout: float = 4.0) -> dict[str, Any] | None:
@@ -428,7 +459,15 @@ class AlertMonitor:
                                 "detail": f"低于提醒阈值 {min_pct}%，建议准备更换滤芯。",
                             })
 
+        previous = self._observed_alerts
+        self._observed_alerts = {item["id"]: dict(item) for item in alerts}
         self._last_check_at = _now_iso()
+        for key, item in self._observed_alerts.items():
+            if key not in previous or item["severity"] != previous[key]["severity"]:
+                _publish("alert.created", key, item["severity"])
+        for key, item in previous.items():
+            if key not in self._observed_alerts:
+                _publish("alert.resolved", key, item["severity"])
         return {
             "checked_at": self._last_check_at,
             "summary": {
@@ -492,6 +531,7 @@ class AlertMonitor:
             except Exception as exc:
                 self._last_push_error = str(exc)
                 logger.warning("Feishu alert push failed: %s", exc)
+            _publish("notification.created", "alert", "error" if self._last_push_error else "info")
 
         if recovered:
             lines = [f"- **{item['device']}**：{item['title']} 已恢复" for item in recovered]
@@ -502,6 +542,7 @@ class AlertMonitor:
             except Exception as exc:
                 self._last_push_error = str(exc)
                 logger.warning("Feishu recovery push failed: %s", exc)
+            _publish("notification.created", "recovery", "error" if self._last_push_error else "info")
 
         return overview
 

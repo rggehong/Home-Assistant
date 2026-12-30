@@ -59,7 +59,9 @@
 
   pages.users=pages.roles=async ctx=>{
     const {root,key,esc:e,badge,toast,principal:me,send}=ctx;
-    const {users,sessions,roles:catalog,devices,rooms,scenes}=await ctx.get(base+"users");
+    const directory=await ctx.get(base+"users");
+    const {users,sessions,roles:catalog,devices,rooms,scenes}=directory;
+    let updateUsers,warned=false;
     if(!ctx.current())return;
     const family=role=>["super","manager"].includes(role);
     const canAssign=role=>me.role==="super"||(!family(role.id)&&role.permissions.every(ctx.can));
@@ -148,9 +150,9 @@
       actions(ctx,host,{revoke:i=>write("sessions/"+url(rows[i].id),{},"DELETE","确认注销所选会话？"+(rows[i].current?"当前页面将退出登录。":""),rows[i].current)});
     }
     function accounts(){
-      const stats=window.AdminGrid.facts(ctx,[["家庭账户",users.length],["有效用户",users.filter(u=>u.enabled&&!expired(u)).length],
+      const stats=()=>window.AdminGrid.facts(ctx,[["家庭账户",users.length],["有效用户",users.filter(u=>u.enabled&&!expired(u)).length],
         ["已过期",users.filter(expired).length],["有效会话",sessions.length]]);
-      root.innerHTML=`<div class="pc-stack" id="adminUsers">${stats}${panel("用户与授权",'<div data-users></div>'+note("原家庭账户保留原登录方式，不在此更改密码或停用。未分配设备的受限账号没有设备访问范围。"),
+      root.innerHTML=`<div class="pc-stack" id="adminUsers">${stats()}${panel("用户与授权",'<div data-users></div>'+note("原家庭账户保留原登录方式，不在此更改密码或停用。未分配设备的受限账号没有设备访问范围。"),
         '<input type="search" placeholder="姓名或用户名" aria-label="搜索用户"><select aria-label="筛选角色"><option value="">全部角色</option>'+
         catalog.map(r=>option(r.id,r.name)).join("")+"</select>"+button("new","创建用户","","pc-btn primary"))}</div>`;
       const q=root.querySelector("input"),role=root.querySelector("select");
@@ -164,6 +166,7 @@
             status(u),u.expires_at?date(u.expires_at):"长期",date(u.last_login),'<div class="pc-toolbar">'+controls.join("")+"</div>"];
         }));
       }
+      updateUsers=()=>{root.querySelector("#adminUsers").firstElementChild.outerHTML=stats();draw()};
       q.oninput=role.onchange=draw;
       actions(ctx,root,{new:()=>editUser(),edit:i=>editUser(users[i]),password:i=>password(users[i]),toggle:i=>toggle(users[i]),sessions:i=>showSessions(users[i])});
       draw();
@@ -193,17 +196,39 @@
         }
       };
     }
-    function matrix(){
+    function matrix(initial=true){
       const grants=Object.keys(rights).filter(k=>catalog.some(r=>r.allowed.includes(k)));
-      root.innerHTML='<div class="pc-stack">'+panel("角色及授权边界",table(["角色","默认范围","用户数","已授 / 可授","操作"],catalog.map((r,i)=>[
+      const html='<div class="pc-stack">'+panel("角色及授权边界",table(["角色","默认范围","用户数","已授 / 可授","操作"],catalog.map((r,i)=>[
         "<strong>"+e(r.name)+"</strong>",family(r.id)?"全屋":r.id==="guest"?"指定范围 · 限时":"指定范围",users.filter(u=>u.role===r.id).length,
         r.permissions.length+" / "+r.allowed.length,r.id==="super"?badge("固定权限"):button("permissions","配置权限",i)])))+
         panel("权限矩阵",note("可授表示该角色尚未获此权限；— 表示超出该角色权限上限。房间、设备和场景范围另行分配。")+
           table(["功能",...catalog.map(r=>e(r.name))],grants.map(k=>[rights[k],...catalog.map(r=>r.permissions.includes(k)?badge("已授权","green"):r.allowed.includes(k)?badge("可授"):"—")])),
           ctx.can("user.manage")?'<a class="pc-link" href="/admin/users">管理用户</a>':"")+'</div>';
-      actions(ctx,root,{permissions:i=>permissions(catalog[i])});
+      if(initial){
+        root.innerHTML=html;
+        actions(ctx,root,{permissions:i=>permissions(catalog[i])});
+      }else{
+        const fragment=document.createElement("template");
+        fragment.innerHTML=html;
+        const tables=fragment.content.querySelectorAll("table");
+        root.querySelectorAll("table").forEach((table,i)=>{if(tables[i])table.replaceWith(tables[i])});
+      }
     }
     if(key==="users")accounts();else matrix();
+    ctx.live?.watch({events:["access.*","resource.*"],seconds:30,run:async({events,initial,manual,signal})=>{
+      if(initial&&!manual&&!events.length)return;
+      const data=await ctx.live.read(base+"users",{signal});
+      if(!ctx.current()||signal.aborted||JSON.stringify(directory)===JSON.stringify(data))return;
+      if(document.querySelector("#sheet[open]")||root.querySelector("button:focus")){
+        if(!warned)toast("授权数据已更新，已保留当前编辑。关闭弹窗后可同步");
+        warned=true;return;
+      }
+      warned=false;
+      for(const k of ["users","sessions","roles","devices","rooms","scenes"])
+        directory[k].splice(0,directory[k].length,...data[k]);
+      available.splice(0,available.length,...catalog.filter(canAssign));
+      if(updateUsers)updateUsers();else matrix(false);
+    }});
   };
 
   pages.audit=async ctx=>{
@@ -278,14 +303,26 @@
       if(params.has("start")&&params.has("end")&&Number(params.get("start"))>=Number(params.get("end")))throw Error("截止时间必须晚于开始时间");
       return params;
     }
-    async function load(offset=0,params=criteria()){
+    let lastPage="",busy=false;
+    const updates=document.createElement("button");
+    updates.hidden=true;updates.className="pc-btn";updates.textContent="有新审计记录 · 查看第一页";
+    updates.onclick=()=>load(0,active);host.before(updates);
+    async function load(offset=0,params=criteria(),background=null){
       const id=++run;
-      host.innerHTML='<section class="pc-box pc-muted">正在读取审计记录…</section>';
+      busy=true;
+      if(!background)host.innerHTML='<section class="pc-box pc-muted">正在读取审计记录…</section>';
       const request=new URLSearchParams(params);
       request.set("limit",50);request.set("offset",Math.max(0,offset));
       try{
-        const data=await get(base+"audit?"+request);
-        if(!ctx.current()||run!==id)return;
+        const path=base+"audit?"+request;
+        const data=await (background?ctx.live.read(path,{signal:background}):get(path));
+        if(!ctx.current()||run!==id||background?.aborted)return;
+        const fingerprint=JSON.stringify(data);
+        if(background&&fingerprint===lastPage)return;
+        if(background&&(offset>0||host.contains(document.activeElement)||document.querySelector("#sheet[open]"))){
+          updates.hidden=false;return;
+        }
+        updates.hidden=true;lastPage=fingerprint;
         active=params;cursor=data.offset;rows=data.items;
         const list=table(["时间","用户","类型 / 操作","设备","来源","结果","耗时","详情"],rows.map((r,i)=>[
           date(r.at),safe(r.user),category(r.category)+"<small>"+action(r.action)+"</small>",devName(r.device_id),
@@ -294,7 +331,8 @@
           (cursor?button("prev","上一页","","pc-btn"):"")+(data.more?button("next","下一页","","pc-btn"):"")+"</div>";
         host.innerHTML=panel("操作记录",note("北京时间 · 入口请求与设备指令分别记录，未确认的指令不能判为成功。")+
           (data.journal_available===false?note("净水机原始安全审计暂不可用，以下结果可能不完整。"):"")+list+more);
-      }catch(err){if(ctx.current()&&run===id)host.innerHTML='<div class="pc-box" role="alert">'+safeText(err.message)+"</div>"}
+      }catch(err){if(background)throw err;if(ctx.current()&&run===id)host.innerHTML='<div class="pc-box" role="alert">'+safeText(err.message)+"</div>"}
+      finally{if(id===run)busy=false}
     }
     async function download(){
       if(!ctx.can("data.export")||!await ctx.confirm("导出当前筛选的审计记录？请妥善保管导出文件。"))return;
@@ -325,5 +363,8 @@
     actions(ctx,root,{reset:()=>ctx.go("audit"),detail,export:download,today:()=>preset(1),week:()=>preset(7),
       prev:()=>load(cursor-50,active),next:()=>load(cursor+50,active)});
     await load();
+    ctx.live?.watch({events:["audit.*"],seconds:30,run:({initial,events,manual,signal})=>{
+      if(!busy&&active&&(!initial||events.length||manual))return load(cursor,active,signal);
+    }});
   };
 })();

@@ -5,7 +5,11 @@ import asyncio
 import json
 import os
 import tempfile
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +20,7 @@ from app.dreame import DreameCommand
 from app.opple import OppleCommand
 from app.water_heater import WaterHeaterCommand
 from app.control_context import control_context
+from app.realtime import emit
 from app.core.logging import get_logger
 
 logger = get_logger("scenes")
@@ -116,12 +121,33 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
                 logger.debug("temporary file cleanup: %s", type(fallback_error).__name__)
 
 
+_scene_progress = ContextVar("scene_progress", default=None)
+
+
+@contextmanager
+def _live_scene(scene_id):
+    # Child tasks in concurrent branches share a dispatch counter, not a
+    # percentage: offline/skipped targets need not dispatch anything.
+    token = _scene_progress.set((scene_id, count(1)))
+    emit("scene.started", scene_id, scene_id=scene_id, status="accepted")
+    try:
+        yield
+    except (Exception, asyncio.CancelledError):
+        emit("scene.finished", scene_id, scene_id=scene_id, status="failed")
+        raise
+    finally:
+        _scene_progress.reset(token)
+
+
 async def _send(did, action, fn, *args, params=None, verified=False):
     """Audit only a real dispatch. Keep each concurrent branch's native ID isolated."""
-    import time
     from app import admin_db, admin_audit, admin_policy
     from app.control_context import audit_context, provenance
 
+    progress = _scene_progress.get()
+    if progress:
+        scene_id, counter = progress
+        emit("scene.step", scene_id, scene_id=scene_id, action=action, step=next(counter), status="running")
     if not admin_db.database().is_file():
         return await fn(*args)
     sid = provenance().get("scene_id")
@@ -205,7 +231,8 @@ class SceneManager:
             guard_scene(scene_id)
             scene = SCENE_MAP[scene_id]
             started_at = _now_iso()
-            with control_context("scene", scene_id=scene_id):
+            started = time.monotonic()
+            with _live_scene(scene_id), control_context("scene", scene_id=scene_id):
                 if scene_id == "away":
                     results = await self._run_away(main_module)
                 elif scene_id == "sleep":
@@ -237,6 +264,16 @@ class SceneManager:
                 "results": results,
             }
             self._save_run(scene_id, record)
+            if failed_count:
+                reported = "partial_success" if ok_count else "failed"
+            elif not ok_count:
+                reported = "skipped"
+            elif skipped_count or any(r.get("confirmed") is not True for r in results):
+                reported = "unconfirmed"
+            else:
+                reported = "confirmed"
+            emit("scene.finished", scene_id, scene_id=scene_id, status=reported,
+                 duration_ms=int((time.monotonic() - started) * 1000))
             return record
 
     async def _turn_off_ac(self, main_module: Any, device: dict[str, Any]) -> dict[str, str]:

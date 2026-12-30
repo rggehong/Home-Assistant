@@ -23,6 +23,8 @@ from app.automation.capabilities import is_timer_action_allowed
 from app.automation.device_hub import execute_device_action, read_device_state
 from app.automation.evaluator import _compare_leaf
 from app.domain.scene_result import scene_result
+from app.control_context import provenance
+from app.realtime import emit
 
 MAX_WORKFLOW_NODES = 24
 MAX_PARALLEL_ACTIONS = 4
@@ -332,6 +334,7 @@ async def execute_workflow_nodes(
     persist_delay_threshold_sec: int = 10,
     visited_scenes: set[str] | None = None,
     prior_results: list[dict[str, Any]] | None = None,
+    step_offset: int = 0,
 ) -> dict[str, Any]:
     """Execute workflow nodes sequentially; yields a persistent checkpoint on long delays."""
     results: list[dict[str, Any]] = list(prior_results or [])
@@ -346,8 +349,13 @@ async def execute_workflow_nodes(
     all_confirmed = all(r.get("confirmed", True) for r in results if r.get("ok"))
     errors: list[str] = [r["error"] for r in results if r.get("error")]
 
+    timer_id = provenance().get("timer_id")
     for idx, node in enumerate(nodes):
         ntype = str(node.get("type") or "")
+        if timer_id:
+            state = {"wait_state": "waiting_state", "delay": "waiting_delay"}.get(ntype, "running")
+            emit("workflow.step", timer_id, timer_id=timer_id, step=step_offset + len(results) + 1,
+                 action=ntype, status=state)
 
         if ntype == "device_action":
             rec = await _exec_single_device_action(node, main_module, max_retries=max_retries)
@@ -500,6 +508,7 @@ async def execute_workflow_nodes(
                     max_retries=max_retries,
                     persist_delay_threshold_sec=persist_delay_threshold_sec,
                     visited_scenes=seen_scenes,
+                    step_offset=step_offset + len(results),
                 )
                 results.extend(sub["results"])
                 if sub["status"] == "waiting_delay" and sub.get("paused_checkpoint"):
@@ -560,8 +569,6 @@ async def execute_workflow_nodes(
 
         elif ntype == "notify":
             from app.admin_policy import executable
-            from app.control_context import provenance
-            timer_id = provenance().get("timer_id")
             if timer_id and not executable("timer", timer_id, node):
                 error = "通知执行授权已失效"
                 results.append({"node_type": "notify", "ok": False, "confirmed": False, "error": error})

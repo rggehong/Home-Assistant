@@ -24,7 +24,14 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   const buttons = new Map();
   const stops=new Set();
   let serial=0,busy=0,stopping=false,epoch=0,records=[],lastNotice="",warning=false,countdown=null,d,received,ready,timers=[],preferences={},summary={},days=90;
-  const bind = fn=>{const key=String(++serial); buttons.set(key,fn);return key};
+  // Challenge forms are created asynchronously after the main render. Their
+  // bindings, unlike ordinary actions, survive passive state reconciliation.
+  const auxiliary=new Map(),editing=new WeakSet();
+  let building=false,latest=null,authorizedRead=false;
+  const bind = fn=>{
+    const key=building?String(++serial):"extra-"+auxiliary.size;
+    (building?buttons:auxiliary).set(key,fn);return key;
+  };
   function button(label,fn,disabled=false,active=false,cls=""){
     return `<button type="button" class="pc-btn ${cls}" data-act="${bind(fn)}" ${disabled?"disabled":""} ${active?'aria-pressed="true"':""}>${h(label)}</button>`;
   }
@@ -64,8 +71,8 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   // A stop may interrupt a pending movement. Superseded replies must not
   // overwrite its feedback. Distinct pending writes are not retried.
   async function run(node){
-    if(!node||!current()||!root.contains(node)||node.disabled||node.querySelector?.('button[type="submit"]:disabled'))return;
-    const key=node.dataset.act,fn=buttons.get(key),stop=stops.has(key);
+    if(!node||spec.suspended||!current()||!root.contains(node)||node.disabled||node.querySelector?.('button[type="submit"]:disabled'))return;
+    const key=node.dataset.act,fn=buttons.get(key)||auxiliary.get(key),stop=stops.has(key);
     if(!fn||stopping||(busy&&!stop))return;
     if(stop)stopping=true;
     busy++;
@@ -81,7 +88,9 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   }
   ctx.on(root,"click",e=>run(e.target.closest("button[data-act]")));
   ctx.on(root,"submit",e=>{e.preventDefault();run(e.target)});
+  ctx.on(root,"input",e=>editing.add(e.target));
   async function load(scan=false,version=epoch){
+    const previous=latest;
     const fresh=["water-heater","hood","oven"].includes(kind)?"?refresh=true":kind==="xiaomi-scale"&&scan?"?scan_seconds=4":"";
     let response;
     try{
@@ -89,36 +98,113 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     }catch(err){
       if(current()&&version!==epoch)return;
       if(current()&&d){
-        buttons.clear();
+        buttons.clear();auxiliary.clear();authorizedRead=false;
         root.innerHTML=section("状态待核实",note("读取设备状态失败，已暂停控制。请稍后用顶部刷新按钮重新加载。"));
         return;
       }
       throw err;
     }
     if(!current()||version!==epoch)return;
-    d=response;received=Date.now();
     if(kind==="aupu"&&can("timer.manage"))timers=list(await get("/api/schedules").catch(()=>null));
     if(kind==="xiaomi-scale"){
       [preferences,summary,records]=await Promise.all(["preferences","summary?days="+days,"history?limit=2"].map(p=>get(endpoint+"/"+p).catch(()=>({}))));
     }
     if(!current()||version!==epoch)return;
-    ready=d.online===true && d.configured!==false && !d.stale && !d.auth_expired && !d.error && d.can_write!==false;
-    buttons.clear();stops.clear();
-    const online=kind==="ais-light"?d.connected:kind==="purifier"&&!purifierTelemetry(d).online&&d.online!==false?null:d.online;
-    const live=kind==="tmall"?ctx.badge("局域网检测","blue"):
-      ctx.badge(d.stale||d.cached?"缓存状态":d.auth_expired||d.state==="auth_expired"?"授权异常":d.configured===false?"待配置":d.error?"通信异常":state(online,"在线","离线"),ready&&!d.error&&!d.cached?"green":"gray");
-    root.innerHTML=`<div class="pc-controls">
-      <div class="pc-control-head wide">${live}<span>${h(d.model||spec.name)}</span>
-      <span class="pc-muted">读取于 ${new Date(received).toLocaleTimeString("zh-CN")}</span>
-      ${button("刷新状态",()=>load())}</div>
-      <div class="pc-result wide" data-warning="${warning}" role="status" aria-live="polite">${h(lastNotice)}</div>
-      ${renderers[kind]()}</div>`;
+    d=response;received=Date.now();
+    authorizedRead=writable();
+    if(latest&&previous!==latest)d=window.AdminDeviceFeed.merge(id,d,latest);
+    auxiliary.clear();
+    render(false);
     if(kind==="tv"&&ready&&d.power===true)showApp().catch(()=>{
       const target=root.querySelector?.("[data-now]");
       if(current()&&version===epoch&&target)target.textContent="暂时无法识别";
     });
     if(kind==="water-heater")tickPreheat();
   }
+  function writable(){
+    return d.online===true && d.configured!==false && !d.stale && !d.auth_expired && !d.error && d.can_write!==false;
+  }
+  function render(patch){
+    ready=authorizedRead&&writable();
+    serial=0;buttons.clear();stops.clear();building=true;
+    const online=kind==="ais-light"?d.connected:kind==="purifier"&&!purifierTelemetry(d).online&&d.online!==false?null:d.online;
+    const live=kind==="tmall"?ctx.badge("局域网检测","blue"):
+      ctx.badge(d.stale||d.cached?"缓存状态":d.auth_expired||d.state==="auth_expired"?"授权异常":d.configured===false?"待配置":d.error?"通信异常":state(online,"在线","离线"),ready&&!d.error&&!d.cached?"green":"gray");
+    const markup=`<div class="pc-controls">
+      <div class="pc-control-head wide">${live}<span>${h(d.model||spec.name)}</span>
+      <span class="pc-muted" data-observed>${observation()}</span>
+      ${button("刷新状态",()=>load())}</div>
+      <div class="pc-result wide" data-warning="${warning}" role="status" aria-live="polite">${h(lastNotice)}</div>
+      ${renderers[kind]()}</div>`;
+    building=false;
+    if(!patch){root.innerHTML=markup;return}
+    const template=document.createElement("template");
+    template.innerHTML=markup;
+    reconcile(root.querySelector(".pc-controls"),template.content.firstElementChild);
+  }
+  function observation(){
+    const at=Number.isFinite(d.observed_at)&&d.observed_at>0?d.observed_at*1000:null;
+    return (at?"平台观测于 ":"读取于 ")+new Date(at||received).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false});
+  }
+  // Compute values and interlocks with the original renderers. The template
+  // stays inert: only changed text, action bindings and permission flags cross
+  // to the live DOM. Never replace the panel, edit forms or open details.
+  function identity(node){
+    const title=node.matches(".pc-control-box,.pc-dorow")?node.firstElementChild?.textContent:"";
+    return node.localName+":"+node.getAttribute("class")+":"+title;
+  }
+  function reconcile(node,next){
+    if(node.matches("[data-challenge],[data-now],[data-preheat],.pc-result"))return;
+    if(next.hasAttribute("data-act")&&node.dataset.act!==next.dataset.act)node.dataset.act=next.dataset.act;
+    if(node.matches("form.pc-control-form")){
+      reconcile(node.querySelector("button[type=submit]"),next.querySelector("button[type=submit]"));return;
+    }
+    if(node.matches("button,input,select,textarea")){
+      const off=next.disabled||!can("device.control");
+      if(node.matches("input,select,textarea")){
+        // A safety change still locks the submit action while the editor has focus.
+        if(node===document.activeElement){
+          node.dataset.deferDisabled=String(off);return;
+        }
+        if(node.disabled!==off)node.disabled=off;
+        if(!editing.has(node)&&node.value!==next.value)node.value=next.value;
+        return;
+      }
+      if(node.disabled!==off)node.disabled=off;
+      if(!node.closest("[data-tv-app]")&&node.getAttribute("aria-pressed")!==next.getAttribute("aria-pressed")){
+        if(next.hasAttribute("aria-pressed"))node.setAttribute("aria-pressed",next.getAttribute("aria-pressed"));
+        else node.removeAttribute("aria-pressed");
+      }
+    }
+    if(!next.childElementCount){
+      if(node.textContent!==next.textContent)node.textContent=next.textContent;
+      return;
+    }
+    let cursor=node.firstElementChild;
+    for(const child of [...next.children]){
+      if(!cursor||identity(cursor)!==identity(child)){
+        // Optional warnings, controls and statistics can appear/disappear.
+        if(cursor&&cursor.nextElementSibling&&identity(cursor.nextElementSibling)===identity(child)){
+          const old=cursor;cursor=cursor.nextElementSibling;old.remove();
+        }else{
+          if(!can("device.control")){
+            if(child.matches("input,select,button,textarea"))child.disabled=true;
+            for(const el of child.querySelectorAll("input,select,button,textarea"))el.disabled=true;
+          }
+          node.insertBefore(child,cursor);continue;
+        }
+      }
+      reconcile(cursor,child);
+      cursor=cursor.nextElementSibling;
+    }
+    while(cursor){const old=cursor;cursor=cursor.nextElementSibling;old.remove()}
+  }
+  ctx.on(root,"focusout",e=>{
+    const field=e.target;
+    if(field.dataset.deferDisabled==null)return;
+    field.disabled=field.dataset.deferDisabled==="true";
+    delete field.dataset.deferDisabled;
+  });
   function report(text,bad=false,final=true){
     lastNotice=text;warning=bad;
     const box=root.querySelector?.(".pc-result");
@@ -170,9 +256,12 @@ window.AdminControls = async function AdminControls(ctx, spec) {
   }
   async function command(payload,why="",suffix="/command",method="POST"){
     if(!can("device.control")||(["/setting","/settings"].includes(suffix)&&!configure))return;
-    const before=epoch;
+    const before=epoch,observed=d;
     if(why&&!await confirm(why))return;
-    if(!current()||before!==epoch)return;
+    if(!current()||spec.suspended||before!==epoch)return;
+    if(observed!==d&&payload.action!=="stop"){
+      report("设备状态已变化，请核实后再操作。",true);return;
+    }
     if(Date.now()-received>120000&&payload.action!=="stop"){
       report("数据已过期，已取消操作，请刷新后重试。",true);return;
     }
@@ -217,7 +306,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       const v=items.find(([, ,raw])=>raw===d[key])?.[0]??d[key];
       return choices.length?pick(key,title,choices,v):"";
     };
-    return section("空调状态",stats([["整机",state(d.power)],["室内温度",value(d.current_temperature," ℃")],
+    return section("空调状态",stats([["整机",state(d.power)],["运行模式",modes.find(([k])=>k===mode)?.[1]],["室内温度",value(d.current_temperature," ℃")],
       ["设定温度",value(d.target_temperature," ℃")],["风速",speeds.find(([k])=>k===speed)?.[1]],
       c.defrost_status&&["化霜",state(d.defrost)],c.auto_clean_status&&["自清洁",state(d.auto_clean)],
       typeof d.steady_heat==="boolean"&&["8℃保温",state(d.steady_heat)]])+
@@ -405,6 +494,7 @@ window.AdminControls = async function AdminControls(ctx, spec) {
     const flag=(key,label)=>has(key)?toggle(key,label,x=>change(key,x,"确认"+(x?"开启":"关闭")+label+"？"),!safe):"";
     const modes=[[0,"标准模式"],[1,"厨房模式"],[2,"夏季淋浴"],[3,"冬季泡澡"]];
     return section("热水器状态",stats([["进水温度",value(d.current_temperature," ℃")],["目标温度",value(d.target_temperature," ℃")],
+      ["零冷水预热",state(d.preheat)],["用水模式",modes.find(([k])=>k===d.mode)?.[1]],
       ["燃烧状态",state(d.burning,"燃烧中","未燃烧")],["水循环",state(d.looping,"循环中","未循环")],
       ["燃气安全",state(d.gas_safe,"正常","告警")],["整机安全",state(d.machine_safe,"正常","告警")]])+
       (!safe?note("设备或授权状态不满足远程操作条件，已锁定控制。"):""),true)+
@@ -629,5 +719,22 @@ window.AdminControls = async function AdminControls(ctx, spec) {
       `<div data-purifier-login>${form(phone+field("短信验证码","captcha",'inputmode="numeric" pattern="[0-9]{4,8}" autocomplete="one-time-code"'),
         async (vals,f)=>{f.reset();await send(endpoint+"/login",vals);await load()},"连接账号")}</div>`);
   }
+  if(ctx.live)window.AdminDeviceFeed.feed(ctx,[id],([[,sample]])=>{
+    if(sample.quality==="cached")return;
+    latest=sample;
+    if(!d||!root.querySelector(".pc-controls"))return;
+    const next=window.AdminDeviceFeed.merge(id,d,sample);
+    const deadline=d.preheat_auto_off_at;
+    const changed=Object.keys(next).some(k=>k!=="observed_at"&&JSON.stringify(next[k])!==JSON.stringify(d[k]));
+    if(!changed){
+      d.observed_at=next.observed_at;
+      const stamp=root.querySelector("[data-observed]");
+      if(stamp.textContent!==observation())stamp.textContent=observation();
+      return;
+    }
+    d=next;
+    render(true);
+    if(kind==="water-heater"&&d.preheat_auto_off_at!==deadline)tickPreheat();
+  });
   await load();
 };

@@ -1,5 +1,7 @@
 # SmartHome Platform 当前版本与项目状态 (`docs/project-status.md`)
 
+PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。
+
 ## 2026-12-30 · PC 管理后台研发快照（非生产变更）
 
 发布准备：已授权 PC-10～13，独立复核后的断网回归 Python 446、Node 87 通过。切换以实际 Git、服务、v13 管理库和生产只读验收为准，不能依据本段认定上线。详见 [验收记录](pc/acceptance-report.md)。

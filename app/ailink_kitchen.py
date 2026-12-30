@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool, StrictInt, model_validator
 
-from app import purifier_data as readings
+from app import purifier_data as readings, realtime
 from app.purifier import AuthorizationExpired, PurifierError, purifier
 
 HOOD_CATEGORY = "18"
@@ -209,6 +209,25 @@ async def _invoke_ailink(config: dict[str, Any], device_id: str, profile: dict[s
         purifier._save_config(config)
 
 
+def _observe_readback(device: str, fresh: dict, snapshot: dict, started: float) -> None:
+    # _snapshot also supplies UI defaults and may fall back to the pre-command
+    # entry. Only fields in this explicit cloud read constitute observations.
+    props = readings.properties(fresh)
+    if not props or readings.online(fresh) is not True:
+        return
+    keys = ({"powerStatus": ("power",), "windSpeed": ("wind_speed", "wind_label"), "light": ("light",)}
+            if device == "hood" else
+            {"powerStatus": ("power",), "deviceStatus": ("device_status", "status_label"),
+             "lightStatus": ("light",), "temperature": ("temperature",), "remainingTime": ("remaining_minutes",)})
+    observed = {"online": True}
+    for key, names in keys.items():
+        if readings.text(props.get(key)).isdigit():
+            observed.update({name: snapshot.get(name) for name in names})
+    if device == "oven":
+        observed["door_open"] = snapshot.get("door_open")
+    realtime.observe(device, observed, started=started)
+
+
 class RangeHoodController:
     """Controller for A.O. Smith AI-LiNK Range Hood (CXW-350-Q2CAi/Wi)."""
 
@@ -306,12 +325,14 @@ class RangeHoodController:
         async with self.lock:
             if not refresh and self._cache and (time.monotonic() - self._cache[0]) < self.CACHE_TTL:
                 return dict(self._cache[1])
+            started = time.time()
             try:
                 entry, detail = await _find_ailink_device(config, HOOD_CATEGORY, HOOD_MODEL)
                 if not entry or not detail:
                     return self._base(configured=True, online=False, state="not_found", error="AI-LiNK 家庭中未发现油烟机")
                 snap = self._snapshot(entry, detail)
                 self._cache = (time.monotonic(), dict(snap))
+                _observe_readback("hood", detail, snap, started)
                 return snap
             except AuthorizationExpired:
                 return self._base(configured=True, online=False, state="auth_expired", error="AI-LiNK 授权已过期，请在净水机页重新登录")
@@ -348,9 +369,11 @@ class RangeHoodController:
                 await _invoke_ailink(config, self._last_device_id, self._last_profile, ident, data)
                 await asyncio.sleep(0.8)
                 ids = {"userId": config["user_id"], "familyId": config["family_id"]}
+                started = time.time()
                 fresh = await purifier._read_cloud("/appDevice/getDeviceCurrInfo", config, {"deviceId": self._last_device_id, **ids})
                 updated = self._snapshot(entry, fresh)
                 self._cache = (time.monotonic(), dict(updated))
+                _observe_readback("hood", fresh, updated, started)
                 return updated
             except AuthorizationExpired as exc:
                 raise KitchenApplianceError("AI-LiNK 授权已过期，请在净水机页重新登录") from exc
@@ -481,12 +504,14 @@ class SteamOvenController:
         async with self.lock:
             if not refresh and self._cache and (time.monotonic() - self._cache[0]) < self.CACHE_TTL:
                 return dict(self._cache[1])
+            started = time.time()
             try:
                 entry, detail = await _find_ailink_device(config, OVEN_CATEGORY, OVEN_MODEL)
                 if not entry or not detail:
                     return self._base(configured=True, online=False, state="not_found", error="AI-LiNK 家庭中未发现蒸烤箱")
                 snap = self._snapshot(entry, detail)
                 self._cache = (time.monotonic(), dict(snap))
+                _observe_readback("oven", detail, snap, started)
                 return snap
             except AuthorizationExpired:
                 return self._base(configured=True, online=False, state="auth_expired", error="AI-LiNK 授权已过期，请在净水机页重新登录")
@@ -565,9 +590,11 @@ class SteamOvenController:
                 await _invoke_ailink(config, self._last_device_id, self._last_profile, "SetSteamOven", input_data)
                 await asyncio.sleep(0.8)
                 ids = {"userId": config["user_id"], "familyId": config["family_id"]}
+                started = time.time()
                 fresh = await purifier._read_cloud("/appDevice/getDeviceCurrInfo", config, {"deviceId": self._last_device_id, **ids})
                 updated = self._snapshot(entry, fresh)
                 self._cache = (time.monotonic(), dict(updated))
+                _observe_readback("oven", fresh, updated, started)
                 return updated
             except AuthorizationExpired as exc:
                 raise KitchenApplianceError("AI-LiNK 授权已过期，请在净水机页重新登录") from exc

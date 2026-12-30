@@ -35,7 +35,7 @@ const out=process.env.PC_EVIDENCE_DIR||".venv/admin-integration";
     await page.waitForSelector('#workspace [data-rs=new]');
     const go=async key=>{
       await page.goto(origin+"/admin/"+key);
-      await page.waitForFunction(()=>/更新于|更新失败/.test(document.querySelector("#timestamp").innerText));
+      await page.waitForFunction(()=>/同步于|更新失败/.test(document.querySelector("#timestamp").innerText));
       assert.equal(await page.locator("#workspace [role=alert]").count(),0,key);
     };
     await page.locator("#workspace [data-rs=new]").first().click();

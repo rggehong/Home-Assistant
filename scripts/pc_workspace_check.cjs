@@ -69,6 +69,18 @@ function sampleData(){
   data["/api/admin/me"]=me;
   data["/api/admin/users"]={users:[me],roles:[{id:"super",name:"超级管理员",permissions:me.permissions,allowed:me.permissions}],permissions:me.permissions,sessions:[],devices:devices.map(d=>({id:d.device_id,name:d.name})),rooms,scenes};
   data["/api/admin/audit"]={items:[],more:false,total:0,offset:0,limit:50};
+  const snapshots=Object.fromEntries(devices.map(d=>{
+    const key=d.device_id,online=conn[key]??null;
+    const state=ac.find(a=>"ac:"+a.id===key)||data["/api/"+key]||{};
+    const safe=Object.fromEntries(["power","on","mode","target_temperature","current_temperature","electric_power"]
+      .filter(k=>state[k]!=null).map(k=>[k,state[k]]));
+    return [key,{state:safe,online,observed_at:end,revision:0,quality:online==null?"unknown":"reported"}];
+  }));
+  data["/api/realtime/snapshot"]={stream_id:"mock",revision:0,devices:snapshots,
+    system:{...data["/api/system/diagnostics"],sampled_at:end,mqtt:{connected:true,subscribed:true}},
+    overview:{activity:data["/api/automations/activity"]},
+    alerts:{checked_at:at,count:1,config:data["/api/alerts/config"],
+      alerts:data["/api/alerts"].alerts.map(a=>({...a,id:"ac_long_on:a"}))}};
   return {data,devices};
 }
 
@@ -81,11 +93,20 @@ const out=process.env.PC_EVIDENCE_DIR||".venv/admin-review";
   const errors=[];
   try{
     const page=await browser.newPage({serviceWorkers:"block",locale:"zh-CN",timezoneId:"Asia/Shanghai"});
+    await page.addInitScript(()=>{
+      window.EventSource=class{
+        constructor(){
+          window.testSource=this;
+          queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({stream_id:"mock",revision:0,events:[],type:"heartbeat"})}));
+        }
+        close(){this.onmessage=null}
+      };
+    });
     const {data,devices}=sampleData();
     const writes=[],simulations=[];
     let cold=false;
     page.setDefaultTimeout(3000);
-    page.on("pageerror",err=>errors.push([page.url(),err.message]));
+    page.on("pageerror",err=>errors.push([page.url(),err.stack||err.message]));
     page.on("console",m=>{if(m.type()==="error")errors.push([page.url(),m.text().slice(0,220)])});
     let accept=false;
     page.on("dialog",d=>accept?d.accept():d.dismiss());
@@ -111,6 +132,10 @@ const out=process.env.PC_EVIDENCE_DIR||".venv/admin-review";
     const ready=async()=>{
       await page.waitForFunction(()=>document.querySelector("#timestamp")?.textContent.includes("测试样例")||document.querySelector("#timestamp")?.textContent==="更新失败");
       assert.equal(await page.locator("#workspace [role=alert]").count(),0,page.url()+JSON.stringify(errors));
+      const markers={"":".pc-legend div",system:".pc-info",diagnostics:"tbody a",alerts:"[data-alert]",
+        notifications:'input[name="ac_max_hours"]:enabled',operations:"tbody .pc-badge"};
+      const marker=markers[new URL(page.url()).pathname.split("/")[2]||""];
+      if(marker)await page.waitForSelector(marker);
     };
     async function shot(name,width,save=true){
       await ready();
@@ -128,6 +153,59 @@ const out=process.env.PC_EVIDENCE_DIR||".venv/admin-review";
     const start=async k=>{await page.goto(base+"/admin"+(k?"/"+k:""));await ready()};
     const click=async sel=>{await page.locator(sel).first().click();await ready()};
     const close=async()=>{await page.keyboard.press("Escape");await page.waitForSelector("dialog",{state:"hidden"})};
+    // Exercise actual mounted views before the viewport matrix. No external requests.
+    const snap=data["/api/realtime/snapshot"],original=structuredClone(snap);
+    const push=async event_type=>{
+      const revision=++snap.revision;
+      await page.evaluate(({event_type,revision})=>window.testSource.onmessage({data:JSON.stringify({
+        stream_id:"mock",type:"events",revision,events:[{event_type,revision,event_id:"mock:"+revision}]
+      })}),{event_type,revision});
+    };
+    await start("alerts");
+    await page.fill('input[aria-label="搜索"]',"空调");
+    await page.selectOption('select[aria-label="筛选"]',{label:"预警"});
+    await page.locator("[data-alert]").first().click();
+    await page.waitForSelector("dialog[open] .pc-panel h2");
+    snap.alerts.alerts[0].detail="更新后的说明";
+    await push("alert.created");
+    await page.waitForFunction(()=>document.querySelector("dialog .pc-panel").innerText.includes("更新后的说明"));
+    snap.alerts.alerts=[];snap.alerts.count=0;
+    await push("alert.resolved");
+    await page.waitForFunction(()=>document.querySelector("dialog .pc-panel").innerText.includes("已恢复"));
+    assert.equal(await page.locator("[data-alert]").count(),0);
+    assert.equal(await page.inputValue('input[aria-label="搜索"]'),"空调");
+    assert.equal(await page.inputValue('select[aria-label="筛选"]'),"预警");
+    await close();
+    await start("notifications");
+    const field='input[name="ac_max_hours"]';
+    await page.fill(field,"7");
+    snap.alerts.config={...snap.alerts.config,ac_max_hours:4,last_push_error:true};
+    await push("notification.updated");
+    await page.waitForSelector("[data-conflict]");
+    assert.equal(await page.inputValue(field),"7");
+    assert.ok(await page.locator(field).evaluate(el=>document.activeElement===el));
+    assert.match(await page.innerText("[data-last]"),/失败/);
+    await start("diagnostics");
+    await page.locator("[data-pagination] button").last().click();
+    await page.locator('input[aria-label="搜索"]').focus();
+    snap.devices["ais-light"]={online:false,quality:"stale",observed_at:1,revision:snap.revision+1,state:{}};
+    await push("device.offline");
+    await page.waitForFunction(()=>document.querySelector("tbody").innerText.includes("已过期"));
+    assert.match(await page.innerText("[data-pagination]"),/2\s*\/\s*2/);
+    assert.equal(await page.locator('tr[data-sync="ais-light"] .pc-badge').innerText(),"未知");
+    assert.ok(await page.locator('input[aria-label="搜索"]').evaluate(el=>document.activeElement===el));
+    await start("system");
+    await page.evaluate(()=>window.savedMetric=document.querySelector(".pc-info"));
+    snap.system.runtime={...snap.system.runtime,rss_mb:444,cpu_mean_pct:22.3,fd_count:62};
+    snap.system.mqtt={connected:false,subscribed:false};
+    await push("system.metrics_updated");
+    await page.waitForFunction(()=>document.querySelector("#workspace").innerText.includes("444 MiB"));
+    assert.ok(await page.evaluate(()=>window.savedMetric.isConnected));
+    assert.match(await page.innerText("#workspace"),/未连接/);
+    assert.match(await page.innerText("#workspace"),/22.3%/);
+    assert.equal(await page.locator(".pc-facts strong").nth(2).innerText(),"62");
+    data["/api/realtime/snapshot"]=original;
+    console.log("Live alert, draft, diagnosis and system updates OK");
     for(const [w,h] of [[1366,768],[1440,900],[1920,1080],[2560,1440]]){
       await page.setViewportSize({width:w,height:h});await start("");
       const routes=await page.locator("nav a").evaluateAll(links=>links.map(x=>x.pathname));

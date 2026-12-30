@@ -135,6 +135,7 @@
   function lock(announce=false){
     if(announce)accountChannel?.postMessage("logout");
     clearTimeout(expiresTimer);
+    syncService?.stop();syncService=null;
     leave();logged=false;ui.devices=[];
     principal=null;visible.clear();rights.clear();
     el("#menu").replaceChildren();el("#account span").textContent="";el("#account b").textContent="";
@@ -171,6 +172,70 @@
   }
   const request=(p,b)=>api(p,b,b?"POST":"GET");
   const ui={el,icon,esc,panel,request};
+  let syncService;
+  const unread=new Set(),notified=new Set();
+  function syncStatus(mode,last){
+    const button=el("#syncSettings");
+    button.dataset.mode=mode;
+    button.querySelector("span").textContent=mode;
+    button.title=mode+" · 自动刷新设置";
+    const time=last?new Date(last).toLocaleTimeString("zh-CN"):"尚未成功同步";
+    const detail=el("#syncDetails");
+    if(detail)detail.textContent=mode+" · 上次成功同步："+time;
+    if(last&&!document.body.dataset.snapshot)el("#timestamp").textContent="同步于 "+time;
+  }
+  function indicator(){
+    const button=el("#bell"),n=unread.size;
+    button.dataset.unread=n?String(Math.min(99,n)):"";
+    button.setAttribute("aria-label",n?"通知 · "+n+" 条未读":"通知");
+  }
+  function announcements(data,events){
+    if(!permitted("alerts")||!Array.isArray(data?.alerts)||data.count==null)return;
+    const seen=new Set(data.alerts.map(a=>String(a.id)));
+    for(const id of notified)if(!seen.has(id)){notified.delete(id);unread.delete(id)}
+    let level=0;
+    for(const item of data.alerts){
+      const id=String(item.id);
+      if(notified.has(id))continue;
+      notified.add(id);
+      if(location.pathname==="/admin/alerts")continue;
+      unread.add(id);
+      if(events.some(e=>e.type==="alert.created"||e.type==="notification.created"))
+        level=Math.max(level,["critical","error","danger","high"].includes(item.severity)?2:1);
+    }
+    if(level)toast(level===2?"高优先级告警 · 请及时查看":"收到新告警",level===2);
+    indicator();
+  }
+  function startSync(){
+    syncService?.stop();
+    notified.clear();unread.clear();indicator();
+    syncService=AdminRealtime.create({
+      get:(path,signal)=>api(path,undefined,"GET",signal),alerts:announcements,changed:syncStatus,
+      authorized:scope=>scope.id===principal?.id&&scope.role===principal.role&&
+        JSON.stringify(scope.permissions)===JSON.stringify([...rights].sort())&&
+        JSON.stringify(scope.devices)===JSON.stringify(principal.all_devices?null:[...visible].sort())&&
+        JSON.stringify(scope.scenes)===JSON.stringify([...(principal.scenes||[])].sort()),
+      denied:()=>{if(logged)revalidate(true)}
+    });
+    syncService.start();
+  }
+  el("#syncSettings").onclick=()=>{
+    const {interval,paused,mode,lastOK}=syncService.info();
+    const box=panel("自动刷新设置",'<div class="pc-stack"><p id="syncDetails"></p>'+
+      '<label>快照间隔 <select aria-label="快照间隔">'+[15,30,60,120].map(n=>
+        '<option value="'+n+'">'+n+' 秒</option>').join("")+'</select></label>'+
+      '<small>只读取服务端已有状态，不会主动连接设备。系统监控和历史分析使用独立的采样周期。</small>'+
+      '<div class="pc-toolbar"><button class="pc-btn primary" id="syncToggle"></button>'+
+      '<button class="pc-btn" id="syncNow">立即同步</button></div></div>');
+    const toggle=box.querySelector("#syncToggle"),select=box.querySelector("select");
+    syncStatus(mode,lastOK);
+    select.value=String(interval);
+    const label=()=>toggle.textContent=syncService.info().paused?"开启自动刷新":"暂停自动刷新";
+    label();
+    select.onchange=()=>syncService.configure(Number(select.value),syncService.info().paused);
+    toggle.onclick=()=>{syncService.configure(Number(select.value),!syncService.info().paused);label()};
+    box.querySelector("#syncNow").onclick=()=>syncService.sync();
+  };
   function go(dest){
     const url=new URL(dest.startsWith("/")?dest:path(dest),location.origin);
     if(url.origin!==location.origin||!/^\/admin(?:\/|$)/.test(url.pathname))return;
@@ -251,7 +316,9 @@
     let directory,metadata;
     const resources=()=>can("resource.manage")?(metadata??=get("/api/admin/resources").then(r=>Array.isArray(r?.devices)?r:null)
       .catch(err=>{if(err.status===503||err.status===403)return null;throw err})):Promise.resolve(null);
-    async function catalog(){
+    async function catalog({refresh=false,signal:cancel}={}){
+      if(cancel?.aborted)return [];
+      if(refresh){directory=null;metadata=null}
       if(!current()||!can("device.view"))return [];
       const [result,index]=await Promise.all([directory??=get("/api/capabilities"),resources()]);
       if(!current())return [];
@@ -274,7 +341,7 @@
     const send=(p,b={},m="POST")=>current()?api(p,b,m,signal):Promise.reject(Error("页面已离开"));
     owner.context={profile:principal.id,principal,can,permitted,deviceAllowed,lock,logExport:kind=>send("/api/admin/export",{kind}),
       root,key,id,query:new URLSearchParams(location.search),el,esc,icon,badge,get,send,request:(p,b)=>b&&/^\/api\/ezviz\/[^/]+\/ptz\/stop$/.test(p)?request(p,b):b?send(p,b):get(p),
-      signal,current,catalog,resources,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
+      live:syncService.scope(signal),signal,current,catalog,resources,cleanup:fn=>signal.addEventListener("abort",fn,{once:true}),
       on:(target,event,fn)=>target.addEventListener(event,fn,{signal}),
       panel:(...args)=>current()?panel(...args):document.createElement("div"),close:()=>current()&&close(),
       toast:(...args)=>current()&&toast(...args),confirm:async msg=>current()&&window.confirm(msg),
@@ -322,6 +389,7 @@
     }
     const ctx=context(key,id);
     highlight(key,id);
+    if(key==='alerts'){unread.clear();indicator()}
     const ws=el("#workspace");
     ws.dataset.page=key;
     ws.replaceChildren(ctx.root);
@@ -331,15 +399,9 @@
     stamp.textContent="正在更新…";el("#refresh").disabled=true;
     try{
       if(key)await pages[key](ctx);
-      else {
-        ui.request=ctx.get;
-        window.mountAdminOverview(ui);
-        const diag=await ctx.get("/api/system/diagnostics");
-        if(!ctx.current())return;
-        await ui.render(diag,ctx.current);
-      }
+      else await window.mountAdminOverview(ctx);
       if(!ctx.current())return;
-      stamp.textContent=document.body.dataset.snapshot?document.body.dataset.snapshot:"更新于 "+new Date().toLocaleTimeString("zh-CN");
+      stamp.textContent=document.body.dataset.snapshot||(!syncService.info().lastOK?"等待同步":"同步于 "+new Date(syncService.info().lastOK).toLocaleTimeString("zh-CN"));
       if(y)window.scrollTo(0,y);
     }catch(err){
       if(!ctx.current())return;
@@ -350,8 +412,8 @@
       if(err instanceof TypeError)console.error(err);
     }finally{if(ctx.current())el("#refresh").disabled=false}
   }
-  el("#refresh").onclick=()=>render(scrollY);
-  window.addEventListener("pagehide",leave);
+  el("#refresh").onclick=()=>el("#workspace [role=alert]")&&!sheet.open?render(scrollY):syncService?.sync();
+  window.addEventListener("pagehide",()=>{syncService?.stop();clearTimeout(expiresTimer);leave()});
   function watchExpiry(){
     clearTimeout(expiresTimer);
     if(!principal?.expires_at)return;
@@ -360,7 +422,7 @@
     expiresTimer=setTimeout(watchExpiry,Math.min(left,2147483647));
   }
   let checking=false;
-  async function revalidate(){
+  async function revalidate(force=false){
     if(!principal||checking)return;
     const previous=principal;
     checking=true;
@@ -369,8 +431,10 @@
       if(previous!==principal)return;
       if(!me||me.id!==previous.id){lock();return}
       const keys=["role","visible_devices","all_devices","rooms","devices","scenes","permissions","expires_at","enabled","name","username"];
-      if(keys.every(k=>JSON.stringify(previous[k])===JSON.stringify(me[k])))return;
+      if(!force&&keys.every(k=>JSON.stringify(previous[k])===JSON.stringify(me[k])))return;
       authorize(me);ui.devices=[];menu();watchExpiry();
+      if(!logged)return;
+      startSync();
       render();toast("授权已更新，请重新核对访问范围");
     }catch{if(previous===principal)lock()}
     finally{checking=false}
@@ -385,6 +449,7 @@
     authorize(await request("/api/admin/me"));
     menu();
     logged=true;
+    startSync();
     watchExpiry();
     if(!logged)return;
     el("#access").hidden=true;el("#console").hidden=false;
@@ -404,7 +469,7 @@
     }catch(err){msg.textContent=err.status===429?"尝试次数过多，请稍后再登录":"未能登录，请检查账户、密码及会话权限"}
     finally{btn.disabled=false;input.value=""}
   };
-  window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
+  window.addEventListener("pageshow",e=>{if(e.persisted&&logged)revalidate(true)});
   window.addEventListener("DOMContentLoaded",async()=>{
     try{if((await request("/api/auth/status")).authenticated)await enter();else lock()}
     catch{lock();el("#login output").textContent="会话验证失败，请检查连接"}

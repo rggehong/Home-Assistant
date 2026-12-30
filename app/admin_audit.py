@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from app import admin_db
+from app import admin_db, realtime
 from app.control_context import audit_context, audit_refs, provenance
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -103,6 +103,7 @@ def _write(*, category, action, result, source, device_id="", command_id="", sta
                     event.update(actor_id=owner[0], user=owner[1], role=owner[2])
         db.execute("INSERT INTO admin_audit (" + ",".join(_FIELDS) + ") VALUES ("
                    + ",".join(":" + k for k in _FIELDS) + ")", event)
+    realtime.emit("audit.created")
     return True
 
 
@@ -119,6 +120,8 @@ def record_command(*, device_id, action, result, source="unknown", command_id=""
         identifier = _id(ctx.get("native_command_id") or command_id) or uuid4().hex
         if ctx.get("request_state") is not None:
             ctx["request_state"]["recorded_command"] = identifier
+        realtime.emit("device.command_updated", device_id, status=result if result in (
+            "confirmed", "accepted", "failed", "denied", "unchanged") else "unknown")
         return _write(category="command", device_id=device_id, action=_id(action) or "command",
                       result=result if result in ("confirmed", "accepted", "failed", "denied", "unchanged") else "unknown",
                       source=origin, command_id=identifier, **{**_refs(refs), **kwargs})
@@ -373,6 +376,15 @@ def _http(scope, status, duration, payload, response):
     refs = _refs(scope.get("path_params") or {})
     surface = audit_refs()["surface"]
     device = state.get("device_id") or ""
+    if method not in ("GET", "HEAD") and 200 <= status < 300:
+        topic = {"automation": "automation", "schedule": "schedule", "account": "access",
+                 "login": "access", "scene": "scene"}.get(category)
+        if path.startswith("/api/admin/resources"):
+            topic = "resource"
+        if topic:
+            realtime.emit(topic + ".updated")
+        if path == "/api/discover":
+            realtime.emit("resource.updated")
     action = method + " " + path
     if path == "/api/admin/export" and state.get("declared_export"):
         return
@@ -446,7 +458,8 @@ class AuditMiddleware:
                 reply.extend(msg.get("body", b"")[:65537-len(reply)])
             await send(msg)
 
-        with audit_context(request_state=state, request_id=request_id, surface=_surface(scope), native_command_id=""):
+        with audit_context(read_started=time.time() if scope["method"] == "GET" else None,
+                           request_state=state, request_id=request_id, surface=_surface(scope), native_command_id=""):
             try:
                 await self.app(scope, recv, emit)
             finally:

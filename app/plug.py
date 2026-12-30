@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app import realtime
 from app.aupu import AupuController
 from app.miio_identity import AupuError, reachable_ip, read_properties, select_device
 from app.core.logging import get_logger
@@ -273,12 +274,14 @@ class PlugController:
             # once after a slow transition but never duplicate the write.
             for delay in (0.2, 0.6):
                 await asyncio.sleep(delay)
+                started = time.time()
                 try:
                     state = await asyncio.to_thread(self._read, config)
                 except AupuError:
                     continue
                 if all(key in state["capabilities"] and state.get(key) == value
                        for key, value in requested.items()):
+                    realtime.observe("plug", state, started=started)
                     return state
             raise AupuError("未确认插座已切换到目标状态，请检查实际状态")
 

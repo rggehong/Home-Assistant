@@ -55,7 +55,20 @@
     const state=d=>d.removed?badge("已移除"):d.available===false?badge("适配器不可用","amber"):!d.registered?badge("待登记","blue"):
       (d.enabled?badge("已启用","green"):badge("已停用","amber"))+(d.hidden?" "+badge("隐藏"):"");
     const title=d=>`<strong>${e(d.name)}</strong> ${d.favorite?badge("收藏","blue"):""}<small>${e(d.brand)} · ${e(categoryFor(d))}</small>`;
-    const shell=body=>root.innerHTML='<div class="rs-main pc-stack">'+body+'</div>';
+    let updateList,hasSelection=()=>false;
+    function shell(body){
+      const existing=root.querySelector(".rs-main");
+      if(!existing){root.innerHTML='<div class="rs-main pc-stack">'+body+'</div>';return}
+      const fresh=document.createElement("template");
+      fresh.innerHTML=body;
+      const incoming=[...fresh.content.children];
+      incoming.forEach((part,index)=>{
+        const old=existing.children[index];
+        if(!old)existing.append(part);
+        else if(!old.isEqualNode(part))old.replaceWith(part);
+      });
+      while(existing.children.length>incoming.length)existing.lastElementChild.remove();
+    }
     const idFor=d=>"/devices/"+url(d.device_id);
     const itemRow=d=>`<div class="pc-toolbar"><strong class="pc-push">${e(d.name)}</strong>${state(d)}${link("ledger?device="+url(d.device_id),"查看台账")}</div>`;
     let writing=false;
@@ -140,8 +153,9 @@
         v=>persist("/rooms/move",{device_ids:list.map(d=>d.device_id),room_id:v.room_id},"POST","房间归属已更新","确认调整 "+list.length+" 项设备的房间？"));
     }
     function ledger(){
-      shell(facts(ctx,[["已登记",active.filter(d=>d.registered).length],["未分配房间",active.filter(d=>!d.room_id).length],
-        ["待登记",active.filter(d=>!d.registered).length],["已移除",devices.length-active.length]])+
+      const stats=()=>facts(ctx,[["已登记",active.filter(d=>d.registered).length],["未分配房间",active.filter(d=>!d.room_id).length],
+        ["待登记",active.filter(d=>!d.registered).length],["已移除",devices.length-active.length]]);
+      shell(stats()+
         `<section class="pc-box pc-stack" id="resourceLedger"><div class="pc-toolbar"><h2>设备台账</h2>
         ${op("move","批量分配房间","","pc-btn")}${manage?link("onboarding","新增设备","pc-btn primary"):""}</div>
         <div class="rs-filter"><input type="search" placeholder="搜索名称、品牌、备注" aria-label="搜索设备">
@@ -189,6 +203,18 @@
         $("[data-rs=next]").disabled=page===pages;
         if(manage)$("[data-rs=move]").disabled=!selected.size;
       }
+      hasSelection=()=>!!selected.size;
+      updateList=()=>{
+        for(const [name,list] of [["room",[{id:"none",name:"未分配"},...rooms]],["category",categories]]){
+          const field=$("[name="+name+"]"),value=field.value;
+          field.options.length=1;
+          for(const row of list)field.add(new Option(row.name,row.id));
+          if(value&&!list.some(r=>r.id===value))field.add(new Option("原分组已移除",value));
+          field.value=value;
+        }
+        $(".rs-main").firstElementChild.outerHTML=stats();
+        draw();
+      };
       $(".rs-filter").oninput=()=>{page=1;selected.clear();draw()};
       $("[data-rs=reset]").onclick=()=>{if(query.size)return ctx.go("ledger");$(".rs-filter input").value="";
         root.querySelectorAll(".rs-filter select").forEach(n=>n.selectedIndex=0);page=1;selected.clear();draw()};
@@ -249,9 +275,9 @@
     const protocol=b=>Array.isArray(b.protocol)?b.protocol.join(" · "):b.protocol;
     const adapter=b=>Array.isArray(b.adapter)?b.adapter.join(" · "):b.adapter;
     function brandTable(){
-      const online=brands.filter(b=>b.connection==="online").length;
-      shell(facts(ctx,[["已识别品牌",brands.length],["在线",online],["部分在线",brands.filter(b=>b.connection==="partial").length],
-        ["待授权 / 已过期",brands.filter(b=>["required","expired"].includes(b.authorization)).length]])+
+      const stats=()=>facts(ctx,[["已识别品牌",brands.length],["在线",brands.filter(b=>b.connection==="online").length],["部分在线",brands.filter(b=>b.connection==="partial").length],
+        ["待授权 / 已过期",brands.filter(b=>["required","expired"].includes(b.authorization)).length]]);
+      shell(stats()+
         `<section class="pc-box pc-stack"><div class="pc-toolbar"><h2>品牌与账户</h2>
         <input type="search" aria-label="搜索品牌" placeholder="品牌、账户别名、适配器">
         ${select("status",Object.entries(connections).map(([id,[name]])=>({id,name})),null,"全部连接状态")}
@@ -271,6 +297,7 @@
             actions(link("onboarding?brand="+url(b.id),"接入管理"),op("alias","别名",brands.indexOf(b)))
           ])):'<div class="pc-empty">没有匹配的品牌</div>';
       }
+      updateList=()=>{root.querySelector(".rs-main").firstElementChild.outerHTML=stats();draw()};
       q.oninput=state.onchange=draw;
       root.querySelector("[data-rs=reset]").onclick=()=>{q.value="";state.value="";draw()};
       draw();
@@ -375,6 +402,30 @@
     else if(key==="brands")brandTable();
     else if(key==="onboarding")onboard();
     else organize();
+    let digest=JSON.stringify(data),warn=false;
+    ctx.live?.watch({
+      events:["resource.*",...(key==="ledger"||key==="brands"||key==="onboarding"?["device.*"]:[])],seconds:30,
+      run:async({initial,signal,events,manual})=>{
+        if(initial&&!manual&&!events.length)return;
+        const next=await ctx.live.read(base,{signal});
+        const hash=JSON.stringify(next);
+        if(signal.aborted||!ctx.current()||hash===digest)return;
+        if(writing||hasSelection()||root.querySelector("[data-rs=verify]:disabled,[data-rs=discover]:disabled")||
+           document.querySelector("#sheet[open]")||root.querySelector('input[type="checkbox"]:checked')||
+           root.contains(document.activeElement)&&!document.activeElement.matches('input[type="search"]')){
+          if(!warn)toast("台账有更新，已保留当前操作。结束编辑后可立即同步");
+          warn=true;return;
+        }
+        warn=false;
+        digest=hash;
+        for(const [values,rows] of [[devices,sorted(next.devices)],[rooms,sorted(next.rooms)],
+            [categories,sorted(next.categories)],[brands,next.brands]])values.splice(0,values.length,...rows);
+        active.splice(0,active.length,...devices.filter(d=>!d.removed));
+        if(updateList)updateList();
+        else if(key==="onboarding")onboard();
+        else organize();
+      }
+    });
   }
   for(const key of ["ledger","rooms","categories","brands","onboarding"])pages[key]=resources;
 })();
