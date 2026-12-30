@@ -1007,7 +1007,7 @@ class EzvizCloudClient:
         source: str = "local",
     ) -> dict[str, Any]:
         """On-demand playback HLS URL (type=2 local SD card, type=3 cloud storage)."""
-        self._check_rate_limit(f"playback:{camera_id}", 6, 60.0)
+        self._check_rate_limit(f"playback:{camera_id}", 10, 60.0)
         sn = self._require_serial(camera_id)
         rec_type = 3 if source == "cloud" else 2
         res = await self.api_call(

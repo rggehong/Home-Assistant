@@ -1,12 +1,13 @@
 """On-demand FFmpeg H.265/HEVC -> H.264+AAC HLS playback session manager for Ezviz recordings.
 
-Security, concurrency & lifecycle guarantees:
+Security, single-upstream & lifecycle guarantees:
+  - STRICT SINGLE UPSTREAM CONNECTION per playback session: NO separate ffprobe pre-pull!
+    Input stream metadata (including 512x288@<=6fps Ezviz error slates) is parsed directly
+    from FFmpeg's own stderr on the single active upstream pull.
   - Upstream Ezviz signed URLs and tokens are NEVER logged or returned to browsers.
   - Strict filename/session_id allowlist prevents path traversal.
   - Serialized start lock + same-window session reuse prevents rapid clicks from
     burning Ezviz Open Platform's 3-stream free-tier concurrency limit (9048).
-  - Pre-transcode upstream probe detects Ezviz 512x288@5fps error slates (9048 / codec)
-    and aborts cleanly without wasting an FFmpeg process or playing an error video.
   - MAX_CONCURRENT = 1 ensures this server holds at most 1 Ezviz Cloud playback slot.
   - Idle timeout (60s without playlist/segment reads) and max lifetime (30 min)
     automatically kill FFmpeg and remove temporary segment directories.
@@ -15,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import re
 import secrets
 import shutil
@@ -34,6 +34,8 @@ logger = get_logger("smarthome.ezviz_playback")
 
 _SESSION_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
 _SAFE_FILE_RE = re.compile(r"^(?:index\.m3u8|seg_\d{5}\.ts)$")
+_VIDEO_STREAM_RE = re.compile(r"Stream #0:\d+.*Video:.*?(\d{2,5})x(\d{2,5}).*?([\d.]+)\s*fps")
+_AUDIO_STREAM_RE = re.compile(r"Stream #0:\d+.*Audio:")
 _CST = timezone(timedelta(hours=8))
 
 
@@ -41,17 +43,21 @@ def _iso_cst() -> str:
     return datetime.now(_CST).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _parse_fps(rate_str: str | None) -> float:
-    if not rate_str or rate_str == "0/0":
-        return 0.0
-    try:
-        if "/" in rate_str:
-            num, den = rate_str.split("/", 1)
-            d = float(den)
-            return float(num) / d if d else 0.0
-        return float(rate_str)
-    except Exception:
-        return 0.0
+def _detect_slate_from_stderr(stderr_lines: list[str]) -> dict[str, Any] | None:
+    """Parse FFmpeg's own input header lines from the SINGLE upstream connection.
+    Returns slate metadata if input is Ezviz's 512x288@<=6fps video-only error slate."""
+    has_audio = any(_AUDIO_STREAM_RE.search(ln) for ln in stderr_lines)
+    if has_audio:
+        return None
+    for ln in stderr_lines:
+        if "-> #0:" in ln:
+            continue
+        m = _VIDEO_STREAM_RE.search(ln)
+        if m:
+            w, h, fps = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            if 0 < w <= 512 and 0 < h <= 288 and 0 < fps <= 6.0:
+                return {"is_slate": True, "width": w, "height": h, "fps": fps}
+    return None
 
 
 @dataclass
@@ -63,6 +69,7 @@ class PlaybackSession:
     stop_time: str
     work_dir: Path
     process: asyncio.subprocess.Process | None = None
+    stderr_task: asyncio.Task[None] | None = None
     started_at_str: str = field(default_factory=_iso_cst)
     created_at: float = field(default_factory=time.monotonic)
     last_access: float = field(default_factory=time.monotonic)
@@ -74,7 +81,6 @@ class PlaybackSessionManager:
     IDLE_TIMEOUT_SEC = 60.0
     MAX_LIFETIME_SEC = 1800.0
     STARTUP_WAIT_SEC = 14.0
-    ENABLE_SLATE_PROBE = True
 
     def __init__(self, temp_root: Path | None = None) -> None:
         self.temp_root = temp_root or (Path(tempfile.gettempdir()) / "smarthome_ezviz_playback")
@@ -150,6 +156,10 @@ class PlaybackSessionManager:
         })
 
     async def _cleanup_session(self, sess: PlaybackSession) -> None:
+        if sess.stderr_task and not sess.stderr_task.done():
+            sess.stderr_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await sess.stderr_task
         proc = sess.process
         if proc is not None and proc.returncode is None:
             with contextlib.suppress(ProcessLookupError, OSError):
@@ -176,37 +186,6 @@ class PlaybackSessionManager:
             await self._cleanup_session(sess)
         shutil.rmtree(self.temp_root, ignore_errors=True)
 
-    async def _probe_upstream_slate(self, source_url: str) -> dict[str, Any] | None:
-        """Detect Ezviz 512x288@5fps video-only error slates (e.g. 9048 concurrency limit) before transcoding."""
-        if not self.ENABLE_SLATE_PROBE:
-            return None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "ffprobe", "-v", "error",
-                "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate",
-                "-of", "json", source_url,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=6.0)
-            if proc.returncode != 0 or not stdout:
-                return None
-            data = json.loads(stdout.decode("utf-8", errors="ignore") or "{}")
-            streams = data.get("streams") or []
-            v_streams = [s for s in streams if s.get("codec_type") == "video"]
-            a_streams = [s for s in streams if s.get("codec_type") == "audio"]
-            if len(v_streams) == 1 and not a_streams:
-                v = v_streams[0]
-                w = int(v.get("width") or 0)
-                h = int(v.get("height") or 0)
-                fps = _parse_fps(v.get("r_frame_rate"))
-                if 0 < w <= 512 and 0 < h <= 288 and 0 < fps <= 6.0:
-                    return {"is_slate": True, "width": w, "height": h, "fps": fps}
-            return {"is_slate": False}
-        except Exception:
-            return None
-
     async def start_session(
         self,
         camera_id: str,
@@ -216,7 +195,7 @@ class PlaybackSessionManager:
         stop_time: str,
         source: str = "local",
     ) -> dict[str, Any]:
-        """Start (or reuse) an on-demand H.264+AAC HLS transcoding session for a historical recording."""
+        """Start (or reuse) a SINGLE-CONNECTION on-demand H.264+AAC HLS transcoding session."""
         async with self._start_lock:
             # 1. Reuse active healthy session if exact same camera + time window is already playing
             async with self._lock:
@@ -242,7 +221,7 @@ class PlaybackSessionManager:
                             "hls_url": f"/api/ezviz/playback/sessions/{sess.session_id}/index.m3u8",
                         }
 
-            # 2. Terminate any prior session for this camera & enforce MAX_CONCURRENT BEFORE opening new upstream
+            # 2. Terminate any prior session BEFORE opening the single new upstream connection
             await self.stop_camera_sessions(camera_id, reason="switched_segment")
             async with self._lock:
                 evict_ids = []
@@ -254,31 +233,6 @@ class PlaybackSessionManager:
             for sid in evict_ids:
                 await self.stop_session(sid, reason="evicted_concurrency_cap")
 
-            # 3. Pre-check for Ezviz 512x288@5fps error slate (e.g., 9048 concurrency limit)
-            probe = await self._probe_upstream_slate(source_url)
-            if probe and probe.get("is_slate"):
-                self._history.appendleft({
-                    "session_id": "rejected",
-                    "camera_id": camera_id,
-                    "mode": "playback",
-                    "stream_source": "cloud_hls_transcode",
-                    "source": source,
-                    "status": "rejected",
-                    "started_at": _iso_cst(),
-                    "duration_sec": 0,
-                    "ffmpeg_alive": False,
-                    "exit_reason": "cloud_concurrency_9048_slate",
-                })
-                logger.warning(
-                    "Ezviz playback rejected error-slate stream (likely 9048 concurrency limit): camera=%s %sx%s@%sfps",
-                    camera_id, probe.get("width"), probe.get("height"), probe.get("fps"),
-                )
-                raise EzvizCloudError(
-                    "萤石云端并发观看通道已满（9048），请先关闭其他端回放或等待约 30 秒后重试",
-                    code="CLOUD_CONCURRENCY_9048",
-                    status_code=429,
-                )
-
             sid = secrets.token_hex(12)
             self.temp_root.mkdir(parents=True, exist_ok=True)
             work_dir = self.temp_root / sid
@@ -289,7 +243,7 @@ class PlaybackSessionManager:
             cmd = [
                 "ffmpeg",
                 "-hide_banner",
-                "-loglevel", "warning",
+                "-loglevel", "info",
                 "-rw_timeout", "15000000",
                 "-reconnect", "1",
                 "-reconnect_streamed", "1",
@@ -327,6 +281,30 @@ class PlaybackSessionManager:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
             )
+            header_lines: list[str] = []
+            header_done = asyncio.Event()
+
+            async def _drain_stderr() -> None:
+                if proc.stderr is None:
+                    header_done.set()
+                    return
+                try:
+                    while True:
+                        raw = await proc.stderr.readline()
+                        if not raw:
+                            break
+                        line = raw.decode("utf-8", errors="ignore").strip()
+                        if not header_done.is_set():
+                            if "Stream #0:" in line or "Output #0" in line:
+                                header_lines.append(line)
+                            if "Output #0" in line or "Stream mapping:" in line:
+                                header_done.set()
+                except Exception:
+                    pass
+                finally:
+                    header_done.set()
+
+            stderr_task = asyncio.create_task(_drain_stderr())
             sess = PlaybackSession(
                 session_id=sid,
                 camera_id=camera_id,
@@ -335,6 +313,7 @@ class PlaybackSessionManager:
                 stop_time=stop_time,
                 work_dir=work_dir,
                 process=proc,
+                stderr_task=stderr_task,
             )
             async with self._lock:
                 self._sessions[sid] = sess
@@ -342,24 +321,43 @@ class PlaybackSessionManager:
 
             deadline = time.monotonic() + self.STARTUP_WAIT_SEC
             ready = False
+            slate_info = None
             while time.monotonic() < deadline:
+                if header_done.is_set() and header_lines:
+                    slate_info = _detect_slate_from_stderr(header_lines)
+                    if slate_info:
+                        break
                 if playlist.exists():
                     try:
                         content = playlist.read_text(encoding="utf-8", errors="ignore")
                         if "seg_" in content and ".ts" in content:
-                            ready = True
+                            if header_lines:
+                                slate_info = _detect_slate_from_stderr(header_lines)
+                            ready = not bool(slate_info)
                             break
                     except OSError:
                         pass
                 if proc.returncode is not None:
                     break
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.2)
+
+            if slate_info:
+                await self.stop_session(sid, reason="cloud_concurrency_9048_slate")
+                logger.warning(
+                    "Ezviz playback rejected error-slate on single upstream stream: camera=%s %sx%s@%sfps",
+                    camera_id, slate_info.get("width"), slate_info.get("height"), slate_info.get("fps"),
+                )
+                raise EzvizCloudError(
+                    "萤石云端并发观看通道已满（9048），请先关闭其他端回放或等待约 30 秒后重试",
+                    code="CLOUD_CONCURRENCY_9048",
+                    status_code=429,
+                )
 
             if not ready:
                 await self.stop_session(sid, reason="startup_timeout_or_empty")
                 raise EzvizCloudError("当前时间段暂无可播放录像或转码初始化超时", code="PLAYBACK_INIT_FAILED", status_code=502)
 
-            logger.info("playback session started: sid=%s camera=%s source=%s", sid[:8], camera_id, source)
+            logger.info("playback session started (single upstream): sid=%s camera=%s source=%s", sid[:8], camera_id, source)
             return {
                 "ok": True,
                 "reused": False,

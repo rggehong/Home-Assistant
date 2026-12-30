@@ -142,7 +142,8 @@
     if (status === 401 || /401|未登录|登录会话/.test(raw)) return "登录状态已过期，请重新登录";
     if (status === 403 || /403|Forbidden|无权|权限不足/.test(raw)) return "当前账号暂无录像回放权限，请联系管理员核对权限";
     if (/10002|accessToken/i.test(raw)) return "云端录像令牌已失效，请点击重新加载自动刷新";
-    if (status === 429 || /9048|并发|CLOUD_CONCURRENCY/i.test(raw)) return "萤石云端并发观看通道已满（9048），请先关闭其他端回放或等待约 30 秒后重试";
+    if (/9048|CLOUD_CONCURRENCY|并发观看通道已满/i.test(raw)) return "萤石云端并发观看通道已满（9048），请先关闭其他端回放或等待约 30 秒后重试";
+    if (status === 429 || /频繁|RATE_LIMIT/i.test(raw)) return "切换过于频繁，请稍等几秒后再试";
     if (status === 404 || /暂无录像|暂无可播放录像|EMPTY_PLAYBACK|404/i.test(raw)) return "当前时间段暂无录像";
     if (/H264|H265|HEVC|编码|格式|MEDIA_ERR_SRC_NOT_SUPPORTED/i.test(raw)) return "当前录像格式暂不支持播放，请点击重新播放";
     if (/network|网络|timeout|超时|中断/i.test(raw)) return "网络连接中断，请点击重新连接";

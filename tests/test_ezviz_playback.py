@@ -53,7 +53,6 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_playback_session_manager_lifecycle_replacement_and_path_guard(self):
         mgr = PlaybackSessionManager(temp_root=Path(self.tmp.name) / "pb")
-        mgr.ENABLE_SLATE_PROBE = False
         mgr.STARTUP_WAIT_SEC = 2.0
 
         fake_procs: list[MagicMock] = []
@@ -65,6 +64,7 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
             (pl_path.parent / "seg_00000.ts").write_bytes(b"\x47" * 188)
             proc = MagicMock()
             proc.returncode = None
+            proc.stderr = None
             proc.terminate = MagicMock(side_effect=lambda: setattr(proc, "returncode", 0))
             proc.kill = MagicMock(side_effect=lambda: setattr(proc, "returncode", -9))
             proc.wait = AsyncMock(return_value=0)
@@ -152,26 +152,47 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
                 admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
             self.assertEqual(ctx3.exception.status_code, 403)
 
-    async def test_9048_slate_detection_rejects_before_ffmpeg_and_records_diagnostics(self):
+    async def test_9048_slate_detection_on_single_ffmpeg_stderr_and_zero_double_pull(self):
         from app.ezviz_cloud import EzvizCloudError
 
         mgr = PlaybackSessionManager(temp_root=Path(self.tmp.name) / "pb_slate")
-        mgr.ENABLE_SLATE_PROBE = True
-        with patch.object(mgr, "_probe_upstream_slate", AsyncMock(return_value={"is_slate": True, "width": 512, "height": 288, "fps": 5.0})),              patch("asyncio.create_subprocess_exec", side_effect=AssertionError("must not spawn ffmpeg on 9048 slate")):
+        mgr.STARTUP_WAIT_SEC = 2.0
+        spawn_count = 0
+
+        async def fake_slate_ffmpeg(*cmd, **kwargs):
+            nonlocal spawn_count
+            spawn_count += 1
+            self.assertEqual(cmd[0], "ffmpeg")
+            lines = [
+                b"  Stream #0:0: Video: h264 (High), yuv420p, 512x288, 2.0 fps, 5 tbr\n",
+                b"Output #0, hls, to 'index.m3u8':\n",
+                b"",
+            ]
+            it = iter(lines)
+            proc = MagicMock()
+            proc.returncode = None
+            proc.stderr = None
+            proc.stderr = MagicMock()
+            proc.stderr.readline = AsyncMock(side_effect=lambda: next(it, b""))
+            proc.terminate = MagicMock(side_effect=lambda: setattr(proc, "returncode", 0))
+            proc.kill = MagicMock(side_effect=lambda: setattr(proc, "returncode", -9))
+            proc.wait = AsyncMock(return_value=0)
+            return proc
+
+        with patch("asyncio.create_subprocess_exec", side_effect=fake_slate_ffmpeg):
             with self.assertRaises(EzvizCloudError) as ctx:
                 await mgr.start_session("cam-bedroom", "https://open.ys7.com/slate.m3u8",
                                         start_time="2026-12-30 17:40:28", stop_time="2026-12-30 17:41:10")
             self.assertEqual(ctx.exception.status_code, 429)
             self.assertEqual(ctx.exception.code, "CLOUD_CONCURRENCY_9048")
+            self.assertEqual(spawn_count, 1)
             self.assertEqual(mgr.active_count(), 0)
             diag = mgr.list_sessions()
-            self.assertEqual(diag["active_count"], 0)
             self.assertEqual(diag["recent"][0]["exit_reason"], "cloud_concurrency_9048_slate")
         await mgr.shutdown()
 
     async def test_20x_rapid_switch_stress_and_same_window_reuse_zero_leaks(self):
         mgr = PlaybackSessionManager(temp_root=Path(self.tmp.name) / "pb_stress")
-        mgr.ENABLE_SLATE_PROBE = False
         mgr.STARTUP_WAIT_SEC = 2.0
         spawned: list[MagicMock] = []
 
@@ -181,6 +202,7 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
             (pl_path.parent / "seg_00000.ts").write_bytes(b"\x47" * 188)
             proc = MagicMock()
             proc.returncode = None
+            proc.stderr = None
             proc.terminate = MagicMock(side_effect=lambda: setattr(proc, "returncode", 0))
             proc.kill = MagicMock(side_effect=lambda: setattr(proc, "returncode", -9))
             proc.wait = AsyncMock(return_value=0)
