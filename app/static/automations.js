@@ -770,9 +770,22 @@
               ${renderRelationshipsHtml(r)}
 
               <div class="auto-meta-row">
-                <span>最近执行：${esc(fmtTime(r.last_triggered_at))}</span>
+                <span>最近触发：${esc(fmtTime(r.last_triggered_at))}</span>
+                ${r.diagnostics && r.diagnostics.last_exited_at ? `<span>最近退出：${esc(fmtTime(r.diagnostics.last_exited_at))}</span>` : ""}
                 ${(r.pending_tasks || []).length ? `<span class="auto-badge is-warn">延时待执行 ${(r.pending_tasks || []).length}</span>` : ""}
               </div>
+              ${
+                r.diagnostics
+                  ? `<div class="auto-diag-strip">
+                      <div class="auto-diag-row">
+                        <span class="auto-badge ${r.diagnostics.is_active_linkage ? "is-ok" : (r.diagnostics.manual_takeover ? "is-warn" : "")}">${esc(r.diagnostics.ownership_text || "未联动")}</span>
+                        ${r.diagnostics.last_result_text ? `<span class="auto-diag-text">${esc(r.diagnostics.last_result_text)}</span>` : ""}
+                      </div>
+                      ${r.diagnostics.restore_failure_reason ? `<div class="auto-diag-note is-err">异常提示：${esc(r.diagnostics.restore_failure_reason)}</div>` : ""}
+                      ${!r.diagnostics.restore_failure_reason && r.diagnostics.skip_reason ? `<div class="auto-diag-note">未执行说明：${esc(r.diagnostics.skip_reason)}</div>` : ""}
+                    </div>`
+                  : ""
+              }
 
               ${
                 sim

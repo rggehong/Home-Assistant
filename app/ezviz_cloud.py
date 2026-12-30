@@ -724,11 +724,21 @@ class EzvizCloudClient:
                 if (observed.get("cloud_online") is True and str(sc_r.get("code")) == "200"
                         and isinstance(sc_r.get("data"), dict) and sc_r["data"].get("deviceSerial", sn) == sn):
                     flag = _switch(sc_r["data"].get("enable"))
-                    # status/get is never positive proof, but a contradictory report vetoes release.
-                    if flag is not None and status_flag in (None, flag):
+                    # status/get is never positive proof (C6CN keeps privacyStatus=0 even when
+                    # scene/switch/status reports enable=1), but privacyStatus=1 still vetoes release.
+                    if flag is not None and not (flag is False and status_flag is True):
                         revisions[cam_id] = self._observe_privacy(cam_id, sn, flag)
                         observed["privacy_mask"] = flag
+                    elif flag is False and status_flag is True:
+                        logger.warning(
+                            "Ezviz privacy release vetoed by contradictory status/get: cam=%s serial=%s enable=0 privacyStatus=1",
+                            cam_id, mask_serial(sn),
+                        )
                 if cam_id not in revisions:
+                    logger.debug(
+                        "Ezviz privacy state unverified: cam=%s serial=%s cloud_online=%s sc_code=%s status_flag=%s",
+                        cam_id, mask_serial(sn), observed.get("cloud_online"), sc_r.get("code"), status_flag,
+                    )
                     self._observe_privacy(cam_id, sn, None)
                 try:
                     lt_r = await self.api_call("/api/lapp/device/light/switch/status", {"deviceSerial": sn}, allow_error=True)

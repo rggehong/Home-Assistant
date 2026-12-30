@@ -1393,5 +1393,122 @@ class AutomationEngine:
             "note": "模拟执行仅读取实时设备状态并推演结果，未向任何设备发送控制指令。",
         }
 
+    def rule_diagnostics(self, rule: dict[str, Any]) -> dict[str, Any]:
+        """Build user-friendly runtime diagnostics for a single automation rule (read-only)."""
+        aid = rule["automation_id"]
+        logs = self.store.query_logs(automation_id=aid, limit=30)
+        pending = self.store.list_delayed_tasks(automation_id=aid, status="pending", limit=20)
+        all_owners = {row["resource_key"]: row for row in self.store.list_ownership()}
+        keys = sorted(set(
+            list(action_keys(rule.get("actions") or []))
+            + list(action_keys((rule.get("exit_conditions") or {}).get("actions") or []))
+        ))
+
+        owned_resources: list[dict[str, Any]] = []
+        manual_takeover = False
+        is_owned_by_rule = False
+        other_owned = False
+        for key in keys:
+            rec = all_owners.get(key)
+            label = owner_label(rec, aid)
+            if label == "automation" and rec and rec.get("execution_version") == rule.get("version"):
+                is_owned_by_rule = True
+            elif label == "manual":
+                manual_takeover = True
+            elif label == "other":
+                other_owned = True
+            owned_resources.append({
+                "resource_key": key,
+                "owner_status": label,
+                "owner_type": rec.get("owner_type") if rec else "none",
+                "execution_version": rec.get("execution_version") if rec else None,
+                "updated_at": rec.get("updated_at") if rec else None,
+            })
+
+        last_triggered_at = rule.get("last_triggered_at")
+        last_exited_at = None
+        last_result = rule.get("last_status") or "idle"
+        last_result_text = ""
+        skip_reason = None
+        restore_failure_reason = None
+
+        for entry in logs:
+            phase = entry.get("phase") or ""
+            status = entry.get("status") or ""
+            summary = entry.get("summary") or ""
+            detail = entry.get("detail") or {}
+            code = str(detail.get("code") or "")
+            if last_exited_at is None and phase == "exit":
+                last_exited_at = entry.get("created_at")
+            if not last_result_text and phase in ("readback", "action", "exit", "trigger"):
+                last_result_text = summary
+            if skip_reason is None and status == "skipped" and phase in ("action", "exit", "condition"):
+                if code == "missing_owner":
+                    skip_reason = "本场景未持有设备控制权，暂未执行自动恢复"
+                elif code == "manual_override":
+                    skip_reason = "检测到您已手动接管设备，本次保持现状"
+                elif code == "already_active":
+                    skip_reason = "设备已处于目标状态，无需重复操作"
+                elif summary:
+                    skip_reason = summary
+            if restore_failure_reason is None and status in ("failed", "unconfirmed") and phase in ("readback", "action", "exit"):
+                if code == "restore_failed":
+                    restore_failure_reason = summary or "自动恢复未确认，请检查设备连接"
+                elif code == "unconfirmed":
+                    restore_failure_reason = "指令已发送但未确认真实状态，未取得控制权"
+                elif code in ("offline", "unknown"):
+                    restore_failure_reason = summary or "未获取到有效设备状态，暂未执行操作"
+
+        # Summarize latest known trigger device state in plain Chinese
+        trig_devices = []
+        for t in (rule.get("triggers") or []):
+            did = t.get("device_id")
+            if did and did not in trig_devices:
+                trig_devices.append(did)
+        latest_device_state: dict[str, Any] = {}
+        state_parts: list[str] = []
+        for did in trig_devices:
+            st = self._device_states.get(did)
+            if isinstance(st, dict) and st:
+                latest_device_state[did] = {
+                    k: v for k, v in st.items() if k in ("online", "power", "mode", "mode_name", "privacy_mask")
+                }
+                if st.get("online") is False:
+                    state_parts.append(f"{did}: 离线")
+                elif "mode_name" in st and st.get("mode_name"):
+                    state_parts.append(f"{did}: {st['mode_name']}")
+                elif "power" in st and isinstance(st.get("power"), bool):
+                    state_parts.append(f"{did}: {'已开启' if st['power'] else '已关闭'}")
+
+        if is_owned_by_rule:
+            ownership_status = "automation"
+            ownership_text = "本场景联动控制中"
+        elif manual_takeover:
+            ownership_status = "manual"
+            ownership_text = "您已手动接管（保持手动状态）"
+        elif other_owned:
+            ownership_status = "other"
+            ownership_text = "当前由其他场景控制"
+        else:
+            ownership_status = "none"
+            ownership_text = "当前未处于联动控制中"
+
+        return {
+            "last_triggered_at": last_triggered_at,
+            "last_exited_at": last_exited_at,
+            "is_active_linkage": bool(is_owned_by_rule or pending),
+            "ownership_status": ownership_status,
+            "ownership_text": ownership_text,
+            "owned_resources": owned_resources,
+            "latest_device_state": latest_device_state,
+            "latest_device_state_text": "；".join(state_parts) if state_parts else "等待设备状态上报",
+            "last_result": last_result,
+            "last_result_text": last_result_text or "暂无执行记录",
+            "skip_reason": skip_reason,
+            "restore_failure_reason": restore_failure_reason,
+            "manual_takeover": manual_takeover,
+            "manual_takeover_text": "已手动接管，自动恢复已暂停" if manual_takeover else "未手动接管",
+        }
+
 
 automation_engine = AutomationEngine()

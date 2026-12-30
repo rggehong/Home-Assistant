@@ -320,3 +320,65 @@ class CameraPrivacy(unittest.IsolatedAsyncioTestCase):
         self.service._verified.side_effect = verify
         with self.assertRaises(PermissionError):
             await self.service.snapshot("room")
+
+    async def test_real_c6cn_status_get_privacy_zero_does_not_veto_enable_and_full_cycle(self):
+        """Reproduces production cam-living fault: /status/get returns privacyStatus=0 even when
+        /scene/switch/status returns enable=1. Must confirm ON, claim ownership, and restore OFF."""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from app.adapters.platform import OppleLightAdapter
+        from app.automation.engine import AutomationEngine
+        from app.automation.store import AutomationStore
+        from tests.test_scene_ownership import spec
+
+        temp = self.enterContext(TemporaryDirectory())
+        engine = AutomationEngine(AutomationStore(Path(temp) / "rules.db"))
+        light = Mock()
+        light_state = {"online": True, "power": False}
+        light.status = AsyncMock(side_effect=lambda *a, **k: dict(light_state))
+        services = AppContainer(ezviz=self.service, automation_engine=engine)
+        services.adapter_registry.register(OppleLightAdapter(light), device_ids=("opple",))
+        services.adapter_registry.register(self.adapter, prefixes=("ezviz:",))
+        engine.bind_main(services)
+        rule_spec = spec()
+        rule_spec.actions[0].device_id = rule_spec.exit_conditions.actions[0].device_id = "ezviz:room"
+        rule = engine.store.create_rule(rule_spec)
+
+        async def c6cn_cloud(url, params, **kwargs):
+            if url.endswith("/status/get"):
+                # Real C6CN behavior: privacyStatus stays 0 regardless of scene/switch/set
+                return {"code": "200", "data": {"privacyStatus": 0, "diskNum": 1, "cloudStatus": 0}}
+            res = await self.respond(url, params, **kwargs)
+            if url.endswith("/scene/switch/set"):
+                self.flag = params["enable"]
+            return res
+
+        self.cloud.api_call.side_effect = c6cn_cloud
+
+        # Seed initial OFF state
+        await engine.on_device_state_event("opple", {"online": True, "power": False}, source="poll")
+
+        # 2 consecutive ON -> OFF cycles must both confirm, claim, and restore
+        for cycle in range(2):
+            light_state["power"] = True
+            await engine.on_device_state_event("opple", {"online": True, "power": True}, source="poll")
+            self.assertEqual(self.flag, 1, f"cycle {cycle}: mask should be enabled")
+            owner = engine.store.get_ownership("ezviz:room:privacy_mask")
+            self.assertIsNotNone(owner, f"cycle {cycle}: ownership must be claimed when enable=1 & privacyStatus=0")
+            self.assertEqual(owner["owner_type"], "automation")
+            self.assertEqual(owner["automation_id"], rule["automation_id"])
+
+            diag_on = engine.rule_diagnostics(engine.store.get_rule(rule["automation_id"]))
+            self.assertTrue(diag_on["is_active_linkage"])
+            self.assertEqual(diag_on["ownership_status"], "automation")
+
+            light_state["power"] = False
+            await engine.on_device_state_event("opple", {"online": True, "power": False}, source="poll")
+            self.assertEqual(self.flag, 0, f"cycle {cycle}: mask should be released on light OFF")
+            self.assertIsNone(engine.store.get_ownership("ezviz:room:privacy_mask"))
+
+            diag_off = engine.rule_diagnostics(engine.store.get_rule(rule["automation_id"]))
+            self.assertFalse(diag_off["is_active_linkage"])
+            self.assertIsNotNone(diag_off["last_exited_at"])
+
+        self.assertEqual(self.writes, [1, 0, 1, 0])

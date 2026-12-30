@@ -194,6 +194,7 @@ async def list_automations() -> list[dict[str, Any]]:
         r["stats"] = stats.get(aid, {"run_count": 0, "success_count": 0, "failed_count": 0, "success_rate": None})
         r["conflicts"] = conflicts.get(aid, [])
         r["relationships"] = relationships.get(aid, [])
+        r["diagnostics"] = container.automation_engine.rule_diagnostics(r)
     return rules
 
 
@@ -231,6 +232,7 @@ async def get_automation(automation_id: str) -> dict[str, Any]:
     rule["pending_tasks"] = container.automation_engine.store.list_delayed_tasks(
         automation_id=automation_id, status="pending"
     )
+    rule["diagnostics"] = container.automation_engine.rule_diagnostics(rule)
     return rule
 
 
