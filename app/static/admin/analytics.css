@@ -19,16 +19,22 @@
 .pc .an-page .an-table td {min-width:70px;max-width:260px}
 .pc .an-page .an-table td:has(strong) {font-variant-numeric:tabular-nums}
 .pc .an-page .an-table progress {display:block;width:100%;height:7px;accent-color:var(--pc-brand)}
-.pc .an-chart {min-width:0;overflow:auto}
-.pc .an-chart svg {width:100%;min-width:460px;height:auto;max-height:312px;stroke:none;fill:var(--pc-muted)}
-.pc .an-chart svg line {stroke:var(--pc-line);stroke-width:1}
-.pc .an-chart svg text {font-size:13px;fill:var(--pc-muted)}
+.pc .an-chart {min-width:0;display:flex;flex-direction:column;gap:10px}
+.pc .an-svg-wrap {width:100%;overflow-x:auto}
+.pc .an-chart svg {width:100%;min-width:560px;height:auto;max-height:340px;display:block;stroke:none;fill:var(--pc-muted)}
+.pc .an-chart svg line.an-grid-h {stroke:var(--pc-line);stroke-width:1;stroke-dasharray:3 3;opacity:.75}
+.pc .an-chart svg line.an-grid-v {stroke:var(--pc-line);stroke-width:1;stroke-dasharray:3 4;opacity:.45}
+.pc .an-chart svg line.an-axis-base {stroke:var(--pc-line);stroke-width:1.2}
+.pc .an-chart svg text {font-size:12px;fill:var(--pc-muted);font-variant-numeric:tabular-nums}
+.pc .an-chart svg text.an-xtick {font-size:11.5px}
 .pc .an-chart svg :is(circle,rect) {fill:currentColor;stroke:transparent;stroke-width:5;cursor:crosshair}
-.pc .an-chart svg :is(circle,rect):hover {stroke:currentColor;stroke-opacity:.25}
-.pc .an-legend {display:flex;gap:6px 18px;flex-wrap:wrap}
-.pc .an-legend span {display:inline-flex;gap:6px;align-items:center;font-size:13px}
-.pc .an-legend span:last-child {color:var(--pc-muted);margin-left:auto}
-.pc .an-legend i {width:9px;height:9px;border-radius:50%}
+.pc .an-chart svg circle.an-last-dot {fill:var(--pc-surface,#fff);stroke:currentColor;stroke-width:2.4}
+.pc .an-chart svg :is(circle,rect):hover {stroke:currentColor;stroke-opacity:.3}
+.pc .an-legend {display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center}
+.pc .an-legend span {display:inline-flex;gap:6px;align-items:center;font-size:13px;font-weight:500}
+.pc .an-legend span:last-child {color:var(--pc-muted);margin-left:auto;font-weight:400}
+.pc .an-legend i {width:9px;height:9px;border-radius:50%;flex-shrink:0}
+.pc .an-leg-val {font-style:normal;font-size:12px;color:var(--pc-muted);font-variant-numeric:tabular-nums;margin-left:2px}
 .pc .an-shares {display:grid;gap:14px;max-height:285px;overflow:auto}
 .pc .an-share {display:grid;align-items:center;gap:12px;grid-template-columns:minmax(65px,1fr) minmax(100px,3fr) 60px}
 .pc .an-share b {font-size:13px;text-align:right;font-weight:500}

@@ -50,40 +50,186 @@
   const color=i=>"var("+colors[i%colors.length]+")";
 
   // Coordinates use observation time, not sample index. Never substitute zero for a missing sample.
+  function _niceBounds(min,max,bars){
+    if(!isFinite(min)||!isFinite(max))return{min:0,max:1,ticks:[0,1]};
+    if(min===max){
+      const pad=min===0?1:Math.abs(min)*0.15||1;
+      const lo=bars?0:Math.floor((min-pad)*10)/10;
+      const hi=Math.ceil((max+pad)*10)/10;
+      return{min:lo,max:hi,ticks:[lo,(lo+hi)/2,hi]};
+    }
+    const span=max-min;
+    const rawStep=span/4;
+    const mag=Math.pow(10,Math.floor(Math.log10(rawStep)));
+    const norm=rawStep/mag;
+    const step=(norm<=1?1:norm<=2?2:norm<=2.5?2.5:norm<=5?5:10)*mag;
+    const lo=bars?0:Math.floor(min/step)*step;
+    const hi=Math.ceil(max/step)*step;
+    const ticks=[];
+    for(let v=lo;v<=hi+step*0.001&&ticks.length<8;v+=step)ticks.push(Number(v.toFixed(6)));
+    return{min:lo,max:ticks[ticks.length-1],ticks};
+  }
+
+  function _timeTicks(from,to){
+    const span=Math.max(1,to-from);
+    const TZ=28800; // Asia/Shanghai UTC+8
+    const candidates=[900,1800,3600,7200,10800,14400,21600,43200,86400,172800,259200,604800];
+    let step=candidates[candidates.length-1];
+    for(const c of candidates){
+      if(span/c<=9){step=c;break}
+    }
+    const first=Math.ceil((from+TZ)/step)*step-TZ;
+    const ticks=[];
+    for(let t=first;t<=to&&ticks.length<12;t+=step){
+      const d=new Date((t+TZ)*1000);
+      const mm=String(d.getUTCMonth()+1).padStart(2,"0");
+      const dd=String(d.getUTCDate()).padStart(2,"0");
+      const hh=String(d.getUTCHours()).padStart(2,"0");
+      const mi=String(d.getUTCMinutes()).padStart(2,"0");
+      let label;
+      if(step>=86400)label=`${mm}-${dd}`;
+      else if(hh==="00"&&mi==="00")label=`${mm}-${dd} 00:00`;
+      else if(ticks.length===0&&span>43200)label=`${mm}-${dd} ${hh}:${mi}`;
+      else label=`${hh}:${mi}`;
+      ticks.push({t,label});
+    }
+    if(ticks.length<2){
+      ticks.length=0;
+      ticks.push({t:from,label:date(from).slice(5,16)});
+      if(to!==from)ticks.push({t:to,label:date(to).slice(5,16)});
+    }
+    return ticks;
+  }
+
+  // Monotone cubic Hermite spline (Fritsch-Carlson): smooth curves with zero overshoot.
+  function _smoothPath(pts){
+    if(pts.length===0)return"";
+    if(pts.length===1)return`M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    if(pts.length===2)return`M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+    const n=pts.length;
+    const dx=[],dy=[],m=[];
+    for(let i=0;i<n-1;i++){
+      dx[i]=pts[i+1].x-pts[i].x;
+      dy[i]=pts[i+1].y-pts[i].y;
+      m[i]=dx[i]>0.001?dy[i]/dx[i]:0;
+    }
+    const tang=[m[0]];
+    for(let i=1;i<n-1;i++){
+      if(m[i-1]*m[i]<=0)tang[i]=0;
+      else tang[i]=2/(1/m[i-1]+1/m[i]);
+    }
+    tang[n-1]=m[n-2];
+    let d=`M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for(let i=0;i<n-1;i++){
+      const h=dx[i];
+      if(h<=0.001){d+=` L${pts[i+1].x.toFixed(1)} ${pts[i+1].y.toFixed(1)}`;continue}
+      const c1x=pts[i].x+h/3,c1y=pts[i].y+(h/3)*tang[i];
+      const c2x=pts[i+1].x-h/3,c2y=pts[i+1].y-(h/3)*tang[i+1];
+      d+=` C${c1x.toFixed(1)} ${c1y.toFixed(1)},${c2x.toFixed(1)} ${c2y.toFixed(1)},${pts[i+1].x.toFixed(1)} ${pts[i+1].y.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  let _chartUid=0;
   function chart(e,series,unit,bars=false){
     const samples=series.flatMap(s=>s.data).filter(p=>num(p.y)&&num(p.t));
     if(!samples.length)return empty("暂无可绘制的有效数值");
-    let min=bars?0:Infinity,max=-Infinity,from=Infinity,to=-Infinity;
+    let rawMin=bars?0:Infinity,rawMax=-Infinity,from=Infinity,to=-Infinity;
     for(const s of series)for(const p of s.data)if(num(p.t)){
       from=Math.min(from,p.t);to=Math.max(to,p.t);
-      if(num(p.y)){min=Math.min(min,p.y);max=Math.max(max,p.y)}
+      if(num(p.y)){rawMin=Math.min(rawMin,p.y);rawMax=Math.max(rawMax,p.y)}
     }
-    const x=t=>to===from?440:80+738*(t-from)/(to-from);
-    const y=n=>max===min?(bars?194:106):194-168*(n-min)/(max-min);
-    const ticks=Array.from({length:max===min?1:5},(_,i)=>min+(max-min)*i/4).map(n=>
-      `<line x1="70" x2="830" y1="${y(n)}" y2="${y(n)}"/><text x="62" y="${y(n)+4}" text-anchor="end">${fmt(n)}</text>`).join("");
+    const W=1120,H=272,L=56,R=1096,T=18,B=232,PW=R-L,PH=B-T;
+    const yb=_niceBounds(rawMin,rawMax,bars);
+    const x=t=>to===from?(L+PW/2):L+PW*(t-from)/(to-from);
+    const y=n=>yb.max===yb.min?(bars?B:T+PH/2):B-PH*(n-yb.min)/(yb.max-yb.min);
+
+    const yGrid=yb.ticks.map((n,idx)=>{
+      const yy=y(n).toFixed(1);
+      const cls=idx===0?' class="an-axis-base"':' class="an-grid-h"';
+      return `<line${cls} x1="${L}" x2="${R}" y1="${yy}" y2="${yy}"/><text x="${L-10}" y="${(y(n)+4).toFixed(1)}" text-anchor="end">${fmt(n)}</text>`;
+    }).join("");
+
+    const xTicks=_timeTicks(from,to);
+    const xGrid=xTicks.map((tk,idx)=>{
+      const xx=x(tk.t).toFixed(1);
+      const anchor=xx<L+42?"start":(xx>R-42?"end":"middle");
+      return `<line class="an-grid-v" x1="${xx}" x2="${xx}" y1="${T}" y2="${B}"/><text class="an-xtick" x="${xx}" y="${B+22}" text-anchor="${anchor}">${e(tk.label)}</text>`;
+    }).join("");
+
+    const uid=++_chartUid;
+    let defs="";
+    const showArea=!bars&&series.length<=4;
     const lines=series.map(({name,data},i)=>{
-      let path="",dots="",prev=false;
+      const col=color(i);
+      const gradId=`anGrad_${uid}_${i}`;
+      if(showArea){
+        defs+=`<linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity="0.16"/><stop offset="100%" stop-color="${col}" stop-opacity="0.0"/></linearGradient>`;
+      }
+      if(bars){
+        let rects="";
+        const width=Math.min(26,Math.max(4,(PW*0.72)/Math.max(1,data.length)));
+        for(const p of data){
+          if(!num(p.y)||!num(p.t))continue;
+          const a=x(p.t),b=y(p.y);
+          const tip="<title>"+e(name+" · "+date(p.t)+" · "+fmt(p.y," "+unit,6)+(p.tag?" · "+p.tag:""))+"</title>";
+          rects+=`<rect x="${(a-width/2).toFixed(1)}" width="${width.toFixed(1)}" y="${b.toFixed(1)}" height="${Math.max(1,B-b).toFixed(1)}" rx="3">${tip}</rect>`;
+        }
+        return `<g style="color:${col}">${rects}</g>`;
+      }
+      // Split into contiguous segments on null gaps
+      const segs=[];
+      let cur=[];
       for(const p of data){
-        if(!num(p.y)||!num(p.t)){prev=false;continue}
-        const a=x(p.t).toFixed(2),b=y(p.y).toFixed(2);
-        const tip="<title>"+e(name+" · "+date(p.t)+" · "+fmt(p.y," "+unit,6)+(p.tag?" · "+p.tag:""))+"</title>";
-        if(bars){
-          const width=Math.min(20,680/data.length);
-          dots+=`<rect x="${a-width/2}" width="${width}" y="${b}" height="${194-b}" rx="1">${tip}</rect>`;
-        }else{
-          path+=(prev?" L":" M")+a+" "+b;
-          prev=true;
-          dots+=`<circle cx="${a}" cy="${b}" r="${samples.length>250?2:3.5}">${tip}</circle>`;
+        if(!num(p.y)||!num(p.t)){
+          if(cur.length){segs.push(cur);cur=[]}
+          continue;
+        }
+        cur.push({x:x(p.t),y:y(p.y),t:p.t,v:p.y,tag:p.tag});
+      }
+      if(cur.length)segs.push(cur);
+      const totalPts=segs.reduce((acc,s)=>acc+s.length,0);
+      const showDots=totalPts<=36;
+      let body="";
+      for(const seg of segs){
+        const pathD=_smoothPath(seg);
+        if(showArea&&seg.length>=2){
+          const areaD=`${pathD} L${seg[seg.length-1].x.toFixed(1)} ${B} L${seg[0].x.toFixed(1)} ${B} Z`;
+          body+=`<path d="${areaD}" fill="url(#${gradId})" stroke="none"/>`;
+        }
+        body+=`<path class="an-line" d="${pathD}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+        if(showDots){
+          for(const pt of seg){
+            const tip="<title>"+e(name+" · "+date(pt.t)+" · "+fmt(pt.v," "+unit,6)+(pt.tag?" · "+pt.tag:""))+"</title>";
+            body+=`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.2">${tip}</circle>`;
+          }
         }
       }
-      return `<g style="color:${color(i)}"><path d="${path}" fill="none" stroke="currentColor" stroke-width="2"/>${dots}</g>`;
+      // Highlight latest point with a crisp ring
+      const lastSeg=segs[segs.length-1];
+      if(lastSeg&&lastSeg.length){
+        const lp=lastSeg[lastSeg.length-1];
+        const tip="<title>"+e(name+" · "+date(lp.t)+" · "+fmt(lp.v," "+unit,6))+"</title>";
+        body+=`<circle class="an-last-dot" cx="${lp.x.toFixed(1)}" cy="${lp.y.toFixed(1)}" r="4">${tip}</circle>`;
+      }
+      return `<g style="color:${col}">${body}</g>`;
     }).join("");
-    const tick=t=>date(t).slice(5,16);
-    const legend=series.map((s,i)=>`<span><i style="background:${color(i)}"></i>${e(s.name)}</span>`).join("");
-    return `<div class="an-chart"><div class="an-legend">${legend}<span>${e(unit)}</span></div>
-      <svg role="img" aria-label="${e(series.map(s=>s.name).join("、"))}趋势，数值见明细" viewBox="0 0 850 228">
-      ${ticks}${lines}<text x="70" y="218">${tick(from)}</text>${to!==from?'<text x="830" y="218" text-anchor="end">'+tick(to)+'</text>':""}</svg></div>`;
+
+    const legend=series.map((s,i)=>{
+      const valid=s.data.filter(p=>num(p.y));
+      const latest=valid.length?fmt(valid[valid.length-1].y," "+unit,4):"";
+      return `<span><i style="background:${color(i)}"></i>${e(s.name)}${latest?`<em class="an-leg-val">${e(latest)}</em>`:""}</span>`;
+    }).join("");
+
+    return `<div class="an-chart" data-an-chart>
+      <div class="an-legend">${legend}<span>${e(unit)}</span></div>
+      <div class="an-svg-wrap">
+        <svg role="img" aria-label="${e(series.map(s=>s.name).join("、"))}趋势，数值见明细" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+          ${defs?`<defs>${defs}</defs>`:""}
+          ${yGrid}${xGrid}${lines}
+        </svg>
+      </div>
+    </div>`;
   }
 
   async function analytics(ctx){
