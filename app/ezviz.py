@@ -718,8 +718,8 @@ class EzvizService:
         self._assert_not_private(camera_id)
         camera = await self._verified(self._get_camera(camera_id), use_cache=True)
         self._assert_not_private(camera_id)
-        dt_start = datetime.datetime.strptime(start_time.strip(), "%Y-%m-%d %H:%M:%S")
-        dt_stop = datetime.datetime.strptime(stop_time.strip(), "%Y-%m-%d %H:%M:%S")
+        dt_start = datetime.strptime(start_time.strip(), "%Y-%m-%d %H:%M:%S")
+        dt_stop = datetime.strptime(stop_time.strip(), "%Y-%m-%d %H:%M:%S")
         if dt_stop <= dt_start:
             raise ValueError("stop_time 必须晚于 start_time")
         st_str = dt_start.strftime("%Y%m%dT%H%M%SZ")

@@ -246,7 +246,7 @@ class PlaybackSessionManager:
             is_rtsp = source_url.lower().startswith("rtsp://")
             resolved_transport = transport or ("local_rtsp" if is_rtsp else "cloud_hls")
             input_flags = (
-                ["-rtsp_transport", "tcp", "-rw_timeout", "15000000"]
+                ["-rtsp_transport", "tcp"]
                 if is_rtsp
                 else [
                     "-rw_timeout", "15000000",
