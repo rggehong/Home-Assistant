@@ -252,5 +252,11 @@ class PlaybackSessionManager:
         media_type = "application/vnd.apple.mpegurl" if filename.endswith(".m3u8") else "video/mp2t"
         return target, media_type
 
+    def session_owner(self, session_id: str) -> str | None:
+        if not _SESSION_ID_RE.match(session_id or ""):
+            return None
+        sess = self._sessions.get(session_id)
+        return sess.camera_id if sess else None
+
     def active_count(self) -> int:
         return len(self._sessions)

@@ -1082,6 +1082,8 @@ class EzvizCloudClient:
                 continue
             s_dt = _dt.fromtimestamp(s_ms / 1000.0, tz=cst)
             e_dt = _dt.fromtimestamp(e_ms / 1000.0, tz=cst)
+            day_start_sec = max(0, int((s_dt - day).total_seconds()))
+            day_end_sec = min(86400, max(day_start_sec + 1, int((e_dt - day).total_seconds())))
             segments.append({
                 "start_ms": int(s_ms),
                 "end_ms": int(e_ms),
@@ -1089,8 +1091,8 @@ class EzvizCloudClient:
                 "stop_time": e_dt.strftime("%Y-%m-%d %H:%M:%S"),
                 "start_hm": s_dt.strftime("%H:%M:%S"),
                 "stop_hm": e_dt.strftime("%H:%M:%S"),
-                "start_sec": s_dt.hour * 3600 + s_dt.minute * 60 + s_dt.second,
-                "end_sec": e_dt.hour * 3600 + e_dt.minute * 60 + e_dt.second,
+                "start_sec": day_start_sec,
+                "end_sec": day_end_sec,
                 "duration_sec": max(1, int(round((e_ms - s_ms) / 1000.0))),
                 "type": str(item.get("localType") or ("CLOUD" if source == "cloud" else "LOCAL")),
                 "encrypted": bool(item.get("crypt")),

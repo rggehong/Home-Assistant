@@ -135,11 +135,14 @@
 
   function mapPlaybackError(err) {
     const raw = String((err && err.message) || err || "");
+    const status = Number(err && (err.status || err.statusCode || 0));
     if (/隐私|遮蔽/.test(raw)) return "摄像头已开启隐私遮蔽，暂不可回放历史录像";
     if (/离线|offline/i.test(raw)) return "摄像头暂时离线，请检查网络连接";
-    if (/401|403|授权|token|过期/i.test(raw)) return "录像访问授权已过期，请刷新页面重试";
-    if (/暂无录像|EMPTY_PLAYBACK|404/i.test(raw)) return "当前时间段暂无录像";
-    if (/H264|H265|HEVC|编码|格式|MEDIA_ERR_SRC_NOT_SUPPORTED/i.test(raw)) return "当前录像格式暂不支持直接播放，请重试兼容模式";
+    if (status === 401 || /401|未登录|登录会话/.test(raw)) return "登录状态已过期，请重新登录";
+    if (status === 403 || /403|Forbidden|无权|权限不足/.test(raw)) return "当前账号暂无录像回放权限，请联系管理员核对权限";
+    if (/10002|accessToken/i.test(raw)) return "云端录像令牌已失效，请点击重新加载自动刷新";
+    if (status === 404 || /暂无录像|暂无可播放录像|EMPTY_PLAYBACK|404/i.test(raw)) return "当前时间段暂无录像";
+    if (/H264|H265|HEVC|编码|格式|MEDIA_ERR_SRC_NOT_SUPPORTED/i.test(raw)) return "当前录像格式暂不支持播放，请点击重新播放";
     if (/network|网络|timeout|超时|中断/i.test(raw)) return "网络连接中断，请点击重新连接";
     return "录像加载失败，请重新尝试";
   }
@@ -2208,7 +2211,7 @@
       state.pbActiveSeg = { start_time: startTime, stop_time: stopTime };
       stopPlaybackSession({ keepUi: true });
       state.pbLoading = true;
-      setOverlay("正在切换兼容播放模式并加载历史录像…", { show: true });
+      setOverlay("正在加载历史录像…", { show: true });
       try {
         const res = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/playback/session`, {
           method: "POST",
@@ -2334,6 +2337,13 @@
           const width = Math.max(0.45, ((Math.max(30, s.end_sec - s.start_sec) / 86400) * 100)).toFixed(3);
           return `<span class="ezc-pb-tl-bar${s.type === "ALARM" ? " is-alarm" : ""}" data-seg-idx="${idx}" style="left:${left}%;width:${width}%" title="${esc(s.start_hm)} - ${esc(s.stop_hm)}"></span>`;
         }).join("");
+        const latest = segs[segs.length - 1];
+        if (latest) {
+          const sInp = document.getElementById("ezcPbStart");
+          const eInp = document.getElementById("ezcPbEnd");
+          if (sInp) sInp.value = latest.start_hm.slice(0, 5);
+          if (eInp) eInp.value = latest.stop_hm.slice(0, 5);
+        }
         const recent = segs.slice(-24).reverse();
         listEl.innerHTML = recent.map((s) => {
           const origIdx = segs.indexOf(s);
@@ -2376,7 +2386,7 @@
     const queryBtn = document.createElement("button");
     queryBtn.type = "button";
     queryBtn.className = "ezc-primary-pill";
-    queryBtn.textContent = "开始兼容回放";
+    queryBtn.textContent = "开始回放";
     queryBtn.addEventListener("click", () => {
       const d = (document.getElementById("ezcPbDate") || {}).value || state.pbDate || today;
       const s = (document.getElementById("ezcPbStart") || {}).value || "08:00";

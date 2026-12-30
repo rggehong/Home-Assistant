@@ -59,6 +59,11 @@ def _media(request, actor, scope, path):
         from app.core.container import container
         key = container.ezviz.cloud.store.capture_owner(capture)
         check(key)
+    pb_session = request.path_params.get("session_id")
+    if pb_session and scope is not None:
+        from app.core.container import container
+        key = container.ezviz.playback.session_owner(pb_session)
+        check(key)
     if key:
         did = "ezviz:" + key
         request.state.device_id = did
@@ -73,9 +78,12 @@ def _media(request, actor, scope, path):
     permission = {
         "live.mp3": "audio", "live.mjpeg": "live", "live.mp4": "live", "stream-info": "live",
         "snapshot": "capture", "capture": "capture", "playback": "playback",
+        "recordings": "playback",
         "privacy": "privacy", "indicator-light": "settings", "mirror": "settings",
         "defence": "settings", "stats": "settings", "events": "events", "ack": "events",
     }.get(leaf)
+    if path.endswith("/playback/session") or path.startswith("ezviz/playback/sessions"):
+        permission = "playback" 
     if path.startswith("ezviz/captures"):
         permission = "capture"
         if request.method == "DELETE":
@@ -86,8 +94,8 @@ def _media(request, actor, scope, path):
         check(has(actor, "automation.manage"))
         return
     check(permission and has(actor, "video." + permission))
-    if leaf == "playback":
-        # The existing signed vendor URL can include an inseparable audio track.
+    if leaf == "playback" or path.endswith("/playback/session") or (path.startswith("ezviz/playback/sessions") and request.method == "GET"):
+        # Playback HLS streams include an inseparable audio track.
         check(has(actor, "video.audio"))
     if leaf == "live.mp3":
         check(has(actor, "video.live"))

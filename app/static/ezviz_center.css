@@ -1460,10 +1460,13 @@ html[data-theme="midnight"] .ezc-confirm-btn {
   gap: 8px;
 }
 .ezc-pb-controls {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 12px;
+}
+.ezc-pb-controls .ezc-pb-ctrl[data-pb-act="toggle"] {
+  grid-column: span 2;
 }
 .ezc-pb-ctrl,
 .ezc-pb-mini-btn {

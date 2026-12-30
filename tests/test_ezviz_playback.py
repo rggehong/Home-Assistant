@@ -101,5 +101,55 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
         await mgr.shutdown()
 
 
+    def test_admin_policy_authorizes_playback_routes_and_enforces_scope(self):
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        from app import admin_policy
+        from app.core.container import container
+
+        def make_req(method, route_path, path_params=None):
+            return SimpleNamespace(
+                method=method,
+                path_params=path_params or {},
+                query_params=SimpleNamespace(get=lambda k, d=None: d, getlist=lambda k: []),
+                scope={"route": SimpleNamespace(path=route_path)},
+                state=SimpleNamespace(),
+            )
+
+        super_actor = {"id": "legacy", "role": "super", "all_devices": True, "permissions": []}
+        viewer_only = {"id": "u1", "role": "member", "all_devices": False, "devices": ["ezviz:cam-bedroom"], "permissions": ["device.view", "video.live"]}
+        pb_actor = {"id": "u2", "role": "member", "all_devices": False, "devices": ["ezviz:cam-bedroom"], "permissions": ["device.view", "video.playback", "video.audio"]}
+
+        from app import admin_identity
+        with patch.object(admin_policy, "available", return_value=True), patch.object(admin_identity, "visible_devices", side_effect=lambda a: None if a.get("all_devices") else set(a.get("devices") or [])):
+            self._run_policy_assertions(admin_policy, make_req, super_actor, viewer_only, pb_actor, container)
+
+    def _run_policy_assertions(self, admin_policy, make_req, super_actor, viewer_only, pb_actor, container):
+        from fastapi import HTTPException
+        # Superuser allowed on recordings & playback/session
+        admin_policy.authorize(make_req("GET", "/api/ezviz/{camera_id}/recordings", {"camera_id": "cam-bedroom"}), super_actor)
+        admin_policy.authorize(make_req("POST", "/api/ezviz/{camera_id}/playback/session", {"camera_id": "cam-bedroom"}), super_actor)
+
+        # Member without video.playback denied (403)
+        with self.assertRaises(HTTPException) as ctx:
+            admin_policy.authorize(make_req("GET", "/api/ezviz/{camera_id}/recordings", {"camera_id": "cam-bedroom"}), viewer_only)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # Member with video.playback + video.audio allowed on scoped camera, denied on other camera
+        admin_policy.authorize(make_req("GET", "/api/ezviz/{camera_id}/recordings", {"camera_id": "cam-bedroom"}), pb_actor)
+        admin_policy.authorize(make_req("POST", "/api/ezviz/{camera_id}/playback/session", {"camera_id": "cam-bedroom"}), pb_actor)
+        with self.assertRaises(HTTPException) as ctx2:
+            admin_policy.authorize(make_req("POST", "/api/ezviz/{camera_id}/playback/session", {"camera_id": "cam-living"}), pb_actor)
+        self.assertEqual(ctx2.exception.status_code, 403)
+
+        # Session media file route enforces per-camera ownership via session_owner()
+        with patch.object(container.ezviz.playback, "session_owner", return_value="cam-bedroom"):
+            admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
+            admin_policy.authorize(make_req("DELETE", "/api/ezviz/playback/sessions/{session_id}", {"session_id": "a" * 24}), pb_actor)
+        with patch.object(container.ezviz.playback, "session_owner", return_value="cam-living"):
+            with self.assertRaises(HTTPException) as ctx3:
+                admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
+            self.assertEqual(ctx3.exception.status_code, 403)
+
 if __name__ == "__main__":
     unittest.main()
