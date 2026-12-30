@@ -195,37 +195,53 @@ class EzvizService:
             "cameras": list(cam_list),
         }
 
+    PRIVACY_CONFIRM_DELAYS: tuple[float, ...] = (0.0, 1.2, 2.0)
+
     async def confirm_privacy(self, camera_id: str, enabled: bool, ack: dict) -> dict[str, object]:
-        """One independent read after an ACK; never repeat a write on timeout or mismatch."""
+        """Bounded independent readback after an ACK; never repeat a write on timeout or mismatch."""
+        from app.automation.ownership import dispatch_allowed
+
         result = {"ok": ack.get("ok") is True, "confirmed": False, "camera_id": camera_id,
                   "privacy_mask": None, "privacy_revision": None, "online": None, "cloud_online": None}
         if not result["ok"] or type(enabled) is not bool or ack.get("camera_id") != camera_id:
             return result
         sn = self.cloud.serial_for(camera_id)
-        try:
-            status = await asyncio.wait_for(self.status(force_cloud=True), timeout=8)
-            cam = next((c for c in status["cameras"] if c["id"] == camera_id), None)
-        except Exception as exc:
-            self.cloud.invalidate_privacy(camera_id)
-            logger.debug("camera privacy readback: %s", type(exc).__name__)
-            return result
-        if not cam or not sn or self.cloud.serial_for(camera_id) != sn:
-            return result
-        result.update(online=cam["online"], cloud_online=cam["cloud_online"])
-        revision = cam.get("privacy_revision")
-        if (cam["online"] is not True or cam["cloud_online"] is not True or type(revision) is not int
-                or revision != self.cloud.privacy_revision(camera_id) or type(cam["privacy_mask"]) is not bool):
-            return result
-        result.update(confirmed=cam["privacy_mask"] is enabled, privacy_mask=cam["privacy_mask"],
-                      privacy_revision=revision)
-        if result["confirmed"]:
-            name = cam["name"]
-            self.cloud.store.record_event(
-                event_key=f"privacy:{camera_id}:{int(time.time())}:{int(enabled)}",
-                camera_id=camera_id, camera_name=name, event_type="privacy_changed", severity="info",
-                summary=f"{name} 已{'开启镜头遮蔽（隐私模式）' if enabled else '关闭镜头遮蔽'}",
-                source="control", raw={"privacy_mask": enabled},
-            )
+        delays = self.PRIVACY_CONFIRM_DELAYS or (0.0,)
+        for idx, delay in enumerate(delays):
+            if delay > 0:
+                if not dispatch_allowed():
+                    return result
+                await asyncio.sleep(delay)
+                if not dispatch_allowed():
+                    return result
+            try:
+                status = await asyncio.wait_for(self.status(force_cloud=True), timeout=8)
+                cam = next((c for c in status["cameras"] if c["id"] == camera_id), None)
+            except Exception as exc:
+                self.cloud.invalidate_privacy(camera_id)
+                logger.debug("camera privacy readback: %s", type(exc).__name__)
+                return result
+            if not cam or not sn or self.cloud.serial_for(camera_id) != sn:
+                return result
+            result.update(online=cam["online"], cloud_online=cam["cloud_online"])
+            revision = cam.get("privacy_revision")
+            if (cam["online"] is not True or cam["cloud_online"] is not True or type(revision) is not int
+                    or revision != self.cloud.privacy_revision(camera_id) or type(cam["privacy_mask"]) is not bool):
+                return result
+            result.update(confirmed=cam["privacy_mask"] is enabled, privacy_mask=cam["privacy_mask"],
+                          privacy_revision=revision)
+            if result["confirmed"]:
+                name = cam["name"]
+                self.cloud.store.record_event(
+                    event_key=f"privacy:{camera_id}:{int(time.time())}:{int(enabled)}",
+                    camera_id=camera_id, camera_name=name, event_type="privacy_changed", severity="info",
+                    summary=f"{name} 已{'开启镜头遮蔽（隐私模式）' if enabled else '关闭镜头遮蔽'}",
+                    source="control", raw={"privacy_mask": enabled},
+                )
+                return result
+            # Only retry readback when cloud still reports the pre-transition boolean (eventual consistency lag).
+            if idx + 1 >= len(delays):
+                return result
         return result
 
     async def _background_sync_loop(self) -> None:

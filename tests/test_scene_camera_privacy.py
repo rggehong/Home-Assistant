@@ -382,3 +382,28 @@ class CameraPrivacy(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(diag_off["last_exited_at"])
 
         self.assertEqual(self.writes, [1, 0, 1, 0])
+
+    async def test_confirm_privacy_tolerates_cloud_propagation_lag_without_repeating_write(self):
+        """Real Ezviz Cloud may take 1-2s after /scene/switch/set before /scene/switch/status updates.
+        confirm_privacy must confirm on the follow-up read without ever repeating the write."""
+        self.service.PRIVACY_CONFIRM_DELAYS = (0.0, 0.01, 0.01)
+        before = await self.state()
+        reads = 0
+
+        async def lagged_cloud(url, params, **kwargs):
+            nonlocal reads
+            if url.endswith("/status/get"):
+                return {"code": "200", "data": {"privacyStatus": 0}}
+            if url.endswith("/scene/switch/status"):
+                reads += 1
+                # First read after write still returns stale 0; second read returns updated 1
+                return {"code": "200", "data": {"enable": 0 if reads == 1 else 1}}
+            return await self.respond(url, params, **kwargs)
+
+        self.cloud.api_call.side_effect = lagged_cloud
+        result = await self.write(True)
+        self.assertTrue(result.ok and result.confirmed)
+        self.assertIs(result.state["privacy_mask"], True)
+        self.assertEqual(result.state["privacy_revision"], before["privacy_revision"] + 1)
+        self.assertEqual(self.writes, [1])
+        self.assertEqual(reads, 2)
