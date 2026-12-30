@@ -437,13 +437,217 @@ class AutomationEngine:
                            device_id=did, phase="readback" if status in ("ok", "failed", "unconfirmed") else "action",
                            status=status, summary=message, detail=detail)
 
+    def _check_action_pre_guards(
+        self,
+        *,
+        ctx,
+        policy,
+        key: str,
+        expected,
+        owner,
+        label: str,
+        version: int,
+        eid: str,
+        restore: bool,
+        privacy: bool,
+        valid,
+        log,
+    ) -> bool:
+        if not valid():
+            log("stale_task", "操作已被接管或任务已失效，未执行")
+            return False
+        if (
+            ctx.get("delayed")
+            and policy.get("respect_manual_override", True)
+            and not restore
+            and owner != ctx.get("scheduled_owners", {}).get(key)
+            and (label != "automation" or owner["execution_id"] != eid)
+        ):
+            log("manual_override" if label == "manual" else "other_owner", "延时期间该属性已被接管，跳过旧操作")
+            return False
+        if privacy and type(expected) is not bool:
+            log("invalid_state", "遮蔽目标不是明确开关，禁止执行", "failed")
+            return False
+        if privacy and not expected and (
+            not restore or not policy.get("respect_manual_override", True) or not policy.get("ownership_tracking", True)
+        ):
+            log("missing_owner", "解除隐私遮蔽必须验证本场景的控制权")
+            return False
+        if restore:
+            if label == "manual":
+                log("manual_override", "用户已经手动接管，不再恢复")
+                return False
+            if label == "other":
+                log("other_owner", "其他规则已接管，不再恢复")
+                return False
+            if label == "none" and key in (ctx.get("settled_delay_keys") or set()):
+                return False
+            if label != "automation" or owner["execution_version"] != version:
+                log("missing_owner", "未获得本版本的控制权，不恢复设备")
+                return False
+            if ctx.get("delayed") and owner["execution_id"] != eid:
+                log("stale_task", "较新的执行已接管，旧延时任务失效")
+                return False
+        return True
+
+    async def _read_and_validate_pre_state(
+        self,
+        *,
+        did: str,
+        field: str,
+        key: str,
+        expected,
+        ctx,
+        owner,
+        label: str,
+        eid: str,
+        claim: bool,
+        restore: bool,
+        privacy: bool,
+        proof,
+        valid,
+        revoke,
+        log,
+    ) -> tuple[bool, Any, int | None]:
+        live = await read_device_state(did, self._main, force=True)
+        if not valid():
+            log("stale_task", "状态读取期间发生接管或规则已改变")
+            return False, None, None
+        previous = live.get(field)
+        if live.get("online") is not True or (privacy and live.get("cloud_online") is not True):
+            if privacy:
+                self.fences.proofs.pop(key, None)
+            log("offline", "设备离线或无法确认在线状态，未执行", "failed", before_override=previous)
+            return False, previous, None
+        revision = live.get("privacy_revision") if privacy else None
+        if (
+            previous is None
+            or live.get("_unverified")
+            or live.get("stale")
+            or (privacy and (type(previous) is not bool or type(revision) is not int))
+        ):
+            if privacy:
+                self.fences.proofs.pop(key, None)
+            log("unknown", "未取得有效的设备反馈，保持当前状态", "failed", before_override=previous)
+            return False, previous, revision
+        if restore and privacy and proof != (eid if ctx.get("delayed") else owner["execution_id"], revision):
+            revoke()
+            log("state_changed", "遮蔽状态或来源已变化，保留隐私保护", before_override=previous)
+            return False, previous, revision
+        if matches_readback(previous, expected):
+            if label == "other" and privacy and expected:
+                revoke()
+                log("other_owner", "多条规则要求遮蔽，停止自动解除", before_override=previous)
+                return False, previous, revision
+            if restore:
+                revoke()
+            log("already_active", "目标状态已满足，不重复操作、不接管", after=previous, before_override=previous)
+            return False, previous, revision
+        if claim and label == "other" and owner["owner_type"] == "automation" and not (privacy and expected):
+            log("other_owner", "其他规则持有控制权，不抢占", before_override=previous)
+            return False, previous, revision
+        if restore:
+            evidence = self.store.lease_evidence(key, owner["execution_id"])
+            if not evidence or not matches_readback(previous, evidence["after"]):
+                revoke()
+                log("state_changed", "设备已被更改或缺少原始确认记录，不执行恢复", before_override=previous)
+                return False, previous, revision
+        if privacy and restore and not await self._exit_still_true(ctx):
+            log("stale_task", "退出条件已改变或未确认，保留遮蔽", before_override=previous)
+            return False, previous, revision
+        return True, previous, revision
+
+    def _finalize_action_outcome(
+        self,
+        *,
+        res: dict[str, Any],
+        did: str,
+        field: str,
+        key: str,
+        expected,
+        ctx,
+        rule: dict[str, Any],
+        aid: str,
+        eid: str,
+        version: int,
+        owner,
+        label: str,
+        claim: bool,
+        restore: bool,
+        privacy: bool,
+        previous,
+        revision: int | None,
+        valid,
+        revoke,
+        log,
+    ) -> None:
+        if not valid():
+            if self.store.get_ownership(key) == owner and privacy:
+                revoke()
+            return log("stale_task", "操作期间规则或控制权已变更，忽略旧回执")
+        if not res.get("ok") and res.get("code") != "UNCONFIRMED":
+            if res.get("code") == "STALE_ACTION":
+                return log("stale_task", "下发前检测到更新，旧操作已取消")
+            code = "offline" if res.get("offline") else ("restore_failed" if restore else "failed")
+            reason = "设备离线" if res.get("offline") else ("确认超时" if res.get("code") == "COMMAND_TIMEOUT" else "设备未完成操作")
+            return log(code, ("恢复失败：" if restore else "执行失败：") + reason, "failed")
+        ctx["device_receipt"] = True
+        state = res.get("state") or {}
+        actual = state.get(field, state.get("on") if field == "power" else None)
+        confirmed = res.get("confirmed") is True and res.get("ok") is True
+        if claim or restore or privacy:
+            confirmed = (
+                confirmed
+                and matches_readback(actual, expected)
+                and not state.get("stale")
+                and state.get("online") is not False
+            )
+        if privacy:
+            confirmed = (
+                confirmed
+                and actual is expected
+                and state.get("online") is True
+                and state.get("cloud_online") is True
+                and state.get("privacy_revision") == (revision + 1)
+            )
+        if not confirmed:
+            ctx["unconfirmed"] = True
+            if privacy:
+                self.fences.proofs.pop(key, None)
+            if not restore and owner and label != "manual":
+                revoke()
+            if claim or restore or privacy:
+                ctx["had_failure"] = True
+            return log(
+                "restore_failed" if restore else "unconfirmed",
+                "恢复未确认，保留原归属但不自动重试" if restore else "指令已受理，未确认实际状态，未取得控制权",
+                "unconfirmed",
+                actual,
+            )
+        if state:
+            self._device_states[did] = {**self._device_states.get(did, {}), **state}
+        if restore:
+            revoke()
+            log("released", "恢复成功，回读已确认，控制权已释放", "ok", actual)
+        elif claim and rule["enabled"]:
+            self.store.claim_ownership(
+                key, automation_id=aid, execution_id=eid, execution_version=version, before=previous, after=actual
+            )
+            if privacy:
+                self.fences.proofs[key] = (eid, state["privacy_revision"])
+            ctx["owned_resources"].append(key)
+            log("claimed", "设备状态变化已确认，本规则取得控制权", "ok", actual)
+        else:
+            revoke()
+            log("confirmed", "设备动作执行成功（回读已确认）", "ok", actual)
+
     async def _device_action(self, act, ctx):
         """Serialize one physical attribute, and recheck the lease at the actual write boundary."""
         did = act.get("device_id") or ""
         typ, prop, value = act["type"], act.get("property"), act.get("value")
         key = resource_key_for(did, prop, typ)
         field = key.rsplit(":", 1)[1]
-        expected = typ == "device_on" if typ in ("device_on", "device_off") else value
+        expected = (typ == "device_on") if typ in ("device_on", "device_off") else value
         if typ == "device_off" and field == "mode":
             expected = 0
         rule = ctx["rule"]
@@ -455,14 +659,15 @@ class AutomationEngine:
         privacy = field == "privacy_mask"
         started = time.monotonic()
         stamp = ctx.get("stamps", {}).get(key, self.fences.changes[key])
+
         async with self.fences.lock(key):
             owner = self.store.get_ownership(key)
             label = owner_label(owner, aid)
             previous = None
 
-            def log(code, msg, status="skipped", after=None):
-                self._log_action(ctx, did, key, code, msg, started, status=status,
-                                 before=previous, after=after, owner=owner)
+            def log(code, msg, status="skipped", after=None, *, before_override=None):
+                b = previous if before_override is None else before_override
+                self._log_action(ctx, did, key, code, msg, started, status=status, before=b, after=after, owner=owner)
 
             def revoke():
                 if owner and owner["owner_type"] == "automation":
@@ -470,72 +675,28 @@ class AutomationEngine:
                 self.fences.proofs.pop(key, None)
 
             def valid():
-                return (self._current(ctx) and self.fences.changes[key] == stamp
-                        and self.store.get_ownership(key) == owner)
+                return (
+                    self._current(ctx)
+                    and self.fences.changes[key] == stamp
+                    and self.store.get_ownership(key) == owner
+                )
 
-            if not valid():
-                return log("stale_task", "操作已被接管或任务已失效，未执行")
-            if (ctx.get("delayed") and policy.get("respect_manual_override", True) and not restore
-                    and owner != ctx.get("scheduled_owners", {}).get(key)
-                    and (label != "automation" or owner["execution_id"] != eid)):
-                return log("manual_override" if label == "manual" else "other_owner",
-                           "延时期间该属性已被接管，跳过旧操作")
-            if privacy and type(expected) is not bool:
-                return log("invalid_state", "遮蔽目标不是明确开关，禁止执行", "failed")
-            if privacy and not expected and (not restore or not policy.get("respect_manual_override", True)
-                                              or not policy.get("ownership_tracking", True)):
-                return log("missing_owner", "解除隐私遮蔽必须验证本场景的控制权")
-            if restore:
-                if label == "manual":
-                    return log("manual_override", "用户已经手动接管，不再恢复")
-                if label == "other":
-                    return log("other_owner", "其他规则已接管，不再恢复")
-                if label == "none" and key in (ctx.get("settled_delay_keys") or set()):
-                    return
-                if label != "automation" or owner["execution_version"] != version:
-                    return log("missing_owner", "未获得本版本的控制权，不恢复设备")
-                if ctx.get("delayed") and owner["execution_id"] != eid:
-                    return log("stale_task", "较新的执行已接管，旧延时任务失效")
+            if not self._check_action_pre_guards(
+                ctx=ctx, policy=policy, key=key, expected=expected, owner=owner, label=label,
+                version=version, eid=eid, restore=restore, privacy=privacy, valid=valid, log=log,
+            ):
+                return
+
             proof = self.fences.proofs.get(key)
             revision = None
             if claim or restore or privacy or act.get("skip_if_already_active"):
-                live = await read_device_state(did, self._main, force=True)
-                if not valid():
-                    return log("stale_task", "状态读取期间发生接管或规则已改变")
-                previous = live.get(field)
-                if live.get("online") is not True or (privacy and live.get("cloud_online") is not True):
-                    if privacy:
-                        self.fences.proofs.pop(key, None)
-                    return log("offline", "设备离线或无法确认在线状态，未执行", "failed")
-                if privacy:
-                    revision = live.get("privacy_revision")
-                if (previous is None or live.get("_unverified") or live.get("stale")
-                        or (privacy and (type(previous) is not bool or type(revision) is not int))):
-                    if privacy:
-                        self.fences.proofs.pop(key, None)
-                    return log("unknown", "未取得有效的设备反馈，保持当前状态", "failed")
-                if restore and privacy and proof != (eid if ctx.get("delayed") else owner["execution_id"], revision):
-                    revoke()
-                    return log("state_changed", "遮蔽状态或来源已变化，保留隐私保护")
-                if matches_readback(previous, expected):
-                    if label == "other" and privacy and expected:
-                        # Two simultaneous privacy demands: neither exit may unmask the other.
-                        revoke()
-                        return log("other_owner", "多条规则要求遮蔽，停止自动解除")
-                    if restore:
-                        revoke()
-                    return log("already_active", "目标状态已满足，不重复操作、不接管", after=previous)
-                if claim and label == "other" and owner["owner_type"] == "automation" and not (privacy and expected):
-                    return log("other_owner", "其他规则持有控制权，不抢占")
-                if restore:
-                    evidence = self.store.lease_evidence(key, owner["execution_id"])
-                    if not evidence or not matches_readback(previous, evidence["after"]):
-                        revoke()
-                        return log("state_changed", "设备已被更改或缺少原始确认记录，不执行恢复")
-                if privacy and restore:
-                    # Last fresh verification AFTER camera I/O. A slow read must not unmask on a new ON.
-                    if not await self._exit_still_true(ctx):
-                        return log("stale_task", "退出条件已改变或未确认，保留遮蔽")
+                ok, previous, revision = await self._read_and_validate_pre_state(
+                    did=did, field=field, key=key, expected=expected, ctx=ctx, owner=owner, label=label,
+                    eid=eid, claim=claim, restore=restore, privacy=privacy, proof=proof,
+                    valid=valid, revoke=revoke, log=log,
+                )
+                if not ok:
+                    return
 
             def dispatch():
                 if not valid():
@@ -548,6 +709,7 @@ class AutomationEngine:
 
             if not dispatch():
                 return log("stale_task", "已失效的指令，未下发")
+
             timeout = float(policy.get("timeout_seconds") or 15)
             retries = 0 if (privacy or restore or claim) else int(policy.get("max_retries", 1))
             with guarded(dispatch):
@@ -556,52 +718,12 @@ class AutomationEngine:
                     params=act.get("params") or {}, main_module=self._main, source="automation",
                     timeout=timeout, max_retries=retries,
                 )
-            if not valid():
-                if self.store.get_ownership(key) == owner and privacy:
-                    revoke()
-                return log("stale_task", "操作期间规则或控制权已变更，忽略旧回执")
-            if not res.get("ok") and res.get("code") != "UNCONFIRMED":
-                if res.get("code") == "STALE_ACTION":
-                    return log("stale_task", "下发前检测到更新，旧操作已取消")
-                code = "offline" if res.get("offline") else "restore_failed" if restore else "failed"
-                reason = "设备离线" if res.get("offline") else ("确认超时" if res.get("code") == "COMMAND_TIMEOUT" else "设备未完成操作")
-                return log(code, ("恢复失败：" if restore else "执行失败：") + reason, "failed")
-            ctx["device_receipt"] = True
-            state = res.get("state") or {}
-            actual = state.get(field, state.get("on") if field == "power" else None)
-            confirmed = res.get("confirmed") is True and res.get("ok") is True
-            if claim or restore or privacy:
-                confirmed = (confirmed and matches_readback(actual, expected)
-                             and not state.get("stale") and state.get("online") is not False)
-            if privacy:
-                confirmed = (confirmed and actual is expected and state.get("online") is True
-                             and state.get("cloud_online") is True and state.get("privacy_revision") == revision+1)
-            if not confirmed:
-                ctx["unconfirmed"] = True
-                if privacy:
-                    self.fences.proofs.pop(key, None)
-                if not restore and owner and label != "manual":
-                    revoke()
-                if claim or restore or privacy:
-                    ctx["had_failure"] = True
-                return log("restore_failed" if restore else "unconfirmed",
-                           "恢复未确认，保留原归属但不自动重试" if restore else "指令已受理，未确认实际状态，未取得控制权",
-                           "unconfirmed", actual)
-            if state:
-                self._device_states[did] = {**self._device_states.get(did, {}), **state}
-            if restore:
-                revoke()
-                log("released", "恢复成功，回读已确认，控制权已释放", "ok", actual)
-            elif claim and rule["enabled"]:
-                self.store.claim_ownership(key, automation_id=aid, execution_id=eid, execution_version=version,
-                                           before=previous, after=actual)
-                if privacy:
-                    self.fences.proofs[key] = (eid, state["privacy_revision"])
-                ctx["owned_resources"].append(key)
-                log("claimed", "设备状态变化已确认，本规则取得控制权", "ok", actual)
-            else:
-                revoke()
-                log("confirmed", "设备动作执行成功（回读已确认）", "ok", actual)
+            self._finalize_action_outcome(
+                res=res, did=did, field=field, key=key, expected=expected, ctx=ctx, rule=rule,
+                aid=aid, eid=eid, version=version, owner=owner, label=label, claim=claim,
+                restore=restore, privacy=privacy, previous=previous, revision=revision,
+                valid=valid, revoke=revoke, log=log,
+            )
 
     async def _exit_still_true(self, ctx):
         exit_cfg = ctx["rule"].get("exit_conditions") or {}
