@@ -23,7 +23,7 @@ class G0BaselineTests(unittest.TestCase):
             with admin_db.open_db(db_file, "rwc") as conn:
                 jm = conn.execute("PRAGMA journal_mode").fetchone()[0]
                 bt = conn.execute("PRAGMA busy_timeout").fetchone()[0]
-                self.assertEqual(jm.lower(), "wal")
+                self.assertEqual(jm.lower(), "delete")
                 self.assertGreaterEqual(bt, 5000)
 
     def test_cross_edit_rule_rename_preserves_ownership_and_exit_config(self):

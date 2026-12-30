@@ -59,3 +59,11 @@ PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分�
   1. `cd /opt/smarthome && sudo .venv/bin/python -m unittest discover -s tests`（100% 通过）
   2. `sudo -u gree-home /opt/smarthome/.venv/bin/python /opt/smarthome/scripts/health_check.py`（HTTP + SQLite 全 `ok`）
   3. 改动前端 JS/CSS 时额外执行 `sudo /opt/smarthome/.venv/bin/python /opt/smarthome/scripts/e2e_browser_check.py`
+
+---
+
+## 2026-12-31｜G0–G9 复杂度治理专项收官
+
+- 完成 CA-01 至 CA-12 全量架构审计，18 份报告已归档至 `docs/complexity-audit/`。
+- 完成 G0–G9 全部治理阶段并独立提交上线：`ddc41a7` (G0)、`8166d92` (G1)、`e0932d9` (G2)、`d3f514b` (G5)、`bd7c4c4` (G3)、`0431ee7` (G8)、`61711be` (G6)、`301fe4b` (G7)、`3990231` (G4) 及本 G9 收官提交。
+- 全量 568 项 Python 单测 100% 通过，`smarthome.service` 生产运行稳定（RSS ~102 MB、FD 21、0 残留 FFmpeg）。

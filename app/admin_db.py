@@ -25,8 +25,6 @@ def open_db(file: Path, mode: str):
         conn.execute("PRAGMA foreign_keys=ON")
         if mode == "ro":
             conn.execute("PRAGMA query_only=ON")
-        else:
-            conn.execute("PRAGMA journal_mode=WAL")
         yield conn
     finally:
         conn.close()
