@@ -251,7 +251,8 @@
       let trends="";
       if(chartList.length){
         const controls=`<select aria-label="对比属性" data-plot>${options(chartList.map((p,i)=>[i,p.label+" "+p.unit]))}</select>`;
-        trends=box("同类指标对比",'<div data-trend></div>'+note("按观测时间展示本批数据，折线只连接样本，不补算缺失值。开关类 1 表示是，0 表示否。"),controls);
+        const truncHint=data.more?` 当前区间原始记录超过单批上限，仅展示前 ${items.length} 条；可筛选单个属性或切换「按小时聚合」查看完整区间。`:"";
+        trends=box("同类指标对比",'<div data-trend></div>'+note("按观测时间展示本批数据，折线只连接样本，不补算缺失值。开关类 1 表示是，0 表示否。"+truncHint),controls);
       }
       const page=offset||data.more?`<div class="pc-toolbar">${offset?btn("prev","上一批"):""}${data.more?btn("next","下一批"):""}</div>`:"";
       const info=(agg?"仅统计实测样本；数值按样本量加权，状态取末值。":"")+
@@ -384,7 +385,7 @@
         if(end-start>maxDays*86400)throw Error("查询区间不能超过 "+maxDays+" 天");
         params.set("start",start);params.set("end",end);
       }
-      if(history){params.set("grain",controls.grain.value);params.set("limit",2000)}
+      if(history){params.set("grain",controls.grain.value);params.set("limit",10000)}
       return params;
     }
     let appliedRange=0,lastRows="";
