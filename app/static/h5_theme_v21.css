@@ -85,19 +85,19 @@ body[data-view="home"] .mobile-header .home-title-stack strong,
 .mobile-header h1,
 .mobile-header #today,
 .mobile-header .subpage-title {
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
   letter-spacing: -0.015em;
 }
 
 body[data-view="home"] .mobile-header .home-title-stack span {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 .mobile-header .status-line {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand-text) !important;
-  border: 0.5px solid var(--ds-brand-border) !important;
-  font-weight: 600 !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  border: 0.5px solid var(--ds-brand-border);
+  font-weight: 600;
 }
 
 .header-actions {
@@ -112,14 +112,14 @@ body[data-view="home"] .mobile-header .home-title-stack span {
   height: 38px;
   min-width: 38px !important;
   min-height: 38px;
-  padding: 0 !important;
+  padding: 0;
   display: inline-grid !important;
   place-items: center;
-  border: 0 !important;
-  border-radius: 12px !important;
-  background: transparent !important;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
   box-shadow: none;
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   cursor: pointer;
 }
 
@@ -127,12 +127,12 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .round-button:active,
 .avatar-button:active,
 .theme-trigger-btn:active {
-  background: var(--ds-surface-inset) !important;
+  background: var(--ds-surface-inset);
 }
 
 
 .view-nav button.active::after {
-  background: var(--ds-brand) !important;
+  background: var(--ds-brand);
 }
 
 /* --------------------------------------------------------------------------
@@ -146,10 +146,10 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .hd-tile.tone-sage,
 .hd-tile.tone-warm,
 .hd-tile.tone-neutral {
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
-  border-radius: 16px !important;
-  box-shadow: var(--ds-shadow-card) !important;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  border-radius: 16px;
+  box-shadow: var(--ds-shadow-card);
   opacity: 1 !important;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -157,8 +157,8 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 
 /* Running card: subtle hairline highlight only — card stays pure white #FFFFFF */
 .hd-tile.is-on {
-  border-color: var(--ds-brand-border) !important;
-  box-shadow: var(--ds-shadow-card-hover) !important;
+  border-color: var(--ds-brand-border);
+  box-shadow: var(--ds-shadow-card-hover);
 }
 
 /* Closed / Standby icon container: clean neutral slate */
@@ -167,143 +167,143 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .hd-tile.tone-warm .hd-tile-icon {
   width: 36px;
   height: 36px;
-  border-radius: 12px !important;
-  background: var(--ds-state-off-bg) !important;
-  color: var(--ds-state-off-fg) !important;
+  border-radius: 12px;
+  background: var(--ds-state-off-bg);
+  color: var(--ds-state-off-fg);
 }
 
 /* Running icon container: unified Brand Blue (keeps Home grid calm & cohesive) */
 .hd-tile.is-on .hd-tile-icon,
 .hd-tile.is-on.tone-sage .hd-tile-icon,
 .hd-tile.is-on.tone-warm .hd-tile-icon {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand) !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand);
 }
 
 /* Offline state: lower icon & dot weight without reducing text readability below AA */
 .hd-tile.is-offline {
-  background: var(--ds-surface-card) !important;
-  border-color: var(--ds-border) !important;
-  box-shadow: none !important;
+  background: var(--ds-surface-card);
+  border-color: var(--ds-border);
+  box-shadow: none;
 }
 
 .hd-tile.is-offline .hd-tile-icon {
-  background: var(--ds-state-offline-soft) !important;
-  color: var(--ds-state-offline) !important;
+  background: var(--ds-state-offline-soft);
+  color: var(--ds-state-offline);
 }
 
 .hd-tile.is-offline .hd-tile-name {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 .hd-tile.is-offline .hd-tile-status {
-  color: var(--ds-state-offline-text) !important;
+  color: var(--ds-state-offline-text);
 }
 
 /* Quick Toggle Buttons (Circular Power & Labeled Pills 加热 / 零冷水) */
 .hd-tile-power {
   height: 32px !important;
   width: 32px !important;
-  background: var(--ds-state-off-bg) !important;
-  color: var(--ds-state-off-fg) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
+  background: var(--ds-state-off-bg);
+  color: var(--ds-state-off-fg);
+  border: 1px solid var(--ds-border);
+  box-shadow: none;
 }
 
 .hd-tile-power.is-on,
 .hd-tile.tone-warm .hd-tile-power.is-on,
 .hd-tile-power.is-labeled.is-on {
-  background: var(--ds-brand-fill) !important;
-  color: #ffffff !important;
-  border-color: transparent !important;
-  box-shadow: var(--ds-shadow-button) !important;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: var(--ds-shadow-button);
 }
 
 .hd-tile-power.is-labeled {
   width: auto !important;
   height: 32px !important;
   padding: 0 10px;
-  border-radius: 999px !important;
+  border-radius: 999px;
 }
 
 /* Connection & Running Status Dots */
 .hd-dot.is-on,
 .hd-tile.tone-warm .hd-dot.is-on {
-  background: var(--ds-state-running) !important; /* #16A34A running emerald */
+  background: var(--ds-state-running); /* #16A34A running emerald */
   opacity: 1 !important;
 }
 
 .hd-dot.is-idle {
-  background: var(--ds-state-standby) !important; /* #64748B standby slate */
+  background: var(--ds-state-standby); /* #64748B standby slate */
   opacity: 0.85 !important;
 }
 
 .hd-dot.is-off {
-  background: var(--ds-state-offline) !important; /* #9CA3AF offline gray */
+  background: var(--ds-state-offline); /* #9CA3AF offline gray */
   opacity: 0.9 !important;
 }
 
 .hd-dot.is-error,
 .hd-dot.is-alert {
-  background: var(--ds-state-error) !important;   /* #DC2626 anomaly red */
+  background: var(--ds-state-error);   /* #DC2626 anomaly red */
   opacity: 1 !important;
 }
 
 .hd-tile-name {
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
 }
 
 .hd-tile-status {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 .hd-tile-arrow {
-  color: var(--ds-text-muted) !important;
+  color: var(--ds-text-muted);
 }
 
 /* Home Quick Scene Cards & Room Filter Navigation */
 .hd-scene-pill,
 .hd-scene-card {
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
   box-shadow: var(--ds-shadow-card);
 }
 
 .hd-scene-ico {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand) !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand);
 }
 
 .hd-scene-title,
 .hd-sec-head h2,
 .hd-sec-title {
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
 }
 
 .hd-scene-sub,
 .hd-sec-meta,
 .hd-sec-link {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 .hd-room-pill {
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-secondary) !important;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-secondary);
 }
 
 .hd-room-pill i,
 .hd-room-pill small,
 .hd-room-pill .count {
-  color: inherit !important;
+  color: inherit;
   opacity: 1;
 }
 
 .hd-room-pill.active {
-  background: var(--ds-brand-fill) !important;
-  border-color: var(--ds-brand-fill) !important;
-  color: #ffffff !important;
-  box-shadow: var(--ds-shadow-button) !important;
+  background: var(--ds-brand-fill);
+  border-color: var(--ds-brand-fill);
+  color: #ffffff;
+  box-shadow: var(--ds-shadow-button);
 }
 
 /* --------------------------------------------------------------------------
@@ -314,8 +314,8 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .sa-v2-running-list,
 .sa-v2-scene-card,
 .sa-v2-scene-card[data-scene-tone] {
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
   box-shadow: var(--ds-shadow-card);
 }
 
@@ -325,26 +325,26 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .sa-v2-scene-ico.cool,
 .sa-v2-scene-ico.night,
 .sa-v2-scene-ico.tone-warm {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand) !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand);
 }
 
 .sa-v2-run-btn {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand-text) !important;
-  border: 1px solid var(--ds-brand-border) !important;
-  font-weight: 600 !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  border: 1px solid var(--ds-brand-border);
+  font-weight: 600;
 }
 
 .sa-v2-alert-banner {
-  background: var(--ds-state-error-soft) !important;
-  border-color: var(--ds-state-error-border) !important;
-  color: var(--ds-state-error-text) !important;
+  background: var(--ds-state-error-soft);
+  border-color: var(--ds-state-error-border);
+  color: var(--ds-state-error-text);
 }
 
 .sa-v2-sheet {
-  background: var(--ds-surface-dialog) !important;
-  color: var(--ds-text-primary) !important;
+  background: var(--ds-surface-dialog);
+  color: var(--ds-text-primary);
   border-top: 1px solid var(--ds-border);
 }
 
@@ -371,9 +371,9 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 #scheduleView .schedule-card,
 #scheduleView .schedule-list-card,
 .dev-surface-card {
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: var(--ds-shadow-card) !important;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-card);
 }
 
 /* Room Switcher Segmented Bar */
@@ -382,17 +382,17 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 .power-button,
 .plug-power-button,
 .opple-power-button {
-  background: var(--ds-state-off-bg) !important;
-  color: var(--ds-state-off-fg) !important;
-  border: 1px solid var(--ds-border) !important;
+  background: var(--ds-state-off-bg);
+  color: var(--ds-state-off-fg);
+  border: 1px solid var(--ds-border);
 }
 
 /* 5a. Air Conditioner (#controlView) — Cooling Glacier Blue / Heating Warm Orange */
 .climate-card:not(.is-off) .power-button {
-  background: var(--ds-brand-fill) !important;
-  color: #ffffff !important;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
   border-color: transparent;
-  box-shadow: var(--ds-shadow-button) !important;
+  box-shadow: var(--ds-shadow-button);
 }
 
 .climate-card[data-ac-mode="cool"]:not(.is-off) {
@@ -401,16 +401,16 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 }
 
 .climate-card[data-ac-mode="cool"]:not(.is-off) .power-button {
-  background: var(--sem-cool-fill) !important;
-  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.24) !important;
+  background: var(--sem-cool-fill);
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.24);
 }
 
 .climate-card[data-ac-mode="cool"]:not(.is-off)::before {
-  background: radial-gradient(circle, rgba(2, 132, 199, 0.11), transparent 72%) !important;
+  background: radial-gradient(circle, rgba(2, 132, 199, 0.11), transparent 72%);
 }
 
 .climate-card[data-ac-mode="cool"] .mode-strip button.active {
-  color: var(--sem-cool-text) !important;
+  color: var(--sem-cool-text);
 }
 
 .climate-card[data-ac-mode="heat"]:not(.is-off) {
@@ -419,61 +419,61 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 }
 
 .climate-card[data-ac-mode="heat"]:not(.is-off) .power-button {
-  background: var(--sem-heat-fill) !important;
-  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.24) !important;
+  background: var(--sem-heat-fill);
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.24);
 }
 
 .climate-card[data-ac-mode="heat"]:not(.is-off)::before {
-  background: radial-gradient(circle, rgba(234, 88, 12, 0.12), transparent 72%) !important;
+  background: radial-gradient(circle, rgba(234, 88, 12, 0.12), transparent 72%);
 }
 
 .climate-card[data-ac-mode="heat"] .mode-strip button.active {
-  color: var(--sem-heat-text) !important;
+  color: var(--sem-heat-text);
 }
 
 .climate-card[data-ac-mode="dry"]:not(.is-off)::before,
 .climate-card[data-ac-mode="auto"]:not(.is-off)::before {
-  background: radial-gradient(circle, rgba(0, 122, 255, 0.09), transparent 72%) !important;
+  background: radial-gradient(circle, rgba(0, 122, 255, 0.09), transparent 72%);
 }
 
 #controlView .switch-card {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-secondary) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-secondary);
 }
 
 #controlView .switch-card:has(input:checked) {
-  background: var(--ds-brand-soft) !important;
-  border-color: var(--ds-brand-border) !important;
-  color: var(--ds-brand-text) !important;
+  background: var(--ds-brand-soft);
+  border-color: var(--ds-brand-border);
+  color: var(--ds-brand-text);
 }
 
 /* 5b. Smart Lighting (#oppleView) — Semantic Warm Amber/Yellow */
 .opple-power-button.is-on {
-  background: var(--sem-light-fill) !important;
-  color: #ffffff !important;
-  border-color: transparent !important;
-  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.24) !important;
+  background: var(--sem-light-fill);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.24);
 }
 
 #oppleView .opple-preset-btn {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-primary) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-primary);
 }
 
 #oppleView .opple-preset-btn.is-active {
-  background: var(--sem-light-soft) !important;
-  border-color: var(--sem-light-border) !important;
-  color: var(--sem-light-text) !important;
+  background: var(--sem-light-soft);
+  border-color: var(--sem-light-border);
+  color: var(--sem-light-text);
 }
 
 /* 5c. Smart Plug (#plugView) — Brand Blue & Emerald Running Indicator */
 .plug-power-button.is-on {
-  background: var(--sem-plug-fill) !important;
-  color: #ffffff !important;
-  border-color: transparent !important;
-  box-shadow: var(--ds-shadow-button) !important;
+  background: var(--sem-plug-fill);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: var(--ds-shadow-button);
 }
 
 /* 5d. Water Purifier (#purifierView) — Semantic Clear Water Blue */
@@ -481,27 +481,27 @@ body[data-view="home"] .mobile-header .home-title-stack span {
 }
 
 #purifierView .purifier-metrics div {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-primary) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-primary);
 }
 
 #purifierView .purifier-metrics div:first-child {
-  background: var(--sem-water-soft) !important;
+  background: var(--sem-water-soft);
   border-color: var(--sem-water-border);
-  color: var(--sem-water-text) !important;
+  color: var(--sem-water-text);
 }
 
 #purifierView .purifier-control {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 #purifierView .purifier-control button:not(.secondary) {
-  background: var(--sem-water-fill) !important;
+  background: var(--sem-water-fill);
   border-color: transparent;
-  color: #ffffff !important;
-  box-shadow: 0 2px 6px rgba(14, 116, 144, 0.22) !important;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(14, 116, 144, 0.22);
 }
 
 /* 5e. Water Heater, Bath Heater & Steam Oven — Semantic Thermal Warm Orange */
@@ -512,89 +512,89 @@ body[data-view="water-heater"] .wh-quick-btn.is-on,
 #aupuView .aupu-mode-btn.active,
 #aupuView .aupu-timer-button.is-scheduled,
 #ovenView .ka-pill.active {
-  background: var(--sem-thermal-soft) !important;
-  border-color: var(--sem-thermal-border) !important;
-  color: var(--sem-thermal-text) !important;
+  background: var(--sem-thermal-soft);
+  border-color: var(--sem-thermal-border);
+  color: var(--sem-thermal-text);
 }
 
 #waterHeaterView .wh-quick-btn.is-on span,
 #waterHeaterView .wh-quick-btn.is-on small,
 #waterHeaterView .wh-hero-apply-row span {
-  color: var(--sem-thermal-text) !important;
+  color: var(--sem-thermal-text);
 }
 
 #waterHeaterView .wh-hero-temp strong {
-  color: var(--sem-thermal-text) !important;
+  color: var(--sem-thermal-text);
 }
 
 #waterHeaterView .wh-btn:not(.secondary):not(.danger),
 #waterHeaterView .wh-hero-apply-btn,
 #ovenView .ka-start-btn {
-  background: var(--sem-thermal-fill) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
-  box-shadow: 0 2px 8px rgba(194, 65, 12, 0.22) !important;
+  background: var(--sem-thermal-fill);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(194, 65, 12, 0.22);
 }
 
 #waterHeaterView .wh-btn.secondary {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand-text) !important;
-  border: 1px solid var(--ds-brand-border) !important;
-  box-shadow: none !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  border: 1px solid var(--ds-brand-border);
+  box-shadow: none;
 }
 
 #waterHeaterView .wh-btn.danger {
-  background: var(--ds-state-error-soft) !important;
-  color: var(--ds-state-error-text) !important;
-  border: 1px solid var(--ds-state-error-border) !important;
-  box-shadow: none !important;
+  background: var(--ds-state-error-soft);
+  color: var(--ds-state-error-text);
+  border: 1px solid var(--ds-state-error-border);
+  box-shadow: none;
 }
 
 #waterHeaterView .wh-sched-tag {
-  background: var(--ds-brand-soft) !important;
-  color: var(--ds-brand-text) !important;
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
 }
 
 /* 5f. Range Hood (#hoodView) — Clean Brand Blue Controls */
 #hoodView .hood-feature-tile.active,
 #hoodView .ka-pill.active {
-  background: var(--ds-brand-soft) !important;
-  border-color: var(--ds-brand-border) !important;
-  color: var(--ds-brand-text) !important;
+  background: var(--ds-brand-soft);
+  border-color: var(--ds-brand-border);
+  color: var(--ds-brand-text);
 }
 
 #hoodView .hood-feature-tile.active strong,
 #hoodView .hood-feature-tile.active span,
 #hoodView .hood-feature-tile.active b {
-  color: var(--ds-brand-text) !important;
+  color: var(--ds-brand-text);
 }
 
 /* 5g. Security Cameras (#ezvizView) — Semantic Indigo Blue-Purple */
 #ezvizView .ezviz-badge,
 #ezvizView .status-pill {
-  background: var(--sem-security-soft) !important;
-  color: var(--sem-security-text) !important;
+  background: var(--sem-security-soft);
+  color: var(--sem-security-text);
   border-color: var(--sem-security-border);
 }
 
 #ezvizView .ezviz-actions button:first-child {
-  background: var(--sem-security-fill) !important;
-  color: #ffffff !important;
+  background: var(--sem-security-fill);
+  color: #ffffff;
   border-color: transparent;
 }
 
 /* 5h. TV Remote (#tvView) — Crisp Tactile Neutral Keys & WCAG AA App Badges */
 #tvView .tv-app-button {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-primary) !important;
-  box-shadow: none !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-primary);
+  box-shadow: none;
 }
 
 #tvView .tv-app-button.active {
-  background: var(--ds-brand-soft) !important;
-  border-color: var(--ds-brand-border) !important;
-  color: var(--ds-brand-text) !important;
+  background: var(--ds-brand-soft);
+  border-color: var(--ds-brand-border);
+  color: var(--ds-brand-text);
 }
 
 .app-bilibili i { background: #c92a6a !important; color: #ffffff !important; } /* 5.38:1 */
@@ -614,15 +614,15 @@ input[type="range"] {
 
 .plug-load-fill.is-warn,
 .dev-pill-badge.is-warn {
-  background: var(--ds-state-warning-soft) !important;
-  color: var(--ds-state-warning-text) !important;
+  background: var(--ds-state-warning-soft);
+  color: var(--ds-state-warning-text);
 }
 
 .dev-pill-badge.is-danger,
 #waterHeaterView .wh-metric.is-alert,
 #waterHeaterView .wh-hero-sub > div.is-alert,
 .error-text {
-  color: var(--ds-state-error-text) !important;
+  color: var(--ds-state-error-text);
 }
 
 /* Readable secondary/hint text normalization across legacy device cards */
@@ -634,24 +634,24 @@ input[type="range"] {
 .tv-app-heading span,
 .purifier-hint,
 .purifier-meta {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 /* --------------------------------------------------------------------------
    6. Modals, Toast & Appearance Settings Sheet (#themeDialog)
    -------------------------------------------------------------------------- */
 dialog {
-  background: var(--ds-surface-dialog) !important;
-  color: var(--ds-text-primary) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: var(--ds-shadow-dialog) !important;
+  background: var(--ds-surface-dialog);
+  color: var(--ds-text-primary);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-dialog);
 }
 
 .toast,
 #toast {
-  background: rgba(29, 29, 31, 0.92) !important;
-  color: #ffffff !important;
-  border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+  background: rgba(29, 29, 31, 0.92);
+  color: #ffffff;
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
 }
 
 .auth-theme-entry {
@@ -691,7 +691,7 @@ dialog#themeDialog {
   padding: 0;
   border-radius: 22px;
   overflow: hidden;
-  background: var(--ds-surface-dialog) !important;
+  background: var(--ds-surface-dialog);
   box-shadow: var(--ds-shadow-dialog);
 }
 
@@ -1002,12 +1002,12 @@ dialog#themeDialog::backdrop {
   min-width: 44px !important;
   min-height: 44px;
   margin-left: -10px;
-  padding: 0 !important;
-  border: 0 !important;
-  border-radius: 12px !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: var(--ds-text-primary) !important;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ds-text-primary);
   cursor: pointer;
   flex-shrink: 0;
   -webkit-tap-highlight-color: transparent;
@@ -1018,7 +1018,7 @@ dialog#themeDialog::backdrop {
 }
 
 .app-bar-back:active {
-  background: var(--ds-surface-inset) !important;
+  background: var(--ds-surface-inset);
 }
 
 .app-bar-back svg {
@@ -1043,9 +1043,9 @@ dialog#themeDialog::backdrop {
 .mobile-header.app-bar .subpage-title {
   margin: 0;
   font-size: 18px !important;
-  font-weight: 600 !important;
+  font-weight: 600;
   line-height: 1.2;
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1072,20 +1072,20 @@ dialog#themeDialog::backdrop {
    -------------------------------------------------------------------------- */
 .hd-room-pill span,
 .hd-room-pill b {
-  color: inherit !important;
+  color: inherit;
   opacity: 1 !important;
 }
 
 .hd-room-pill.active,
 .hd-room-pill.active span,
 .hd-room-pill.active b {
-  color: #ffffff !important;
+  color: #ffffff;
 }
 
 .hd-empty,
 .sa-v2-empty,
 .schedule-empty {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   opacity: 1;
 }
 
@@ -1094,7 +1094,7 @@ dialog#themeDialog::backdrop {
 #tvView .tv-app-heading span,
 #tvView .remote-volume-rocker span,
 #tvView .remote-volume-label {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   opacity: 1;
 }
 
@@ -1104,7 +1104,7 @@ dialog#themeDialog::backdrop {
 #hotataView .hotata-pos-badge,
 #hotataView .hotata-slider-head strong,
 #hotataView .hotata-slider-head b {
-  color: var(--ds-brand-text) !important;
+  color: var(--ds-brand-text);
 }
 
 #smartDeviceView .smart-note,
@@ -1112,48 +1112,48 @@ dialog#themeDialog::backdrop {
 #smartDeviceView .smart-skill-hint,
 #smartDeviceView p,
 #smartDeviceView small {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   opacity: 1;
 }
 
 .ring-inner span,
 .ring-inner small,
 .dial-meta {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   opacity: 1;
 }
 
 #hotataView .hotata-best {
-  background: var(--ds-brand-fill) !important;
-  border-color: transparent !important;
-  color: #ffffff !important;
+  background: var(--ds-brand-fill);
+  border-color: transparent;
+  color: #ffffff;
 }
 #hotataView .hotata-best span,
 #hotataView .hotata-best b {
-  color: #ffffff !important;
+  color: #ffffff;
 }
 #hotataView .hotata-stop {
-  background: var(--ds-brand-soft) !important;
-  border: 1px solid var(--ds-brand-border) !important;
-  color: var(--ds-brand-text) !important;
+  background: var(--ds-brand-soft);
+  border: 1px solid var(--ds-brand-border);
+  color: var(--ds-brand-text);
 }
 #hotataView .hotata-stop b,
 #hotataView .hotata-stop span {
-  color: var(--ds-brand-text) !important;
+  color: var(--ds-brand-text);
 }
 #tmallBridgeStatus,
 .tmall-bridge-card span {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   opacity: 1;
 }
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on {
-  background: var(--sem-thermal-soft) !important;
-  border-color: var(--sem-thermal-border) !important;
-  color: var(--sem-thermal-text) !important;
+  background: var(--sem-thermal-soft);
+  border-color: var(--sem-thermal-border);
+  color: var(--sem-thermal-text);
 }
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on span,
 #waterHeaterView .wh-quick-btn[data-wh-power].is-on small {
-  color: var(--sem-thermal-text) !important;
+  color: var(--sem-thermal-text);
 }
 
 /* ==========================================================================
@@ -1180,11 +1180,11 @@ body[data-view="control"] .app-bg-layer .bg-ambient,
 
 /* 9b. Room Selector Tabs — Clean Neutral Surface + Live Status Dot */
 body[data-view="control"] .room-tabs {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
   padding: 3px;
   margin: 0 0 10px;
-  border-radius: 13px !important;
+  border-radius: 13px;
 }
 
 body[data-view="control"] .room-tabs button {
@@ -1193,8 +1193,8 @@ body[data-view="control"] .room-tabs button {
   justify-content: center;
   gap: 6px;
   min-height: 36px;
-  border-radius: 10px !important;
-  color: var(--ds-text-secondary) !important;
+  border-radius: 10px;
+  color: var(--ds-text-secondary);
   font-size: 13.5px !important;
   font-weight: 500;
   transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
@@ -1205,10 +1205,10 @@ body[data-view="control"] .room-tabs button:active {
 }
 
 body[data-view="control"] .room-tabs button.active {
-  background: var(--ds-surface-card) !important;
-  color: var(--ds-text-primary) !important;
-  font-weight: 600 !important;
-  box-shadow: var(--ds-shadow-seg) !important;
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  box-shadow: var(--ds-shadow-seg);
 }
 
 body[data-view="control"] .room-tabs button.is-offline {
@@ -1233,14 +1233,14 @@ body[data-view="control"] .room-tabs button.is-offline {
 
 /* 9c. Climate Card Identity Header & Non-Redundant Status Pill */
 #controlView {
-  gap: 10px !important;
-  padding: 0 0 12px !important;
+  gap: 10px;
+  padding: 0 0 12px;
 }
 
 #controlView .climate-card {
-  padding: 14px 16px 14px !important;
-  gap: 10px !important;
-  border-radius: 18px !important;
+  padding: 14px 16px 14px;
+  gap: 10px;
+  border-radius: 18px;
 }
 
 #controlView .ac-identity {
@@ -1253,9 +1253,9 @@ body[data-view="control"] .room-tabs button.is-offline {
 
 #controlView .card-topline h2 {
   font-size: 14.5px !important;
-  font-weight: 600 !important;
-  color: var(--ds-text-primary) !important;
-  margin: 0 !important;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+  margin: 0;
 }
 
 .ac-status-pill {
@@ -1284,31 +1284,31 @@ html[data-theme="midnight"] .ac-status-pill.is-on.mode-fan  { background: rgba(2
 #controlView .climate-card:not(.is-off) .power-button,
 #controlView .climate-card[data-ac-mode="cool"]:not(.is-off) .power-button,
 #controlView .climate-card[data-ac-mode="heat"]:not(.is-off) .power-button {
-  background: var(--ds-brand-fill) !important;
-  color: #ffffff !important;
-  border-color: transparent !important;
-  box-shadow: var(--ds-shadow-button) !important;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: var(--ds-shadow-button);
 }
 
 #controlView .climate-card.is-off .power-button {
-  background: var(--ds-state-off-bg) !important;
-  color: var(--ds-state-off-fg) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
+  background: var(--ds-state-off-bg);
+  color: var(--ds-state-off-fg);
+  border: 1px solid var(--ds-border);
+  box-shadow: none;
 }
 
 /* 9d. Thermostat Dial Precision — 7% Track (46.5% centerline), Optical Centering, No Overlap */
 #controlView .thermostat {
   min-height: 162px !important;
-  padding: 4px 0 4px !important;
+  padding: 4px 0 4px;
 }
 
 #controlView .temperature-ring {
   width: clamp(148px, 19.5vh, 166px) !important;
   height: clamp(148px, 19.5vh, 166px) !important;
-  padding: 11px !important;
+  padding: 11px;
   box-sizing: border-box !important;
-  box-shadow: none !important;
+  box-shadow: none;
   background: conic-gradient(
     from 225deg,
     var(--ac-dial-start, var(--ds-brand)) 0deg,
@@ -1322,15 +1322,15 @@ html[data-theme="midnight"] .ac-status-pill.is-on.mode-fan  { background: rgba(2
 #controlView .ring-inner {
   width: 100% !important;
   height: 100% !important;
-  border: 0 !important;
-  background: var(--ds-surface-card) !important;
-  box-shadow: inset 0 0 0 1px var(--ds-border-subtle) !important;
+  border: 0;
+  background: var(--ds-surface-card);
+  box-shadow: inset 0 0 0 1px var(--ds-border-subtle);
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 4px !important;
-  padding: 12px 10px 14px !important;
+  gap: 4px;
+  padding: 12px 10px 14px;
   box-sizing: border-box !important;
 }
 
@@ -1343,35 +1343,35 @@ html[data-theme="midnight"] .ac-status-pill.is-on.mode-fan  { background: rgba(2
   display: inline-flex !important;
   align-items: baseline !important;
   justify-content: center !important;
-  margin: 0 !important;
+  margin: 0;
 }
 
 #controlView .ring-inner strong {
   font-family: var(--font-rounded);
   font-size: clamp(40px, 5.4vh, 46px) !important;
-  font-weight: 500 !important;
-  line-height: 1 !important;
+  font-weight: 500;
+  line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
 }
 
 #controlView .ring-inner sup {
   position: absolute;
   left: calc(100% + 2px) !important;
   top: 4px;
-  margin: 0 !important;
+  margin: 0;
   font-size: 13px !important;
-  font-weight: 500 !important;
+  font-weight: 500;
   line-height: 1;
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 #controlView .room-temperature {
-  margin: 2px 0 0 !important;
+  margin: 2px 0 0;
   font-size: 11px !important;
-  line-height: 1.25 !important;
-  color: var(--ds-text-secondary) !important;
+  line-height: 1.25;
+  color: var(--ds-text-secondary);
   white-space: nowrap !important;
   max-width: 92%;
   overflow: hidden;
@@ -1381,9 +1381,9 @@ html[data-theme="midnight"] .ac-status-pill.is-on.mode-fan  { background: rgba(2
 #controlView .dial-handle {
   width: 18px !important;
   height: 18px !important;
-  border: 3px solid var(--ds-surface-card) !important;
-  background: var(--ac-dial-end, var(--ds-brand)) !important;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22) !important;
+  border: 3px solid var(--ds-surface-card);
+  background: var(--ac-dial-end, var(--ds-brand));
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
   transition: left 0.16s cubic-bezier(0.22, 1, 0.36, 1), top 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease !important;
 }
 
@@ -1395,19 +1395,19 @@ html[data-theme="midnight"] .ac-status-pill.is-on.mode-fan  { background: rgba(2
 #controlView .temp-button {
   width: 44px !important;
   height: 44px !important;
-  background: var(--ds-surface-inset) !important;
-  color: var(--ds-text-primary) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
+  border: 1px solid var(--ds-border);
+  box-shadow: none;
   display: inline-grid !important;
   place-items: center;
-  line-height: 1 !important;
+  line-height: 1;
   transition: transform 0.12s ease, background-color 0.16s ease;
 }
 
 #controlView .temp-button:active:not(:disabled) {
   transform: translateY(-50%) scale(0.94);
-  background: var(--ds-surface-hover) !important;
+  background: var(--ds-surface-hover);
 }
 
 #controlView #tempDown { left: 8px !important; }
@@ -1448,23 +1448,23 @@ html[data-theme="midnight"] #controlView .climate-card.is-offline {
 
 #controlView .climate-card.is-off .ring-inner strong,
 #controlView .climate-card.is-offline .ring-inner strong {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 #controlView .mode-strip {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 #controlView .mode-strip button {
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
   transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 #controlView .mode-strip button.active {
-  background: var(--ds-surface-card) !important;
-  box-shadow: var(--ds-shadow-seg) !important;
-  font-weight: 600 !important;
+  background: var(--ds-surface-card);
+  box-shadow: var(--ds-shadow-seg);
+  font-weight: 600;
 }
 
 /* Mode-specific semantic accent when ON */
@@ -1479,15 +1479,15 @@ html[data-theme="midnight"] #controlView .climate-card:not(.is-off) .mode-strip 
 
 /* When AC is OFF, preset mode stays calm neutral so Heat never looks icy blue */
 #controlView .climate-card.is-off .mode-strip button.active {
-  color: var(--ds-text-primary) !important;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+  color: var(--ds-text-primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
 /* 9f. Control Panel: Device Info Trigger, Clean Selectors & Symmetrical 3x2 Matrix */
 #controlView .control-panel {
-  padding: 14px !important;
-  gap: 10px !important;
-  border-radius: 18px !important;
+  padding: 14px;
+  gap: 10px;
+  border-radius: 18px;
 }
 
 .ac-info-btn {
@@ -1510,23 +1510,23 @@ html[data-theme="midnight"] #controlView .climate-card:not(.is-off) .mode-strip 
 }
 
 #controlView .select-grid label {
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  padding: 8px 10px 7px !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  padding: 8px 10px 7px;
 }
 
 #controlView .select-grid label > span svg {
-  color: var(--ds-brand) !important;
+  color: var(--ds-brand);
 }
 
 #controlView .select-grid select {
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
 }
 
 /* CRITICAL FIX: Respect [hidden] on unsupported AC capability cards + 3x2 symmetrical matrix */
 #controlView .switch-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px !important;
+  gap: 8px;
 }
 
 #controlView .switch-grid .switch-card[hidden] {
@@ -1536,27 +1536,27 @@ html[data-theme="midnight"] #controlView .climate-card:not(.is-off) .mode-strip 
 #controlView .switch-grid .switch-card {
   position: relative;
   min-height: 62px !important;
-  padding: 10px 6px !important;
-  border-radius: 13px !important;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
+  padding: 10px 6px;
+  border-radius: 13px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 #controlView .switch-grid .switch-card .ac-m-ico {
   width: 20px !important;
   height: 20px !important;
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 #controlView .switch-grid .switch-card strong {
   font-size: 12px !important;
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 /* Non-color-only active indicator dot + clear brand border/fill */
 #controlView .switch-grid .switch-card:has(input:checked) {
-  background: var(--ds-brand-soft) !important;
-  border: 1.5px solid var(--ds-brand-border) !important;
+  background: var(--ds-brand-soft);
+  border: 1.5px solid var(--ds-brand-border);
 }
 
 #controlView .switch-grid .switch-card:has(input:checked)::after {
@@ -1572,14 +1572,14 @@ html[data-theme="midnight"] #controlView .climate-card:not(.is-off) .mode-strip 
 
 #controlView .switch-grid .switch-card:has(input:checked) .ac-m-ico,
 #controlView .switch-grid .switch-card:has(input:checked) strong {
-  color: var(--ds-brand-text) !important;
-  font-weight: 600 !important;
+  color: var(--ds-brand-text);
+  font-weight: 600;
 }
 
 /* Visually distinct disabled/offline state (dashed hairline + lower opacity) */
 #controlView .switch-grid .switch-card:has(input:disabled) {
-  background: var(--ds-state-offline-soft) !important;
-  border: 1px dashed var(--ds-border-strong) !important;
+  background: var(--ds-state-offline-soft);
+  border: 1px dashed var(--ds-border-strong);
   opacity: 0.52 !important;
   cursor: not-allowed;
 }
@@ -1815,36 +1815,36 @@ dialog#acInfoDialog::backdrop {
 }
 
 .hd-tile-status.is-alert {
-  color: var(--ds-state-error, #DC2626) !important;
+  color: var(--ds-state-error, #DC2626);
   font-weight: 600;
 }
 
 .hd-dot.is-alert {
-  background: var(--ds-state-error, #DC2626) !important;
+  background: var(--ds-state-error, #DC2626);
 }
 
 /* ==========================================================================
    TV-UI-1 & TV-UI-2: Sony TV Remote State Feedback & Ergonomic Layout Polish
    ========================================================================== */
 #tvView {
-  padding-bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+  padding-bottom: calc(14px + env(safe-area-inset-bottom));
 }
 
 /* Eliminate double border (outer .tv-card transparent; single rounded .tv-remote card) */
 #tvView .tv-card {
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   padding: 0;
 }
 
 #tvView .tv-remote {
   padding: 12px 14px 14px;
   gap: 8px;
-  border-radius: 22px !important;
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: var(--ds-shadow-card) !important;
+  border-radius: 22px;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-card);
 }
 
 /* Power Button Dynamic State (matches Home TV tile tokens) */
@@ -1852,32 +1852,32 @@ dialog#acInfoDialog::backdrop {
   width: 44px !important;
   height: 44px !important;
   min-height: 44px !important;
-  border-radius: 50% !important;
-  background: var(--ds-state-off-bg, #F1F5F9) !important;
-  color: var(--ds-state-off-fg, #475569) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
+  border-radius: 50%;
+  background: var(--ds-state-off-bg, #F1F5F9);
+  color: var(--ds-state-off-fg, #475569);
+  border: 1px solid var(--ds-border);
+  box-shadow: none;
   transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease !important;
 }
 
 #tvView #tvPowerButton.remote-power.is-on {
-  background: var(--ds-brand-fill, #0068CC) !important;
-  color: #FFFFFF !important;
-  border-color: transparent !important;
-  box-shadow: 0 3px 10px rgba(0, 104, 204, 0.24) !important;
+  background: var(--ds-brand-fill, #0068CC);
+  color: #FFFFFF;
+  border-color: transparent;
+  box-shadow: 0 3px 10px rgba(0, 104, 204, 0.24);
 }
 
 #tvView #tvPowerButton.remote-power.is-pending {
-  background: var(--ds-brand-soft, #E8F1FF) !important;
-  color: var(--ds-brand-text, #0068CC) !important;
-  border-color: var(--ds-brand-border) !important;
+  background: var(--ds-brand-soft, #E8F1FF);
+  color: var(--ds-brand-text, #0068CC);
+  border-color: var(--ds-brand-border);
   cursor: wait;
 }
 
 #tvView #tvPowerButton.remote-power.is-offline {
-  background: var(--ds-state-offline-bg, #E5E7EB) !important;
-  color: var(--ds-state-offline-text, #9CA3AF) !important;
-  border-color: var(--ds-border) !important;
+  background: var(--ds-state-offline-bg, #E5E7EB);
+  color: var(--ds-state-offline-text, #9CA3AF);
+  border-color: var(--ds-border);
 }
 
 #tvView #tvPowerButton.remote-power::before {
@@ -1895,17 +1895,17 @@ dialog#acInfoDialog::backdrop {
 
 /* Compact upper sections to reallocate vertical space downward */
 #tvView .remote-header {
-  padding-bottom: 2px !important;
+  padding-bottom: 2px;
 }
 
 #tvView .tv-status-row {
   padding: 6px 10px;
-  border-radius: 12px !important;
+  border-radius: 12px;
 }
 
 #tvView .tv-app-section {
   padding: 7px 9px;
-  border-radius: 14px !important;
+  border-radius: 14px;
 }
 
 #tvView .tv-app-heading {
@@ -1916,7 +1916,7 @@ dialog#acInfoDialog::backdrop {
   min-height: 46px !important;
   padding: 5px 3px;
   gap: 2px;
-  border-radius: 11px !important;
+  border-radius: 11px;
 }
 
 #tvView .remote-row-sides {
@@ -1927,11 +1927,11 @@ dialog#acInfoDialog::backdrop {
   min-height: 40px !important;
   height: 40px !important;
   min-width: 68px;
-  border-radius: 13px !important;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
-  color: var(--ds-text-primary) !important;
+  border-radius: 13px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  box-shadow: none;
+  color: var(--ds-text-primary);
 }
 
 /* Adaptive D-Pad diameter (~13% smaller for balanced vertical rhythm) */
@@ -1939,18 +1939,18 @@ dialog#acInfoDialog::backdrop {
   width: clamp(134px, 18.5dvh, 148px) !important;
   height: clamp(134px, 18.5dvh, 148px) !important;
   margin: 2px auto;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 #tvView .remote-ok {
   width: 54px !important;
   height: 54px !important;
-  background: var(--ds-surface-card) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08) !important;
-  color: var(--ds-text-primary) !important;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  color: var(--ds-text-primary);
 }
 
 /* Lower Controls: Balanced 3-Column Alignment & Zero Heavy Shadow */
@@ -1978,11 +1978,11 @@ dialog#acInfoDialog::backdrop {
   width: 100% !important;
   height: 44px !important;
   min-height: 44px !important;
-  border-radius: 14px !important;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: none !important;
-  color: var(--ds-text-primary) !important;
+  border-radius: 14px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  box-shadow: none;
+  color: var(--ds-text-primary);
 }
 
 #tvView .remote-action-key svg {
@@ -1995,31 +1995,31 @@ dialog#acInfoDialog::backdrop {
 #tvView .remote-action-key b {
   font-size: 12.5px !important;
   font-weight: 500;
-  color: inherit !important;
+  color: inherit;
 }
 
 #tvView .remote-action-key.is-active {
-  background: var(--ds-brand-soft) !important;
-  border-color: var(--ds-brand-border) !important;
-  color: var(--ds-brand-text) !important;
+  background: var(--ds-brand-soft);
+  border-color: var(--ds-brand-border);
+  color: var(--ds-brand-text);
 }
 
 #tvView .remote-action-key.is-active svg {
-  color: var(--ds-brand-text) !important;
+  color: var(--ds-brand-text);
 }
 
 #tvView .remote-volume-rocker {
   width: 58px !important;
   height: 98px !important;
   grid-template-rows: 40px 18px 40px;
-  border-radius: 20px !important;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+  border-radius: 20px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 #tvView .remote-volume-rocker button {
-  color: var(--ds-text-primary) !important;
+  color: var(--ds-text-primary);
   font-size: 19px !important;
   line-height: 1;
 }
@@ -2030,7 +2030,7 @@ dialog#acInfoDialog::backdrop {
   font-size: 9.5px !important;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--ds-text-secondary) !important;
+  color: var(--ds-text-secondary);
 }
 
 /* Distinct Auxiliary Cleanup Zone */
@@ -2053,13 +2053,13 @@ dialog#acInfoDialog::backdrop {
   width: 100% !important;
   min-height: 38px !important;
   padding: 0 14px;
-  border-radius: 12px !important;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
-  color: var(--ds-text-secondary) !important;
+  border-radius: 12px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-secondary);
   font-size: 12.5px !important;
-  font-weight: 500 !important;
-  box-shadow: none !important;
+  font-weight: 500;
+  box-shadow: none;
 }
 
 /* Two-Tier Borderless Signal Source Picker */
@@ -2069,14 +2069,14 @@ dialog#acInfoDialog::backdrop {
   justify-content: space-between !important;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: 14px !important;
-  background: var(--ds-surface-inset) !important;
-  border: 1px solid var(--ds-border) !important;
+  border-radius: 14px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border);
 }
 
 #tvView .tv-input-field:focus-within {
-  border-color: var(--ds-brand-border) !important;
-  box-shadow: 0 0 0 2px var(--ds-brand-soft) !important;
+  border-color: var(--ds-brand-border);
+  box-shadow: 0 0 0 2px var(--ds-brand-soft);
 }
 
 #tvView .tv-input-meta {
@@ -2089,24 +2089,24 @@ dialog#acInfoDialog::backdrop {
 
 #tvView .tv-input-meta > span {
   font-size: 11px !important;
-  font-weight: 500 !important;
-  color: var(--ds-text-secondary) !important;
+  font-weight: 500;
+  color: var(--ds-text-secondary);
   line-height: 1.2;
 }
 
 #tvView .tv-input-field select {
   appearance: none;
   -webkit-appearance: none;
-  border: 0 !important;
+  border: 0;
   outline: none;
-  background: transparent !important;
+  background: transparent;
   padding: 0;
   margin: 0;
   width: 100% !important;
   min-height: 22px !important;
   font-size: 14px !important;
-  font-weight: 600 !important;
-  color: var(--ds-text-primary) !important;
+  font-weight: 600;
+  color: var(--ds-text-primary);
   text-overflow: ellipsis;
 }
 
