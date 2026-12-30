@@ -20,6 +20,7 @@ const model = {
   hotata: null,
   tvForeground: null,
   aupuTimers: new Map(),
+  aupuLinkageTasks: [],
   selectedId: null,
   drafts: new Map(),
 };
@@ -359,13 +360,19 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
         }
       } else if (view === "aupu") {
         const revision = timerRevision;
-        const [device, schedules] = await Promise.all([
+        const [device, schedules, wh, pendingTasks] = await Promise.all([
           api("/api/aupu", { headers: requestHeaders() }),
           api("/api/schedules", { headers: requestHeaders() }),
+          api("/api/water-heater", { headers: requestHeaders() }).catch(() => model.waterHeater),
+          api("/api/automations/tasks/list?status=pending", { headers: requestHeaders() }).catch(() => []),
         ]);
         if (revision !== timerRevision) return;
         model.aupu = device;
         model.schedules = schedules;
+        if (wh) model.waterHeater = wh;
+        model.aupuLinkageTasks = Array.isArray(pendingTasks)
+          ? pendingTasks.filter((t) => t.status === "pending" && (t.device_id === "water-heater" || String(t.resource_key || "").startsWith("water-heater")))
+          : [];
         renderAupu();
       } else if (view === "opple") {
         model.opple = await api("/api/opple", { headers: requestHeaders() });
@@ -1181,9 +1188,115 @@ function renderAupu() {
   el("#aupuLight").checked = Boolean(device.light);
   el("#aupuLight").disabled = !device.configured || !device.online;
   el("#aupuSetupButton").hidden = device.configured;
+
+  const canControl = Boolean(device.configured && device.online);
+  const modeNum = Number(device.mode || 0);
+  const lightOn = Boolean(device.light);
+  document.querySelectorAll("#aupuScenes [data-aupu-scene]").forEach((btn) => {
+    btn.disabled = !canControl;
+    const sc = btn.dataset.aupuScene;
+    const active = (
+      (sc === "bath" && modeNum === 2 && lightOn) ||
+      (sc === "dry" && modeNum === 5) ||
+      (sc === "vent" && modeNum === 4) ||
+      (sc === "leave" && modeNum === 0 && !lightOn)
+    );
+    btn.classList.toggle("is-active", active);
+  });
+
+  renderAupuLiveBar();
 }
 
-async function sendAupuCommand(payload, timed = false) {
+let aupuLiveTickId = null;
+
+function fmtAupuRemain(isoStr) {
+  if (!isoStr) return "";
+  const ms = Date.parse(isoStr) - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return "即将结束";
+  const sec = Math.ceil(ms / 1000);
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
+}
+
+function getPendingAupuSchedule() {
+  return (model.schedules || []).find(
+    (item) => item.status === "pending" && item.device_id === AUPU_DEVICE_ID && item.command?.mode === 0
+  ) || null;
+}
+
+function _escAupu(v) { return window.SmartHomeUI && window.SmartHomeUI.esc ? window.SmartHomeUI.esc(v) : String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function renderAupuLiveBar() {
+  const bar = el("#aupuLiveBar");
+  if (!bar) return;
+  const device = model.aupu;
+  const rows = [];
+  const pendingSched = getPendingAupuSchedule();
+  if (pendingSched && device && Number(device.mode || 0) !== 0) {
+    const remain = fmtAupuRemain(pendingSched.run_at);
+    const isHeat = [1, 2, 5].includes(Number(device.mode));
+    rows.push(`
+      <div class="aupu-live-row ${isHeat ? "is-heat" : "is-vent"}">
+        <span class="aupu-live-info">
+          <span class="aupu-live-dot"></span>
+          <span>${_escAupu(device.mode_name || "运行")}倒计时中 · 剩余 <strong>${_escAupu(remain)}</strong></span>
+        </span>
+        <span class="aupu-live-actions">
+          <button type="button" class="aupu-live-btn" data-aupu-live-act="extend">+15分钟</button>
+          <button type="button" class="aupu-live-btn" data-aupu-live-act="stop">停止</button>
+        </span>
+      </div>
+    `);
+  }
+  const whTask = (model.aupuLinkageTasks || [])[0] || null;
+  const whPreheat = Boolean(model.waterHeater && model.waterHeater.online && model.waterHeater.preheat);
+  if (whTask) {
+    const remain = fmtAupuRemain(whTask.scheduled_at);
+    rows.push(`
+      <div class="aupu-live-row is-heat">
+        <span class="aupu-live-info">
+          <span class="aupu-live-dot"></span>
+          <span>热水器零冷水联动预热中 · 约 <strong>${_escAupu(remain)}</strong> 后自动关</span>
+        </span>
+        <span class="aupu-live-actions">
+          <button type="button" class="aupu-live-btn" data-aupu-live-act="goto-wh">去热水器</button>
+        </span>
+      </div>
+    `);
+  } else if (whPreheat) {
+    rows.push(`
+      <div class="aupu-live-row is-heat">
+        <span class="aupu-live-info">
+          <span class="aupu-live-dot"></span>
+          <span>热水器零冷水运行中</span>
+        </span>
+        <span class="aupu-live-actions">
+          <button type="button" class="aupu-live-btn" data-aupu-live-act="goto-wh">去热水器</button>
+        </span>
+      </div>
+    `);
+  }
+  bar.hidden = rows.length === 0;
+  bar.innerHTML = rows.join("");
+
+  const needTick = Boolean((pendingSched || whTask) && document.body.dataset.view === "aupu" && !document.hidden);
+  if (needTick && !aupuLiveTickId) {
+    aupuLiveTickId = setInterval(() => {
+      if (document.body.dataset.view !== "aupu" || document.hidden) {
+        clearInterval(aupuLiveTickId);
+        aupuLiveTickId = null;
+        return;
+      }
+      renderAupuLiveBar();
+    }, 1000);
+  } else if (!needTick && aupuLiveTickId) {
+    clearInterval(aupuLiveTickId);
+    aupuLiveTickId = null;
+  }
+}
+
+async function sendAupuCommand(payload, timed = false, toastMsg = "") {
   const view = el("#aupuView");
   if (view.classList.contains("is-busy")) return;
   view.classList.add("is-busy");
@@ -1207,7 +1320,8 @@ async function sendAupuCommand(payload, timed = false) {
       renderSchedules();
     }
     renderAupu();
-    showToast(timed ? "浴霸将在30分钟后自动关闭" : "浴霸设置已生效");
+    const mins = Number(payload.minutes || 30);
+    showToast(toastMsg || (timed ? `浴霸将在${mins}分钟后自动关闭` : "浴霸设置已生效"));
     return model.aupu;
   } catch (error) {
     renderAupu();
@@ -2027,6 +2141,39 @@ el("#aupuModes").addEventListener("click", (event) => {
 });
 el("#aupuLight").addEventListener("change", (event) => {
   sendAupuCommand({ light: event.target.checked });
+});
+el("#aupuScenes")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-aupu-scene]");
+  if (!btn || btn.disabled) return;
+  const sc = btn.dataset.aupuScene;
+  if (sc === "bath") {
+    sendAupuCommand({ mode: 2, light: true }, false, "已开启准备洗澡（强暖风 + 主照明）");
+  } else if (sc === "dry") {
+    sendAupuCommand({ mode: 5, light: false, minutes: 30 }, true, "已开启干燥 30 分钟，到时自动关闭");
+  } else if (sc === "vent") {
+    sendAupuCommand({ mode: 4, light: true, minutes: 15 }, true, "已开启换气 15 分钟，到时自动关闭");
+  } else if (sc === "leave") {
+    sendAupuCommand({ mode: 0, light: false }, false, "已全部关闭并回到待机");
+  }
+});
+el("#aupuLiveBar")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-aupu-live-act]");
+  if (!btn) return;
+  const act = btn.dataset.aupuLiveAct;
+  if (act === "stop") {
+    sendAupuCommand({ mode: 0 }, false, "已停止浴霸运行");
+  } else if (act === "extend") {
+    const device = model.aupu;
+    const sched = getPendingAupuSchedule();
+    const mode = Number(device?.mode || 0);
+    if (mode >= 1 && mode <= 6) {
+      const remMin = sched ? Math.max(1, Math.ceil((Date.parse(sched.run_at) - Date.now()) / 60000)) : 0;
+      const nextMin = Math.min(120, Math.max(5, remMin + 15));
+      sendAupuCommand({ mode, minutes: nextMin }, true, `已延长至 ${nextMin} 分钟后自动关闭`);
+    }
+  } else if (act === "goto-wh") {
+    switchView("water-heater", null, { source: "push" });
+  }
 });
 document.querySelectorAll("[data-xiaomi-setup]").forEach((button) => button.addEventListener("click", () => {
   aupuQrGeneration += 1;

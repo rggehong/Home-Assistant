@@ -25,6 +25,8 @@ class ScheduleCreate(BaseModel):
 
 class AupuTimedMode(BaseModel):
     mode: int = Field(strict=True, ge=1, le=6)
+    minutes: int = Field(default=30, strict=True, ge=5, le=120)
+    light: bool | None = None
 
 
 def _standby_command(action: str, command: dict[str, Any] | None) -> AupuCommand:
@@ -47,7 +49,7 @@ def power_command(item: dict[str, Any]) -> ClaimedScheduleCommand:
     return ClaimedScheduleCommand(device_id, f"device_{action}")
 
 
-async def change_aupu(payload: AupuCommand, *, timed: bool = False) -> dict[str, Any]:
+async def change_aupu(payload: AupuCommand, *, timed: bool = False, minutes: int = 30) -> dict[str, Any]:
     if payload.mode is None:
         return await container.aupu.command(payload)
     async with container.aupu_mode_lock:
@@ -63,11 +65,12 @@ async def change_aupu(payload: AupuCommand, *, timed: bool = False) -> dict[str,
             # Persist the shutoff BEFORE sending the start command. A lost
             # acknowledgement must not remove this or the previous safeguard.
             try:
+                mins = max(5, min(120, int(minutes or 30)))
                 timer = container.schedules.add(ScheduleCreate(
                     device_id=AUPU_DEVICE_ID,
                     action="off",
-                    run_at=datetime.now(timezone.utc) + timedelta(minutes=30),
-                    label=f"浴霸{MODE_LABELS[payload.mode]} 30分钟后自动关闭 · 模式{payload.mode}",
+                    run_at=datetime.now(timezone.utc) + timedelta(minutes=mins),
+                    label=f"浴霸{MODE_LABELS[payload.mode]} {mins}分钟后自动关闭 · 模式{payload.mode}",
                 ))
             except OSError as exc:
                 raise AupuError("自动关闭任务保存失败，未启动浴霸") from exc

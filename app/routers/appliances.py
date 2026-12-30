@@ -71,7 +71,7 @@ async def aupu_command(payload: AupuCommand) -> dict[str, Any]:
 @router.post("/api/aupu/timed-mode", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def aupu_timed_mode(payload: AupuTimedMode) -> dict[str, Any]:
     try:
-        return await manual_command(container, "aupu", container.change_aupu, AupuCommand(mode=payload.mode), timed=True)
+        return await manual_command(container, "aupu", container.change_aupu, AupuCommand(mode=payload.mode, light=payload.light), timed=True, minutes=payload.minutes)
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

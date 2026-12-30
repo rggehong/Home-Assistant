@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="/static/purifier.css?v=6">
     <link rel="stylesheet" href="/static/water_heater.css?v=5">
     <link rel="stylesheet" href="/static/h5_polish.css?v=8">
-    <link rel="stylesheet" href="/static/h5_devices.css?v=11">
+    <link rel="stylesheet" href="/static/h5_devices.css?v=12">
     <link rel="stylesheet" href="/static/h5_v2.css?v=9">
     <link rel="stylesheet" href="/static/h5_theme_v21.css?v=14">
     <link rel="stylesheet" href="/static/timers_v2.css?v=3">
@@ -237,6 +237,48 @@
             </div>
           </div>
 
+          <div class="aupu-live-bar" id="aupuLiveBar" hidden></div>
+
+          <div class="dev-section-head"><strong>日常场景</strong><span>一键组合照明、模式与定时自动关</span></div>
+          <div class="aupu-scene-grid" id="aupuScenes" aria-label="卫浴日常场景">
+            <button type="button" class="aupu-scene-card" data-aupu-scene="bath">
+              <span class="aupu-scene-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0Z"/></svg>
+              </span>
+              <span class="aupu-scene-copy">
+                <strong>准备洗澡</strong>
+                <small>强暖风 + 开灯 · 联动零冷水</small>
+              </span>
+            </button>
+            <button type="button" class="aupu-scene-card" data-aupu-scene="dry">
+              <span class="aupu-scene-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>
+              </span>
+              <span class="aupu-scene-copy">
+                <strong>洗完烘干</strong>
+                <small>干燥 30 分钟自动停 · 关灯</small>
+              </span>
+            </button>
+            <button type="button" class="aupu-scene-card" data-aupu-scene="vent">
+              <span class="aupu-scene-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12c0-3 2.5-5 5-5 2.2 0 4 1.8 4 4 0 2.5-2 4-5 4H3"/><path d="M12 12c0 3-2.5 5-5 5-2.2 0-4-1.8-4-4"/><path d="M12 12c3 0 5 2.5 5 5"/></svg>
+              </span>
+              <span class="aupu-scene-copy">
+                <strong>如厕换气</strong>
+                <small>换气 15 分钟自动停 · 开灯</small>
+              </span>
+            </button>
+            <button type="button" class="aupu-scene-card" data-aupu-scene="leave">
+              <span class="aupu-scene-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+              </span>
+              <span class="aupu-scene-copy">
+                <strong>离开全关</strong>
+                <small>待机 + 关灯 · 结束倒计时</small>
+              </span>
+            </button>
+          </div>
+
           <div class="aupu-switches">
             <label class="switch-card aupu-light-card">
               <span><strong>主照明</strong><small>浴霸面板照明，独立开关</small></span>
@@ -244,7 +286,7 @@
             </label>
           </div>
 
-          <div class="dev-section-head"><strong>运行模式</strong><span>点模式立即运行，或选 30 分钟自动关</span></div>
+          <div class="dev-section-head"><strong>基础运行模式</strong><span>点模式立即运行，或选 30 分钟自动关</span></div>
           <div class="aupu-mode-grid" id="aupuModes" aria-label="浴霸运行模式"></div>
 
           <button class="aupu-setup-button" id="aupuSetupButton" data-xiaomi-setup type="button">连接米家</button>
@@ -1125,6 +1167,6 @@
     <script src="/static/app_nav.js?v=4" defer></script>
     <script src="/static/timers_v2.js?v=4" defer></script>
     <script src="/static/ezviz_center.js?v=14" defer></script>
-    <script src="/static/h5.js?v=83" defer></script>
+    <script src="/static/h5.js?v=84" defer></script>
   </body>
 </html>
