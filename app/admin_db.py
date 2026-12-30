@@ -18,12 +18,15 @@ def database() -> Path:
 
 @contextmanager
 def open_db(file: Path, mode: str):
-    conn = sqlite3.connect(file.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=2)
+    conn = sqlite3.connect(file.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=5)
     try:
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA foreign_keys=ON")
         if mode == "ro":
             conn.execute("PRAGMA query_only=ON")
+        else:
+            conn.execute("PRAGMA journal_mode=WAL")
         yield conn
     finally:
         conn.close()
