@@ -70,6 +70,7 @@
     pbErrorText: "",
     pbSpeed: 1,
     pbMuted: true,
+    pbReqSeq: 0,
 
     // Player Lifecycle State Machine
     playerState: "uninitialized",
@@ -141,6 +142,7 @@
     if (status === 401 || /401|未登录|登录会话/.test(raw)) return "登录状态已过期，请重新登录";
     if (status === 403 || /403|Forbidden|无权|权限不足/.test(raw)) return "当前账号暂无录像回放权限，请联系管理员核对权限";
     if (/10002|accessToken/i.test(raw)) return "云端录像令牌已失效，请点击重新加载自动刷新";
+    if (status === 429 || /9048|并发|CLOUD_CONCURRENCY/i.test(raw)) return "萤石云端并发观看通道已满（9048），请先关闭其他端回放或等待约 30 秒后重试";
     if (status === 404 || /暂无录像|暂无可播放录像|EMPTY_PLAYBACK|404/i.test(raw)) return "当前时间段暂无录像";
     if (/H264|H265|HEVC|编码|格式|MEDIA_ERR_SRC_NOT_SUPPORTED/i.test(raw)) return "当前录像格式暂不支持播放，请点击重新播放";
     if (/network|网络|timeout|超时|中断/i.test(raw)) return "网络连接中断，请点击重新连接";
@@ -1139,6 +1141,14 @@
       state.activeCameraId = state.cameras[0].id;
     }
     const activeCam = currentCamera();
+    if (state.subTab === "playback" && activeCam) {
+      if (mediaBlocked(activeCam) || !activeCam.online) {
+        stopPlaybackSession();
+      } else if (document.getElementById("ezcPbVideo")) {
+        // NEVER destroy active historical playback DOM or re-query recordings during 10s background poll!
+        return;
+      }
+    }
     if (isActivePlaybackState() && activeCam && activeCam.online && !mediaBlocked(activeCam)) {
       // NEVER destroy active live player DOM during background poll!
       syncPlayerOverlayUI();
@@ -2208,6 +2218,12 @@
         setOverlay("摄像头暂时离线，请检查网络连接", { isError: true });
         return;
       }
+      if (state.pbSessionId && state.pbActiveSeg && state.pbActiveSeg.start_time === startTime && state.pbActiveSeg.stop_time === stopTime && !state.pbErrorText) {
+        const v = document.getElementById("ezcPbVideo");
+        if (v && v.paused) v.play().catch(() => {});
+        return;
+      }
+      const reqToken = ++state.pbReqSeq;
       state.pbActiveSeg = { start_time: startTime, stop_time: stopTime };
       stopPlaybackSession({ keepUi: true });
       state.pbLoading = true;
@@ -2221,6 +2237,12 @@
             source: cam.sd_card_ok ? "local" : "cloud",
           }),
         });
+        if (reqToken !== state.pbReqSeq) {
+          if (res && res.session_id) {
+            fetch(`/api/ezviz/playback/sessions/${encodeURIComponent(res.session_id)}`, { method: "DELETE", credentials: "same-origin", keepalive: true }).catch(() => {});
+          }
+          return;
+        }
         if (!res || !res.hls_url) throw new Error("EMPTY_PLAYBACK");
         state.pbSessionId = res.session_id;
         const vid = document.getElementById("ezcPbVideo");
@@ -2621,6 +2643,7 @@
       btn.addEventListener("click", () => {
         if (state.activeCameraId !== c.id || state.viewMode !== "single") {
           stopPtzIfActive();
+          stopPlaybackSession();
           destroyPlayer("switch_camera", "stopped");
           state.viewMode = "single";
           state.activeCameraId = c.id;

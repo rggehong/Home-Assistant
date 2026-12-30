@@ -1,10 +1,13 @@
 """On-demand FFmpeg H.265/HEVC -> H.264+AAC HLS playback session manager for Ezviz recordings.
 
-Security & lifecycle guarantees:
+Security, concurrency & lifecycle guarantees:
   - Upstream Ezviz signed URLs and tokens are NEVER logged or returned to browsers.
   - Strict filename/session_id allowlist prevents path traversal.
-  - Max 2 concurrent FFmpeg sessions; starting a new playback for the same camera
-    cleanly terminates its previous session first.
+  - Serialized start lock + same-window session reuse prevents rapid clicks from
+    burning Ezviz Open Platform's 3-stream free-tier concurrency limit (9048).
+  - Pre-transcode upstream probe detects Ezviz 512x288@5fps error slates (9048 / codec)
+    and aborts cleanly without wasting an FFmpeg process or playing an error video.
+  - MAX_CONCURRENT = 1 ensures this server holds at most 1 Ezviz Cloud playback slot.
   - Idle timeout (60s without playlist/segment reads) and max lifetime (30 min)
     automatically kill FFmpeg and remove temporary segment directories.
 """
@@ -12,21 +15,43 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import secrets
 import shutil
 import tempfile
 import time
+from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from app.core.logging import get_logger
+from app.ezviz_cloud import EzvizCloudError
 
 logger = get_logger("smarthome.ezviz_playback")
 
 _SESSION_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
 _SAFE_FILE_RE = re.compile(r"^(?:index\.m3u8|seg_\d{5}\.ts)$")
+_CST = timezone(timedelta(hours=8))
+
+
+def _iso_cst() -> str:
+    return datetime.now(_CST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _parse_fps(rate_str: str | None) -> float:
+    if not rate_str or rate_str == "0/0":
+        return 0.0
+    try:
+        if "/" in rate_str:
+            num, den = rate_str.split("/", 1)
+            d = float(den)
+            return float(num) / d if d else 0.0
+        return float(rate_str)
+    except Exception:
+        return 0.0
 
 
 @dataclass
@@ -38,20 +63,25 @@ class PlaybackSession:
     stop_time: str
     work_dir: Path
     process: asyncio.subprocess.Process | None = None
+    started_at_str: str = field(default_factory=_iso_cst)
     created_at: float = field(default_factory=time.monotonic)
     last_access: float = field(default_factory=time.monotonic)
+    exit_reason: str = ""
 
 
 class PlaybackSessionManager:
-    MAX_CONCURRENT = 2
+    MAX_CONCURRENT = 1
     IDLE_TIMEOUT_SEC = 60.0
     MAX_LIFETIME_SEC = 1800.0
     STARTUP_WAIT_SEC = 14.0
+    ENABLE_SLATE_PROBE = True
 
     def __init__(self, temp_root: Path | None = None) -> None:
         self.temp_root = temp_root or (Path(tempfile.gettempdir()) / "smarthome_ezviz_playback")
         self._sessions: dict[str, PlaybackSession] = {}
+        self._history: deque[dict[str, Any]] = deque(maxlen=20)
         self._lock = asyncio.Lock()
+        self._start_lock = asyncio.Lock()
         self._reaper_task: asyncio.Task[None] | None = None
 
     def _ensure_reaper(self) -> None:
@@ -75,30 +105,49 @@ class PlaybackSessionManager:
 
     async def reap_expired(self) -> int:
         now = time.monotonic()
-        expired_ids: list[str] = []
+        expired: list[tuple[str, str]] = []
         async with self._lock:
             for sid, sess in list(self._sessions.items()):
                 idle = now - sess.last_access
                 age = now - sess.created_at
-                if idle >= self.IDLE_TIMEOUT_SEC or age >= self.MAX_LIFETIME_SEC:
-                    expired_ids.append(sid)
-        for sid in expired_ids:
-            await self.stop_session(sid)
-        return len(expired_ids)
+                if idle >= self.IDLE_TIMEOUT_SEC:
+                    expired.append((sid, "idle_timeout"))
+                elif age >= self.MAX_LIFETIME_SEC:
+                    expired.append((sid, "max_lifetime"))
+        for sid, reason in expired:
+            await self.stop_session(sid, reason=reason)
+        return len(expired)
 
-    async def stop_camera_sessions(self, camera_id: str) -> None:
+    async def stop_camera_sessions(self, camera_id: str, *, reason: str = "replaced") -> None:
         async with self._lock:
             sids = [sid for sid, s in self._sessions.items() if s.camera_id == camera_id]
         for sid in sids:
-            await self.stop_session(sid)
+            await self.stop_session(sid, reason=reason)
 
-    async def stop_session(self, session_id: str) -> bool:
+    async def stop_session(self, session_id: str, *, reason: str = "client_stop") -> bool:
         async with self._lock:
             sess = self._sessions.pop(session_id, None)
         if not sess:
             return False
+        sess.exit_reason = reason
         await self._cleanup_session(sess)
+        self._record_history(sess, status="closed", reason=reason)
         return True
+
+    def _record_history(self, sess: PlaybackSession, *, status: str, reason: str) -> None:
+        now = time.monotonic()
+        self._history.appendleft({
+            "session_id": sess.session_id[:8],
+            "camera_id": sess.camera_id,
+            "mode": "playback",
+            "stream_source": "cloud_hls_transcode",
+            "source": sess.source,
+            "status": status,
+            "started_at": sess.started_at_str,
+            "duration_sec": max(0, int(now - sess.created_at)),
+            "ffmpeg_alive": False,
+            "exit_reason": reason,
+        })
 
     async def _cleanup_session(self, sess: PlaybackSession) -> None:
         proc = sess.process
@@ -127,6 +176,37 @@ class PlaybackSessionManager:
             await self._cleanup_session(sess)
         shutil.rmtree(self.temp_root, ignore_errors=True)
 
+    async def _probe_upstream_slate(self, source_url: str) -> dict[str, Any] | None:
+        """Detect Ezviz 512x288@5fps video-only error slates (e.g. 9048 concurrency limit) before transcoding."""
+        if not self.ENABLE_SLATE_PROBE:
+            return None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "ffprobe", "-v", "error",
+                "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate",
+                "-of", "json", source_url,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=6.0)
+            if proc.returncode != 0 or not stdout:
+                return None
+            data = json.loads(stdout.decode("utf-8", errors="ignore") or "{}")
+            streams = data.get("streams") or []
+            v_streams = [s for s in streams if s.get("codec_type") == "video"]
+            a_streams = [s for s in streams if s.get("codec_type") == "audio"]
+            if len(v_streams) == 1 and not a_streams:
+                v = v_streams[0]
+                w = int(v.get("width") or 0)
+                h = int(v.get("height") or 0)
+                fps = _parse_fps(v.get("r_frame_rate"))
+                if 0 < w <= 512 and 0 < h <= 288 and 0 < fps <= 6.0:
+                    return {"is_slate": True, "width": w, "height": h, "fps": fps}
+            return {"is_slate": False}
+        except Exception:
+            return None
+
     async def start_session(
         self,
         camera_id: str,
@@ -136,108 +216,162 @@ class PlaybackSessionManager:
         stop_time: str,
         source: str = "local",
     ) -> dict[str, Any]:
-        """Start an on-demand H.264+AAC HLS transcoding session for a historical recording."""
-        # Replace any prior session for this camera, and enforce MAX_CONCURRENT
-        await self.stop_camera_sessions(camera_id)
-        async with self._lock:
-            while len(self._sessions) >= self.MAX_CONCURRENT:
-                oldest_sid = min(self._sessions, key=lambda k: self._sessions[k].last_access)
-                old_sess = self._sessions.pop(oldest_sid)
-                asyncio.create_task(self._cleanup_session(old_sess))
+        """Start (or reuse) an on-demand H.264+AAC HLS transcoding session for a historical recording."""
+        async with self._start_lock:
+            # 1. Reuse active healthy session if exact same camera + time window is already playing
+            async with self._lock:
+                for sess in self._sessions.values():
+                    if (
+                        sess.camera_id == camera_id
+                        and sess.source == source
+                        and sess.start_time == start_time
+                        and sess.stop_time == stop_time
+                        and (sess.work_dir / "index.m3u8").exists()
+                    ):
+                        sess.last_access = time.monotonic()
+                        return {
+                            "ok": True,
+                            "reused": True,
+                            "session_id": sess.session_id,
+                            "camera_id": camera_id,
+                            "source": source,
+                            "start_time": start_time,
+                            "stop_time": stop_time,
+                            "codec": "h264+aac",
+                            "mode": "compat_hls",
+                            "hls_url": f"/api/ezviz/playback/sessions/{sess.session_id}/index.m3u8",
+                        }
 
-        sid = secrets.token_hex(12)
-        self.temp_root.mkdir(parents=True, exist_ok=True)
-        work_dir = self.temp_root / sid
-        work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        playlist = work_dir / "index.m3u8"
-        seg_pattern = str(work_dir / "seg_%05d.ts")
-
-        cmd = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel", "warning",
-            "-rw_timeout", "15000000",
-            "-reconnect", "1",
-            "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "3",
-            "-i", source_url,
-            "-map", "0:v:0",
-            "-map", "0:a:0?",
-            "-vf", "scale='min(1280,iw)':-2",
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-tune", "zerolatency",
-            "-profile:v", "main",
-            "-level", "3.1",
-            "-pix_fmt", "yuv420p",
-            "-g", "50",
-            "-sc_threshold", "0",
-            "-crf", "24",
-            "-maxrate", "1500k",
-            "-bufsize", "3000k",
-            "-c:a", "aac",
-            "-ar", "16000",
-            "-ac", "1",
-            "-b:a", "48k",
-            "-f", "hls",
-            "-hls_time", "2",
-            "-hls_list_size", "0",
-            "-hls_flags", "independent_segments+temp_file",
-            "-hls_segment_filename", seg_pattern,
-            str(playlist),
-        ]
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        sess = PlaybackSession(
-            session_id=sid,
-            camera_id=camera_id,
-            source=source,
-            start_time=start_time,
-            stop_time=stop_time,
-            work_dir=work_dir,
-            process=proc,
-        )
-        async with self._lock:
-            self._sessions[sid] = sess
-        self._ensure_reaper()
-
-        # Wait until playlist exists and references at least one .ts segment
-        deadline = time.monotonic() + self.STARTUP_WAIT_SEC
-        ready = False
-        while time.monotonic() < deadline:
-            if playlist.exists():
-                try:
-                    content = playlist.read_text(encoding="utf-8", errors="ignore")
-                    if "seg_" in content and ".ts" in content:
-                        ready = True
+            # 2. Terminate any prior session for this camera & enforce MAX_CONCURRENT BEFORE opening new upstream
+            await self.stop_camera_sessions(camera_id, reason="switched_segment")
+            async with self._lock:
+                evict_ids = []
+                while len(self._sessions) - len(evict_ids) >= self.MAX_CONCURRENT:
+                    remaining = {k: v for k, v in self._sessions.items() if k not in evict_ids}
+                    if not remaining:
                         break
-                except OSError:
-                    pass
-            if proc.returncode is not None:
-                break
-            await asyncio.sleep(0.25)
+                    evict_ids.append(min(remaining, key=lambda k: remaining[k].last_access))
+            for sid in evict_ids:
+                await self.stop_session(sid, reason="evicted_concurrency_cap")
 
-        if not ready:
-            await self.stop_session(sid)
-            raise RuntimeError("当前时间段暂无可播放录像或转码初始化超时")
+            # 3. Pre-check for Ezviz 512x288@5fps error slate (e.g., 9048 concurrency limit)
+            probe = await self._probe_upstream_slate(source_url)
+            if probe and probe.get("is_slate"):
+                self._history.appendleft({
+                    "session_id": "rejected",
+                    "camera_id": camera_id,
+                    "mode": "playback",
+                    "stream_source": "cloud_hls_transcode",
+                    "source": source,
+                    "status": "rejected",
+                    "started_at": _iso_cst(),
+                    "duration_sec": 0,
+                    "ffmpeg_alive": False,
+                    "exit_reason": "cloud_concurrency_9048_slate",
+                })
+                logger.warning(
+                    "Ezviz playback rejected error-slate stream (likely 9048 concurrency limit): camera=%s %sx%s@%sfps",
+                    camera_id, probe.get("width"), probe.get("height"), probe.get("fps"),
+                )
+                raise EzvizCloudError(
+                    "萤石云端并发观看通道已满（9048），请先关闭其他端回放或等待约 30 秒后重试",
+                    code="CLOUD_CONCURRENCY_9048",
+                    status_code=429,
+                )
 
-        logger.info("playback session started: sid=%s camera=%s source=%s", sid[:8], camera_id, source)
-        return {
-            "ok": True,
-            "session_id": sid,
-            "camera_id": camera_id,
-            "source": source,
-            "start_time": start_time,
-            "stop_time": stop_time,
-            "codec": "h264+aac",
-            "mode": "compat_hls",
-            "hls_url": f"/api/ezviz/playback/sessions/{sid}/index.m3u8",
-        }
+            sid = secrets.token_hex(12)
+            self.temp_root.mkdir(parents=True, exist_ok=True)
+            work_dir = self.temp_root / sid
+            work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            playlist = work_dir / "index.m3u8"
+            seg_pattern = str(work_dir / "seg_%05d.ts")
+
+            cmd = [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel", "warning",
+                "-rw_timeout", "15000000",
+                "-reconnect", "1",
+                "-reconnect_streamed", "1",
+                "-reconnect_delay_max", "3",
+                "-i", source_url,
+                "-map", "0:v:0",
+                "-map", "0:a:0?",
+                "-vf", "scale='min(1280,iw)':-2",
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-tune", "zerolatency",
+                "-profile:v", "main",
+                "-level", "3.1",
+                "-pix_fmt", "yuv420p",
+                "-g", "50",
+                "-sc_threshold", "0",
+                "-crf", "24",
+                "-maxrate", "1500k",
+                "-bufsize", "3000k",
+                "-c:a", "aac",
+                "-ar", "16000",
+                "-ac", "1",
+                "-b:a", "48k",
+                "-f", "hls",
+                "-hls_time", "2",
+                "-hls_list_size", "0",
+                "-hls_flags", "independent_segments+temp_file",
+                "-hls_segment_filename", seg_pattern,
+                str(playlist),
+            ]
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            sess = PlaybackSession(
+                session_id=sid,
+                camera_id=camera_id,
+                source=source,
+                start_time=start_time,
+                stop_time=stop_time,
+                work_dir=work_dir,
+                process=proc,
+            )
+            async with self._lock:
+                self._sessions[sid] = sess
+            self._ensure_reaper()
+
+            deadline = time.monotonic() + self.STARTUP_WAIT_SEC
+            ready = False
+            while time.monotonic() < deadline:
+                if playlist.exists():
+                    try:
+                        content = playlist.read_text(encoding="utf-8", errors="ignore")
+                        if "seg_" in content and ".ts" in content:
+                            ready = True
+                            break
+                    except OSError:
+                        pass
+                if proc.returncode is not None:
+                    break
+                await asyncio.sleep(0.25)
+
+            if not ready:
+                await self.stop_session(sid, reason="startup_timeout_or_empty")
+                raise EzvizCloudError("当前时间段暂无可播放录像或转码初始化超时", code="PLAYBACK_INIT_FAILED", status_code=502)
+
+            logger.info("playback session started: sid=%s camera=%s source=%s", sid[:8], camera_id, source)
+            return {
+                "ok": True,
+                "reused": False,
+                "session_id": sid,
+                "camera_id": camera_id,
+                "source": source,
+                "start_time": start_time,
+                "stop_time": stop_time,
+                "codec": "h264+aac",
+                "mode": "compat_hls",
+                "hls_url": f"/api/ezviz/playback/sessions/{sid}/index.m3u8",
+            }
 
     def get_file(self, session_id: str, filename: str) -> tuple[Path, str] | None:
         if not _SESSION_ID_RE.match(session_id) or not _SAFE_FILE_RE.match(filename):
@@ -260,3 +394,30 @@ class PlaybackSessionManager:
 
     def active_count(self) -> int:
         return len(self._sessions)
+
+    def list_sessions(self) -> dict[str, Any]:
+        """Sanitized playback session diagnostics (zero URLs, tokens, or secrets)."""
+        now = time.monotonic()
+        active = []
+        for sess in self._sessions.values():
+            proc = sess.process
+            active.append({
+                "session_id": sess.session_id[:8],
+                "camera_id": sess.camera_id,
+                "mode": "playback",
+                "stream_source": "cloud_hls_transcode",
+                "source": sess.source,
+                "status": "playing" if (proc is not None and proc.returncode is None) else "finishing",
+                "started_at": sess.started_at_str,
+                "duration_sec": max(0, int(now - sess.created_at)),
+                "last_access_ago_sec": max(0, int(now - sess.last_access)),
+                "ffmpeg_alive": bool(proc is not None and proc.returncode is None),
+                "exit_reason": "",
+            })
+        return {
+            "active_count": len(active),
+            "max_concurrent": self.MAX_CONCURRENT,
+            "idle_timeout_sec": int(self.IDLE_TIMEOUT_SEC),
+            "active": active,
+            "recent": list(self._history),
+        }

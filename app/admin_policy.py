@@ -78,7 +78,7 @@ def _media(request, actor, scope, path):
     permission = {
         "live.mp3": "audio", "live.mjpeg": "live", "live.mp4": "live", "stream-info": "live",
         "snapshot": "capture", "capture": "capture", "playback": "playback",
-        "recordings": "playback",
+        "recordings": "playback", "sessions": "live",
         "privacy": "privacy", "indicator-light": "settings", "mirror": "settings",
         "defence": "settings", "stats": "settings", "events": "events", "ack": "events",
     }.get(leaf)

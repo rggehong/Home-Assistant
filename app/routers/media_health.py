@@ -491,6 +491,29 @@ async def ezviz_delete_preset(camera_id: str, index: int) -> dict[str, Any]:
         _handle_ezviz_error(exc)
 
 
+
+@router.get("/api/ezviz/sessions", dependencies=[Depends(auth.require_token)])
+async def ezviz_video_sessions() -> dict[str, Any]:
+    """Sanitized active live + playback video session diagnostics (zero credentials/URLs)."""
+    live_streams = []
+    for (cam_id, kind), proc in list(container.ezviz._active_by_key.items()):
+        live_streams.append({
+            "camera_id": cam_id,
+            "mode": "live",
+            "stream_source": "local_rtsp",
+            "kind": kind,
+            "ffmpeg_alive": bool(proc is not None and proc.returncode is None),
+        })
+    pb = container.ezviz.playback.list_sessions()
+    return {
+        "ok": True,
+        "live_active_count": len(live_streams),
+        "live_streams": live_streams,
+        "playback": pb,
+        "total_ffmpeg_processes": len(live_streams) + sum(1 for s in pb["active"] if s["ffmpeg_alive"]),
+    }
+
+
 @router.get("/api/ezviz/{camera_id}/recordings", dependencies=[Depends(auth.require_token)])
 async def ezviz_recordings(
     camera_id: str,

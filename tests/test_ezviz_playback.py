@@ -53,6 +53,7 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_playback_session_manager_lifecycle_replacement_and_path_guard(self):
         mgr = PlaybackSessionManager(temp_root=Path(self.tmp.name) / "pb")
+        mgr.ENABLE_SLATE_PROBE = False
         mgr.STARTUP_WAIT_SEC = 2.0
 
         fake_procs: list[MagicMock] = []
@@ -150,6 +151,70 @@ class EzvizPlaybackTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as ctx3:
                 admin_policy.authorize(make_req("GET", "/api/ezviz/playback/sessions/{session_id}/{filename}", {"session_id": "a" * 24, "filename": "index.m3u8"}), pb_actor)
             self.assertEqual(ctx3.exception.status_code, 403)
+
+    async def test_9048_slate_detection_rejects_before_ffmpeg_and_records_diagnostics(self):
+        from app.ezviz_cloud import EzvizCloudError
+
+        mgr = PlaybackSessionManager(temp_root=Path(self.tmp.name) / "pb_slate")
+        mgr.ENABLE_SLATE_PROBE = True
+        with patch.object(mgr, "_probe_upstream_slate", AsyncMock(return_value={"is_slate": True, "width": 512, "height": 288, "fps": 5.0})),              patch("asyncio.create_subprocess_exec", side_effect=AssertionError("must not spawn ffmpeg on 9048 slate")):
+            with self.assertRaises(EzvizCloudError) as ctx:
+                await mgr.start_session("cam-bedroom", "https://open.ys7.com/slate.m3u8",
+                                        start_time="2026-12-30 17:40:28", stop_time="2026-12-30 17:41:10")
+            self.assertEqual(ctx.exception.status_code, 429)
+            self.assertEqual(ctx.exception.code, "CLOUD_CONCURRENCY_9048")
+            self.assertEqual(mgr.active_count(), 0)
+            diag = mgr.list_sessions()
+            self.assertEqual(diag["active_count"], 0)
+            self.assertEqual(diag["recent"][0]["exit_reason"], "cloud_concurrency_9048_slate")
+        await mgr.shutdown()
+
+    async def test_20x_rapid_switch_stress_and_same_window_reuse_zero_leaks(self):
+        mgr = PlaybackSessionManager(temp_root=Path(self.tmp.name) / "pb_stress")
+        mgr.ENABLE_SLATE_PROBE = False
+        mgr.STARTUP_WAIT_SEC = 2.0
+        spawned: list[MagicMock] = []
+
+        async def fake_exec(*cmd, **kwargs):
+            pl_path = Path(cmd[-1])
+            pl_path.write_text("#EXTM3U\n#EXTINF:2.0,\nseg_00000.ts\n", encoding="utf-8")
+            (pl_path.parent / "seg_00000.ts").write_bytes(b"\x47" * 188)
+            proc = MagicMock()
+            proc.returncode = None
+            proc.terminate = MagicMock(side_effect=lambda: setattr(proc, "returncode", 0))
+            proc.kill = MagicMock(side_effect=lambda: setattr(proc, "returncode", -9))
+            proc.wait = AsyncMock(return_value=0)
+            spawned.append(proc)
+            return proc
+
+        with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
+            last = None
+            for i in range(20):
+                cam = "cam-bedroom" if i % 2 == 0 else "cam-living"
+                last = await mgr.start_session(
+                    cam, f"https://open.ys7.com/clip_{i}.m3u8",
+                    start_time=f"2026-12-30 10:{i:02d}:00", stop_time=f"2026-12-30 10:{i:02d}:40",
+                )
+                self.assertEqual(mgr.active_count(), 1)
+                self.assertFalse(last["reused"])
+
+            reused = await mgr.start_session(
+                "cam-living", "https://open.ys7.com/clip_19.m3u8",
+                start_time="2026-12-30 10:19:00", stop_time="2026-12-30 10:19:40",
+            )
+            self.assertTrue(reused["reused"])
+            self.assertEqual(reused["session_id"], last["session_id"])
+            self.assertEqual(len(spawned), 20)
+
+            for p in spawned[:-1]:
+                self.assertEqual(p.returncode, 0)
+            self.assertIsNone(spawned[-1].returncode)
+
+            await mgr.stop_session(last["session_id"])
+            self.assertEqual(mgr.active_count(), 0)
+            self.assertEqual(spawned[-1].returncode, 0)
+            self.assertEqual(list(mgr.temp_root.iterdir()), [])
+        await mgr.shutdown()
 
 if __name__ == "__main__":
     unittest.main()
