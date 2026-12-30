@@ -13,7 +13,6 @@ class DeviceAddressTests(unittest.TestCase):
 
         static_dir = Path(__file__).resolve().parents[1] / "app" / "static"
         self.assertIn("192.168.0.122", (static_dir / "h5.html").read_text(encoding="utf-8"))
-        self.assertIn("192.168.0.122", (static_dir / "index.html").read_text(encoding="utf-8"))
 
     def test_second_tmall_speaker_uses_mac_verified_address(self):
         from app.tmall import TMALL_DEVICES

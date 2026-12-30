@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, APIRouter, Cookie, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 from app import admin_identity
 from app.adapters.platform import platform_health
@@ -59,11 +59,8 @@ async def admin_dashboard() -> FileResponse:
 
 
 @router.get("/desktop", include_in_schema=False)
-async def desktop_dashboard() -> FileResponse:
-    return FileResponse(
-        container.static_dir / "index.html",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
-    )
+async def desktop_dashboard() -> RedirectResponse:
+    return RedirectResponse(url="/admin", status_code=302)
 
 
 @router.get("/health")

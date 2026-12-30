@@ -23,7 +23,7 @@ class TestP5FrontendAssets(unittest.TestCase):
 
     def test_html_referenced_static_assets_exist(self):
         asset_re = re.compile(r'(?:src|href)="/static/([^"?#]+)')
-        for html_name in ("h5.html", "index.html", "admin/index.html"):
+        for html_name in ("h5.html", "admin/index.html"):
             html_path = STATIC_DIR / html_name
             content = html_path.read_text(encoding="utf-8")
             refs = asset_re.findall(content)
@@ -34,7 +34,7 @@ class TestP5FrontendAssets(unittest.TestCase):
             self.assertIn("ui_utils.js", refs, f"ui_utils.js should be loaded in {html_name}")
 
     def test_index_html_has_no_legacy_gree_meta_description(self):
-        content = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        content = (STATIC_DIR / "h5.html").read_text(encoding="utf-8")
         self.assertNotIn("格力空调局域网控制台", content)
 
     def test_design_tokens_define_core_variables(self):
