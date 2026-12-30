@@ -364,5 +364,25 @@ class LiveStreamReaperTests(unittest.IsolatedAsyncioTestCase):
         p2.returncode = 0
 
 
+
+
+    def test_start_session_cyclomatic_complexity_reduced(self):
+        import ast
+        from pathlib import Path
+        src = (Path(__file__).resolve().parents[1] / "app" / "ezviz_playback.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "start_session":
+                cc = 1
+                for sub in ast.walk(node):
+                    if isinstance(sub, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.With, ast.AsyncWith, ast.IfExp, ast.comprehension)):
+                        cc += 1
+                    elif isinstance(sub, ast.BoolOp):
+                        cc += len(sub.values) - 1
+                self.assertLessEqual(cc, 15, f"start_session CC too high: {cc}")
+                return
+        self.fail("start_session not found")
+
+
 if __name__ == "__main__":
     unittest.main()

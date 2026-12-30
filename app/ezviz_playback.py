@@ -187,6 +187,157 @@ class PlaybackSessionManager:
             await self._cleanup_session(sess)
         shutil.rmtree(self.temp_root, ignore_errors=True)
 
+    async def _find_reusable_session(
+        self,
+        camera_id: str,
+        source: str,
+        start_time: str,
+        stop_time: str,
+    ) -> dict[str, Any] | None:
+        async with self._lock:
+            for sess in self._sessions.values():
+                if (
+                    sess.camera_id == camera_id
+                    and sess.source == source
+                    and sess.start_time == start_time
+                    and sess.stop_time == stop_time
+                    and (sess.work_dir / "index.m3u8").exists()
+                ):
+                    sess.last_access = time.monotonic()
+                    return {
+                        "ok": True,
+                        "reused": True,
+                        "session_id": sess.session_id,
+                        "camera_id": camera_id,
+                        "source": source,
+                        "start_time": start_time,
+                        "stop_time": stop_time,
+                        "codec": "h264+aac",
+                        "mode": "compat_hls",
+                        "transport": sess.transport,
+                        "hls_url": f"/api/ezviz/playback/sessions/{sess.session_id}/index.m3u8",
+                    }
+        return None
+
+    async def _evict_for_new_session(self, camera_id: str) -> None:
+        await self.stop_camera_sessions(camera_id, reason="switched_segment")
+        async with self._lock:
+            evict_ids: list[str] = []
+            while len(self._sessions) - len(evict_ids) >= self.MAX_CONCURRENT:
+                remaining = {k: v for k, v in self._sessions.items() if k not in evict_ids}
+                if not remaining:
+                    break
+                evict_ids.append(min(remaining, key=lambda k: remaining[k].last_access))
+        for sid in evict_ids:
+            await self.stop_session(sid, reason="evicted_concurrency_cap")
+
+    @staticmethod
+    def _build_ffmpeg_command(
+        source_url: str,
+        playlist: Path,
+        seg_pattern: str,
+        *,
+        is_rtsp: bool,
+    ) -> list[str]:
+        input_flags = (
+            ["-rtsp_transport", "tcp"]
+            if is_rtsp
+            else [
+                "-rw_timeout", "15000000",
+                "-reconnect", "1",
+                "-reconnect_streamed", "1",
+                "-reconnect_delay_max", "3",
+            ]
+        )
+        return [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel", "info",
+            *input_flags,
+            "-i", source_url,
+            "-map", "0:v:0",
+            "-map", "0:a:0?",
+            "-vf", "scale='min(1280,iw)':-2",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-tune", "zerolatency",
+            "-profile:v", "main",
+            "-level", "3.1",
+            "-pix_fmt", "yuv420p",
+            "-g", "50",
+            "-sc_threshold", "0",
+            "-crf", "24",
+            "-maxrate", "1500k",
+            "-bufsize", "3000k",
+            "-c:a", "aac",
+            "-ar", "16000",
+            "-ac", "1",
+            "-b:a", "48k",
+            "-f", "hls",
+            "-hls_time", "2",
+            "-hls_list_size", "0",
+            "-hls_flags", "independent_segments+temp_file",
+            "-hls_segment_filename", seg_pattern,
+            str(playlist),
+        ]
+
+    @staticmethod
+    def _spawn_stderr_drain(
+        proc: asyncio.subprocess.Process,
+        header_lines: list[str],
+        header_done: asyncio.Event,
+    ) -> asyncio.Task[None]:
+        async def _drain_stderr() -> None:
+            if proc.stderr is None:
+                header_done.set()
+                return
+            try:
+                while True:
+                    raw = await proc.stderr.readline()
+                    if not raw:
+                        break
+                    line = raw.decode("utf-8", errors="ignore").strip()
+                    if not header_done.is_set():
+                        if "Stream #0:" in line or "Output #0" in line:
+                            header_lines.append(line)
+                        if "Output #0" in line or "Stream mapping:" in line:
+                            header_done.set()
+            except Exception as exc:
+                logger.debug("playback stderr drain stopped: %s", type(exc).__name__)
+            finally:
+                header_done.set()
+
+        return asyncio.create_task(_drain_stderr())
+
+    async def _wait_for_ready_or_slate(
+        self,
+        proc: asyncio.subprocess.Process,
+        playlist: Path,
+        *,
+        is_rtsp: bool,
+        header_lines: list[str],
+        header_done: asyncio.Event,
+    ) -> tuple[bool, dict[str, Any] | None]:
+        startup_budget = 8.0 if is_rtsp else self.STARTUP_WAIT_SEC
+        deadline = time.monotonic() + startup_budget
+        while time.monotonic() < deadline:
+            if not is_rtsp and header_done.is_set() and header_lines:
+                slate_info = _detect_slate_from_stderr(header_lines)
+                if slate_info:
+                    return False, slate_info
+            if playlist.exists():
+                try:
+                    content = playlist.read_text(encoding="utf-8", errors="ignore")
+                    if "seg_" in content and ".ts" in content:
+                        slate_info = _detect_slate_from_stderr(header_lines) if (not is_rtsp and header_lines) else None
+                        return (not bool(slate_info)), slate_info
+                except OSError as exc:
+                    logger.debug("playlist read retry: %s", type(exc).__name__)
+            if proc.returncode is not None:
+                break
+            await asyncio.sleep(0.2)
+        return False, None
+
     async def start_session(
         self,
         camera_id: str,
@@ -199,42 +350,11 @@ class PlaybackSessionManager:
     ) -> dict[str, Any]:
         """Start (or reuse) a SINGLE-CONNECTION on-demand H.264+AAC HLS transcoding session."""
         async with self._start_lock:
-            # 1. Reuse active healthy session if exact same camera + time window is already playing
-            async with self._lock:
-                for sess in self._sessions.values():
-                    if (
-                        sess.camera_id == camera_id
-                        and sess.source == source
-                        and sess.start_time == start_time
-                        and sess.stop_time == stop_time
-                        and (sess.work_dir / "index.m3u8").exists()
-                    ):
-                        sess.last_access = time.monotonic()
-                        return {
-                            "ok": True,
-                            "reused": True,
-                            "session_id": sess.session_id,
-                            "camera_id": camera_id,
-                            "source": source,
-                            "start_time": start_time,
-                            "stop_time": stop_time,
-                            "codec": "h264+aac",
-                            "mode": "compat_hls",
-                            "transport": sess.transport,
-                            "hls_url": f"/api/ezviz/playback/sessions/{sess.session_id}/index.m3u8",
-                        }
+            reused = await self._find_reusable_session(camera_id, source, start_time, stop_time)
+            if reused is not None:
+                return reused
 
-            # 2. Terminate any prior session BEFORE opening the single new upstream connection
-            await self.stop_camera_sessions(camera_id, reason="switched_segment")
-            async with self._lock:
-                evict_ids = []
-                while len(self._sessions) - len(evict_ids) >= self.MAX_CONCURRENT:
-                    remaining = {k: v for k, v in self._sessions.items() if k not in evict_ids}
-                    if not remaining:
-                        break
-                    evict_ids.append(min(remaining, key=lambda k: remaining[k].last_access))
-            for sid in evict_ids:
-                await self.stop_session(sid, reason="evicted_concurrency_cap")
+            await self._evict_for_new_session(camera_id)
 
             sid = secrets.token_hex(12)
             self.temp_root.mkdir(parents=True, exist_ok=True)
@@ -245,47 +365,7 @@ class PlaybackSessionManager:
 
             is_rtsp = source_url.lower().startswith("rtsp://")
             resolved_transport = transport or ("local_rtsp" if is_rtsp else "cloud_hls")
-            input_flags = (
-                ["-rtsp_transport", "tcp"]
-                if is_rtsp
-                else [
-                    "-rw_timeout", "15000000",
-                    "-reconnect", "1",
-                    "-reconnect_streamed", "1",
-                    "-reconnect_delay_max", "3",
-                ]
-            )
-            cmd = [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel", "info",
-                *input_flags,
-                "-i", source_url,
-                "-map", "0:v:0",
-                "-map", "0:a:0?",
-                "-vf", "scale='min(1280,iw)':-2",
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-tune", "zerolatency",
-                "-profile:v", "main",
-                "-level", "3.1",
-                "-pix_fmt", "yuv420p",
-                "-g", "50",
-                "-sc_threshold", "0",
-                "-crf", "24",
-                "-maxrate", "1500k",
-                "-bufsize", "3000k",
-                "-c:a", "aac",
-                "-ar", "16000",
-                "-ac", "1",
-                "-b:a", "48k",
-                "-f", "hls",
-                "-hls_time", "2",
-                "-hls_list_size", "0",
-                "-hls_flags", "independent_segments+temp_file",
-                "-hls_segment_filename", seg_pattern,
-                str(playlist),
-            ]
+            cmd = self._build_ffmpeg_command(source_url, playlist, seg_pattern, is_rtsp=is_rtsp)
 
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -295,28 +375,7 @@ class PlaybackSessionManager:
             )
             header_lines: list[str] = []
             header_done = asyncio.Event()
-
-            async def _drain_stderr() -> None:
-                if proc.stderr is None:
-                    header_done.set()
-                    return
-                try:
-                    while True:
-                        raw = await proc.stderr.readline()
-                        if not raw:
-                            break
-                        line = raw.decode("utf-8", errors="ignore").strip()
-                        if not header_done.is_set():
-                            if "Stream #0:" in line or "Output #0" in line:
-                                header_lines.append(line)
-                            if "Output #0" in line or "Stream mapping:" in line:
-                                header_done.set()
-                except Exception as exc:
-                    logger.debug('playback stderr drain stopped: %s', type(exc).__name__)
-                finally:
-                    header_done.set()
-
-            stderr_task = asyncio.create_task(_drain_stderr())
+            stderr_task = self._spawn_stderr_drain(proc, header_lines, header_done)
             sess = PlaybackSession(
                 session_id=sid,
                 camera_id=camera_id,
@@ -332,29 +391,9 @@ class PlaybackSessionManager:
                 self._sessions[sid] = sess
             self._ensure_reaper()
 
-            startup_budget = 8.0 if is_rtsp else self.STARTUP_WAIT_SEC
-            deadline = time.monotonic() + startup_budget
-            ready = False
-            slate_info = None
-            while time.monotonic() < deadline:
-                if not is_rtsp and header_done.is_set() and header_lines:
-                    slate_info = _detect_slate_from_stderr(header_lines)
-                    if slate_info:
-                        break
-                if playlist.exists():
-                    try:
-                        content = playlist.read_text(encoding="utf-8", errors="ignore")
-                        if "seg_" in content and ".ts" in content:
-                            if not is_rtsp and header_lines:
-                                slate_info = _detect_slate_from_stderr(header_lines)
-                            ready = not bool(slate_info)
-                            break
-                    except OSError as exc:
-                        logger.debug('playlist read retry: %s', type(exc).__name__)
-                if proc.returncode is not None:
-                    break
-                await asyncio.sleep(0.2)
-
+            ready, slate_info = await self._wait_for_ready_or_slate(
+                proc, playlist, is_rtsp=is_rtsp, header_lines=header_lines, header_done=header_done
+            )
             if slate_info:
                 await self.stop_session(sid, reason="cloud_concurrency_9048_slate")
                 logger.warning(
