@@ -169,6 +169,8 @@ class AlertMonitor:
         # consume a recovery that still has to be sent by evaluate_and_notify().
         self._observed_alerts: dict[str, dict[str, Any]] = {}
         self._last_check_at: str | None = None
+        self._overview_cache: dict[bool, tuple[float, dict[str, Any]]] = {}
+        self._overview_inflight: dict[bool, asyncio.Task[dict[str, Any]]] = {}
         self._last_push_at: str | None = None
         self._last_push_error: str | None = None
 
@@ -319,60 +321,86 @@ class AlertMonitor:
         except Exception:
             return None
 
-    async def collect_overview(self, main_module: Any, *, now_mono: float | None = None) -> dict[str, Any]:
-        now = time.monotonic() if now_mono is None else now_mono
-        cfg = self._load_raw_config()
+    OVERVIEW_CACHE_TTL = 3.0
 
-        ac_devices = main_module.registry.cached()
-        wh_coro = main_module.water_heater.status() if hasattr(main_module, "water_heater") else None
+    async def _gather_device_states(
+        self,
+        main_module: Any,
+        *,
+        include_extra: bool = False,
+        force_wh: bool = False,
+    ) -> dict[str, Any]:
+        wh_svc = getattr(main_module, "water_heater", None)
+        if wh_svc is not None:
+            try:
+                wh_coro = wh_svc.status(force_refresh=True) if force_wh else wh_svc.status()
+            except TypeError:
+                wh_coro = wh_svc.status()
+        else:
+            wh_coro = None
         hood_coro = main_module.range_hood.status() if hasattr(main_module, "range_hood") else None
         oven_coro = main_module.steam_oven.status() if hasattr(main_module, "steam_oven") else None
-        tv_state, aupu_state, plug_state, opple_state, purifier_state, wh_state, hood_state, oven_state = await asyncio.gather(
+        dreame_coro = main_module.dreame.status() if (include_extra and hasattr(main_module, "dreame")) else None
+        ezviz_coro = main_module.ezviz.status() if (include_extra and hasattr(main_module, "ezviz")) else None
+
+        async def _opt(coro):
+            return await self._safe_call(coro) if coro is not None else None
+
+        tv, aupu, plug, opple, purifier, wh, hood, oven, dreame, ezviz = await asyncio.gather(
             self._safe_call(main_module.sony_tv.status()),
             self._safe_call(main_module.aupu.status()),
             self._safe_call(main_module.plug.status()),
             self._safe_call(main_module.opple_light.status()),
             self._safe_call(main_module.purifier.status()),
-            self._safe_call(wh_coro) if wh_coro is not None else asyncio.sleep(0, result=None),
-            self._safe_call(hood_coro) if hood_coro is not None else asyncio.sleep(0, result=None),
-            self._safe_call(oven_coro) if oven_coro is not None else asyncio.sleep(0, result=None),
+            _opt(wh_coro),
+            _opt(hood_coro),
+            _opt(oven_coro),
+            _opt(dreame_coro),
+            _opt(ezviz_coro),
         )
+        return {
+            "tv": tv,
+            "aupu": aupu,
+            "plug": plug,
+            "opple": opple,
+            "purifier": purifier,
+            "water-heater": wh,
+            "hood": hood,
+            "oven": oven,
+            "dreame": dreame,
+            "ezviz": ezviz,
+        }
 
-        for key, state in (
-            ("tv", tv_state), ("aupu", aupu_state), ("plug", plug_state), ("opple", opple_state),
-            ("purifier", purifier_state), ("water-heater", wh_state), ("hood", hood_state), ("oven", oven_state),
-        ):
-            self.observe_connectivity(key, state, now_mono=now)
-
-        alerts: list[dict[str, Any]] = []
-        active_devices: list[dict[str, str]] = []
+    def _evaluate_ac_states(
+        self,
+        ac_devices: list[dict[str, Any]],
+        cfg: dict[str, Any],
+        now: float,
+    ) -> tuple[int, list[dict[str, str]], list[dict[str, Any]]]:
         ac_online = 0
-
+        active: list[dict[str, str]] = []
+        alerts: list[dict[str, Any]] = []
         ac_max_seconds = float(cfg["ac_max_hours"]) * 3600.0
         for ac in ac_devices:
             dev_id = str(ac.get("id") or "")
             room = str(ac.get("room") or "空调")
-            online = bool(ac.get("online", True))
-            power = bool(ac.get("power"))
-            if online:
+            if bool(ac.get("online", True)):
                 ac_online += 1
                 self._ac_offline_strikes[dev_id] = 0
-                if power:
+                if bool(ac.get("power")):
                     started = self._ac_on_since.setdefault(dev_id, now)
                     temp = ac.get("target_temperature")
                     mode = ac.get("mode") or ""
-                    active_devices.append({
+                    active.append({
                         "device": f"{room}空调",
                         "state": f"{mode} {temp}℃" if temp is not None else "运行中",
                     })
-                    elapsed = now - started
-                    if elapsed >= ac_max_seconds:
-                        hours = elapsed / 3600.0
+                    if (now - started) >= ac_max_seconds:
                         alerts.append({
                             "id": f"ac_long_on:{dev_id}",
                             "severity": "warning",
                             "device": f"{room}空调",
-                            "title": f"{room}空调已连续开机 {hours:.1f} 小时",
+                            "title": f"{room}空调已连续开机 {(now - started) / 3600.0:.1f} 小时",
                             "detail": f"超过设定阈值 {cfg['ac_max_hours']:g} 小时，请确认是否忘记关闭。",
                         })
                 else:
@@ -389,43 +417,50 @@ class AlertMonitor:
                         "title": f"{room}空调离线",
                         "detail": "连续多次状态检测未响应，请检查供电或 Wi-Fi 连接。",
                     })
+        return ac_online, active, alerts
 
-        if tv_state and tv_state.get("online") and tv_state.get("power"):
-            active_devices.append({"device": "客厅电视", "state": "开机"})
+    def _evaluate_appliance_states(
+        self,
+        main_module: Any,
+        states: dict[str, Any],
+        cfg: dict[str, Any],
+        now: float,
+    ) -> tuple[list[dict[str, str]], list[dict[str, Any]], list[dict[str, Any]]]:
+        active: list[dict[str, str]] = []
+        alerts: list[dict[str, Any]] = []
+        tv, aupu, plug = states["tv"], states["aupu"], states["plug"]
+        opple, purifier, wh = states["opple"], states["purifier"], states["water-heater"]
+        hood, oven = states["hood"], states["oven"]
 
-        if aupu_state and aupu_state.get("configured") and aupu_state.get("online"):
-            mode = aupu_state.get("mode")
-            if mode and mode != 0:
-                started = self._aupu_active_since or now
-                self._aupu_active_since = started
-                active_devices.append({"device": "奥普浴霸", "state": f"模式 {mode} 运行中"})
-                elapsed_min = (now - started) / 60.0
-                if elapsed_min >= int(cfg["aupu_max_minutes"]):
-                    alerts.append({
-                        "id": "aupu_long_on",
-                        "severity": "warning",
-                        "device": "奥普浴霸",
-                        "title": f"奥普浴霸已连续运行 {int(elapsed_min)} 分钟",
-                        "detail": f"超过设定阈值 {cfg['aupu_max_minutes']} 分钟，请确认是否忘记待机。",
-                    })
-            else:
-                self._aupu_active_since = None
+        if tv and tv.get("online") and tv.get("power"):
+            active.append({"device": "客厅电视", "state": "开机"})
+
+        if aupu and aupu.get("configured") and aupu.get("online") and aupu.get("mode"):
+            started = self._aupu_active_since or now
+            self._aupu_active_since = started
+            active.append({"device": "奥普浴霸", "state": f"模式 {aupu.get('mode')} 运行中"})
+            elapsed_min = (now - started) / 60.0
+            if elapsed_min >= int(cfg["aupu_max_minutes"]):
+                alerts.append({
+                    "id": "aupu_long_on",
+                    "severity": "warning",
+                    "device": "奥普浴霸",
+                    "title": f"奥普浴霸已连续运行 {int(elapsed_min)} 分钟",
+                    "detail": f"超过设定阈值 {cfg['aupu_max_minutes']} 分钟，请确认是否忘记待机。",
+                })
         else:
             self._aupu_active_since = None
 
-        if opple_state and opple_state.get("online") and opple_state.get("power"):
-            active_devices.append({"device": "欧普照明", "state": "开启"})
-
-        if wh_state and wh_state.get("online") and (wh_state.get("preheat") or wh_state.get("burning")):
-            active_devices.append({"device": "燃气热水器", "state": "零冷水预热" if wh_state.get("preheat") else "燃烧加热"})
-
-        if hood_state and hood_state.get("online") and (hood_state.get("power") or hood_state.get("light")):
-            active_devices.append({"device": "史密斯油烟机", "state": str(hood_state.get("wind_label") or "运行中")})
-
-        if oven_state and oven_state.get("online"):
-            if oven_state.get("device_status") == 1:
-                active_devices.append({"device": "史密斯蒸烤箱", "state": f"{oven_state.get('work_model_name') or '烹饪中'} {oven_state.get('temperature') or ''}℃"})
-            if oven_state.get("descaling_needed"):
+        if opple and opple.get("online") and opple.get("power"):
+            active.append({"device": "欧普照明", "state": "开启"})
+        if wh and wh.get("online") and (wh.get("preheat") or wh.get("burning")):
+            active.append({"device": "燃气热水器", "state": "零冷水预热" if wh.get("preheat") else "燃烧加热"})
+        if hood and hood.get("online") and (hood.get("power") or hood.get("light")):
+            active.append({"device": "史密斯油烟机", "state": str(hood.get("wind_label") or "运行中")})
+        if oven and oven.get("online"):
+            if oven.get("device_status") == 1:
+                active.append({"device": "史密斯蒸烤箱", "state": f"{oven.get('work_model_name') or '烹饪中'} {oven.get('temperature') or ''}℃"})
+            if oven.get("descaling_needed"):
                 alerts.append({
                     "id": "oven_descaling",
                     "severity": "warning",
@@ -433,31 +468,73 @@ class AlertMonitor:
                     "title": "史密斯蒸烤箱提示需要除垢",
                     "detail": "请按提示添加除垢剂并执行除垢程序，保持蒸汽效率。",
                 })
-
-        if plug_state and plug_state.get("configured") and plug_state.get("online") and plug_state.get("on"):
-            active_devices.append({"device": "米家插座", "state": "通电"})
+        if plug and plug.get("configured") and plug.get("online") and plug.get("on"):
+            active.append({"device": "米家插座", "state": "通电"})
 
         safety = getattr(main_module.purifier, "safety", None)
         if safety is not None:
             alerts.extend(safety.alerts())
+
         purifier_filters: list[dict[str, Any]] = []
-        if purifier_state and purifier_state.get("configured"):
+        if purifier and purifier.get("configured"):
             min_pct = int(cfg["purifier_filter_min_pct"])
-            for metric in purifier_state.get("metrics") or []:
+            for metric in purifier.get("metrics") or []:
                 key = str(metric.get("key") or "")
-                if "filter" in key or "ro" in key:
-                    val = metric.get("value")
+                val = metric.get("value")
+                if ("filter" in key or "ro" in key) and isinstance(val, (int, float)):
                     label = str(metric.get("label") or key)
-                    if isinstance(val, (int, float)):
-                        purifier_filters.append({"key": key, "label": label, "value": val, "unit": metric.get("unit", "%")})
-                        if val <= min_pct:
-                            alerts.append({
-                                "id": f"purifier_filter:{key}",
-                                "severity": "warning",
-                                "device": "史密斯净水机",
-                                "title": f"净水机{label}仅剩 {val:g}%",
-                                "detail": f"低于提醒阈值 {min_pct}%，建议准备更换滤芯。",
-                            })
+                    purifier_filters.append({"key": key, "label": label, "value": val, "unit": metric.get("unit", "%")})
+                    if val <= min_pct:
+                        alerts.append({
+                            "id": f"purifier_filter:{key}",
+                            "severity": "warning",
+                            "device": "史密斯净水机",
+                            "title": f"净水机{label}仅剩 {val:g}%",
+                            "detail": f"低于提醒阈值 {min_pct}%，建议准备更换滤芯。",
+                        })
+        return active, alerts, purifier_filters
+
+    @staticmethod
+    def _build_device_summaries(
+        ac_devices: list[dict[str, Any]],
+        ac_online: int,
+        states: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        tv, aupu, plug = states["tv"], states["aupu"], states["plug"]
+        opple, purifier, wh = states["opple"], states["purifier"], states["water-heater"]
+        hood, oven = states["hood"], states["oven"]
+        return [
+            {"name": "格力空调", "online": ac_online > 0, "detail": f"{ac_online}/{len(ac_devices)} 在线"},
+            {"name": "客厅电视", "online": bool(tv and tv.get("online")), "detail": "开机" if (tv and tv.get("power")) else ("待机" if (tv and tv.get("online")) else "离线")},
+            {"name": "奥普浴霸", "online": bool(aupu and aupu.get("online")), "detail": "运行中" if (aupu and aupu.get("mode")) else ("待机" if (aupu and aupu.get("online")) else "未连接")},
+            {"name": "欧普照明", "online": bool(opple and opple.get("online")), "detail": "开启" if (opple and opple.get("power")) else ("关闭" if (opple and opple.get("online")) else "离线")},
+            {"name": "米家插座", "online": bool(plug and plug.get("online")), "detail": "通电" if (plug and plug.get("on")) else ("断电" if (plug and plug.get("online")) else "离线")},
+            {"name": "史密斯净水机", "online": bool(purifier and purifier.get("online")), "detail": "在线" if (purifier and purifier.get("online")) else (purifier.get("state") if purifier else "未知")},
+            {"name": "燃气热水器", "online": bool(wh and wh.get("online")), "detail": "零冷水" if (wh and wh.get("preheat")) else ("在线" if (wh and wh.get("online")) else "未连接")},
+            {"name": "史密斯油烟机", "online": bool(hood and hood.get("online")), "detail": str(hood.get("wind_label") or "待机") if (hood and hood.get("online")) else "离线"},
+            {"name": "史密斯蒸烤箱", "online": bool(oven and oven.get("online")), "detail": str(oven.get("status_label") or "待机") if (oven and oven.get("online")) else "离线"},
+        ]
+
+    async def _collect_overview_uncached(
+        self,
+        main_module: Any,
+        *,
+        now_mono: float | None = None,
+        include_snapshots: bool = False,
+        force_wh: bool = False,
+    ) -> dict[str, Any]:
+        now = time.monotonic() if now_mono is None else now_mono
+        cfg = self._load_raw_config()
+        ac_devices = main_module.registry.cached()
+        states = await self._gather_device_states(main_module, include_extra=include_snapshots, force_wh=force_wh)
+
+        for key in ("tv", "aupu", "plug", "opple", "purifier", "water-heater", "hood", "oven"):
+            self.observe_connectivity(key, states[key], now_mono=now)
+
+        ac_online, ac_active, ac_alerts = self._evaluate_ac_states(ac_devices, cfg, now)
+        app_active, app_alerts, purifier_filters = self._evaluate_appliance_states(main_module, states, cfg, now)
+        active_devices = ac_active + app_active
+        alerts = ac_alerts + app_alerts
 
         previous = self._observed_alerts
         self._observed_alerts = {item["id"]: dict(item) for item in alerts}
@@ -468,7 +545,8 @@ class AlertMonitor:
         for key, item in previous.items():
             if key not in self._observed_alerts:
                 _publish("alert.resolved", key, item["severity"])
-        return {
+
+        result: dict[str, Any] = {
             "checked_at": self._last_check_at,
             "summary": {
                 "ac_total": len(ac_devices),
@@ -477,20 +555,63 @@ class AlertMonitor:
                 "alert_count": len(alerts),
             },
             "active_devices": active_devices,
-            "devices": [
-                {"name": "格力空调", "online": ac_online > 0, "detail": f"{ac_online}/{len(ac_devices)} 在线"},
-                {"name": "客厅电视", "online": bool(tv_state and tv_state.get("online")), "detail": "开机" if (tv_state and tv_state.get("power")) else ("待机" if (tv_state and tv_state.get("online")) else "离线")},
-                {"name": "奥普浴霸", "online": bool(aupu_state and aupu_state.get("online")), "detail": "运行中" if (aupu_state and aupu_state.get("mode")) else ("待机" if (aupu_state and aupu_state.get("online")) else "未连接")},
-                {"name": "欧普照明", "online": bool(opple_state and opple_state.get("online")), "detail": "开启" if (opple_state and opple_state.get("power")) else ("关闭" if (opple_state and opple_state.get("online")) else "离线")},
-                {"name": "米家插座", "online": bool(plug_state and plug_state.get("online")), "detail": "通电" if (plug_state and plug_state.get("on")) else ("断电" if (plug_state and plug_state.get("online")) else "离线")},
-                {"name": "史密斯净水机", "online": bool(purifier_state and purifier_state.get("online")), "detail": "在线" if (purifier_state and purifier_state.get("online")) else (purifier_state.get("state") if purifier_state else "未知")},
-                {"name": "燃气热水器", "online": bool(wh_state and wh_state.get("online")), "detail": "零冷水" if (wh_state and wh_state.get("preheat")) else ("在线" if (wh_state and wh_state.get("online")) else "未连接")},
-                {"name": "史密斯油烟机", "online": bool(hood_state and hood_state.get("online")), "detail": str(hood_state.get("wind_label") or "待机") if (hood_state and hood_state.get("online")) else "离线"},
-                {"name": "史密斯蒸烤箱", "online": bool(oven_state and oven_state.get("online")), "detail": str(oven_state.get("status_label") or "待机") if (oven_state and oven_state.get("online")) else "离线"},
-            ],
+            "devices": self._build_device_summaries(ac_devices, ac_online, states),
             "purifier_filters": purifier_filters,
             "alerts": alerts,
         }
+        if include_snapshots:
+            result["snapshots"] = {
+                "opple": states["opple"],
+                "plug": states["plug"],
+                "aupu": states["aupu"],
+                "tv": states["tv"],
+                "water_heater": states["water-heater"],
+                "hood": states["hood"],
+                "oven": states["oven"],
+                "purifier": states["purifier"],
+                "dreame": states["dreame"],
+                "ezviz": states["ezviz"],
+            }
+        return result
+
+    async def collect_overview(
+        self,
+        main_module: Any,
+        *,
+        now_mono: float | None = None,
+        include_snapshots: bool = False,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        use_cache = (now_mono is None) and (not force)
+        if use_cache:
+            cached = self._overview_cache.get(include_snapshots)
+            if cached and (time.monotonic() - cached[0]) < self.OVERVIEW_CACHE_TTL:
+                return dict(cached[1])
+            inflight = self._overview_inflight.get(include_snapshots)
+            if inflight is not None and not inflight.done():
+                return dict(await asyncio.shield(inflight))
+
+        async def _run() -> dict[str, Any]:
+            data = await self._collect_overview_uncached(
+                main_module,
+                now_mono=now_mono,
+                include_snapshots=include_snapshots,
+                force_wh=force,
+            )
+            if now_mono is None:
+                self._overview_cache[include_snapshots] = (time.monotonic(), data)
+            return data
+
+        if not use_cache:
+            return await _run()
+
+        task = asyncio.create_task(_run())
+        self._overview_inflight[include_snapshots] = task
+        try:
+            return dict(await asyncio.shield(task))
+        finally:
+            if self._overview_inflight.get(include_snapshots) is task:
+                self._overview_inflight.pop(include_snapshots, None)
 
     async def evaluate_and_notify(self, main_module: Any, *, now_mono: float | None = None) -> dict[str, Any]:
         now = time.monotonic() if now_mono is None else now_mono

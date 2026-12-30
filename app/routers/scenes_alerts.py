@@ -47,8 +47,43 @@ async def run_scene(scene_id: str, request: Request, response: Response) -> dict
 
 
 @router.get("/api/overview", dependencies=[Depends(auth.require_token)])
-async def home_overview() -> dict[str, Any]:
-    return await container.alert_monitor.collect_overview(container)
+async def home_overview(include_snapshots: bool = False, refresh: bool = False) -> dict[str, Any]:
+    data = await container.alert_monitor.collect_overview(
+        container,
+        include_snapshots=include_snapshots,
+        force=refresh,
+    )
+    if include_snapshots:
+        from app.admin_policy import allowed, has, principal
+        from app import admin_identity
+        actor = principal()
+        scope = allowed()
+        snaps = dict(data.get("snapshots") or {})
+        if scope is not None:
+            key_map = {
+                "opple": "opple",
+                "plug": "plug",
+                "aupu": "aupu",
+                "tv": "tv",
+                "water_heater": "water-heater",
+                "hood": "hood",
+                "oven": "oven",
+                "purifier": "purifier",
+                "dreame": "dreame",
+            }
+            for s_key, dev_key in key_map.items():
+                if dev_key not in scope:
+                    snaps[s_key] = None
+            ez = snaps.get("ezviz")
+            if isinstance(ez, dict) and isinstance(ez.get("cameras"), list):
+                can_video = bool(actor and any(has(actor, p) for p in admin_identity.VIDEO))
+                if not can_video:
+                    snaps["ezviz"] = None
+                else:
+                    cams = [c for c in ez["cameras"] if f"ezviz:{c.get('id')}" in scope]
+                    snaps["ezviz"] = {**ez, "cameras": cams}
+        data = {**data, "snapshots": snaps, "scenes": await list_scenes()}
+    return data
 
 
 @router.get("/api/alerts", dependencies=[Depends(auth.require_token)])

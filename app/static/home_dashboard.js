@@ -1008,8 +1008,31 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
   async function load(force = false) {
     render();
     const whLoadSeq = whSeq;
-    // Load primary devices first (serialized miIO devices are cached 3s server-side),
-    // then fetch /api/overview so it hits warm caches instead of causing UDP contention.
+    const url = force ? "/api/overview?include_snapshots=1&refresh=1" : "/api/overview?include_snapshots=1";
+    const bundled = await safeGet(url);
+    if (bundled && bundled.snapshots) {
+      const s = bundled.snapshots;
+      loading = false;
+      overview = bundled;
+      if (Array.isArray(bundled.scenes)) scenes = bundled.scenes;
+      if (s.opple) { snapshot.opple = s.opple; model.opple = s.opple; }
+      if (s.plug) { snapshot.plug = s.plug; model.plug = s.plug; }
+      if (s.aupu) { snapshot.aupu = s.aupu; model.aupu = s.aupu; }
+      if (s.tv) snapshot.tv = s.tv;
+      if (s.water_heater && whLoadSeq === whSeq) {
+        snapshot.waterHeater = s.water_heater;
+        model.waterHeater = s.water_heater;
+      }
+      if (s.hood) snapshot.hood = s.hood;
+      if (s.oven) snapshot.oven = s.oven;
+      if (s.purifier) model.purifier = s.purifier;
+      if (s.dreame) { snapshot.dreame = s.dreame; model.dreame = s.dreame; }
+      if (s.ezviz) { snapshot.ezviz = s.ezviz; model.ezviz = s.ezviz; }
+      render();
+      return;
+    }
+
+    // Graceful fallback if an older server/mock does not return snapshots
     const [scenesData, oppleData, plugData, aupuData, tvData, whData, hoodData, ovenData, dreameData, ezvizData] = await Promise.all([
       safeGet("/api/scenes"),
       safeGet("/api/opple"),
@@ -1037,13 +1060,8 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     if (ovenData) snapshot.oven = ovenData;
     if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
     if (ezvizData) { snapshot.ezviz = ezvizData; model.ezviz = ezvizData; }
+    if (bundled) overview = bundled;
     render();
-
-    const overviewData = await safeGet("/api/overview");
-    if (overviewData) {
-      overview = overviewData;
-      render();
-    }
   }
 
   return { load, render, updateHeader, syncWaterHeater };
