@@ -114,6 +114,8 @@
     };
     function describe(o){
       if(!o)return "";
+      const phrase=window.SceneEditor?.booleanText(o,catalog);
+      if(phrase)return phrase;
       const seq=xs=>(xs||[]).map(describe).join(" → ");
       const days=w=>!w?.length||w.length===7?"每天":w.join()==="1,2,3,4,5"?"工作日":w.join()==="6,7"?"周末":w.map(n=>weekdays[n-1]?.label).join("、");
       const kind=o.action_type||o.type;
@@ -177,6 +179,7 @@
   pages.rules=async ctx=>{
     const {get,send,root,go,esc:e,confirm,toast,panel,id,query}=ctx;
     const api="/api/automations";
+    const editor=window.SceneEditor;
     let [rules,cap]=await Promise.all([get(api),get(api+"/capabilities")]);
     if(!ctx.current())return;
     const {bind,button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe:say,links,reorder,result,message,valid,props,paint,block,sync}=planner(ctx,cap);
@@ -187,12 +190,7 @@
     const actions={device_set_value:"设置属性",device_on:"开启设备",device_off:"关闭设备",device_set_mode:"设置模式",execute_scene:"执行场景",delay:"延时执行",condition:"条件分支",wait_until:"等待条件",action_group:"动作组",parallel:"并行执行",cancel_task:"取消延时",notify:"通知"};
     const urlFor=r=>api+"/"+url(r.automation_id);
     const names=r=>(r.triggers||[]).map(x=>x.device_id?name(x.device_id):x.at_time).join(" / ");
-    const preview=r=>{
-      const condition=say(r.conditions),exit=r.exit_conditions;
-      return "当 "+((r.triggers||[]).map(say).join(" 或 ")||"未设置触发")+(condition?"，且 "+condition:"")+"，则 "+((r.actions||[]).map(say).join(" → ")||"未设置动作")+
-        (exit?.enabled?"。退出："+((exit.triggers||[]).map(say).join(" 或 ")||"未指定触发")+(exit.conditions?"，且 "+say(exit.conditions):"")+
-          (exit.cancel_delayed_tasks?"，取消延时":"")+"，恢复："+((exit.actions||[]).map(say).join(" → ")||"无额外动作"):"");
-    };
+    const preview=r=>editor.preview(r,say,cap);
     async function trace(r){
       const path=api+"/logs/list?limit=100&automation_id="+url(r.automation_id);
       const logs=await get(path);
@@ -207,7 +205,7 @@
       }});
     }
     function traceHtml(r,logs){
-      const stages={trigger:"触发",condition:"条件判断",manual_override:"手动接管",action:"执行动作",readback:"回读",notify:"通知",delay_create:"建立延时",delay_fire:"延时执行",delay_cancel:"取消延时",exit:"退出",error:"异常"};
+      const stages={trigger:"触发",condition:"条件判断",manual_override:"手动接管",ownership:"控制权",action:"执行动作",readback:"回读",notify:"通知",delay_create:"建立延时",delay_fire:"延时执行",delay_cancel:"取消延时",exit:"退出",error:"异常"};
       const batches=new Map();
       for(const x of logs){
         if(x.automation_id!==r.automation_id)continue;
@@ -219,7 +217,7 @@
         ${[...batches.values()].map((batch,i)=>`<details data-sync="${e(batch[0].execution_id||batch[0].log_id||i)}" ${i?"":"open"}><summary>批次 ${i+1} · ${dt(batch[0].created_at)} · ${batch.length} 项
           ${batch.some(x=>x.status==="failed")?ctx.badge("有失败","red"):""}</summary>
           ${table(["时间","阶段","设备","状态","过程与原因"],batch.reverse().map(x=>row([dt(x.created_at),stages[x.phase]||"其他",e(x.device_id?name(x.device_id):"—"),
-          result(x.status),message(x.summary)+(x.detail?.confirmed===false?" · 未确认":"")])))} </details>`).join("")||"暂无执行记录"}</div>`;
+          result(x.status),message(x.summary)+"<small class='plan-trace'>"+e(editor?.logText(x)||"")+"</small>"])))}</details>`).join("")||"暂无执行记录"}</div>`;
     }
     const mutate=async(path,body={},method="POST",question)=>{
       if(question&&!await confirm(question))return;
@@ -278,7 +276,7 @@
             `<strong>${e(r.name)}</strong><small>${e(r.category||"通用")} · 执行 ${e(String(r.stats?.run_count??"—"))} 次</small>`+
             (r.conflicts?.length?b(r.conflicts.length+" 项冲突",()=>panel("冲突提示",r.conflicts.map(message).join("<br>"))):""),
             e(names(r)),e(String(r.priority??"—")),dt(r.last_triggered_at)+"<br>"+result(r.pending_tasks?.length?"waiting_delay":r.last_status)+progress.label(r.automation_id),ctx.badge(r.enabled?"已启用":"已停用",r.enabled?"green":"gray"),
-            '<div class="plan-ops">'+b("编辑",()=>go("rules/"+url(r.automation_id)))+b("模拟",()=>simulate(r))+b(r.enabled?"停用":"启用",()=>mutate(path,{enabled:!r.enabled},"PUT",r.enabled?"停用此规则并取消其延时任务？":"启用此自动化规则？"))
+            '<div class="plan-ops">'+b("编辑",()=>go("rules/"+url(r.automation_id)))+b("模拟",()=>simulate(r))+b(r.enabled?"停用":"启用",()=>mutate(path,{enabled:!r.enabled,expected_version:r.version},"PUT",r.enabled?"停用此规则并取消其延时任务？":"启用此自动化规则？"))
             +b("更多",()=>{extra=extra===r.automation_id?null:r.automation_id;paint()})+"</div>"+
             (extra===r.automation_id?'<div class="plan-ops">'+b("立即执行",()=>mutate(path+"/run",{},"POST","将绕过触发与附加条件，实际执行「"+r.name+"」。是否继续？"),"danger")
               +b("复制",()=>mutate(path+"/duplicate"))+b("上移",()=>order(i,-1),"",!i||rules[i-1].priority!==r.priority)+b("下移",()=>order(i,1),"",i===rules.length-1||rules[i+1].priority!==r.priority)
@@ -335,11 +333,18 @@
       window.AdminGrid.patch(root.querySelector("[data-remote]"),remote());
     });
     const blankTrigger=()=>({type:"device_state",device_id:device||null,operator:"EQ",on_enter_only:true});
-    const newAction=type=>({type,device_id:type.startsWith("device_")?device:null});
+    let endMode="protected";
+    const newAction=(type,ending=false)=>{
+      if(!type.startsWith("device_"))return {type};
+      const action={type,device_id:device};
+      if(endMode==="protected")action[ending?"require_ownership":"claim_ownership"]=true;
+      return action;
+    };
     const template=id==="new"?(cap.semantics?.templates||[]).find(t=>t.id===query.get("template")):null;
     const draft=existing?structuredClone(existing):{name:"",description:"",category:"通用",priority:50,triggers:[blankTrigger()],actions:[newAction("device_set_value")],...structuredClone(template?.rule||{}),enabled:false};
     draft.execution_policy={cooldown_seconds:5,timeout_seconds:15,max_retries:1,overlap_policy:"ignore",respect_manual_override:true,ownership_tracking:true,...draft.execution_policy};
     const policy=draft.execution_policy;
+    if(existing||template)endMode=editor.inspect(draft,cap).mode;
     const exit={enabled:false,verify_real_state:true,cancel_delayed_tasks:true,triggers:[],actions:[],...draft.exit_conditions};
     if(draft.exit_conditions)draft.exit_conditions=exit;
     const group=()=>({operator:"AND",children:[]});
@@ -384,7 +389,7 @@
     }
     function optionalCondition(owner,key){
       return owner[key]?conditions(owner[key])+b("移除整组条件",()=>{
-        owner[key]=key==="conditions"&&owner===draft&&existing?.conditions?group():null;paint();
+        owner[key]=null;paint();
       },"danger"):b("添加条件",()=>{owner[key]=group();paint()});
     }
     function triggerRows(items){
@@ -393,22 +398,48 @@
         (["time","schedule"].includes(t.type)?days(t):check(t,"on_enter_only","仅在进入目标状态时触发")))).join("")+
         b("＋ 触发事件",()=>add(items,blankTrigger()));
     }
-    function actionParams(a){
+    function actionParams(a,ending){
+      const branch=(items,label,max)=>actionRows(items,label,max,ending);
       switch(a.type){
         case "execute_scene":return scene(a);
-        case "delay":return number(a,"delay_seconds","延时（秒）",1,86400)+actionRows(a.then_actions||=[],"到期执行");
-        case "wait_until":return number(a,"timeout_seconds","等待上限（秒）",1,120)+conditions(a.wait_condition||=group())+actionRows(a.then_actions||=[],"满足时执行")+actionRows(a.else_actions||=[],"超时时执行");
-        case "condition":return conditions(a.condition||=group())+actionRows(a.then_actions||=[],"满足时执行")+actionRows(a.else_actions||=[],"否则执行");
-        case "action_group":case "parallel":return actionRows(a.actions||=[],"组内动作",a.type==="parallel"?4:Infinity);
+        case "delay":return number(a,"delay_seconds","延时（秒）",1,86400)+actionRows(a.then_actions||=[],"到期执行",Infinity,true);
+        case "wait_until":return number(a,"timeout_seconds","等待上限（秒）",1,3600)+conditions(a.wait_condition||=group())+branch(a.then_actions||=[],"满足时执行")+branch(a.else_actions||=[],"超时时执行");
+        case "condition":return conditions(a.condition||=group())+branch(a.then_actions||=[],"满足时执行")+branch(a.else_actions||=[],"否则执行");
+        case "action_group":case "parallel":return branch(a.actions||=[],"组内动作",a.type==="parallel"?4:Infinity);
         case "cancel_task":return select(a,"target_automation_id","取消哪条规则的延时",rules.map(r=>({value:r.automation_id,label:r.name})))+input(a,"cancel_reason","取消原因");
         case "notify":a.notify_event??="always";return notify(a,"notify_event");
         default:return fields(target(a,"write",["device_on","device_off"].includes(a.type)))+
-          fields(check(a,"skip_if_already_active","已开启时跳过"),check(a,"claim_ownership","记录本规则操作"),check(a,"require_ownership","仅恢复本规则操作"));
+          fields(check(a,"skip_if_already_active","已达目标时跳过"),check(a,"claim_ownership","记录本场景改变的状态"),check(a,"require_ownership","仅恢复本场景改变的状态"));
       }
     }
-    function actionRows(items,title,max=Infinity){
-      return subtitle(title,b("＋ 动作",()=>add(items,newAction("device_set_value")),"",items.length>=max))+items.map((a,i)=>wrap(subtitle("步骤 "+(i+1),reorder(items,i))
-        +select(a,"type","动作类型",actions,type=>reset(a,newAction(type)))+actionParams(a))).join("");
+    function actionRows(items,title,max=Infinity,ending=false){
+      return subtitle(title,b("＋ 动作",()=>add(items,newAction("device_set_value",ending)),"",items.length>=max))+items.map((a,i)=>wrap(subtitle("步骤 "+(i+1),reorder(items,i))
+        +select(a,"type","动作类型",actions,type=>reset(a,newAction(type,ending)))+actionParams(a,ending)
+        +(!a.type.startsWith("device_")&&(a.claim_ownership||a.require_ownership)
+          ?b("移除此步骤错位的控制权标志",()=>{a.claim_ownership=a.require_ownership=false;paint()}) : ""))).join("");
+    }
+
+    function chooseMode(mode){
+      if(mode==="keep"){
+        // Delays can carry nested branches, notifications or other non-device work.
+        // Require an explicit edit rather than deleting those branches implicitly.
+        if(editor.inspect({...draft,exit_conditions:null},cap).mode!=="keep"){
+          return toast("请先逐项移除延时中的设备动作，其余步骤不会被自动删除。",true);
+        }
+        if(draft.exit_conditions)exit.enabled=false;
+      }
+      if(mode==="protected")editor.protect(draft,cap);
+      endMode=mode;
+      paint();
+    }
+    function ending(){
+      const buttons=Object.entries(editor.choices).map(([key,label])=>
+        `<button type="button" class="pc-btn" aria-pressed="${key===endMode}" data-end-mode="${key}" data-plan="${bind(()=>chooseMode(key))}">${e(label)}</button>`).join("");
+      return '<div class="plan-strategy" role="group" aria-label="场景结束后如何处理">'+buttons+"</div><small>"+e(editor.guidance[endMode])+"</small>"+
+        check(policy,"respect_manual_override","手动操作优先（推荐）")+"<small>"+e(editor.manualHelp)+"</small>"+
+        (endMode==="keep"?"":check(exit,"enabled","满足退出条件时结束",()=>draft.exit_conditions=exit))+
+        (exit.enabled?fields(check(exit,"verify_real_state","复核设备状态"),check(exit,"cancel_delayed_tasks","取消延时"))+
+          triggerRows(exit.triggers)+optionalCondition(exit,"conditions")+actionRows(exit.actions,"结束动作",Infinity,true):"");
     }
 
     function prepare(o,rootCondition){
@@ -420,7 +451,7 @@
       if(o.type==="delay"){
         if(!o.then_actions?.length)throw Error("请补充延时到期的执行动作");
         const first=o.then_actions[0];
-        if(!o.device_id&&first.device_id&&o.then_actions.length===1){
+        if(!o.id&&!o.device_id&&first.device_id&&o.then_actions.length===1){
           o.device_id=first.device_id;o.property=first.property;
         }
       }
@@ -430,12 +461,13 @@
       if(save&&conflict)return toast(conflict,true);
       if(!valid())return;
       if(!draft.name.trim()||!draft.triggers.length||!draft.actions.length)return toast("请填写规则名称、触发来源和动作",true);
-      const payload=structuredClone(Object.fromEntries(["name","enabled","description","priority","category","triggers","actions","conditions","exit_conditions","execution_policy"].map(k=>[k,draft[k]])));
+      const payload=editor.payload(draft,existing);
+      const risk=editor.inspect(payload,cap);
+      if(risk.errors.length)return toast(risk.errors[0],true);
       prepare(payload,payload.conditions);
-      payload.trigger_type=draft.triggers[0].type;
       const res=await send(api+"/validate",{...payload,automation_id:existing?.automation_id});
       if(!ctx.current())return;
-      const msgs=[...res.errors,...res.warnings].map(x=>x.message);
+      const msgs=[...new Set([...res.errors.map(x=>x.message),...risk.warnings,...res.warnings.map(x=>x.message)])];
       const report=root.querySelector("#ruleCheck");
       report.textContent=msgs.join("；")||"未发现冲突";
       report.dataset.risk=res.errors.length?"error":msgs.length?"warn":"clear";
@@ -493,22 +525,22 @@
             add(draft.conditions.children,{operator:"TIME_RANGE",time_windows:[blankWindow()]});
           }))}
           ${block("03　执行动作",actionRows(draft.actions,"按顺序执行"))}
-          ${block("04　退出与恢复",check(exit,"enabled","启用恢复动作",()=>draft.exit_conditions=exit)+
-            (exit.enabled?fields(check(exit,"verify_real_state","复核设备状态"),check(exit,"cancel_delayed_tasks","取消延时"))+triggerRows(exit.triggers)+optionalCondition(exit,"conditions")+actionRows(exit.actions,"恢复步骤"):""))}
+          ${block("04　场景结束后如何处理",ending())}
         </div>
         <div data-plan-scroll class="pc-stack">
           ${block("规则预览",'<p id="rulePreview"></p><div id="ruleCheck" role="status"></div><div data-remote>'+remote()+'</div>')}
           ${block("当前节点参数",'<div id="ruleFocus"></div>')}
           ${block("执行策略",fields(number(policy,"cooldown_seconds","冷却秒数",0,3600),number(policy,"timeout_seconds","超时秒数",3,120),
             number(policy,"max_retries","重试次数",0,3),select(policy,"overlap_policy","并发策略",{ignore:"忽略",restart:"重新开始"}))+
-            check(policy,"respect_manual_override","尊重手动操作")+check(policy,"ownership_tracking","跟踪设备控制权")+input(draft,"description","规则说明","text","maxlength=300"))}
+            check(policy,"ownership_tracking","跟踪设备控制权")+input(draft,"description","规则说明","text","maxlength=300"))}
         </div>
       </div>`,()=>{
         inspect();
         drawWindows();
         root.querySelector("#rulePreview").textContent=preview(draft);
-        root.querySelector("#ruleCheck").textContent="保存前会校验冲突";
-        root.querySelector("#ruleCheck").removeAttribute("data-risk");
+        const risk=editor.inspect(draft,cap),report=root.querySelector("#ruleCheck");
+        report.textContent=[...risk.errors,...risk.warnings].join("；")||"保存前会校验冲突";
+        report.dataset.risk=risk.errors.length?"error":risk.warnings.length?"warn":"clear";
         root.querySelectorAll("[data-source]").forEach(n=>n.hidden=!n.textContent.toLowerCase().includes(palette.search.toLowerCase()));
       });
   };

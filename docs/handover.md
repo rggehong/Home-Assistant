@@ -1,5 +1,7 @@
 # SmartHome Platform 全量开发交接记录 (`docs/handover.md`)
 
+2026-12-30 · [SCENE-01 交接与回滚](scene-ownership.md)：`codex/scene-ownership` 基于 `362f3a5`，已获授权合并、推送、重启及单规则修复。发布结果以线上版本、加密备份和回读记录为准，见第 6 节。不恢复历史遮蔽、不裸放开退出、不自动实测。
+
 PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。
 
 2026-12-29 · PC-03～08 的接手入口：[分支、逐页来源、验证、发布和回退](pc/03-08-migration.md)。生产仍在 PC-02（c170c7d），未提交上线申请。保持 H5/PWA 与 /desktop 兼容，不跨分支覆盖 Antigravity 的工作。

@@ -13,13 +13,17 @@ from app.core.container import container
 from app.automation.capabilities import REGISTRY_VERSION, build_capability_registry
 from app.automation.device_hub import get_capability_registry, list_capabilities
 from app.automation.semantics import get_semantic_catalog
-from app.automation.validator import analyze_rule_relationships, build_merge_preview, detect_all_rule_conflicts, validate_rule_integrity
+from app.automation.validator import (
+    analyze_rule_relationships, build_merge_preview, detect_all_rule_conflicts,
+    validate_ownership, validate_rule_integrity,
+)
 from app.automation.models import (
     AutomationMergeRequest,
     AutomationReorderRequest,
     AutomationRuleCreate,
     AutomationRuleUpdate,
     DelayedTaskExtendRequest,
+    RuleVersionConflict,
 )
 
 router = APIRouter()
@@ -27,6 +31,31 @@ router = APIRouter()
 
 def _check_same_origin(request: Request) -> None:
     auth.require_same_origin(request)
+
+
+def _require_valid(report: dict[str, Any]) -> None:
+    if not report["valid"]:
+        detail = "；".join(dict.fromkeys(issue["message"] for issue in report["errors"]))
+        raise HTTPException(status_code=422, detail=detail)
+
+
+def _prepare_update(current: dict[str, Any], payload: AutomationRuleUpdate) -> AutomationRuleUpdate:
+    if payload.expected_version is not None and payload.expected_version != current["version"]:
+        raise HTTPException(status_code=409, detail="规则已更新，请重新加载后核对。")
+    # Even an older client without an editor version must not race the read/check/write.
+    changes = payload.model_dump(exclude_unset=True)
+    changes["expected_version"] = current["version"]
+    if payload.enabled is False and changes.keys() <= {"enabled", "expected_version"}:
+        # A legacy rule must always be pausable, even when no longer valid for new writes.
+        return AutomationRuleUpdate.model_validate(changes)
+    for key in ("execution_policy", "exit_conditions"):
+        if isinstance(changes.get(key), dict):
+            changes[key] = {**(current.get(key) or {}), **changes[key]}
+    # Only the optional condition trees accept an explicit clear. Lists are
+    # full replacements; omitted fields preserve the stored tree and its IDs.
+    changes = {k: v for k, v in changes.items() if v is not None or k in ("conditions", "exit_conditions")}
+    _require_valid(validate_rule_integrity({**current, **changes}))
+    return AutomationRuleUpdate.model_validate(changes)
 
 
 @router.get("/api/capabilities", dependencies=[Depends(auth.require_token)])
@@ -175,6 +204,7 @@ async def create_automation(
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
+    _require_valid(validate_rule_integrity(payload.model_dump()))
     return container.automation_engine.store.create_rule(payload)
 
 
@@ -212,11 +242,18 @@ async def update_automation(
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    updated = container.automation_engine.store.update_rule(automation_id, payload)
+    store = container.automation_engine.store
+    current = store.get_rule(automation_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    try:
+        updated = store.update_rule(automation_id, _prepare_update(current, payload))
+    except RuleVersionConflict as exc:
+        raise HTTPException(status_code=409, detail="规则已更新，请重新加载后核对。") from exc
     if not updated:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
-    if payload.enabled is False:
-        container.automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已暂停")
+    if current["version"] != updated["version"]:
+        container.automation_engine.cancel_tasks_for_automation(automation_id, reason="规则已更新或暂停")
     return updated
 
 
@@ -236,6 +273,7 @@ async def run_automation_now(automation_id: str, request: Request, response: Res
     rule = container.automation_engine.store.get_rule(automation_id)
     if not rule:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
+    _require_valid(validate_ownership(rule))
     container.automation_engine.bind_main(container)
     return await container.automation_engine.trigger_rule(
         rule,
@@ -255,7 +293,12 @@ async def validate_automation_rule(payload: dict[str, Any], request: Request, re
 @router.post("/api/automations/{automation_id}/duplicate", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def duplicate_automation(automation_id: str, request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    copied = container.automation_engine.store.duplicate_rule(automation_id)
+    store = container.automation_engine.store
+    rule = store.get_rule(automation_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="自动化规则不存在")
+    _require_valid(validate_rule_integrity(rule))
+    copied = store.duplicate_rule(automation_id)
     if not copied:
         raise HTTPException(status_code=404, detail="自动化规则不存在")
     return copied
@@ -317,7 +360,10 @@ async def revert_automation_merge(
     response: Response,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    res = container.automation_engine.store.revert_rule_merge(merge_id)
+    try:
+        res = container.automation_engine.store.revert_rule_merge(merge_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="原规则未通过安全校验，请先检查并修复。") from exc
     if not res:
         raise HTTPException(status_code=404, detail="未找到可撤销的合并记录")
     container.automation_engine.cancel_tasks_for_automation(res["deleted_merged_rule_id"], reason="用户撤销规则合并")

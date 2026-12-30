@@ -36,10 +36,9 @@ def resource_key_for(device_id: str, prop: str | None, action_type: str) -> str:
         for spec in STATIC_DEVICE_SPECS:
             if spec.device_id == device_id and spec.switch_property != "power":
                 return f"{device_id}:{spec.switch_property}"
+        return f"{device_id}:power"
     if prop:
         return f"{device_id}:{prop}"
-    if action_type in ("device_on", "device_off"):
-        return f"{device_id}:power"
     if action_type == "device_set_mode":
         return f"{device_id}:mode"
     return f"{device_id}:state"
@@ -83,7 +82,10 @@ async def read_device_state(
         if getattr(snap, "reported", None) and not device_id.startswith("ezviz:"):
             from app.realtime import observe
             observe(device_id, snap.reported)
-        return adapter.automation_state(device_id, snap)
+        state = adapter.automation_state(device_id, snap)
+        if force and (not snap.reported or snap.reported.get("stale") or snap.reported.get("cached") is True):
+            return {**state, "_unverified": True}
+        return state
     except Exception as exc:
         logger.debug("read_device_state failed device=%s type=%s", device_id, type(exc).__name__)
         return {"online": False, "error": str(exc)}
@@ -140,6 +142,10 @@ async def execute_device_action(
     if not spec.actions:
         return _rejected("READ_ONLY", f"设备 {spec.name} 为只读或未验证设备，不支持控制")
     if action_type in ("device_on", "device_off"):
+        if prop and prop != spec.switch_property and not (
+            spec.switch_property == "mode" and prop == "power" and action_type == "device_off"
+        ):
+            return _rejected("INVALID_ACTION", "设备开关与目标属性不匹配")
         if action_type not in spec.actions:
             return _rejected("INVALID_ACTION", f"设备 {spec.name} 不支持该开关操作")
     else:

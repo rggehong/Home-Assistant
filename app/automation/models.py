@@ -99,7 +99,7 @@ class ConditionNode(BaseModel):
 ConditionNode.model_rebuild()
 
 
-class ActionSpec(BaseModel):
+class ActionSpec(BaseModel, extra="forbid"):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:10])
     type: ActionType
     device_id: str | None = None
@@ -135,7 +135,7 @@ class ActionSpec(BaseModel):
 ActionSpec.model_rebuild()
 
 
-class ExitConditionSpec(BaseModel):
+class ExitConditionSpec(BaseModel, extra="forbid"):
     enabled: bool = False
     triggers: list[TriggerSpec] = Field(default_factory=list)
     conditions: ConditionNode | None = None
@@ -145,7 +145,7 @@ class ExitConditionSpec(BaseModel):
     actions: list[ActionSpec] = Field(default_factory=list)
 
 
-class ExecutionPolicy(BaseModel):
+class ExecutionPolicy(BaseModel, extra="forbid"):
     cooldown_seconds: int = Field(default=5, ge=0, le=3600)
     timeout_seconds: int = Field(default=15, ge=3, le=120)
     max_retries: int = Field(default=1, ge=0, le=3)
@@ -154,7 +154,22 @@ class ExecutionPolicy(BaseModel):
     ownership_tracking: bool = True
 
 
-class AutomationRuleCreate(BaseModel):
+class _RuleInput(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_keys(cls, data: Any) -> Any:
+        # The read API exposes both names. Prefer canonical fields on round-trip.
+        if not isinstance(data, dict):
+            return data
+        result = dict(data)
+        for alias, field in (("triggerType", "trigger_type"), ("exitConditions", "exit_conditions"),
+                             ("executionPolicy", "execution_policy")):
+            if alias in data:
+                result.setdefault(field, data[alias])
+        return result
+
+
+class AutomationRuleCreate(_RuleInput):
     automation_id: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=300)
@@ -178,7 +193,12 @@ class AutomationRuleCreate(BaseModel):
         return self
 
 
-class AutomationRuleUpdate(BaseModel):
+class RuleVersionConflict(RuntimeError):
+    """The rule changed after the editor loaded its snapshot."""
+
+
+class AutomationRuleUpdate(_RuleInput):
+    expected_version: int | None = Field(default=None, ge=1, strict=True)
     name: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=300)
     category: str | None = Field(default=None, max_length=24)

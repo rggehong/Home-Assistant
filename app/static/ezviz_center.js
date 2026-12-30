@@ -212,6 +212,15 @@
     }
   }
 
+  function privacyUnknown(cam) {
+    return cam.privacy_pending === true ||
+      (cam.cloud_linked && cam.capabilities?.privacy_mask && typeof cam.privacy_mask !== "boolean");
+  }
+
+  function mediaBlocked(cam) {
+    return cam.privacy_mask === true || privacyUnknown(cam);
+  }
+
   function currentCamera() {
     if (!state.cameras.length) return null;
     const found = state.cameras.find((c) => c.id === state.activeCameraId);
@@ -328,7 +337,7 @@
   }
 
   function startAudio(cam) {
-    if (!cam || !cam.online || cam.privacy_mask) return;
+    if (!cam || !cam.online || mediaBlocked(cam)) return;
     const clickTs = performance.now();
     state.audioClickTs = clickTs;
 
@@ -656,7 +665,7 @@
   });
 
   async function ensureStreamInfo(cam) {
-    if (!cam || !cam.online || cam.privacy_mask) return null;
+    if (!cam || !cam.online || mediaBlocked(cam)) return null;
     const key = `${cam.id}:${state.quality}`;
     if (state.streamInfoByCam[key]) return state.streamInfoByCam[key];
     try {
@@ -696,7 +705,8 @@
       const isPriv = cam.privacy_mask === true;
       badge.className = `ezc-live-pill${isPriv ? " is-privacy" : (state.playerState === "playing" ? " is-live" : (cam.online ? " is-online" : " is-offline"))}`;
       let txt = "在线";
-      if (isPriv) txt = "隐私保护中";
+      if (privacyUnknown(cam)) txt = "隐私状态待确认";
+      else if (isPriv) txt = "隐私保护中";
       else if (!cam.online) txt = "离线";
       else if (state.playerState === "playing") txt = `LIVE · ${qualLabel}`;
       else if (state.playerState === "connecting" || state.playerState === "buffering") txt = "连接中";
@@ -763,7 +773,7 @@
   }
 
   function scheduleReconnect(cam, reason) {
-    if (!cam || !cam.online || cam.privacy_mask) {
+    if (!cam || !cam.online || mediaBlocked(cam)) {
       destroyPlayer("non_recoverable", cam && !cam.online ? "offline" : "stopped");
       render();
       return;
@@ -791,7 +801,7 @@
     state.reconnectTimer = setTimeout(() => {
       state.reconnectTimer = null;
       const latest = currentCamera();
-      if (!latest || latest.id !== cam.id || !latest.online || latest.privacy_mask) return;
+      if (!latest || latest.id !== cam.id || !latest.online || mediaBlocked(latest)) return;
       if (state.playerState !== "reconnecting") return;
       attachLiveVideoStream(latest, true);
     }, delay);
@@ -854,6 +864,7 @@
 
   function startLivePlayback(cam, { resetBackoff = true } = {}) {
     if (!cam) return;
+    if (privacyUnknown(cam)) return toast("隐私状态待确认，请先重新核实");
     if (cam.privacy_mask === true) {
       toast("隐私保护已开启，请先关闭隐私遮蔽");
       return;
@@ -895,7 +906,7 @@
     const startMove = async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (cam.privacy_mask) {
+      if (mediaBlocked(cam)) {
         toast("隐私保护开启中，请先关闭隐私遮蔽");
         return;
       }
@@ -1059,14 +1070,14 @@
       state.activeCameraId = state.cameras[0].id;
     }
     const activeCam = currentCamera();
-    if (isActivePlaybackState() && activeCam && activeCam.online && !activeCam.privacy_mask) {
+    if (isActivePlaybackState() && activeCam && activeCam.online && !mediaBlocked(activeCam)) {
       // NEVER destroy active live player DOM during background poll!
       syncPlayerOverlayUI();
       patchQuickControls();
       return;
     }
-    if (isActivePlaybackState() && activeCam && (activeCam.privacy_mask || !activeCam.online)) {
-      destroyPlayer(activeCam.privacy_mask ? "privacy_enabled" : "device_offline", activeCam.privacy_mask ? "stopped" : "offline");
+    if (isActivePlaybackState() && activeCam && (mediaBlocked(activeCam) || !activeCam.online)) {
+      destroyPlayer(mediaBlocked(activeCam) ? "privacy_enabled" : "device_offline", mediaBlocked(activeCam) ? "stopped" : "offline");
     }
     render();
   }
@@ -1087,7 +1098,7 @@
     const qualLabel = state.quality === "hd" ? "2.5K" : "流畅";
     badge.className = `ezc-live-pill${isPriv ? " is-privacy" : (state.playerState === "playing" && !isMulti ? " is-live" : (cam.online ? " is-online" : " is-offline"))}`;
     badge.innerHTML = `<span class="ezc-dot"></span><span>${
-      isPriv ? "隐私保护中" : (cam.online ? (state.playerState === "playing" && !isMulti ? `LIVE · ${qualLabel}` : "在线") : "离线")
+      privacyUnknown(cam) ? "隐私状态待确认" : isPriv ? "隐私保护中" : (cam.online ? (state.playerState === "playing" && !isMulti ? `LIVE · ${qualLabel}` : "在线") : "离线")
     }</span>`;
     hudTop.append(badge);
 
@@ -1108,6 +1119,14 @@
     }
     hudTop.append(rightTags);
     stage.append(hudTop);
+
+    if (privacyUnknown(cam)) {
+      const shield = document.createElement("div");
+      shield.className = "ezc-shield";
+      shield.innerHTML = "<strong>隐私状态待确认</strong><span>视频已暂停，请重新核实设备状态</span>";
+      stage.append(shield);
+      return stage;
+    }
 
     // Privacy Shield
     if (isPriv) {
@@ -1371,15 +1390,24 @@
     state.loadingAction = true;
     try {
       if (enabled) destroyPlayer("privacy_toggle_on", "stopped");
-      await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/privacy`, {
+      const result = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/privacy`, {
         method: "POST",
         body: JSON.stringify({ enabled: Boolean(enabled) }),
       });
-      cam.privacy_mask = Boolean(enabled);
+      if (result?.confirmed !== true || result.privacy_mask !== enabled || result.camera_id !== cam.id) {
+        throw new Error("隐私操作未确认，请重新核实");
+      }
+      cam.privacy_mask = result.privacy_mask;
       toast(enabled ? `${cam.name} 已开启隐私保护` : `${cam.name} 已关闭隐私保护`);
       render();
       refreshStatus(false);
     } catch (err) {
+      const selected = state.cameras.find(c => c.id === cam.id);
+      if (selected) {
+        selected.privacy_mask = null;
+        selected.privacy_pending = true;
+        render();
+      }
       toast(err.message || "隐私保护设置失败");
     } finally {
       state.loadingAction = false;
@@ -1440,6 +1468,7 @@
   }
 
   async function doCapture(cam) {
+    if (mediaBlocked(cam)) return toast("隐私保护中或状态未确认，禁止抓拍");
     try {
       toast("正在高清抓拍…");
       await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/capture`, {
@@ -1465,9 +1494,9 @@
       items.push({
         ico: cam.privacy_mask ? ICONS.shield : ICONS.shieldOff,
         label: "隐私保护",
-        sub: cam.privacy_mask ? "已开启" : "已关闭",
+        sub: privacyUnknown(cam) ? "点击核实" : cam.privacy_mask ? "已开启" : "已关闭",
         cls: cam.privacy_mask ? "is-privacy-on" : "",
-        onClick: () => togglePrivacy(cam, !cam.privacy_mask),
+        onClick: () => privacyUnknown(cam) ? refreshStatus(true) : togglePrivacy(cam, !cam.privacy_mask),
       });
     }
     if (caps.defence === true) {
@@ -2367,7 +2396,7 @@
         const info = document.createElement("div");
         info.className = "ezc-multi-info";
         info.innerHTML = `<strong>${esc(c.name)}</strong><small>${
-          c.privacy_mask ? "隐私保护中" : (c.online ? (c.defence ? "在线 · 布防中" : "在线") : "离线")
+          privacyUnknown(c) ? "隐私状态待确认" : c.privacy_mask ? "隐私保护中" : (c.online ? (c.defence ? "在线 · 布防中" : "在线") : "离线")
         }</small>`;
         const enter = document.createElement("button");
         enter.type = "button";

@@ -133,6 +133,21 @@ CREATE INDEX IF NOT EXISTS idx_logs_status ON automation_logs(status, created_at
 """
 
 
+def _log_values(obj, level=0):
+    from app.core.logging import scrub_secrets
+    if level > 4:
+        return None
+    if isinstance(obj, dict):
+        return {k: _log_values(v, level + 1) for k, v in list(obj.items())[:30]
+                if not any(term in str(k).lower() for term in
+                           ("password", "token", "secret", "cookie", "authorization", "url", "serial", "verifycode"))}
+    if isinstance(obj, list):
+        return [_log_values(x, level + 1) for x in obj[:12]]
+    if isinstance(obj, str):
+        return scrub_secrets(obj)[:240]
+    return obj
+
+
 def _dumps(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
@@ -362,6 +377,29 @@ class AutomationStore:
                 conn.commit()
                 return self._row_to_rule(row)
 
+    @staticmethod
+    def _invalidate(conn, aid: str, reason: str) -> None:
+        """Same transaction as the rule revision; never transfer leases on edit or clone."""
+        now = utc_now_iso()
+        conn.execute("DELETE FROM automation_meta WHERE key IN "
+                     "(SELECT 'lease:'||resource_key FROM automation_device_ownership WHERE automation_id=?)", (aid,))
+        owners = conn.execute("DELETE FROM automation_device_ownership WHERE automation_id=?", (aid,))
+        jobs = conn.execute(
+            "UPDATE automation_delayed_tasks SET status='cancelled', cancel_reason=?, updated_at=? "
+            "WHERE automation_id=? AND status='pending'", (reason, now, aid))
+        if jobs.rowcount:
+            conn.execute("UPDATE automation_executions SET status='cancelled', finished_at=?, error_message=? "
+                         "WHERE automation_id=? AND status='waiting_delay'", (now, reason, aid))
+        if owners.rowcount or jobs.rowcount:
+            conn.execute(
+                "INSERT INTO automation_logs(execution_id,automation_id,automation_name,phase,status,summary,detail_json,created_at) "
+                "SELECT ?,automation_id,name,'ownership','cancelled',?,?,? FROM automations WHERE automation_id=?",
+                ("event_" + uuid.uuid4().hex, reason, _dumps(dict(code="stale_task", source="rule_edit",
+                    version=conn.execute("SELECT version FROM automations WHERE automation_id=?", (aid,)).fetchone()[0],
+                    owners=owners.rowcount, tasks=jobs.rowcount)), now, aid))
+            conn.execute("DELETE FROM automation_logs WHERE log_id <= "
+                         "(SELECT log_id FROM automation_logs ORDER BY log_id DESC LIMIT 1 OFFSET ?)", (MAX_LOG_ROWS,))
+
     def update_rule(self, automation_id: str, payload: AutomationRuleUpdate) -> dict[str, Any] | None:
         with self._lock:
             with self._connect() as conn:
@@ -371,17 +409,17 @@ class AutomationStore:
                 if not existing:
                     return None
                 now = utc_now_iso()
-                bump_version = any(
-                    v is not None
-                    for v in (
-                        payload.triggers,
-                        payload.conditions,
-                        payload.actions,
-                        payload.exit_conditions,
-                        payload.execution_policy,
-                    )
-                )
-                next_ver = int(existing["version"]) + (1 if bump_version else 0)
+                expected = getattr(payload, "expected_version", None)
+                if expected is not None and expected != existing["version"]:
+                    from app.automation.models import RuleVersionConflict
+                    raise RuleVersionConflict("规则已更新，请重新载入后再保存")
+                changed = payload.model_fields_set
+                bump_version = bool(changed & {
+                    "triggers", "conditions", "actions", "exit_conditions", "execution_policy", "trigger_type"
+                }) or (payload.enabled is not None and payload.enabled != bool(existing["enabled"]))
+                next_ver = int(existing["version"]) + int(bump_version)
+                if bump_version:
+                    self._invalidate(conn, automation_id, "规则修改或停用，旧任务已失效")
                 fields = {
                     "name": payload.name.strip() if payload.name is not None else existing["name"],
                     "description": payload.description.strip() if payload.description is not None else existing["description"],
@@ -391,9 +429,9 @@ class AutomationStore:
                     "sort_order": payload.sort_order if payload.sort_order is not None else existing["sort_order"],
                     "trigger_type": payload.trigger_type if payload.trigger_type is not None else existing["trigger_type"],
                     "triggers_json": _dumps([t.model_dump() for t in payload.triggers]) if payload.triggers is not None else existing["triggers_json"],
-                    "conditions_json": _dumps(payload.conditions.model_dump()) if payload.conditions is not None else existing["conditions_json"],
+                    "conditions_json": _dumps(payload.conditions.model_dump()) if payload.conditions is not None else (None if "conditions" in changed else existing["conditions_json"]),
                     "actions_json": _dumps([a.model_dump() for a in payload.actions]) if payload.actions is not None else existing["actions_json"],
-                    "exit_conditions_json": _dumps(payload.exit_conditions.model_dump()) if payload.exit_conditions is not None else existing["exit_conditions_json"],
+                    "exit_conditions_json": _dumps(payload.exit_conditions.model_dump()) if payload.exit_conditions is not None else (None if "exit_conditions" in changed else existing["exit_conditions_json"]),
                     "execution_policy_json": _dumps(payload.execution_policy.model_dump()) if payload.execution_policy is not None else existing["execution_policy_json"],
                     "version": next_ver,
                     "updated_at": now,
@@ -557,8 +595,9 @@ class AutomationStore:
         with self._lock:
             with self._connect() as conn:
                 for sid in source_rule_ids:
+                    self._invalidate(conn, sid, "规则合并，旧任务已失效")
                     conn.execute(
-                        "UPDATE automations SET enabled = 0, updated_at = ? WHERE automation_id = ?",
+                        "UPDATE automations SET enabled = 0, version = version + 1, updated_at = ? WHERE automation_id = ?",
                         (now, sid),
                     )
                 conn.execute(
@@ -597,10 +636,17 @@ class AutomationStore:
                 merged_id = row["merged_rule_id"]
                 src_enabled = _loads(row["source_enabled_json"], {})
                 now = utc_now_iso()
+                from app.automation.validator import validate_ownership
+                for sid, was_on in src_enabled.items():
+                    if was_on:
+                        old = conn.execute("SELECT * FROM automations WHERE automation_id=?", (sid,)).fetchone()
+                        if old and not validate_ownership(dict(self._row_to_rule(old), enabled=True))["valid"]:
+                            raise ValueError("原规则的结束动作缺少安全保护，请修正后再恢复")
+                self._invalidate(conn, merged_id, "撤销合并，旧任务已失效")
                 conn.execute("DELETE FROM automations WHERE automation_id = ?", (merged_id,))
                 for sid, was_on in src_enabled.items():
                     conn.execute(
-                        "UPDATE automations SET enabled = ?, updated_at = ? WHERE automation_id = ?",
+                        "UPDATE automations SET enabled = ?, version = version + 1, updated_at = ? WHERE automation_id = ?",
                         (1 if was_on else 0, now, sid),
                     )
                 conn.execute(
@@ -618,11 +664,8 @@ class AutomationStore:
     def delete_rule(self, automation_id: str) -> bool:
         with self._lock:
             with self._connect() as conn:
+                self._invalidate(conn, automation_id, "删除规则，旧任务已失效")
                 cur = conn.execute("DELETE FROM automations WHERE automation_id = ?", (automation_id,))
-                conn.execute(
-                    "DELETE FROM automation_device_ownership WHERE automation_id = ?",
-                    (automation_id,),
-                )
                 conn.commit()
                 return cur.rowcount > 0
 
@@ -674,7 +717,7 @@ class AutomationStore:
                         automation_id,
                         execution_version,
                         trigger_device,
-                        _dumps(trigger_state or {}),
+                        _dumps(_log_values(trigger_state or {})),
                         trigger_reason,
                         utc_now_iso(),
                     ),
@@ -881,6 +924,19 @@ class AutomationStore:
                 conn.commit()
                 return [self._row_to_task(r) for r in rows]
 
+    def settle_delays(self, execution_id: str) -> None:
+        """Do not report a completed parent while another branch is still waiting."""
+        with self._lock, self._connect() as conn:
+            states = {r[0] for r in conn.execute(
+                "SELECT status FROM automation_delayed_tasks WHERE execution_id=?", (execution_id,))}
+            if not states or states.intersection({"pending", "running"}):
+                return
+            status = next((s for s in ("failed", "expired", "cancelled") if s in states), "completed")
+            conn.execute("UPDATE automation_executions SET status=?, finished_at=? "
+                         "WHERE execution_id=? AND status='waiting_delay'",
+                         (status, utc_now_iso(), execution_id))
+            conn.commit()
+
     def mark_task_status(self, task_id: str, status: str, *, cancel_reason: str | None = None) -> None:
         with self._lock:
             with self._connect() as conn:
@@ -907,6 +963,33 @@ class AutomationStore:
 
     # --- Ownership & Manual Override ---
 
+    def retire_stale_owners(self) -> list[dict[str, Any]]:
+        """Privacy evidence is process-local. Never infer it from a persisted row."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("""
+                SELECT o.*, a.name FROM automation_device_ownership o
+                LEFT JOIN automations a ON a.automation_id=o.automation_id
+                WHERE o.owner_type='automation' AND (
+                  a.automation_id IS NULL OR a.enabled=0 OR o.execution_version IS NOT a.version
+                  OR o.resource_key LIKE '%:privacy_mask'
+                  OR NOT EXISTS (SELECT 1 FROM automation_meta m WHERE m.key='lease:'||o.resource_key)
+                  OR NOT EXISTS (SELECT 1 FROM automation_executions e
+                      WHERE e.execution_id=o.execution_id AND e.automation_id=o.automation_id
+                        AND e.execution_version=o.execution_version))
+            """).fetchall()
+            for row in rows:
+                conn.execute("DELETE FROM automation_device_ownership WHERE resource_key=? AND updated_at=?",
+                             (row["resource_key"], row["updated_at"]))
+            conn.execute("DELETE FROM automation_meta WHERE key LIKE 'lease:%' AND key NOT IN "
+                         "(SELECT 'lease:'||resource_key FROM automation_device_ownership WHERE owner_type='automation')")
+            return [dict(r) for r in rows]
+
+    def lease_evidence(self, key, eid):
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM automation_meta WHERE key=?", ("lease:"+key,)).fetchone()
+            proof = _loads(row[0], {}) if row else {}
+            return proof if proof.get("execution_id") == eid else None
+
     def claim_ownership(
         self,
         resource_key: str,
@@ -914,6 +997,8 @@ class AutomationStore:
         automation_id: str,
         execution_id: str,
         execution_version: int,
+        before=None,
+        after=None,
     ) -> None:
         now_iso = utc_now_iso()
         with self._lock:
@@ -927,9 +1012,11 @@ class AutomationStore:
                     """,
                     (resource_key, automation_id, execution_id, execution_version, now_iso, now_iso),
                 )
+                conn.execute("INSERT OR REPLACE INTO automation_meta(key,value) VALUES(?,?)",
+                             ("lease:"+resource_key, _dumps(dict(execution_id=execution_id, before=before, after=after))))
                 conn.commit()
 
-    def mark_manual_override(self, resource_key: str) -> dict[str, Any] | None:
+    def mark_manual_override(self, resource_key: str, *, source="manual") -> dict[str, Any] | None:
         """Mark a device resource as manually controlled; returns previous automation owner if any."""
         now_iso = utc_now_iso()
         with self._lock:
@@ -939,14 +1026,15 @@ class AutomationStore:
                     (resource_key,),
                 ).fetchone()
                 prev_dict = dict(prev) if prev else None
+                conn.execute("DELETE FROM automation_meta WHERE key=?", ("lease:"+resource_key,))
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO automation_device_ownership (
                         resource_key, owner_type, automation_id, execution_id,
                         execution_version, owned_at, updated_at
-                    ) VALUES (?, 'manual', NULL, NULL, NULL, ?, ?)
+                    ) VALUES (?, ?, NULL, NULL, NULL, ?, ?)
                     """,
-                    (resource_key, now_iso, now_iso),
+                    (resource_key, "manual" if source == "manual" else "external", now_iso, now_iso),
                 )
                 conn.commit()
                 return prev_dict
@@ -973,6 +1061,9 @@ class AutomationStore:
                         "DELETE FROM automation_device_ownership WHERE resource_key = ?",
                         (resource_key,),
                     )
+                conn.execute("DELETE FROM automation_meta WHERE key=? AND NOT EXISTS "
+                             "(SELECT 1 FROM automation_device_ownership WHERE resource_key=?)",
+                             ("lease:"+resource_key, resource_key))
                 conn.commit()
 
     def list_ownership(self) -> list[dict[str, Any]]:
@@ -995,6 +1086,15 @@ class AutomationStore:
         device_id: str | None = None,
         detail: dict[str, Any] | None = None,
     ) -> int:
+        from app.core.logging import scrub_secrets
+        summary = scrub_secrets(summary)[:420]
+        detail = _log_values(detail or {})
+        if not execution_id:
+            execution_id = "event_" + uuid.uuid4().hex
+        if "version" not in detail:
+            rule = self.get_rule(automation_id)
+            if rule:
+                detail["version"] = rule["version"]
         with self._lock:
             with self._connect() as conn:
                 cur = conn.execute(
@@ -1028,7 +1128,7 @@ class AutomationStore:
                 )
                 conn.commit()
                 log_id = int(cur.lastrowid or 0)
-        if not execution_id and status in ("skipped", "cancelled"):
+        if str(execution_id).startswith("event_") and status in ("skipped", "cancelled"):
             emit("automation.log", automation_id, automation_id=automation_id, status=status)
         return log_id
 

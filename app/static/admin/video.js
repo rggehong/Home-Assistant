@@ -19,7 +19,7 @@
     ctx.root.innerHTML="<div class='pc-box pc-muted'>当前账号未获此项视频权限。</div>";
     return true;
   }
-  const privacyUnknown = c => c.privacyInvalidated===true||
+  const privacyUnknown = c => c.privacyInvalidated===true||c.privacy_pending===true||
     c.cloud_linked && c.capabilities?.privacy_mask===true && typeof c.privacy_mask!=="boolean";
   const blocked = c => c.privacy_mask === true || c.pendingPrivacy === true || privacyUnknown(c);
   const text=(el,value)=>{if(el&&el.textContent!==value)el.textContent=value};
@@ -282,7 +282,7 @@
       const caps=c.capabilities||{};
       const ptz=can("ptz")&&c.cloud_linked&&caps.ptz===true;
       const rows=cameraSwitches.filter(([key,,op])=>can(operation[op])&&c.cloud_linked&&caps[key]===true).map(([key,t,op])=>
-        `<div class="vc-setting"><span>${t}</span>${button(op,key==="privacy_mask"&&c.pendingPrivacy?"待确认":yes(c[key]),"",writing||typeof c[key]!=="boolean"||!!c.pendingPrivacy,c[key]===true?"vc-active":"")}</div>`);
+        `<div class="vc-setting"><span>${t}</span>${button(op,key==="privacy_mask"&&(c.pendingPrivacy||privacyUnknown(c))?"待确认":yes(c[key]),"",writing||typeof c[key]!=="boolean"||!!c.pendingPrivacy||(key==="privacy_mask"&&privacyUnknown(c)),c[key]===true?"vc-active":"")}</div>`);
       const dial=[["up_left","左上",315],["up","上",0],["up_right","右上",45],
         ["left","左",270],["stop","停止云台",0],["right","右",90],
         ["down_left","左下",225],["down","下",180],["down_right","右下",135]];
@@ -596,7 +596,7 @@
         await commit(c,"/presets/"+encode(value),{},"DELETE");
       }else if(["privacy","defence","indicator-light"].includes(op)){
         const [field,name]={privacy:["privacy_mask","隐私遮蔽"],defence:["defence","布防"],"indicator-light":["indicator_light","指示灯"]}[op];
-        if(writing||typeof c[field]!=="boolean"||c.pendingPrivacy||!c.cloud_linked||!c.capabilities?.[field])return;
+        if(writing||typeof c[field]!=="boolean"||c.pendingPrivacy||(op==="privacy"&&privacyUnknown(c))||!c.cloud_linked||!c.capabilities?.[field])return;
         const enabled=!c[field];
         if(!await ctx.confirm("确认"+(enabled?"开启":"关闭")+"「"+c.name+"」的"+name+"？")||!current()||cam()!==c||c[field]!==!enabled)return;
         if(op==="privacy"){
@@ -656,8 +656,9 @@
       update("zoom",!s.img,s.zoom?"还原":"放大");
       update("capture",writing||!canCapture(c));
       for(const [key,,op] of cameraSwitches){
-        const btn=update(op,writing||typeof c[key]!=="boolean"||!!c.pendingPrivacy,
-          key==="privacy_mask"&&c.pendingPrivacy?"待确认":yes(c[key]));
+        const pending=key==="privacy_mask"&&(c.pendingPrivacy||privacyUnknown(c));
+        const btn=update(op,writing||typeof c[key]!=="boolean"||!!c.pendingPrivacy||pending,
+          pending?"待确认":yes(c[key]));
         btn?.classList.toggle("vc-active",c[key]===true);
       }
       controls.querySelector("[data-verify]").hidden=!(c.pendingPrivacy||privacyUnknown(c));

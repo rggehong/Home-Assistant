@@ -24,6 +24,7 @@ class DeviceExecutor:
     ) -> None:
         self.registry = registry
         self.bus = bus
+        self.automation_engine = None
 
     async def execute(
         self,
@@ -39,7 +40,13 @@ class DeviceExecutor:
                 context["request_state"]["executor_used"] = True
             start = time.monotonic()
             try:
-                result = await self._execute(command, timeout=timeout, max_retries=max_retries)
+                from app.automation.ownership import command_reservation
+                async with command_reservation(self.automation_engine, command) as allowed:
+                    if allowed:
+                        result = await self._execute(command, timeout=timeout, max_retries=max_retries)
+                    else:
+                        result = ActionResult(ok=False, confirmed=False, device_id=command.device_id,
+                                              code="MISSING_OWNER", error="缺少有效的隐私恢复授权")
             except asyncio.CancelledError:
                 await asyncio.to_thread(record_execution, command, None, int((time.monotonic() - start) * 1000))
                 raise
@@ -87,6 +94,11 @@ class DeviceExecutor:
                                              code="PERMISSION_REVOKED", error="设备执行授权已失效")
                         break
                 try:
+                    from app.automation.ownership import dispatch_allowed
+                    if not dispatch_allowed():
+                        final = ActionResult(ok=False, confirmed=False, device_id=command.device_id,
+                                             code="STALE_ACTION", error="操作已被接管或规则已失效")
+                        break
                     final = await asyncio.wait_for(adapter.execute(command), timeout=timeout)
                 except asyncio.TimeoutError:
                     final = ActionResult(

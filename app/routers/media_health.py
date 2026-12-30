@@ -5,11 +5,12 @@ import csv
 import io
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.core import auth
 from app.core.container import container
+from app.automation.ownership import external_write
 from app.ezviz_cloud import EzvizCloudError
 from app.core.logging import get_logger
 
@@ -333,13 +334,26 @@ async def ezviz_capture(camera_id: str, payload: dict[str, Any] | None = None) -
     "/api/ezviz/{camera_id}/privacy",
     dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
 )
-async def ezviz_set_privacy(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def ezviz_set_privacy(camera_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    enabled = payload.get("enabled")
+    if type(enabled) is not bool:
+        raise HTTPException(status_code=422, detail="请明确选择是否开启隐私遮蔽")
     try:
         cam = container.ezviz._get_camera(camera_id)
-        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
-        return await container.ezviz.cloud.set_privacy(camera_id, cam.name, bool(payload.get("enabled")))
+        async with external_write(container.automation_engine, "ezviz:" + camera_id, ["privacy_mask"]):
+            await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+            # The user may have logged out or lost camera permissions while waiting.
+            auth.require_token(request, request.headers.get("authorization"), request.headers.get("x-api-token"),
+                               request.cookies.get(auth.SESSION_COOKIE))
+            ack = await container.ezviz.cloud.set_privacy(camera_id, cam.name, enabled)
+            state = await container.ezviz.confirm_privacy(camera_id, enabled, ack)
+    except HTTPException:
+        raise
     except Exception as exc:
         _handle_ezviz_error(exc)
+    if not state.get("confirmed") or state.get("privacy_mask") is not enabled:
+        raise HTTPException(status_code=409, detail="已发送遮蔽设置，尚未确认设备状态，请稍后查看")
+    return {k: state[k] for k in ("ok", "confirmed", "camera_id", "privacy_mask") if k in state}
 
 
 @router.post(
@@ -350,7 +364,8 @@ async def ezviz_set_defence(camera_id: str, payload: dict[str, Any]) -> dict[str
     try:
         cam = container.ezviz._get_camera(camera_id)
         await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
-        return await container.ezviz.cloud.set_defence(camera_id, cam.name, bool(payload.get("enabled")))
+        async with external_write(container.automation_engine, "ezviz:" + camera_id, ["defence"]):
+            return await container.ezviz.cloud.set_defence(camera_id, cam.name, bool(payload.get("enabled")))
     except Exception as exc:
         _handle_ezviz_error(exc)
 
@@ -363,7 +378,8 @@ async def ezviz_set_light(camera_id: str, payload: dict[str, Any]) -> dict[str, 
     try:
         container.ezviz._get_camera(camera_id)
         await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
-        return await container.ezviz.cloud.set_indicator_light(camera_id, bool(payload.get("enabled")))
+        async with external_write(container.automation_engine, "ezviz:" + camera_id, ["indicator_light"]):
+            return await container.ezviz.cloud.set_indicator_light(camera_id, bool(payload.get("enabled")))
     except Exception as exc:
         _handle_ezviz_error(exc)
 

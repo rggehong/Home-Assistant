@@ -36,13 +36,18 @@
 .pc .plan-push {flex:1}
 .pc .plan-root :is(#rulePreview,#taskPreview) {border-left:3px solid var(--pc-brand);padding:12px;background:var(--pc-selected);line-height:1.9;overflow-wrap:anywhere}
 .pc .plan-root #ruleCheck[data-risk] {color:var(--pc-ink);border-left:3px solid currentColor;padding-left:10px}
-.pc .plan-root #ruleCheck[data-risk=error] {color:var(--ds-danger,var(--pc-ink))}
 .pc .plan-root #planFlow .plan-node {scroll-margin-block:24px}
 @media(min-width:1201px) and (max-height:840px){
  .pc .plan-layout .pc-box:not(.pc-toolbar) {gap:12px;padding:14px}
  .pc .plan-root .plan-layout [data-plan-scroll] {max-height:calc(100vh - 258px)}
 }
 .pc .plan-root #ruleCheck {font-size:13px;color:var(--pc-muted);overflow-wrap:anywhere}
+.pc .plan-root #ruleCheck[data-risk=error] {color:var(--ds-state-error-text)}
+.pc .plan-root #ruleCheck[data-risk=warn] {color:var(--ds-state-warning-text)}
+.pc .plan-strategy {display:grid;gap:6px}
+.pc .plan-strategy .pc-btn {justify-content:start;white-space:normal;min-height:36px;height:auto;padding:8px 12px;text-align:left}
+.pc .plan-strategy [aria-pressed=true] {border-color:var(--pc-brand);color:var(--pc-brand);background:var(--pc-selected)}
+.pc .plan-trace {display:block;margin-top:5px;line-height:1.6;color:var(--pc-muted);white-space:normal;overflow-wrap:anywhere}
 .pc .plan-root .plan-node.plan-current {border-color:var(--pc-brand)}
 .pc .plan-root #ruleFocus {display:grid;gap:4px;font-size:13px}
 .pc .plan-root #ruleFocus button {justify-content:start;text-align:left;background:none;border:0;padding:5px 0;color:var(--pc-brand);cursor:pointer;overflow-wrap:anywhere}

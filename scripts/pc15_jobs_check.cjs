@@ -14,6 +14,7 @@ const base=path.resolve(__dirname,"../app/static/admin");
     await page.setContent('<body class="pc"><main class="pc-view"></main><aside></aside></body>');
     for(const file of ["shell","workspace","rules","tasks"])await page.addStyleTag({path:path.join(base,file+".css")});
     await page.addStyleTag({content:"#taskGrid .pc-scroll {max-width:280px}"});
+    await page.addScriptTag({path:path.join(base,"../scene_editor.js")});
     for(const file of ["rules","tasks","plans","history","analysis"])await page.addScriptTag({path:path.join(base,file+".js")});
     const result=await page.evaluate(async()=>{
       const log=[],assert=(ok,label)=>{if(!ok)throw Error(label);log.push(label)};

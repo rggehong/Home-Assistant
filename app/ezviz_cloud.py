@@ -94,6 +94,12 @@ def mask_serial(serial: str | None) -> str:
     return f"{s[:3]}***{s[-3:]}" if len(s) > 6 else "***"
 
 
+def _switch(value: Any) -> bool | None:
+    if type(value) in (int, str) and value in (0, 1, "0", "1"):
+        return bool(int(value))
+    return None
+
+
 def _cap_flag(raw: dict[str, Any], key: str) -> bool:
     val = raw.get(key)
     if isinstance(val, bool):
@@ -487,6 +493,10 @@ class EzvizCloudClient:
         self._capacity_by_serial: dict[str, dict[str, Any]] = {}
         self._status_by_serial: dict[str, dict[str, Any]] = {}
         self._privacy_by_serial: dict[str, bool | None] = {}
+        # Process-local continuity per camera: binding, observed value, revision.
+        # Neither a command nor the temporary media interlock is an observation.
+        self._privacy_history: dict[str, tuple[str, bool | None, int]] = {}
+        self._pending_masks: set[str] = set()
         self._light_by_serial: dict[str, bool | None] = {}
         self._last_sync_at: float = 0.0
         self._last_cap_sync_at: float = 0.0
@@ -604,7 +614,7 @@ class EzvizCloudClient:
 
         for cam in local_cameras:
             cid = cam.camera_id
-            if cid in mapping and mapping[cid] in self._devices_by_serial:
+            if cid in mapping:
                 continue
             cname = (cam.name or "").strip()
             # 1. Exact or substring name match (prefer online devices)
@@ -630,54 +640,96 @@ class EzvizCloudClient:
     def serial_for(self, camera_id: str) -> str | None:
         return self._cam_serial_map.get(camera_id)
 
-    async def sync(self, local_cameras: tuple[Any, ...], *, force: bool = False) -> None:
-        """Refresh device list, status, privacy/light switches, and (less frequently) capacities."""
+    def _observe_privacy(self, camera_id: str, sn: str, value: bool | None) -> int:
+        old_sn, old, revision = self._privacy_history.get(camera_id, (sn, value, 1))
+        if sn != old_sn or (value is None and old is not None):
+            revision += 2  # Gaps and rebindings cannot look like one verified transition.
+        elif old is not None and value is not old:
+            revision += 1
+        self._privacy_history[camera_id] = (sn, value, revision)
+        self._privacy_by_serial[sn] = value
+        if value is True:
+            self._pending_masks.discard(camera_id)
+        return revision
+
+    def invalidate_privacy(self, camera_id: str) -> None:
+        sn = self.serial_for(camera_id)
+        if sn is None and camera_id in self._privacy_history:
+            sn = self._privacy_history[camera_id][0]
+        if sn:
+            self._observe_privacy(camera_id, sn, None)
+            realtime.invalidate_privacy("ezviz:" + camera_id)
+
+    def privacy_revision(self, camera_id: str) -> int | None:
+        sn, value, revision = self._privacy_history.get(camera_id, ("", None, 0))
+        if value is not None and sn == self.serial_for(camera_id) and self._privacy_by_serial.get(sn) is value:
+            return revision
+        return None
+
+    async def sync(self, local_cameras: tuple[Any, ...], *, force: bool = False) -> dict[str, int]:
+        """Return privacy revisions proven by this round only, never by a cache hit."""
         if not self.configured:
-            return
-        now = time.monotonic()
-        if not force and (now - self._last_sync_at) < 25.0 and self._devices_by_serial:
-            self.bind_cameras(local_cameras)
-            return
+            return {}
         async with self._sync_lock:
             now = time.monotonic()
             if not force and (now - self._last_sync_at) < 25.0 and self._devices_by_serial:
                 self.bind_cameras(local_cameras)
-                return
+                return {}
             started = time.time()
+            revisions = {}
             confirmed = {}
-            dev_res = await self.api_call("/api/lapp/device/list", {"pageStart": 0, "pageSize": 50}, allow_error=True)
-            if str(dev_res.get("code")) == "200" and isinstance(dev_res.get("data"), list):
-                self._devices_by_serial = {
-                    str(d["deviceSerial"]): d for d in dev_res["data"] if isinstance(d, dict) and d.get("deviceSerial")
-                }
-                # The normal controller cache is also updated by set ACKs.
-                # Freeze only this round's actual device-list observations.
-                for serial, item in self._devices_by_serial.items():
-                    confirmed[serial] = {key: bool(int(item[raw])) for raw, key in
-                                         (("status", "cloud_online"), ("defence", "defence"))
-                                         if item.get(raw) in (0, 1, "0", "1")}
+            previous = set(self._cam_serial_map)
+            try:
+                dev_res = await self.api_call("/api/lapp/device/list", {"pageStart": 0, "pageSize": 50}, allow_error=True)
+            except (Exception, asyncio.CancelledError):
+                for cid in previous:
+                    self.invalidate_privacy(cid)
+                raise
+            if (not isinstance(dev_res, dict) or str(dev_res.get("code")) != "200"
+                    or not isinstance(dev_res.get("data"), list)):
+                for cid in previous:
+                    self.invalidate_privacy(cid)
+                return {}
+            self._devices_by_serial = {
+                str(d["deviceSerial"]): d for d in dev_res["data"] if isinstance(d, dict) and d.get("deviceSerial")
+            }
+            # Freeze only this round's actual device-list observations.
+            for serial, item in self._devices_by_serial.items():
+                confirmed[serial] = {key: value for raw, key in
+                                     (("status", "cloud_online"), ("defence", "defence"))
+                                     if (value := _switch(item.get(raw))) is not None}
             self.bind_cameras(local_cameras)
+            for cid in previous - self._cam_serial_map.keys():
+                self.invalidate_privacy(cid)
             need_caps = force or (now - self._last_cap_sync_at) > 600.0 or not self._capacity_by_serial
 
             async def _refresh_one(cam_id: str, sn: str) -> None:
                 observed = confirmed.get(sn, {}).copy()
+                if observed.get("cloud_online") is not True:
+                    self._observe_privacy(cam_id, sn, None)
                 if need_caps or sn not in self._capacity_by_serial:
                     cap_r = await self.api_call("/api/lapp/device/capacity", {"deviceSerial": sn}, allow_error=True)
                     if str(cap_r.get("code")) == "200" and isinstance(cap_r.get("data"), dict):
                         self._capacity_by_serial[sn] = cap_r["data"]
+                status_flag = None
                 st_r = await self.api_call("/api/lapp/device/status/get", {"deviceSerial": sn, "channel": 1}, allow_error=True)
                 if str(st_r.get("code")) == "200" and isinstance(st_r.get("data"), dict):
                     self._status_by_serial[sn] = st_r["data"]
+                    status_flag = _switch(st_r["data"].get("privacyStatus"))
                     if type(st_r["data"].get("diskNum")) is int:
                         observed["sd_card_ok"] = st_r["data"]["diskNum"] > 0
                     if type(st_r["data"].get("cloudStatus")) is int:
                         observed["cloud_storage_active"] = st_r["data"]["cloudStatus"] in (1, 3)
                 sc_r = await self.api_call("/api/lapp/device/scene/switch/status", {"deviceSerial": sn}, allow_error=True)
-                if str(sc_r.get("code")) == "200" and isinstance(sc_r.get("data"), dict):
-                    flag = sc_r["data"].get("enable")
-                    if flag in (0, 1, "0", "1"):
-                        self._privacy_by_serial[sn] = bool(int(flag))
-                        observed["privacy_mask"] = bool(int(flag))
+                if (observed.get("cloud_online") is True and str(sc_r.get("code")) == "200"
+                        and isinstance(sc_r.get("data"), dict) and sc_r["data"].get("deviceSerial", sn) == sn):
+                    flag = _switch(sc_r["data"].get("enable"))
+                    # status/get is never positive proof, but a contradictory report vetoes release.
+                    if flag is not None and status_flag in (None, flag):
+                        revisions[cam_id] = self._observe_privacy(cam_id, sn, flag)
+                        observed["privacy_mask"] = flag
+                if cam_id not in revisions:
+                    self._observe_privacy(cam_id, sn, None)
                 try:
                     lt_r = await self.api_call("/api/lapp/device/light/switch/status", {"deviceSerial": sn}, allow_error=True)
                     if str(lt_r.get("code")) == "200" and isinstance(lt_r.get("data"), dict):
@@ -690,11 +742,16 @@ class EzvizCloudClient:
                         realtime.observe("ezviz:" + cam_id, {"online": None, **observed}, started=started)
 
             tasks = [_refresh_one(cid, sn) for cid, sn in self._cam_serial_map.items()]
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                for cid in self._cam_serial_map.keys() - revisions.keys():
+                    self.invalidate_privacy(cid)
             self._last_sync_at = time.monotonic()
             if need_caps:
                 self._last_cap_sync_at = self._last_sync_at
+            return revisions
 
     def camera_cloud_info(self, camera_id: str, *, has_onvif_events: bool = False) -> dict[str, Any]:
         sn = self.serial_for(camera_id)
@@ -731,7 +788,7 @@ class EzvizCloudClient:
             "serial_masked": mask_serial(sn),
             "cloud_name": dev.get("deviceName"),
             "firmware": dev.get("deviceVersion"),
-            "cloud_online": dev.get("status") == 1,
+            "cloud_online": _switch(dev.get("status")),
             "defence": bool(dev.get("defence") == 1) if dev.get("defence") is not None else None,
             "privacy_mask": priv,
             "indicator_light": light,
@@ -743,15 +800,21 @@ class EzvizCloudClient:
         }
 
     def _privacy_state(self, sn: str) -> bool | None:
-        flag = self._privacy_by_serial.get(sn)
-        if flag is not None:
-            return flag
+        if sn in self._privacy_by_serial:
+            return self._privacy_by_serial[sn]  # Explicit unknown must mask older fallback data.
+        if self.configured:
+            return None
         status = (self._status_by_serial.get(sn) or {}).get("privacyStatus")
-        return bool(int(status)) if status in (0, 1, "0", "1") else None
+        return _switch(status)
 
     def is_privacy_enabled(self, camera_id: str) -> bool:
+        """Media interlock, not reported state. Unknown cloud privacy stays locked."""
+        if camera_id in self._pending_masks:
+            return True
         sn = self.serial_for(camera_id)
-        return bool(sn and self._privacy_state(sn) is True)
+        if not sn:
+            return self.configured or camera_id in self._privacy_history
+        return self._privacy_state(sn) is not False
 
     def _require_serial(self, camera_id: str) -> str:
         sn = self.serial_for(camera_id)
@@ -761,22 +824,32 @@ class EzvizCloudClient:
 
     # --- Controls (P2) ---
     async def set_privacy(self, camera_id: str, camera_name: str, enabled: bool) -> dict[str, Any]:
+        if type(enabled) is not bool:
+            raise EzvizCloudError("隐私遮蔽必须为布尔值", code="INVALID_PARAM", status_code=422)
         self._check_rate_limit(f"ctrl:{camera_id}", 12, 60.0)
-        sn = self._require_serial(camera_id)
-        await self.api_call("/api/lapp/device/scene/switch/set", {"deviceSerial": sn, "enable": 1 if enabled else 0})
-        self._privacy_by_serial[sn] = bool(enabled)
-        realtime.invalidate_privacy("ezviz:" + camera_id)
-        self.store.record_event(
-            event_key=f"privacy:{camera_id}:{int(time.time())}:{int(enabled)}",
-            camera_id=camera_id,
-            camera_name=camera_name,
-            event_type="privacy_changed",
-            severity="info",
-            summary=f"{camera_name} 已{'开启镜头遮蔽（隐私模式）' if enabled else '关闭镜头遮蔽'}",
-            source="control",
-            raw={"privacy_mask": bool(enabled)},
-        )
-        return {"ok": True, "camera_id": camera_id, "privacy_mask": bool(enabled)}
+        # A read started before this write may not release the media interlock.
+        async with self._sync_lock:
+            from app.automation.ownership import dispatch_allowed
+
+            if not dispatch_allowed():
+                raise EzvizCloudError("操作已被接管或作废", code="STALE_ACTION", status_code=409)
+            sn = self._require_serial(camera_id)
+            if enabled:
+                # A delayed false after enabling is not permission to resume media.
+                self._pending_masks.add(camera_id)
+            self._privacy_by_serial[sn] = None
+            realtime.invalidate_privacy("ezviz:" + camera_id)
+            try:
+                ack = await self.api_call("/api/lapp/device/scene/switch/set", {"deviceSerial": sn, "enable": int(enabled)})
+                if not isinstance(ack, dict) or str(ack.get("code")) != "200":
+                    raise EzvizCloudError("未收到有效的隐私指令应答", code="INVALID_ACK")
+            except (Exception, asyncio.CancelledError):
+                self._observe_privacy(camera_id, sn, None)
+                raise
+            if not enabled:
+                # The switch is still unknown, so a fresh false is also required.
+                self._pending_masks.discard(camera_id)
+            return {"ok": True, "confirmed": False, "camera_id": camera_id, "privacy_mask": None}
 
     async def set_defence(self, camera_id: str, camera_name: str, enabled: bool) -> dict[str, Any]:
         self._check_rate_limit(f"ctrl:{camera_id}", 12, 60.0)
@@ -805,6 +878,8 @@ class EzvizCloudClient:
 
     async def mirror_flip(self, camera_id: str, command: str | int = "center") -> dict[str, Any]:
         self._check_rate_limit(f"ctrl:{camera_id}", 10, 60.0)
+        if self.is_privacy_enabled(camera_id):
+            raise EzvizCloudError("隐私保护中，无法翻转镜头", code="PRIVACY_LOCKED", status_code=409)
         sn = self._require_serial(camera_id)
         if isinstance(command, str):
             cmd_int = MIRROR_COMMANDS.get(command.strip().lower())

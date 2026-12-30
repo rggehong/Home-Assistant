@@ -197,7 +197,8 @@ class TestP4PlatformAdaptersAndExecutor(unittest.IsolatedAsyncioTestCase):
             )
         )
         r_ez = await ez.execute(ActionCommand(device_id="ezviz:cam1", action_type="device_set_value", property="privacy_mask", value=True))
-        self.assertTrue(r_ez.ok and r_ez.confirmed)
+        self.assertTrue(r_ez.ok)
+        self.assertFalse(r_ez.confirmed)  # ACK without cloud readback.
 
         scale = XiaomiScaleAdapter(SimpleNamespace(summary=lambda: {"latest_kg": 68.5}))
         r_scale = await scale.execute(ActionCommand(device_id="xiaomi-scale", action_type="device_on"))

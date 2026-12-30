@@ -195,7 +195,8 @@ class ExecutorPathTests(unittest.IsolatedAsyncioTestCase):
         cloud.move_preset.assert_not_awaited()
         self.services.ezviz.capture_and_save.assert_not_awaited()
         switched = await self.action("ezviz:a", "device_set_value", "privacy_mask", False)
-        self.assertTrue(switched["confirmed"])
+        self.assertTrue(switched["ok"])
+        self.assertFalse(switched["confirmed"])  # A write echo is not a fresh cloud report.
         cloud.set_privacy.assert_awaited_once_with("a", cam.name, False)
 
     async def test_uncertain_nonrepeatable_actions_are_not_reissued(self):
