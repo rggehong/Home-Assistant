@@ -304,7 +304,8 @@ class ZeroColdScheduleStore:
 
     async def run_loop(self, controller: Any = None, interval_seconds: int = 20, *, executor: Any = None) -> None:
         await run_periodic("preheat", lambda: self.tick(controller, executor=executor),
-                           interval=interval_seconds, delay=10)
+                           interval=interval_seconds, delay=10,
+                           is_idle=lambda: not any(x.get("enabled") for x in self._load()))
 
 
 zero_cold_schedules = ZeroColdScheduleStore()

@@ -14,11 +14,20 @@ logger = get_logger("scheduling")
 
 
 async def run_periodic(name: str, tick: Callable[[], Awaitable[Any]], *,
-                       interval: float, delay: float = 0) -> None:
-    """Fixed delay after completion: a slow tick never overlaps itself."""
+                       interval: float, delay: float = 0,
+                       is_idle: Callable[[], bool] | None = None,
+                       idle_interval: float = 60.0) -> None:
+    """Fixed delay after completion; backs off cleanly when an optional store is idle/empty."""
     if delay:
         await asyncio.sleep(delay)
     while True:
+        if is_idle is not None:
+            try:
+                if is_idle():
+                    await asyncio.sleep(max(interval, idle_interval))
+                    continue
+            except Exception as exc:
+                logger.debug("schedule idle check fallback store=%s type=%s", name, type(exc).__name__)
         try:
             await tick()
         except Exception as exc:

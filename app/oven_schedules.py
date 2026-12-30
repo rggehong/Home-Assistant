@@ -238,7 +238,8 @@ class OvenScheduleStore:
 
     async def run_loop(self, controller: Any = None, interval_seconds: int = 20, *, executor: Any = None) -> None:
         await run_periodic("cooking", lambda: self.tick(controller, executor=executor),
-                           interval=interval_seconds, delay=16)
+                           interval=interval_seconds, delay=16,
+                           is_idle=lambda: not any(x.get("enabled") for x in self._load()))
 
 
 oven_schedules = OvenScheduleStore()
