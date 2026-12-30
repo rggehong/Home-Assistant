@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from app import realtime
 from app.core.logging import get_logger
 
 logger = get_logger("ezviz_cloud")
@@ -642,15 +643,24 @@ class EzvizCloudClient:
             if not force and (now - self._last_sync_at) < 25.0 and self._devices_by_serial:
                 self.bind_cameras(local_cameras)
                 return
+            started = time.time()
+            confirmed = {}
             dev_res = await self.api_call("/api/lapp/device/list", {"pageStart": 0, "pageSize": 50}, allow_error=True)
             if str(dev_res.get("code")) == "200" and isinstance(dev_res.get("data"), list):
                 self._devices_by_serial = {
                     str(d["deviceSerial"]): d for d in dev_res["data"] if isinstance(d, dict) and d.get("deviceSerial")
                 }
+                # The normal controller cache is also updated by set ACKs.
+                # Freeze only this round's actual device-list observations.
+                for serial, item in self._devices_by_serial.items():
+                    confirmed[serial] = {key: bool(int(item[raw])) for raw, key in
+                                         (("status", "cloud_online"), ("defence", "defence"))
+                                         if item.get(raw) in (0, 1, "0", "1")}
             self.bind_cameras(local_cameras)
             need_caps = force or (now - self._last_cap_sync_at) > 600.0 or not self._capacity_by_serial
 
             async def _refresh_one(cam_id: str, sn: str) -> None:
+                observed = confirmed.get(sn, {}).copy()
                 if need_caps or sn not in self._capacity_by_serial:
                     cap_r = await self.api_call("/api/lapp/device/capacity", {"deviceSerial": sn}, allow_error=True)
                     if str(cap_r.get("code")) == "200" and isinstance(cap_r.get("data"), dict):
@@ -658,14 +668,26 @@ class EzvizCloudClient:
                 st_r = await self.api_call("/api/lapp/device/status/get", {"deviceSerial": sn, "channel": 1}, allow_error=True)
                 if str(st_r.get("code")) == "200" and isinstance(st_r.get("data"), dict):
                     self._status_by_serial[sn] = st_r["data"]
+                    if type(st_r["data"].get("diskNum")) is int:
+                        observed["sd_card_ok"] = st_r["data"]["diskNum"] > 0
+                    if type(st_r["data"].get("cloudStatus")) is int:
+                        observed["cloud_storage_active"] = st_r["data"]["cloudStatus"] in (1, 3)
                 sc_r = await self.api_call("/api/lapp/device/scene/switch/status", {"deviceSerial": sn}, allow_error=True)
                 if str(sc_r.get("code")) == "200" and isinstance(sc_r.get("data"), dict):
                     flag = sc_r["data"].get("enable")
                     if flag in (0, 1, "0", "1"):
                         self._privacy_by_serial[sn] = bool(int(flag))
-                lt_r = await self.api_call("/api/lapp/device/light/switch/status", {"deviceSerial": sn}, allow_error=True)
-                if str(lt_r.get("code")) == "200" and isinstance(lt_r.get("data"), dict):
-                    self._light_by_serial[sn] = bool(int(lt_r["data"].get("enable", 0)) == 1)
+                        observed["privacy_mask"] = bool(int(flag))
+                try:
+                    lt_r = await self.api_call("/api/lapp/device/light/switch/status", {"deviceSerial": sn}, allow_error=True)
+                    if str(lt_r.get("code")) == "200" and isinstance(lt_r.get("data"), dict):
+                        self._light_by_serial[sn] = bool(int(lt_r["data"].get("enable", 0)) == 1)
+                        if lt_r["data"].get("enable") in (0, 1, "0", "1"):
+                            observed["indicator_light"] = self._light_by_serial[sn]
+                finally:
+                    if observed:
+                        # Local reachability is independent of cloud presence.
+                        realtime.observe("ezviz:" + cam_id, {"online": None, **observed}, started=started)
 
             tasks = [_refresh_one(cid, sn) for cid, sn in self._cam_serial_map.items()]
             if tasks:
@@ -743,6 +765,7 @@ class EzvizCloudClient:
         sn = self._require_serial(camera_id)
         await self.api_call("/api/lapp/device/scene/switch/set", {"deviceSerial": sn, "enable": 1 if enabled else 0})
         self._privacy_by_serial[sn] = bool(enabled)
+        realtime.invalidate_privacy("ezviz:" + camera_id)
         self.store.record_event(
             event_key=f"privacy:{camera_id}:{int(time.time())}:{int(enabled)}",
             camera_id=camera_id,

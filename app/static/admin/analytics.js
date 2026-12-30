@@ -118,7 +118,7 @@
       <details class="an-picker"><summary>设备 · 全部</summary><div>${btn("clear","清空选择")}${deviceChecks||note("暂无设备")}</div></details>
       ${sample?select("设备属性","capability",[["","全部属性"],...capabilities.map(k=>[k,metric(k)])]):""}
       ${history?select("数据粒度","grain",Object.entries(grains)):""}
-      ${live?'<label><input type="checkbox" name="auto"> 每分钟刷新本地数据</label>':""}
+      ${live?'<label><input type="checkbox" name="auto" checked> 实时更新本地数据</label>':""}
       <span class="pc-push"></span>${canConfigure&&energy?btn("config","电价与计量设置"):canConfigure&&history?btn("config","数据保留策略"):""}
       ${live?'<button class="pc-btn primary">查询</button>':""}</div>
       ${live?"":`<div class="pc-toolbar an-fields">${select("查询区间","range",[["86400","最近 24 小时"],["604800","最近 7 天"],["2592000","最近 30 天"],["0","自定义"]])}
@@ -387,22 +387,40 @@
       if(history){params.set("grain",controls.grain.value);params.set("limit",2000)}
       return params;
     }
-    async function load(queryParams){
+    let appliedRange=0,lastRows="";
+    const newer=document.createElement("button");
+    newer.type="button";newer.className="pc-btn";newer.hidden=true;
+    newer.textContent="数据有更新 · 查看第一页";report.before(newer);
+    newer.onclick=()=>{const q=new URLSearchParams(lastQuery);q.delete("offset");load(q)};
+    async function load(queryParams,background=null){
       let params;
       try{params=queryParams||build()}catch(err){return toast(err.message,true)}
       const run=++version;
-      picker.open=false;
+      if(!background)picker.open=false;
       busy=true;
-      report.innerHTML='<div class="pc-box pc-muted">正在读取本地数据…</div>';
-      exportRows=[];
+      if(!background)report.innerHTML='<div class="pc-box pc-muted">正在读取本地数据…</div>';
       try{
-        const result=await get(api+"/"+(live?"latest":key)+(params.size?"?"+params:""));
+        const path=api+"/"+(live?"latest":key)+(params.size?"?"+params:"");
+        const result=await (background?ctx.live.read(path,{signal:background}):get(path));
+        if(background&&(background.aborted||report.contains(document.activeElement)))return;
         if(!ctx.current()||run!==version)return;
+        if(history){
+          const fingerprint=JSON.stringify(result.items||result.series||[]);
+          if(background&&Number(params.get("offset"))>0){
+            newer.hidden=fingerprint===lastRows;return;
+          }
+          lastRows=fingerprint;
+        }
+        if(!background&&!queryParams&&!live)appliedRange=Number(controls.range.value);
+        newer.hidden=true;
         lastQuery=params;
+        exportRows=[];
         const scope=live?"本地快照 · 查询于 "+date(stamp()):date(result.start)+" 至 "+date(result.end)+"（不含）";
         if(!history)exportRows.push(["北京时间",scope]);
         const contents=sample?measurements(result,params):energy?consumption(result):performance(result);
-        report.innerHTML=note("北京时间 · "+scope)+contents;
+        const html=note("北京时间 · "+scope)+contents;
+        if(!background)report.innerHTML=html;
+        else window.AdminGrid.patch(report,html);
         const exportButton=$("[data-an=export]");
         if(exportButton){
           exportButton.disabled=!history&&exportRows.length<=1;
@@ -410,6 +428,7 @@
         }
       }catch(err){
         if(!ctx.current()||run!==version)return;
+        if(background)throw err;
         report.innerHTML='<div class="pc-box" role="alert">'+safe(err.status===403?"当前账户无相关数据权限":err.message||"数据暂不可用，请重试")+"</div>";
       }finally{if(run===version)busy=false}
     }
@@ -424,11 +443,16 @@
       params.set("offset",Math.max(0,Number(params.get("offset"))+(action==="next"?step:-step)));
       load(params);
     };
-    if(live){
-      const timer=setInterval(()=>{if(controls.auto.checked&&ctx.current()&&!document.hidden&&!busy)load()},60000);
-      ctx.cleanup(()=>clearInterval(timer));
-    }
     await load();
+    ctx.live?.watch({seconds:60,events:live?["telemetry.persisted"]:key==="performance"?["device.command_updated"]:[],
+      run:({initial,manual,events,signal})=>{
+        if(!lastQuery||busy||(!manual&&(initial&&!events.length||live&&!controls.auto.checked)))return;
+        const params=new URLSearchParams(lastQuery);
+        if(appliedRange>0){
+          const end=stamp();params.set("end",end);params.set("start",end-appliedRange);
+        }
+        return load(params,signal);
+      }});
   }
   for(const key of ["realtime","history","energy","performance"])window.AdminPages[key]=analytics;
 })();

@@ -1,4 +1,7 @@
 .pc .plan-root {min-width:0}
+.pc [data-job]:not(:empty) {display:block;margin-top:4px;line-height:1.6;color:var(--pc-muted)}
+.pc .plan-root [data-job]:empty,.pc .plan-root [data-remote]:empty {display:none}
+.pc .plan-root [data-remote] {font-size:13px;line-height:1.6;color:var(--pc-muted);overflow-wrap:anywhere}
 .pc .plan-root :is(.pc-stack,.pc-box,.pc-field,.pc-scroll) {min-width:0}
 .pc .plan-root .pc-box:not(.pc-toolbar) {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}
 .pc .plan-root>.pc-box.pc-toolbar {align-items:end}

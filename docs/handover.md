@@ -1,5 +1,7 @@
 # SmartHome Platform 全量开发交接记录 (`docs/handover.md`)
 
+PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。
+
 2026-12-29 · PC-03～08 的接手入口：[分支、逐页来源、验证、发布和回退](pc/03-08-migration.md)。生产仍在 PC-02（c170c7d），未提交上线申请。保持 H5/PWA 与 /desktop 兼容，不跨分支覆盖 Antigravity 的工作。
 
 > **交接基线**：分支 `main`、生产 Commit `2ab9d21`（已与 `origin/main` 同步）、生产目录 `/opt/smarthome`、运行服务 `smarthome.service`、267/267 自动化测试通过。

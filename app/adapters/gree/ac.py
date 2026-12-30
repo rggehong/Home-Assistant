@@ -630,7 +630,10 @@ class Registry:
                 except Exception as exc:
                     self._offline[device_id] = "空调未确认响应，请刷新后检查实际状态"
                     raise HTTPException(504, self._offline[device_id]) from exc
-                return self._snapshot(device_id, device)
+                result = self._snapshot(device_id, device)
+                from app.realtime import observe
+                observe("ac:" + device_id, result)
+                return result
         raise HTTPException(504, "未发现已绑定的空调，未发送操作")
 
     def close(self) -> None:

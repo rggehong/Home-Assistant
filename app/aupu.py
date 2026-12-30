@@ -17,6 +17,7 @@ from Crypto.Cipher import AES
 from pydantic import BaseModel, Field
 import requests
 
+from app import realtime
 from app.miio_identity import AupuError, MIIO_PORT, handshake, reachable_ip, read_properties, select_device
 from app.core.logging import get_logger
 
@@ -469,14 +470,17 @@ class AupuController:
                 raise AupuError("请先连接米家账号以获取浴霸本地控制令牌")
             await asyncio.to_thread(self._set, config, payload)
             await asyncio.sleep(0.25)
+            started = time.time()
             state = await asyncio.to_thread(self._read, config)
             if payload.mode is not None and state.get("mode") != payload.mode:
                 # Allow a slow transition once. Never repeat the write blindly.
                 await asyncio.sleep(0.6)
+                started = time.time()
                 state = await asyncio.to_thread(self._read, config)
                 if state.get("mode") != payload.mode:
                     raise AupuError("浴霸未确认切换到目标模式，请检查实际状态")
             self._status_cache = (time.monotonic(), dict(state))
+            realtime.observe("aupu", state, started=started)
             return state
 
 

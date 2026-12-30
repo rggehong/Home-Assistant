@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
-from app import purifier_data as readings
+from app import purifier_data as readings, realtime
 from app.control_context import provenance
 from app.purifier_safety import PurifierSafety, fingerprint
 
@@ -525,7 +525,10 @@ class PurifierController:
         response = {}
         try:
             async with self.lock:
+                read_started = time.time()
                 response = await self._set_control_locked(cmd)
+                if response.get("result") in ("confirmed", "unchanged"):
+                    realtime.observe("purifier", response.get("status"), started=read_started)
                 return {**response, "command_id": cmd["command_id"]}
         finally:
             self._command_busy = False
@@ -677,6 +680,7 @@ class PurifierController:
         if not refresh:
             return self._base("unknown")
         ttl = self.CACHE_SECONDS
+        started = time.time()
         try:
             result = await self._sync(config)
         except AuthorizationExpired:
@@ -688,7 +692,9 @@ class PurifierController:
             if self._last_good and time.monotonic() - self._last_good_at < self.STALE_SECONDS:
                 result = {**self._last_good, "state": "unavailable", "online": None,
                           "error": result["error"], "ip": None, "stale": True}
-        return self._control_status(self._remember(config, result, ttl))
+        returned = self._control_status(self._remember(config, result, ttl))
+        realtime.observe("purifier", returned, started=started)
+        return returned
 
     def _remember(self, config: dict, result: dict, ttl: float) -> dict:
         if result.get("stale"):

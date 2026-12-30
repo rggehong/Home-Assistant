@@ -90,6 +90,20 @@ def extract(key, state, source, received, observed=None):
 
 
 def observe(key, state, source="lan", observed=None):
+    from app import realtime
+    from app.control_context import audit_refs
+    # Camera summary may contain optimistic setting acknowledgements.
+    # Only cloud readback is allowed to publish privacy and defence.
+    if isinstance(key, str) and key.startswith("ezviz:") and isinstance(state, dict):
+        realtime.camera_connectivity(key, state.get("online"))
+    elif isinstance(key, str):
+        # Some controllers return their last payload without a cache marker.
+        # Fresh successful reads are captured in the controller, not on cache access.
+        fallback = (key in {"hotata", "water-heater", "purifier", "hood", "oven"}
+                    and source not in {"event", "cache"} and isinstance(state, dict)
+                    and state.get("online") is True)
+        realtime.observe(key, state, at=observed, cached=source == "cache" or fallback,
+                         started=audit_refs().get("read_started") if source != "event" else None)
     if _queue is None:
         return
     try:
@@ -116,6 +130,7 @@ def persist(batch):
     with admin_db.connection(write=True) as db:
         cutoff = db.execute("SELECT raw_before FROM retention_state WHERE id=1").fetchone()[0]
         changed = set()
+        saved = set()
         for row in batch:
             device, metric, value, _, stamp, received, source, quality = row
             if stamp < cutoff:
@@ -129,10 +144,14 @@ def persist(batch):
             db.execute("INSERT INTO samples(device_id,capability,value,unit,observed_at,received_at,source,quality) "
                        "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(device_id,capability,observed_at) DO UPDATE SET "
                        "value=excluded.value,source=excluded.source,quality=excluded.quality,received_at=excluded.received_at", row)
+            saved.add(device)
             if quality == "measured":
                 changed.add((device, metric, stamp))
         if changed:
             rebuild(db, changed)
+    from app.realtime import emit
+    for device in saved:
+        emit("telemetry.persisted", device)
 
 
 async def _writer(queue):

@@ -80,6 +80,9 @@ async def read_device_state(
         if adapter is None:
             return {"online": False, "error": f"unknown device {device_id}"}
         snap = await asyncio.wait_for(adapter.read_state(device_id, force=force), timeout=timeout)
+        if getattr(snap, "reported", None) and not device_id.startswith("ezviz:"):
+            from app.realtime import observe
+            observe(device_id, snap.reported)
         return adapter.automation_state(device_id, snap)
     except Exception as exc:
         logger.debug("read_device_state failed device=%s type=%s", device_id, type(exc).__name__)

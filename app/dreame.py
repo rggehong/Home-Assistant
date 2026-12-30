@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field
 
+from app import realtime
 from app.core.logging import get_logger
 
 logger = get_logger("dreame")
@@ -485,6 +486,7 @@ class DreameController:
             return base
         try:
             names = list(PROPERTY_MAP)
+            started = time.time()
             values, supported = self._get_properties(config, names)
             state = values.get("state")
             status = values.get("status")
@@ -513,6 +515,8 @@ class DreameController:
                     "capabilities": supported,
                 }
             )
+            if values:
+                realtime.observe("dreame", base, started=started)
         except DreameError as exc:
             base["error"] = str(exc)
         return base

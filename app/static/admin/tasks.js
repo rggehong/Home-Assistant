@@ -14,12 +14,12 @@
 
   pages.schedules=pages.workflows=async ctx=>{
     const {planner,matches,dt,url}=window.pcPlanner;
-    const {get,send,root,esc:e,query,id,key,go,toast,panel,confirm,refresh}=ctx;
+    const {get,send,root,esc:e,query,id,key,go,toast,panel,confirm}=ctx;
     const workflows=key==="workflows",device=query.get("device");
     const legacyWrite=ctx.principal?.id==="legacy";
     const [timers,catalog]=await Promise.all([get(api),get(api+"/catalog")]);
     if(!ctx.current())return;
-    const {button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe,known,links,linked,reorder,result,message,valid,paint,block}=planner(ctx,catalog);
+    const {button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe,known,links,linked,reorder,result,message,valid,paint,block,sync}=planner(ctx,catalog);
     const legacyDevices=(catalog.devices||[]).filter(d=>d.device_type==="ac"||Object.hasOwn(legacyIds,d.device_id))
       .map(d=>({value:legacyIds[d.device_id]||d.device_id.replace(/^ac:/,""),label:d.name,device:d.device_id}));
     const legacyName=k=>legacyDevices.find(x=>x.value===k)?.label||"原设备";
@@ -33,7 +33,10 @@
       return period+" "+(time||"待设置")+(t.entry_condition?"，当 "+describe(t.entry_condition)+" 时":"")+"，"+steps.map(textFor).join(" → ")+
         (t.followup?"；"+t.followup.delay_minutes+" 分钟后 "+textFor(t.followup.action):"");
     };
-    const duration=window.AdminGrid.duration;
+    const {duration,receipt,patch,jobs}=window.AdminGrid;
+    const progress=jobs(ctx,!id&&!workflows?["schedule.*","workflow.*","device.command_updated"]:["schedule.*","workflow.*"]);
+    const receiptText=x=>receipt(x)==="confirmed"?"已确认":x.status==="waiting_delay"?"待续跑":x.status==="skipped"?"已跳过":"无完整回读";
+    let reload;
     const route=key+(device?"?device="+url(device):"");
     const mutate=async(path,body={},method="POST",ask)=>{
       if(path.startsWith(legacy)&&!legacyWrite)return;
@@ -41,18 +44,19 @@
       const r=await send(path,body,method);
       if(!ctx.current())return;
       if(path.endsWith("/run")||path.endsWith("/retry")){
-        panel("执行结果",result(r.status)+" · "+(r.confirmed?"已确认":"未确认设备结果")+
-          (r.error?"<p>"+message(r.error)+"</p>":"")+"<p>关闭后刷新可查看新记录。</p>");
-        return;
-      }
-      toast("操作已提交");refresh();
+        const box=panel("本次执行结果",result(receipt(r))+" · "+receiptText(r)+
+          (r.error?"<p>"+message(r.error)+"</p>":"")+"<p>耗时 "+duration(r)+" · 详细记录见「运行记录」</p>"+
+          (r.status==="waiting_delay"?"任务动态 "+progress.label(r.timer_id):""));
+        progress.panel(box);
+      }else toast("操作已提交");
+      await reload();
     };
     if(!id){
-      const [old,pending,checkpoints,runs,summary]=await Promise.all([
-        workflows?[]:get(legacy),get(api+"/followups?status=pending"),get(api+"/checkpoints?status=pending"),get(api+"/runs?limit=60"),
-        get(api+"/summary").catch(()=>null)
-      ]);
-      const items=timers.filter(t=>!!t.workflow_nodes?.length===workflows);
+      const data=read=>Promise.all([workflows?[]:read(legacy),read(api+"/followups?status=pending"),
+        read(api+"/checkpoints?status=pending"),read(api+"/runs?limit=60"),read(api+"/summary")]);
+      let [old,pending,checkpoints,runs,summary]=await data(path=>path.endsWith("/summary")?get(path).catch(()=>null):get(path));
+      const tasks=xs=>xs.filter(t=>!!t.workflow_nodes?.length===workflows);
+      let items=tasks(timers);
       const related=x=>items.some(t=>t.id===x.timer_id&&matches(t,filter.source));
       const filter={q:"",type:"all",enabled:"all",tab:"list",task:"all",state:"all",source:device||""};
       let more;
@@ -72,33 +76,34 @@
           table(["计划名称","设备","动作","执行时间","状态","操作"],old.filter(t=>!filter.source||legacyDevices.some(d=>d.device===filter.source&&d.value===t.device_id)).map(t=>row([
             e(t.label||"定时开关"),e(legacyName(t.device_id)),t.action==="on"?"开启":"关闭",dt(t.run_at),result(t.status),
             legacyWrite&&t.status==="pending"?b("取消",()=>mutate(legacy+"/"+url(t.id),{},"DELETE","取消该计划？"),"danger"):"—"
-          ]))));
+          ],t.id))));
       }
       function queues(){
         const entries=[...pending.filter(related).map(x=>({...x,path:"followups",title:"后续动作",when:x.scheduled_at})),
           ...checkpoints.filter(related).map(x=>({...x,path:"checkpoints",title:"工作流恢复",when:x.resume_at}))];
         return block("等待中的节点",table(["任务","类型","计划时间","待执行内容","操作"],entries.map(x=>row([
-          e(items.find(t=>t.id===x.timer_id)?.name||"—"),x.title,dt(x.when),
+          e(items.find(t=>t.id===x.timer_id)?.name||"—")+progress.label(x.timer_id),x.title,dt(x.when),
           e(x.action?textFor(x.action):(x.remaining_nodes||[]).map(textFor).join(" → ")),
           b("取消等待",()=>mutate(api+"/"+x.path+"/"+url(x.id),{},"DELETE","取消后本次后续动作将不再执行，确认？"),"danger")
-        ]))));
+        ],x.id))));
       }
       function records(){
         const sources={timer:"定时触发",manual_run:"手动执行",retry:"失败重试",followup:"延时续跑"};
         const details=x=>panel("本次执行明细",'<div class="pc-stack"><p>'+(sources[x.source]||"来源未记录")+" · 重试 "+e(String(x.retry_count||0))+" 次 · 耗时 "+duration(x)+"</p>"+
-          "<p>"+dt(x.started_at)+" → "+dt(x.finished_at)+" · "+result(x.status)+" · "+(x.confirmed?"已确认":"无完整回读")+"</p>"+
+          "<p>"+dt(x.started_at)+" → "+dt(x.finished_at)+" · "+result(receipt(x))+" · "+receiptText(x)+"</p>"+
           (x.error?"<p>"+message(x.error)+"</p>":"")+table(["节点","动作或判断","结果","回读","失败原因"],(x.results||[]).map(s=>row([
-          nodeNames[s.node_type]||"任务步骤",message(s.detail||textFor(s.action||s)),s.ok===true?"正常":s.ok===false?"失败":"未知",s.confirmed===true?"确认":s.confirmed===false?"未确认":"—",message(s.error||"—")
+          nodeNames[s.node_type]||"任务步骤",message(s.detail||textFor(s.action||s)),s.ok===true?"已处理":s.ok===false?"失败":"未知",
+          ["device","device_action","parallel"].includes(s.kind||s.node_type)?s.confirmed===true?"确认":"未确认":"—",message(s.error||"—")
         ])))+"<h3>当前任务关联设备</h3>"+links(items.find(t=>t.id===x.timer_id))+"</div>",{wide:true});
-        const records=runs.filter(x=>related(x)&&(filter.task==="all"||x.timer_id===filter.task)&&(filter.state==="all"||x.status===filter.state));
+        const records=runs.filter(x=>related(x)&&(filter.task==="all"||x.timer_id===filter.task)&&(filter.state==="all"||receipt(x)===filter.state));
         const times=records.map(window.AdminGrid.elapsed).filter(Number.isFinite);
         return block("最近运行记录",'<div class="pc-toolbar">'+select(filter,"task","按任务筛选",[{value:"all",label:"所有任务"},...items.filter(t=>matches(t,filter.source)).map(t=>({value:t.id,label:t.name}))])+
-          select(filter,"state","执行结果",{all:"全部结果",success:"成功",partial_success:"部分成功",waiting_delay:"等待延时",failed:"失败",skipped:"已跳过"})+
+          select(filter,"state","执行结果",{all:"全部结果",confirmed:"已确认",unconfirmed:"未确认",completed:"流程结束",partial_success:"部分失败",waiting_delay:"等待延时",failed:"失败",skipped:"已跳过"})+
           (times.length?"<small>筛选内平均耗时 "+Math.round(times.reduce((a,b)=>a+b,0)/times.length)+" ms · 最长 "+Math.max(...times)+" ms · "+times.length+" 条有记录</small>":"")+"</div>"+
           table(["任务","执行时间","耗时","结果","回执","失败原因","操作"],records.map(x=>row([
-          e(x.timer_name),dt(x.started_at),duration(x),result(x.status),x.confirmed?"已确认":"未确认",message(x.error||"—"),
+          e(x.timer_name),dt(x.started_at),duration(x),result(receipt(x)),receiptText(x),message(x.error||"—"),
           b("明细",()=>details(x))+(["failed","partial_success"].includes(x.status)?b("重试",()=>mutate(api+"/runs/"+url(x.id)+"/retry",{},"POST","重试会重新执行设备动作，确认原指令未生效？"),"danger"):"")
-        ]))));
+        ],x.id))));
       }
       function list(){
         const rows=items.filter(t=>matches(t,filter.source)&&(filter.type==="all"||filter.type===t.schedule_kind)&&(filter.enabled==="all"||(filter.enabled==="pending"?t.enabled&&t.next_run_at:t.enabled===(filter.enabled==="yes")))).map(t=>{
@@ -107,20 +112,20 @@
           const week=t.schedule_kind==="weekly"?" · 周"+(t.weekdays||[]).map(n=>"一二三四五六日"[n]).join("、"):"";
           const last=runs.find(x=>x.timer_id===t.id);
           const tools=b("编辑",()=>go(key+"/"+url(t.id)))+b(t.enabled?"停用":"启用",()=>mutate(path+"/toggle",{enabled:!t.enabled},"POST",t.enabled?"暂停定时任务并取消挂起的后续动作和工作流恢复？":"启用定时任务？"))
-            +b("更多",()=>{more=more===t?null:t;paint()});
+            +b("更多",()=>{more=more===t.id?null:t.id;paint()});
           return row([
             "<strong>"+e(t.name)+"</strong><small>"+(workflows?"跨设备工作流":"定时任务")+" · "+steps.length+" 步</small><small>"+e(linked(t).map(d=>d.name).join("、"))+"</small>",
             '<span class="plan-steps">'+e(steps.map(textFor).join(" → "))+"</span>",
             e((kinds[t.schedule_kind]||"—")+week)+"<small>"+e(t.time_of_day||dt(t.run_at))+"</small>",
-            dt(t.last_run_at)+"<small>"+result(t.last_status)+(last?" · "+duration(last):"")+"</small>"+
+            dt(t.last_run_at)+"<small>"+result(last&&last.status===t.last_status?receipt(last):t.last_status)+(last?" · "+duration(last):"")+"</small>"+progress.label(t.id)+
               (t.last_error?'<small>'+message(t.last_error)+'</small>':""),
             dt(t.next_run_at),ctx.badge(t.enabled?"已启用":"已停用",t.enabled?"green":"gray"),
-            '<div class="plan-ops">'+tools+"</div>"+(more===t?'<div class="plan-ops">'+
+            '<div class="plan-ops">'+tools+"</div>"+(more===t.id?'<div class="plan-ops">'+
               b("关联",()=>panel("任务关联",'<div class="pc-stack"><p>'+e(summarize(t))+"</p><h3>关联设备</h3>"+links(t)+"</div>"))+
               b("执行过程",()=>{filter.task=t.id;filter.state="all";filter.tab="records";paint()})+
               b("复制",()=>mutate(path+"/duplicate"))+b("立即执行",()=>mutate(path+"/run",{},"POST","将立即执行「"+t.name+"」，可能操作真实设备，是否继续？"),"danger")+
               b("删除",()=>mutate(path,{},"DELETE","删除任务及后续安排？"),"danger")+"</div>":"")
-          ]);
+          ],t.id);
         });
         return block(workflows?"跨设备工作流":"计划任务",'<div class="pc-toolbar">'+input(filter,"q","搜索","search",'placeholder="名称或目标设备"')+
           select(filter,"source","关联设备",[{value:"",label:"全部设备"},...known.map(d=>({value:d.device_id,label:d.name}))],v=>{
@@ -135,9 +140,9 @@
       }
       const tabs={list:workflows?"工作流列表":"任务列表",queue:"等待节点",records:"运行记录"};
       if(!workflows)tabs.legacy="一次性计划";
-      const info=summary&&typeof summary.scheduler_running==="boolean"?ctx.badge(summary.scheduler_running?"调度正常":"调度未就绪",summary.scheduler_running?"green":"amber")+
-        '<small>全部 V2 · 已启用 '+e(String(summary.enabled_count??"—"))+" · 今日待执行 "+e(String(summary.today_pending_count??"—"))+" · 24 小时异常 "+e(String(summary.recent_failed_count??"—"))+"</small>":"";
-      render(()=>'<div class="plan-tabs">'+Object.entries(tabs).map(([k,v])=>b(v,()=>{filter.tab=k;paint()},filter.tab===k?"primary":"")).join("")+info+
+      const info=()=>summary&&typeof summary.scheduler_running==="boolean"?ctx.badge(summary.scheduler_running?"调度正常":"调度未就绪",summary.scheduler_running?"green":"amber")+
+        '<small>全部 V2 · 已启用 '+e(String(summary.enabled_count??"—"))+" · 今日待执行 "+e(String(summary.today_pending_count??"—"))+" · 上次执行异常 "+e(String(summary.error_count??"—"))+"</small>":"";
+      render(()=>'<div class="plan-tabs">'+Object.entries(tabs).map(([k,v])=>b(v,()=>{filter.tab=k;paint()},filter.tab===k?"primary":"")).join("")+info()+
         '<div class="plan-push"></div>'+b(workflows?"定时任务":"工作流管理",()=>go(workflows?"schedules":"workflows"))+'</div>'+
         ({list,legacy:oldList,queue:queues,records})[filter.tab](),
         ()=>{
@@ -148,11 +153,44 @@
           grid.querySelector("[data-no-match]")?.remove();
           if(!rows.some(tr=>!tr.hidden))grid.insertAdjacentHTML("beforeend",'<div class="pc-empty" data-no-match>无匹配任务</div>');
         });
+      reload=progress.watch(async(read,current,events)=>{
+        if(events.length&&events.every(x=>x.event_type==="device.command_updated")){
+          const next=await read(legacy);
+          if(current()&&JSON.stringify(next)!==JSON.stringify(old)){old=next;if(filter.tab==="legacy")sync()}
+          return;
+        }
+        const [all,next]=await Promise.all([read(api),data(read)]);
+        if(!current())return;
+        const updated=tasks(all);
+        const compare=(tasks,legacy,followups,checkpoints,history,stats)=>JSON.stringify([
+          tasks,legacy,followups,checkpoints,history,stats?.scheduler_running,stats?.enabled_count,stats?.today_pending_count,stats?.error_count
+        ]);
+        if(compare(updated,...next)===compare(items,old,pending,checkpoints,runs,summary))return;
+        [old,pending,checkpoints,runs,summary]=next;
+        items=updated;
+        sync();
+      });
       return;
     }
 
     const existing=id==="new"?null:timers.find(t=>t.id===id);
     if(id!=="new"&&(!existing||!!existing.workflow_nodes?.length!==workflows))throw Error("未找到此类任务");
+    let last=existing,conflict="";
+    const remote=()=>existing?progress.label(id)+(conflict?e(conflict):"线上最近状态："+result(last.last_status)+" · 下次 "+dt(last.next_run_at)):"";
+    const config=t=>JSON.stringify(["name","enabled","schedule_kind","time_of_day","weekdays","date_start","date_end","timezone",
+      "actions","workflow_nodes","entry_condition","followup","misfire_policy","max_retries","run_at"].map(k=>t[k]));
+    progress.watch(async(read,current)=>{
+      const next=await read(api);
+      if(!current())return;
+      const host=root.querySelector("[data-remote]");
+      if(!existing){
+        host.textContent="已登记"+(workflows?"工作流":"定时任务")+"："+next.filter(t=>!!t.workflow_nodes?.length===workflows).length;
+        return;
+      }
+      last=next.find(t=>t.id===id);
+      conflict=!last?"任务已删除，草稿已保留":config(existing)!==config(last)?"任务已更新，草稿已保留，请重新核对":"";
+      patch(host,remote());
+    });
     const baseAction=()=>({device_id:device||null,action_type:"device_set_value"});
     const simple=()=>({kind:"device",...baseAction(),delay_seconds:0});
     const leaf=()=>({operator:"EQ"});
@@ -264,6 +302,7 @@
       return Object.fromEntries(["name","enabled","schedule_kind","time_of_day","weekdays","date_start","date_end","timezone","actions","workflow_nodes","entry_condition","followup","misfire_policy","max_retries","run_at","countdown_minutes"].map(k=>[k,x[k]]));
     }
     async function save(){
+      if(conflict)return toast(conflict,true);
       if(!valid())return;
       const x=savePayload();
       if(!await confirm((existing?"修改任务将取消仍在等待的后续动作和工作流恢复。":"")+(x.enabled?"确认保存并启用「"+x.name+"」？请核对执行时间和设备动作。":"确认保存为停用任务？")))return;
@@ -289,7 +328,7 @@
       return `<div class="pc-box pc-toolbar"><strong>${existing?"编辑":"新建"}${workflows?"跨设备工作流":"定时任务"}</strong>
         <div class="plan-push"></div>${b("取消",()=>go(route))}${b("保存任务",save,"primary")}</div>
         <div class="task-layout">
-        <div class="pc-stack">${timing()}${block("执行预览",'<p id="taskPreview"></p>')}${templates()}</div>
+        <div class="pc-stack">${timing()}${block("执行预览",'<p id="taskPreview"></p><div data-remote>'+remote()+'</div>')}${templates()}</div>
         <div class="pc-stack">${block("触发前校验",start)}${block(workflows?"工作流编排":"执行顺序",steps)}${block("后续动作",follow)}</div></div>`;
     },()=>{
       const x={...draft};

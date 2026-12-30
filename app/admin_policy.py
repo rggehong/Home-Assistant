@@ -110,7 +110,7 @@ def authorize(request, principal):
     def require(p, household=False):
         check(has(actor, p) and (full or not household))
 
-    if path == "admin/me":
+    if path in {"admin/me", "realtime/events", "realtime/snapshot"} and not write:
         return
     if head == "admin":
         part = path.split("/")[1]

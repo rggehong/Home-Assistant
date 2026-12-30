@@ -3,7 +3,7 @@
   const pages = window.AdminPages ||= {};
   const operators={EQ:"等于",NE:"不等于",GT:"大于",GTE:"至少",LT:"小于",LTE:"最多",IN:"属于任一",NOT_IN:"不属于",BETWEEN:"介于"};
   const events={always:"始终",on_success:"成功时",on_failure:"失败时",on_partial:"部分成功时"};
-  const status={completed:"完成",success:"成功",ok:"成功",executed:"已执行",failed:"失败",running:"执行中",cancelled:"已取消",pending:"待执行",partial:"部分成功",partial_success:"部分成功",skipped:"跳过",exited:"已退出",waiting_delay:"等待延时",unconfirmed:"待确认",waiting:"等待中"};
+  const status={completed:"流程结束",success:"流程结束",ok:"已处理",confirmed:"已确认",executed:"已执行",failed:"失败",running:"执行中",cancelled:"已取消",pending:"待执行",partial:"部分失败",partial_success:"部分失败",skipped:"跳过",exited:"已退出",waiting_delay:"等待延时",unconfirmed:"未确认",waiting:"等待中"};
   const asList=o=>Object.entries(o).map(([value,label])=>({value,label}));
   const weekdays="一二三四五六日".split("").map((d,i)=>({value:i+1,label:"周"+d}));
   const references=(obj,key,id)=>!!obj&&typeof obj==="object"&&(obj[key]===id||Object.values(obj).some(x=>references(x,key,id)));
@@ -14,16 +14,18 @@
   // Bound to rendered nodes, not document. Only changes from user input update the draft.
   function planner(ctx,catalog){
     const {esc:e,toast,badge}=ctx, devices=catalog.devices||[], sources=catalog.condition_devices||devices;
-    let bindings=[],checks=[],paint,preview,busy=false;
+    let bindings=[],checks=[],paint,preview,busy=false,queued=false;
     const bind=fn=>bindings.push(fn)-1;
     const message=v=>e(window.AdminGrid.clean(v));
-    const result=s=>badge(status[s]||(s?"未知结果":"无记录"),["success","ok","completed","executed"].includes(s)?"green":s==="failed"?"red":["unconfirmed","partial_success","partial"].includes(s)?"amber":"gray");
+    const result=s=>badge(status[s]||(s?"未知结果":"无记录"),s==="confirmed"?"green":s==="failed"?"red":["unconfirmed","partial_success","partial"].includes(s)?"amber":"gray");
     function render(body,summary){
-      paint=()=>{
+      paint=(live=false)=>{
         if(!ctx.current())return;
+        if(live&&busy){queued=true;return}
         const scroll=[...ctx.root.querySelectorAll("[data-plan-scroll]")].map(n=>n.scrollTop);
         bindings=[];checks=[];
-        ctx.root.innerHTML='<div class="plan-root pc-stack">'+body()+'</div>';
+        if(live)window.AdminGrid.patch(ctx.root.querySelector(".plan-root"),body());
+        else ctx.root.innerHTML='<div class="plan-root pc-stack">'+body()+'</div>';
         ctx.root.querySelectorAll("[data-plan-scroll]").forEach((n,i)=>n.scrollTop=scroll[i]||0);
         ctx.root.querySelectorAll("[data-plan]").forEach(node=>{
           const cb=bindings[node.dataset.plan];
@@ -41,6 +43,7 @@
               if(busy){
                 busy=false;node.disabled=false;
                 if(ctx.current())ctx.root.querySelector(".plan-root")?.removeAttribute("inert");
+                if(queued){queued=false;paint(true)}
               }
             }
           };
@@ -76,7 +79,7 @@
     const check=(o,key,label,change)=>`<label class="plan-check"><input type="checkbox" name="${key}" ${o[key]?"checked":""} data-plan="${bind(n=>{o[key]=n.checked;change?.(n.checked);paint()})}">${e(label)}</label>`;
     const fields=(...items)=>'<div class="plan-fields">'+items.join("")+'</div>';
     const block=(title,body,buttons="")=>`<section class="pc-box"><div class="plan-head"><h2>${e(title)}</h2>${buttons}</div>${body}</section>`;
-    const row=(cells)=>`<tr>${cells.map(x=>`<td>${x}</td>`).join("")}</tr>`;
+    const row=(cells,id)=>`<tr${id==null?"":' data-sync="'+e(id)+'"'}>${cells.map(x=>`<td>${x}</td>`).join("")}</tr>`;
     const table=(labels,rows)=>`<div class="pc-scroll"><table><thead><tr>${labels.map(t=>`<th>${t}</th>`).join("")}</tr></thead>
       <tbody>${rows.join("")||`<tr><td colspan="${labels.length}" class="plan-empty">暂无符合条件的记录</td></tr>`}</tbody></table></div>`;
     function reorder(list,i,min=0){
@@ -167,16 +170,18 @@
       checks.forEach(check=>check());
       return true;
     };
-    return {bind,button,block,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,display,reorder,result,message,valid,props,known,linked,links,describe,paint:()=>paint()};
+    return {bind,button,block,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,display,reorder,result,message,valid,props,known,linked,links,describe,paint:()=>paint(),sync:()=>paint(true)};
   }
   window.pcPlanner={planner,matches,references,dt,url};
 
   pages.rules=async ctx=>{
-    const {get,send,root,go,esc:e,confirm,toast,panel,refresh,id,query}=ctx;
+    const {get,send,root,go,esc:e,confirm,toast,panel,id,query}=ctx;
     const api="/api/automations";
-    const [rules,cap]=await Promise.all([get(api),get(api+"/capabilities")]);
+    let [rules,cap]=await Promise.all([get(api),get(api+"/capabilities")]);
     if(!ctx.current())return;
-    const {bind,button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe:say,links,reorder,result,message,valid,props,paint,block}=planner(ctx,cap);
+    const {bind,button:b,table,row,input,number,fields,check,days,select,render,target,name,scene,notify,describe:say,links,reorder,result,message,valid,props,paint,block,sync}=planner(ctx,cap);
+    const progress=window.AdminGrid.jobs(ctx,["automation.*"]);
+    let reload;
     const device=query.get("device"), ids=new Set();
     const triggers={device_state:"状态变化",sensor_value:"传感数值",device_online:"设备上线",device_offline:"设备离线",time:"指定时间",schedule:"周期时间"};
     const actions={device_set_value:"设置属性",device_on:"开启设备",device_off:"关闭设备",device_set_mode:"设置模式",execute_scene:"执行场景",delay:"延时执行",condition:"条件分支",wait_until:"等待条件",action_group:"动作组",parallel:"并行执行",cancel_task:"取消延时",notify:"通知"};
@@ -189,8 +194,19 @@
           (exit.cancel_delayed_tasks?"，取消延时":"")+"，恢复："+((exit.actions||[]).map(say).join(" → ")||"无额外动作"):"");
     };
     async function trace(r){
-      const logs=await get(api+"/logs/list?limit=100&automation_id="+url(r.automation_id));
+      const path=api+"/logs/list?limit=100&automation_id="+url(r.automation_id);
+      const logs=await get(path);
       if(!ctx.current())return;
+      let off;
+      const box=panel("执行过程 · "+r.name,traceHtml(r,logs),{wide:true,onClose:()=>off?.()});
+      progress.panel(box);
+      off=ctx.live?.watch({events:["automation.*"],seconds:30,run:async({signal,events=[],initial})=>{
+        if(initial||!box.isConnected||events.length&&events.every(x=>x.resource_id&&x.resource_id!==r.automation_id))return;
+        const data=await ctx.live.read(path,{signal});
+        if(ctx.current()&&!signal.aborted&&box.isConnected)window.AdminGrid.patch(box,traceHtml(r,data));
+      }});
+    }
+    function traceHtml(r,logs){
       const stages={trigger:"触发",condition:"条件判断",manual_override:"手动接管",action:"执行动作",readback:"回读",notify:"通知",delay_create:"建立延时",delay_fire:"延时执行",delay_cancel:"取消延时",exit:"退出",error:"异常"};
       const batches=new Map();
       for(const x of logs){
@@ -199,18 +215,18 @@
         if(!batches.has(key))batches.set(key,[]);
         batches.get(key).push(x);
       }
-      panel("执行过程 · "+r.name,`<div class="pc-stack"><p class="pc-muted">最近 100 条阶段记录，按执行编号分组。无编号的记录单独显示，时间不用于推断归属。</p>
-        ${[...batches.values()].map((batch,i)=>`<details ${i?"":"open"}><summary>批次 ${i+1} · ${dt(batch[0].created_at)} · ${batch.length} 项
+      return `<div class="pc-stack">${progress.label(r.automation_id)}<p class="pc-muted">最近 100 条阶段记录，按执行编号分组。无编号的记录单独显示，时间不用于推断归属。</p>
+        ${[...batches.values()].map((batch,i)=>`<details data-sync="${e(batch[0].execution_id||batch[0].log_id||i)}" ${i?"":"open"}><summary>批次 ${i+1} · ${dt(batch[0].created_at)} · ${batch.length} 项
           ${batch.some(x=>x.status==="failed")?ctx.badge("有失败","red"):""}</summary>
           ${table(["时间","阶段","设备","状态","过程与原因"],batch.reverse().map(x=>row([dt(x.created_at),stages[x.phase]||"其他",e(x.device_id?name(x.device_id):"—"),
-          result(x.status),message(x.summary)+(x.detail?.confirmed===false?" · 未确认":"")])))} </details>`).join("")||"暂无执行记录"}</div>`,{wide:true});
+          result(x.status),message(x.summary)+(x.detail?.confirmed===false?" · 未确认":"")])))} </details>`).join("")||"暂无执行记录"}</div>`;
     }
     const mutate=async(path,body={},method="POST",question)=>{
       if(question&&!await confirm(question))return;
       const r=await send(path,body,method);
       if(!ctx.current())return;
       toast(path.endsWith("/run")?"执行返回："+(status[r.status]||"请核实执行记录"):"操作已提交");
-      refresh();
+      await reload();
     };
     async function simulate(r){
       const res=await send(urlFor(r)+"/simulate");
@@ -238,14 +254,16 @@
       return mutate(api+"/reorder",{ordered_ids:order});
     }
     if(!id){
-      const [summary,merges]=await Promise.all([get(api+"/status/summary"),get(api+"/merges")]);
+      let [summary,merges]=await Promise.all([get(api+"/status/summary"),get(api+"/merges")]);
       const filter={q:"",enabled:"all",category:"",source:device||"",risk:"all"};
       const lookup=(cap.devices||[]).map(d=>({value:d.device_id,label:d.name}));
       const labelFor=r=>[r.name,r.description,r.category,...lookup.filter(d=>matches(r,d.value)).map(d=>d.label)].join(" ").toLowerCase();
-      const searchable=rules.map(labelFor);
-      const categories=[{label:"全部分组",value:""},...Array.from(new Set(rules.map(r=>r.category||"通用")),label=>({value:label,label}))];
+      let searchable=rules.map(labelFor);
       const templates=(cap.semantics?.templates||[]).filter(t=>t.rule);
       function list(){
+        const groups=new Set(rules.map(r=>r.category||"通用"));
+        if(filter.category)groups.add(filter.category);
+        const categories=[{label:"全部分组",value:""},...Array.from(groups,label=>({value:label,label}))];
         const items=rules.filter(r=>matches(r,filter.source)&&(!filter.category||filter.category===(r.category||"通用"))&&(filter.enabled==="all"||r.enabled===(filter.enabled==="yes"))
           &&(filter.risk==="all"||(filter.risk==="conflict"?r.conflicts?.length:r.stats?.failed_count>0)));
         return block("规则管理",`<div class="pc-toolbar">${input(filter,"q","搜索规则","search",'placeholder="名称、分组或设备"')}${select(filter,"enabled","状态",{all:"全部状态",yes:"已启用",no:"已停用"})}
@@ -259,22 +277,22 @@
             `<input type="checkbox" data-rule-index="${i}" aria-label="选择 ${e(r.name)}" ${ids.has(r.automation_id)?"checked":""} data-plan="${bindId(r)}">`,
             `<strong>${e(r.name)}</strong><small>${e(r.category||"通用")} · 执行 ${e(String(r.stats?.run_count??"—"))} 次</small>`+
             (r.conflicts?.length?b(r.conflicts.length+" 项冲突",()=>panel("冲突提示",r.conflicts.map(message).join("<br>"))):""),
-            e(names(r)),e(String(r.priority??"—")),dt(r.last_triggered_at)+"<br>"+result(r.last_status),ctx.badge(r.enabled?"已启用":"已停用",r.enabled?"green":"gray"),
+            e(names(r)),e(String(r.priority??"—")),dt(r.last_triggered_at)+"<br>"+result(r.pending_tasks?.length?"waiting_delay":r.last_status)+progress.label(r.automation_id),ctx.badge(r.enabled?"已启用":"已停用",r.enabled?"green":"gray"),
             '<div class="plan-ops">'+b("编辑",()=>go("rules/"+url(r.automation_id)))+b("模拟",()=>simulate(r))+b(r.enabled?"停用":"启用",()=>mutate(path,{enabled:!r.enabled},"PUT",r.enabled?"停用此规则并取消其延时任务？":"启用此自动化规则？"))
-            +b("更多",()=>{extra=extra===r?null:r;paint()})+"</div>"+
-            (extra===r?'<div class="plan-ops">'+b("立即执行",()=>mutate(path+"/run",{},"POST","将绕过触发与附加条件，实际执行「"+r.name+"」。是否继续？"),"danger")
+            +b("更多",()=>{extra=extra===r.automation_id?null:r.automation_id;paint()})+"</div>"+
+            (extra===r.automation_id?'<div class="plan-ops">'+b("立即执行",()=>mutate(path+"/run",{},"POST","将绕过触发与附加条件，实际执行「"+r.name+"」。是否继续？"),"danger")
               +b("复制",()=>mutate(path+"/duplicate"))+b("上移",()=>order(i,-1),"",!i||rules[i-1].priority!==r.priority)+b("下移",()=>order(i,1),"",i===rules.length-1||rules[i+1].priority!==r.priority)
               +b("关联",()=>panel("规则关联",`<div class="pc-stack"><p>${e(preview(r))}</p><h3>关联设备</h3>${links(r)}
                 <h3>规则关系</h3><p>${(r.relationships||[]).map(x=>message(x.message)).join("<br>")||"无关联规则"}</p></div>`,{wide:true}))
               +b("执行过程",()=>trace(r))
               +b("删除",()=>mutate(path,{},"DELETE","永久删除此规则并取消延时任务？"),"danger")+"</div>":"")
-          ]);
+          ],r.automation_id);
         }))}</div>`,`<small>共 ${rules.length} 条 · 启用 ${rules.filter(r=>r.enabled).length} 条 · 延时中 ${(summary.pending_tasks||[]).length} 项</small>`+b("新建规则",()=>go("rules/new"+(filter.source?"?device="+url(filter.source):"")),"primary"))+
           (templates.length?block("规则模板",'<div class="plan-ops">'+templates.map(t=>b(t.name,()=>go("rules/new?template="+url(t.id)))).join("")+"</div>"):"")+
           block("待处理延时",table(["关联规则","设备","计划时间","操作"],(summary.pending_tasks||[]).filter(t=>matches(t,filter.source)).map(t=>{
             const prefix=api+"/tasks/"+url(t.task_id);
             return row([e(rules.find(r=>r.automation_id===t.automation_id)?.name||"—"),e(name(t.device_id)),dt(t.scheduled_at),
-              b("延长 5 分钟",()=>mutate(prefix+"/extend",{extend_seconds:300},"POST","延长 5 分钟？"))+b("取消",()=>mutate(prefix+"/cancel",{},"POST","取消该延时任务？"),"danger")]);
+              b("延长 5 分钟",()=>mutate(prefix+"/extend",{extend_seconds:300},"POST","延长 5 分钟？"))+b("取消",()=>mutate(prefix+"/cancel",{},"POST","取消该延时任务？"),"danger")],t.task_id);
           })))+
           (merges.length?block("已合并规则",table(["名称","合并时间","操作"],merges.map(m=>row([e(m.merged_rule_name),dt(m.created_at),b("撤销合并",()=>mutate(api+"/merge/"+url(m.merge_id)+"/revert",{},"POST","恢复原规则启用状态，删除合并规则？"))])))):"");
       }
@@ -292,11 +310,30 @@
         grid.querySelector("[data-no-match]")?.remove();
         if(boxes.length&&!boxes.some(n=>!n.closest("tr").hidden))grid.insertAdjacentHTML("beforeend",'<div class="pc-empty" data-no-match>无匹配规则</div>');
       });
+      reload=progress.watch(async(read,current,events)=>{
+        const structure=!events.length||events.some(x=>!/^automation\.(log|finished)$/.test(x.event_type));
+        const next=await Promise.all([read(api),read(api+"/status/summary"),structure?read(api+"/merges"):merges]);
+        if(!current()||JSON.stringify(next)===JSON.stringify([rules,summary,merges]))return;
+        [rules,summary,merges]=next;
+        searchable=rules.map(labelFor);
+        sync();
+      });
       return;
     }
 
     const existing=id==="new"?null:rules.find(r=>r.automation_id===id);
     if(id!=="new"&&!existing)throw Error("规则不存在");
+    let conflict="",last=existing;
+    const remote=()=>existing?progress.label(id)+(conflict?e(conflict):"线上最近状态："+result(last.pending_tasks?.length?"waiting_delay":last.last_status)):"";
+    progress.watch(async(read,current)=>{
+      const rows=await read(api);
+      if(!current())return;
+      rules=rows;
+      if(!existing)return;
+      last=rules.find(r=>r.automation_id===id);
+      conflict=!last?"规则已删除，草稿已保留":last.version!==existing.version||last.enabled!==existing.enabled?"规则已在其他页面更新，草稿已保留，请重新核对":"";
+      window.AdminGrid.patch(root.querySelector("[data-remote]"),remote());
+    });
     const blankTrigger=()=>({type:"device_state",device_id:device||null,operator:"EQ",on_enter_only:true});
     const newAction=type=>({type,device_id:type.startsWith("device_")?device:null});
     const template=id==="new"?(cap.semantics?.templates||[]).find(t=>t.id===query.get("template")):null;
@@ -390,6 +427,7 @@
       Object.values(o).forEach(child=>prepare(child,rootCondition));
     }
     async function validate(save){
+      if(save&&conflict)return toast(conflict,true);
       if(!valid())return;
       if(!draft.name.trim()||!draft.triggers.length||!draft.actions.length)return toast("请填写规则名称、触发来源和动作",true);
       const payload=structuredClone(Object.fromEntries(["name","enabled","description","priority","category","triggers","actions","conditions","exit_conditions","execution_policy"].map(k=>[k,draft[k]])));
@@ -403,6 +441,7 @@
       report.dataset.risk=res.errors.length?"error":msgs.length?"warn":"clear";
       report.scrollIntoView({block:"nearest"});
       if(!save||!res.valid)return;
+      if(conflict)return toast(conflict,true);
       if(!await confirm((msgs.length?msgs.join("；")+"。":"")+(draft.enabled?"保存并启用规则？设备可能按条件执行。":"保存为停用规则？")))return;
       await send(existing?urlFor(existing):api,payload,existing?"PUT":"POST");
       if(ctx.current()){toast("规则已保存");go("rules")}
@@ -458,7 +497,7 @@
             (exit.enabled?fields(check(exit,"verify_real_state","复核设备状态"),check(exit,"cancel_delayed_tasks","取消延时"))+triggerRows(exit.triggers)+optionalCondition(exit,"conditions")+actionRows(exit.actions,"恢复步骤"):""))}
         </div>
         <div data-plan-scroll class="pc-stack">
-          ${block("规则预览",'<p id="rulePreview"></p><div id="ruleCheck" role="status"></div>')}
+          ${block("规则预览",'<p id="rulePreview"></p><div id="ruleCheck" role="status"></div><div data-remote>'+remote()+'</div>')}
           ${block("当前节点参数",'<div id="ruleFocus"></div>')}
           ${block("执行策略",fields(number(policy,"cooldown_seconds","冷却秒数",0,3600),number(policy,"timeout_seconds","超时秒数",3,120),
             number(policy,"max_retries","重试次数",0,3),select(policy,"overlap_policy","并发策略",{ignore:"忽略",restart:"重新开始"}))+

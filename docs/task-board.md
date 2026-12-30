@@ -1,5 +1,7 @@
 # SmartHome Platform 双智能体任务看板 (`docs/task-board.md`)
 
+PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。
+
 ## 2026-12-30 · PC-10～13 发布复核
 
 发布分支 codex/pc13-release-safety 在 e37ee5d 上补充关断保护、遮蔽和延期授权防护，断网 Linux Python 446、Node 87 通过。以下为开发阶段基线；发布状态以生产 HEAD 与服务核验为准。

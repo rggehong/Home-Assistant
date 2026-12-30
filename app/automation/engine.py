@@ -19,6 +19,7 @@ from app.automation.store import AutomationStore
 from app.automation.validator import validate_rule_integrity
 from app.domain.scene_result import scene_result
 from app.control_context import control_context
+from app.realtime import emit
 from app.core.logging import get_logger
 
 logger = get_logger("automation.engine")
@@ -307,6 +308,7 @@ class AutomationEngine:
                 final_status = "failed" if ctx["had_failure"] else ("waiting_delay" if ctx["had_delay"] else "completed")
                 self.store.finish_execution(exec_id, final_status, owned_resources=ctx["owned_resources"])
                 self.store.record_rule_run(aid, "failed" if ctx["had_failure"] else "ok")
+                self._report_result(ctx, final_status)
                 return {
                     "automation_id": aid,
                     "execution_id": exec_id,
@@ -316,6 +318,7 @@ class AutomationEngine:
             except Exception as exc:
                 self.store.finish_execution(exec_id, "failed", error_message=str(exc))
                 self.store.record_rule_run(aid, "failed")
+                self._report_result(ctx, "failed")
                 self.store.add_log(
                     automation_id=aid,
                     automation_name=name,
@@ -342,6 +345,20 @@ class AutomationEngine:
             if did not in self._device_states:
                 self._device_states[did] = await read_device_state(did, self._main)
 
+    @staticmethod
+    def _report_result(ctx: dict[str, Any], status: str) -> None:
+        # Execution state and device confirmation are different. Do not alter
+        # persisted outcomes, ownership, trigger policies or retry behaviour.
+        aid = ctx["rule"]["automation_id"]
+        if status in ("completed", "exited"):
+            if ctx["had_delay"]:
+                status = "waiting_delay"
+            elif ctx.get("unconfirmed"):
+                status = "unconfirmed"
+            elif ctx.get("device_receipt") and status == "completed":
+                status = "confirmed"
+        emit("automation.finished", aid, automation_id=aid, status=status)
+
     async def _run_action_list(self, actions: list[dict[str, Any]], ctx: dict[str, Any]) -> None:
         rule = ctx["rule"]
         aid = rule["automation_id"]
@@ -356,6 +373,9 @@ class AutomationEngine:
 
         for act in actions:
             atype = act.get("type")
+            ctx["step"] = ctx.get("step", 0) + 1
+            emit("automation.step", aid, automation_id=aid, step=ctx["step"], action=atype,
+                 status="waiting_state" if atype == "wait_until" else "running")
             # These side effects do not pass through DeviceExecutor. Re-evaluate
             # each one after a delay, without suppressing a later protective off.
             if atype in {"notify", "cancel_task", "delay"} and not executable("automation", aid, act):
@@ -525,6 +545,10 @@ class AutomationEngine:
                         outcome = scene_result(res)
                         if not outcome.ok:
                             ctx["had_failure"] = True
+                        elif not outcome.confirmed or ("ok_count" in res and not all(
+                            r.get("confirmed") is True for r in res["results"]
+                        )):
+                            ctx["unconfirmed"] = True
                         receipt = outcome.error or ("已确认" if outcome.confirmed else "已执行，未全部确认")
                         self.store.add_log(
                             automation_id=aid,
@@ -633,6 +657,9 @@ class AutomationEngine:
                     self._device_states[dev_id] = {**(self._device_states.get(dev_id) or {}), **res["state"]}
 
                 if res.get("ok"):
+                    ctx["device_receipt"] = True
+                    if res.get("confirmed") is not True:
+                        ctx["unconfirmed"] = True
                     if act.get("claim_ownership") and policy.get("ownership_tracking", True):
                         self.store.claim_ownership(
                             rk, automation_id=aid, execution_id=exec_id, execution_version=exec_ver
@@ -752,6 +779,7 @@ class AutomationEngine:
                 await self._run_action_list(exit_cfg.get("actions") or [], ctx)
             status = "failed" if ctx["had_failure"] else "exited"
             self.store.finish_execution(exec_id, status)
+            self._report_result(ctx, status)
             self.store.add_log(
                 automation_id=aid,
                 automation_name=name,
@@ -800,10 +828,12 @@ class AutomationEngine:
         rule = self.store.get_rule(task["automation_id"])
         if not rule or not rule.get("enabled"):
             self.store.mark_task_status(task_id, "cancelled", cancel_reason="规则已禁用或删除")
+            emit("automation.finished", task["automation_id"], automation_id=task["automation_id"], status="cancelled")
             return {"task_id": task_id, "status": "cancelled", "reason": "rule_disabled"}
 
         if int(rule.get("version") or 1) != int(task["execution_version"]):
             self.store.mark_task_status(task_id, "cancelled", cancel_reason="规则已更新，旧版本任务作废")
+            emit("automation.finished", task["automation_id"], automation_id=task["automation_id"], status="cancelled")
             return {"task_id": task_id, "status": "cancelled", "reason": "version_mismatch"}
 
         # Atomic claim so duplicate timers cannot double-execute
@@ -820,6 +850,7 @@ class AutomationEngine:
             owner = self.store.get_ownership(rk)
             if owner and owner.get("owner_type") == "manual":
                 self.store.mark_task_status(task_id, "cancelled", cancel_reason="已被用户手动覆盖")
+                emit("automation.finished", aid, automation_id=aid, status="cancelled")
                 self.store.add_log(
                     automation_id=aid,
                     automation_name=name,
@@ -832,6 +863,7 @@ class AutomationEngine:
                 return {"task_id": task_id, "status": "cancelled", "reason": "manual_override"}
 
         follow_actions = (task.get("action") or {}).get("actions") or []
+        emit("automation.started", aid, automation_id=aid, status="running", action="delay_fire")
         ctx = {
             "rule": rule,
             "execution_id": task["execution_id"],
@@ -848,6 +880,7 @@ class AutomationEngine:
             final_st = "failed" if ctx["had_failure"] else "completed"
             self.store.mark_task_status(task_id, final_st)
             self.store.finish_execution(task["execution_id"], final_st)
+            self._report_result(ctx, final_st)
             self.store.add_log(
                 automation_id=aid,
                 automation_name=name,
@@ -860,6 +893,7 @@ class AutomationEngine:
             return {"task_id": task_id, "status": final_st}
         except Exception as exc:
             self.store.mark_task_status(task_id, "failed", cancel_reason=str(exc))
+            self._report_result(ctx, "failed")
             return {"task_id": task_id, "status": "failed", "error": str(exc)}
 
     def cancel_delayed_task(self, task_id: str, reason: str = "手动取消") -> bool:

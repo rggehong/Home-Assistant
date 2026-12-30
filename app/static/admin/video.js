@@ -19,8 +19,31 @@
     ctx.root.innerHTML="<div class='pc-box pc-muted'>当前账号未获此项视频权限。</div>";
     return true;
   }
-  const privacyUnknown = c => c.cloud_linked && c.capabilities?.privacy_mask===true && typeof c.privacy_mask!=="boolean";
+  const privacyUnknown = c => c.privacyInvalidated===true||
+    c.cloud_linked && c.capabilities?.privacy_mask===true && typeof c.privacy_mask!=="boolean";
   const blocked = c => c.privacy_mask === true || c.pendingPrivacy === true || privacyUnknown(c);
+  const text=(el,value)=>{if(el&&el.textContent!==value)el.textContent=value};
+  function watchCameras(ctx,cameras,before,patch){
+    if(!ctx.live)return new Map();
+    const entries=new Map(cameras.map(c=>["ezviz:"+c.id,c]));
+    return window.AdminDeviceFeed.feed(ctx,[...entries.keys()],changes=>{
+      for(const [id,sample] of changes){
+        if(sample.quality==="cached")continue;
+        const c=entries.get(id),prior=before?.devices?.[id];
+        // A direct user request can be fresher than the snapshot already on
+        // hand when it started. Never lower a privacy barrier from that copy.
+        if(prior&&before.stream_id===ctx.live.snapshot?.()?.stream_id&&sample.revision<=prior.revision&&
+          prior.quality===sample.quality&&sample.state?.privacy_mask!==true&&sample.state?.privacy_mask!==null)continue;
+        const update=window.AdminDeviceFeed.merge(id,c,sample);
+        if(Object.hasOwn(sample.state||{},"privacy_mask"))update.privacyInvalidated=typeof update.privacy_mask!=="boolean";
+        if(update.privacy_mask===true)update.pendingPrivacy=false;
+        if(!Object.keys(update).some(k=>k!=="observed_at"&&update[k]!==c[k]))continue;
+        const wasBlocked=blocked(c),wasOnline=c.online;
+        Object.assign(c,update);
+        patch(c,wasBlocked,wasOnline);
+      }
+    });
+  }
   const cameraSwitches = [["privacy_mask","隐私遮蔽","privacy"],["defence","布防","defence"],["indicator_light","指示灯","indicator-light"]];
   function supportsDirection(c,dir){
     const caps=c.capabilities||{};
@@ -64,6 +87,7 @@
     const can = key=>permitted(ctx,key);
     const operation = {sound:"audio",capture:"capture",privacy:"privacy",defence:"settings","indicator-light":"settings",
       settings:"settings",add:"ptz",remove:"ptz",rename:"ptz",move:"ptz"};
+    const atStart=ctx.live?.snapshot?.();
     const [state,catalog] = await Promise.all([get(api),ctx.catalog().catch(()=>[])]);
     if (!current()) return;
     const cams = state.cameras || [];
@@ -74,7 +98,7 @@
     if (!cams.length) {root.innerHTML=missing;return}
     const find = id => cams.find(c=>c.id===id);
     const initial = find(cameraId(ctx)) || cams[0];
-    let active=0, layout=1, sound=null, movement=null, speed=1, writing=false;
+    let active=0, layout=1, sound=null, movement=null, speed=1, writing=false,settingsBox=null;
     const slots = [], diagnostics=[];
     function log(event){
       diagnostics.push(new Date().toLocaleTimeString("zh-CN")+" "+event);
@@ -137,12 +161,12 @@
     }
     function flags(s){
       const c=s.cam;
-      s.frame.querySelector(".vc-flags")?.remove();
       if(!c)return;
-      const node=document.createElement("span");
-      node.className="vc-flags";
-      node.textContent=[c.defence===true?"布防中":"",c.sd_card_ok===false?"未检测到存储卡":""].filter(Boolean).join(" · ");
-      if(node.textContent)s.frame.append(node);
+      const value=[c.defence===true?"布防中":"",c.sd_card_ok===false?"未检测到存储卡":""].filter(Boolean).join(" · ");
+      let node=s.frame.querySelector(".vc-flags");
+      if(!value){node?.remove();return}
+      if(!node){node=document.createElement("span");node.className="vc-flags";s.frame.append(node)}
+      text(node,value);
     }
     function poster(s,error=""){
       const c=s.cam;
@@ -266,7 +290,7 @@
       controls.innerHTML=`<div class="vc-head"><h2>${esc(c.name)}</h2>${online(ctx,c)}</div>
         <div class="vc-details"><span>云端 · ${c.cloud_linked?yes(c.cloud_online,"在线","离线"):"未关联"}</span>${can("settings")?button("settings","设备设置"):""}</div>
         ${rows.join("")}
-        ${c.pendingPrivacy||privacyUnknown(c)?button("verify","重新核实隐私状态","",writing):""}
+        <div data-verify ${c.pendingPrivacy||privacyUnknown(c)?"":"hidden"}>${button("verify","重新核实隐私状态","",writing)}</div>
         ${ptz?`<div class="vc-section"><div class="vc-head"><h3>云台控制</h3><select aria-label="转动速度" class="vc-speed">
           ${["低速","中速","高速"].map((t,i)=>`<option value="${i}" ${speed===i?"selected":""}>${t}</option>`).join("")}</select></div>
           <div class="vc-dial">${dial.map(([dir,label,angle])=>`<button type="button" aria-label="${label}" data-dir="${dir}" ${dir!=="stop"&&(writing||!supportsDirection(c,dir))?"disabled":""}>${dir==="stop"?"<i></i>":`<svg style="transform:rotate(${angle}deg)" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>`}</button>`).join("")}</div>
@@ -381,12 +405,18 @@
       if(document.fullscreenElement===stage)document.exitFullscreen().catch(()=>{});
     });
     async function readback(c){
+      const started=new Map(cursors);
       const data=await get(api+"?force=1");
       if(!current())return;
       for(const latest of data.cameras||[]){
         const prev=find(latest.id);
         if(!prev)continue;
-        Object.assign(prev,latest);
+        const id="ezviz:"+prev.id;
+        if(started.get(id)!==cursors.get(id)){
+          if(latest.privacy_mask!==true)continue;
+          prev.privacy_mask=true;
+        }else Object.assign(prev,latest);
+        if(typeof latest.privacy_mask==="boolean")prev.privacyInvalidated=false;
         if(typeof latest.privacy_mask==="boolean"&&(!prev.pendingPrivacy||latest.privacy_mask===true))prev.pendingPrivacy=false;
         const s=slots.find(s=>s.cam===prev);
         if(s&&(blocked(prev)||!s.img&&!s.retry||!canPlay(prev))){halt(s);poster(s)}
@@ -394,7 +424,7 @@
       }
       const result=data.cameras?.find(x=>x.id===c.id);
       if(!result)throw new Error();
-      return result;
+      return c;
     }
     async function commit(c,path,body,method="POST"){
       if(writing||!current()||cam()!==c)return;
@@ -458,6 +488,7 @@
         ${allowTemplates?'<h3>安防自动化模板</h3><div class="vc-templates">正在读取…</div>':""}
         <details><summary>播放器诊断</summary><pre></pre>${button("copy","复制诊断")}</details>
         </div>`,{wide:true});
+      settingsBox={c,box};
       const log=box.querySelector("pre");
       const stats=box.querySelector(".vc-stats");
       stats.ontoggle=async()=>{
@@ -567,7 +598,7 @@
         const [field,name]={privacy:["privacy_mask","隐私遮蔽"],defence:["defence","布防"],"indicator-light":["indicator_light","指示灯"]}[op];
         if(writing||typeof c[field]!=="boolean"||c.pendingPrivacy||!c.cloud_linked||!c.capabilities?.[field])return;
         const enabled=!c[field];
-        if(!await ctx.confirm("确认"+(enabled?"开启":"关闭")+"「"+c.name+"」的"+name+"？")||!current()||cam()!==c)return;
+        if(!await ctx.confirm("确认"+(enabled?"开启":"关闭")+"「"+c.name+"」的"+name+"？")||!current()||cam()!==c||c[field]!==!enabled)return;
         if(op==="privacy"){
           stopMove();halt(s);c.pendingPrivacy=enabled;poster(s);sync();
         }
@@ -581,6 +612,60 @@
     assign(0,initial);
     const preferred=Number(ctx.query.get("layout"));
     resize([2,4].includes(preferred)?preferred:1);
+    // Passive updates never enter play(), sync(), stream probes, layout or
+    // metadata fetches. Keep the active image, audio, PTZ selection and panel.
+    const cursors=watchCameras(ctx,cams,atStart,(c,wasBlocked,wasOnline)=>{
+      const s=slots.find(x=>x.cam===c);
+      const privacy=blocked(c);
+      if(movement?.c===c&&(privacy||c.cloud_online===false))stopMove();
+      if(s){
+        if(!canPlay(c)&&(s.img||s.retry)){
+          halt(s);s.info=null;poster(s);
+          if(s===slot())q(".vc-info").replaceChildren();
+        }else if(!s.img&&!s.retry&&(wasBlocked!==privacy||wasOnline!==c.online))poster(s);
+        else flags(s);
+      }
+      function badge(node){
+        if(!node)return;
+        const label=yes(c.online,"在线","离线");
+        if(node.textContent===label)return;
+        text(node,label);
+        node.className="pc-badge "+(c.online===true?"green":c.online===false?"red":"gray");
+      }
+      const treeRow=[...root.querySelectorAll("[data-v=choose]")].find(x=>x.dataset.value===c.id);
+      badge(treeRow?.querySelector(".pc-badge"));
+      if(settingsBox?.c===c&&settingsBox.box.isConnected){
+        const mirror=settingsBox.box.querySelector("[data-v=mirror]");
+        if(mirror)mirror.disabled=privacy;
+        const values=settingsBox.box.querySelectorAll(".pc-split strong");
+        text(values[3],yes(c.sd_card_ok,"已检测","未检测"));
+        text(values[4],yes(c.cloud_storage_active,"已开通","未开通"));
+      }
+      if(!s||s!==slot())return;
+      badge(controls.querySelector(".vc-head .pc-badge"));
+      text(controls.querySelector(".vc-details span"),"云端 · "+(c.cloud_linked?yes(c.cloud_online,"在线","离线"):"未关联"));
+      const update=(op,disabled,label)=>{
+        const btn=q(`[data-v="${op}"]`);
+        if(!btn)return;
+        if(btn.disabled!==disabled)btn.disabled=disabled;
+        if(label)text(btn,label);
+        return btn;
+      };
+      update("play",!canPlay(c),s.retry?"取消重连":s.img?"停止":"播放");
+      update("sound",!s.img||!c.capabilities?.audio_listen||s.info?.has_audio===false,sound?"静音":"监听");
+      update("zoom",!s.img,s.zoom?"还原":"放大");
+      update("capture",writing||!canCapture(c));
+      for(const [key,,op] of cameraSwitches){
+        const btn=update(op,writing||typeof c[key]!=="boolean"||!!c.pendingPrivacy,
+          key==="privacy_mask"&&c.pendingPrivacy?"待确认":yes(c[key]));
+        btn?.classList.toggle("vc-active",c[key]===true);
+      }
+      controls.querySelector("[data-verify]").hidden=!(c.pendingPrivacy||privacyUnknown(c));
+      for(const b of controls.querySelectorAll("[data-dir]:not([data-dir=stop])"))b.disabled=writing||!supportsDirection(c,b.dataset.dir);
+      for(const b of controls.querySelectorAll("[data-v=move],[data-v=add]"))b.disabled=privacy;
+      if(!movement||privacy)motionStatus(c,privacy?"隐私保护中":c.cloud_online===false?"云端离线":
+        !c.capabilities?.ptz_left_right&&!c.capabilities?.ptz_top_bottom&&!c.capabilities?.zoom?"转动方向未确认":"按住操作，松开停止");
+    });
   };
 
   let decoder;
@@ -598,6 +683,7 @@
   pages.playback = async ctx => {
     if(denied(ctx,"playback"))return;
     const {root,current,on,get,send}=ctx;
+    const atStart=ctx.live?.snapshot?.();
     const {cameras=[]}=await get(api);
     if(!current())return;
     if(!cameras.length){root.innerHTML=missing;return}
@@ -620,6 +706,9 @@
     const select=form.querySelector(".vc-choose"), submit=form.querySelector("button");
     const source=form.elements.source, message=root.querySelector("[role=status]");
     if(cameras.some(c=>c.id===cameraId(ctx)))select.value=cameraId(ctx);
+    else select.value=cameras.find(c=>!blocked(c))?.id||cameras[0].id;
+    const selected=()=>cameras.find(c=>c.id===select.value);
+    const deniedReplay=()=>!selected()?.cloud_linked||!source.value||blocked(selected());
     let seq=0,hls=null;
     function detach(){
       if(hls){const old=hls;hls=null;old.destroy()}
@@ -631,13 +720,13 @@
       const c=cameras.find(x=>x.id===select.value);
       source.innerHTML=options([...(c.sd_card_ok===true&&c.capabilities?.local_playback!==false?[["local","本地存储卡"]]:[]),
         ...(c.cloud_storage_active===true&&c.capabilities?.cloud_playback!==false?[["cloud","萤石云存储"]]:[])]);
-      submit.disabled=!source.value||!c.cloud_linked;
-      message.textContent=submit.disabled?"尚未确认可用的摄像头存储或云端绑定":"请选择时间范围查询录像";
+      submit.disabled=deniedReplay();
+      message.textContent=blocked(c)?"隐私保护中，已暂停回放":submit.disabled?"尚未确认可用的摄像头存储或云端绑定":"请选择时间范围查询录像";
     }
     on(select,"change",reset);
     on(form,"submit",async e=>{
       e.preventDefault();
-      if(submit.disabled||!permitted(ctx,"playback")||document.hidden)return;
+      if(submit.disabled||deniedReplay()||!permitted(ctx,"playback")||document.hidden)return;
       const start=form.elements.start.value,end=form.elements.end.value;
       if(!start||start>=end){message.textContent="结束时间须晚于开始时间";return}
       const token=++seq;
@@ -690,7 +779,7 @@
           player.attachMedia(video);
         }
       }catch{if(current()&&token===seq){detach();message.textContent="回放查询失败，请核对录像时段及存储状态"}}
-      finally{if(current()&&token===seq)submit.disabled=false}
+      finally{if(current()&&token===seq)submit.disabled=deniedReplay()}
     });
     ctx.cleanup(()=>{seq++;detach()});
     on(window,"pagehide",reset);
@@ -700,10 +789,16 @@
     on(form,"input",e=>{
       if(e.target===select)return;
       seq++;detach();
-      submit.disabled=!source.value||!cameras.find(x=>x.id===select.value)?.cloud_linked;
+      submit.disabled=deniedReplay();
       if(!submit.disabled)message.textContent="请选择时间范围查询录像";
     });
     reset();
+    watchCameras(ctx,cameras,atStart,(c,wasBlocked)=>{
+      if(c!==selected()||blocked(c)===wasBlocked)return;
+      if(blocked(c)){seq++;detach()}
+      submit.disabled=deniedReplay();
+      message.textContent=blocked(c)?"隐私保护中，已暂停回放":"请重新查询录像";
+    });
   };
 
   const captureImage = cap => api+"/captures/"+encode(cap.id)+"/image";
@@ -755,7 +850,7 @@
       const select=root.querySelector(".vc-choose"), search=root.querySelector("input");
       const filter=root.querySelector(".vc-read"),holder=root.querySelector(".vc-archive");
       if(cameras.some(x=>x.id===cameraId(ctx)))select.value=cameraId(ctx);
-      let token=0, page=0, items=[], filtered=[];
+      let token=0, page=0, items=[], filtered=[],loading=false,writing=false;
       const size=gallery?12:10;
       function render(){
         const keyword=search.value.trim().toLowerCase();
@@ -769,31 +864,46 @@
         root.querySelector("[data-v=before]").disabled=!page;
         root.querySelector("[data-v=after]").disabled=page===max;
         if(!slice.length){holder.innerHTML='<div class="pc-empty">暂无匹配记录</div>';return}
-        if(gallery){
-          holder.innerHTML=`<div class="vc-thumbs">${slice.map((item,i)=>`<div>
-            <button type="button" data-v="view" data-value="${index(i)}">
+        if(!holder.firstElementChild||holder.querySelector(".pc-empty"))holder.innerHTML=gallery?
+          '<div class="vc-thumbs"></div>':'<div class="pc-scroll"><table><thead><tr><th>时间（北京）</th><th>摄像头</th><th>事件内容</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table></div>';
+        const body=holder.querySelector(gallery?".vc-thumbs":"tbody");
+        const rows=new Map([...body.children].map(node=>[node.dataset.item,node]));
+        for(const [id,node] of rows)if(!slice.some(x=>String(x.id)===id))node.remove();
+        slice.forEach((item,i)=>{
+          let node=rows.get(String(item.id));
+          if(!node){
+            node=document.createElement(gallery?"div":"tr");node.dataset.item=item.id;
+            if(gallery)node.innerHTML=`<button type="button" data-v="view">
               <img src="${esc(captureImage(item))}" alt="${esc(item.camera_name)}" loading="lazy"></button>
-            <div><span><b>${esc(item.camera_name)}</b><small>${esc(fmt(item.created_at))}</small></span>
-            ${button("delete","删除",index(i))}</div></div>`).join("")}</div>`;
-        }else{
-          holder.innerHTML=`<div class="pc-scroll"><table><thead><tr><th>时间（北京）</th><th>摄像头</th><th>事件内容</th><th>状态</th><th>操作</th></tr></thead>
-            <tbody>${slice.map((item,i)=>`<tr><td>${esc(fmt(item.occurred_at))}</td><td>${esc(item.camera_name)}</td>
-              <td>${esc(item.summary||"设备事件")}</td><td>${item.acknowledged?ctx.badge("已读"):ctx.badge("未读",item.severity==="warning"?"amber":"blue")}</td>
-              <td>${item.acknowledged?"—":button("ack","标为已读",index(i))}</td></tr>`).join("")}</tbody></table></div>`;
-        }
+              <div><span><b>${esc(item.camera_name)}</b><small>${esc(fmt(item.created_at))}</small></span>${button("delete","删除",index(i))}</div>`;
+          }
+          if(!gallery){
+            const value=`<td>${esc(fmt(item.occurred_at))}</td><td>${esc(item.camera_name)}</td><td>${esc(item.summary||"设备事件")}</td>
+              <td>${item.acknowledged?ctx.badge("已读"):ctx.badge("未读",item.severity==="warning"?"amber":"blue")}</td>
+              <td>${item.acknowledged?"—":button("ack","标为已读")}</td>`;
+            if(node.view!==value){node.innerHTML=value;node.view=value}
+          }
+          for(const b of node.querySelectorAll("[data-v]"))if(b.dataset.value!==String(index(i)))b.dataset.value=index(i);
+          if(body.children[i]!==node)body.insertBefore(node,body.children[i]||null);
+        });
       }
-      async function load(sync=false){
+      async function load(sync=false,passive=false,signal){
+        if(!current()||signal?.aborted||passive&&(loading||writing))return;
+        loading=true;
         const n=++token;
         const params=new URLSearchParams({limit:String(limit)});
         if(select.value)params.set("camera_id",select.value);
         if(sync)params.set("sync","1");
-        items=[];render();
-        holder.textContent="正在读取…";
+        if(!passive){items=[];render();holder.textContent="正在读取…"}
         try{
           const data=await get(api+"/"+type+"?"+params);
-          if(!current()||n!==token)return;
-          items=data[type]||[];render();
-        }catch{if(current()&&n===token)holder.textContent="读取失败，请刷新页面"}
+          if(!current()||n!==token||signal?.aborted||passive&&writing)return;
+          const next=data[type];
+          if(!Array.isArray(next))throw Error();
+          if(passive&&JSON.stringify(items)===JSON.stringify(next))return;
+          items=next;render();
+        }catch{if(!passive&&current()&&n===token)holder.textContent="读取失败，请刷新页面"}
+        finally{if(n===token)loading=false}
       }
       on(select,"change",()=>{page=0;load()});
       on(search,"input",()=>{page=0;render()});
@@ -803,7 +913,8 @@
         if(op==="before"||op==="after"){page+=op==="before"?-1:1;render();return}
         if(op==="view"){viewer(ctx,filtered,Number(v));return}
         const id=filtered[Number(v)]?.id;
-        b.disabled=true;
+        if(writing)return;
+        writing=true;b.disabled=true;
         try{
           if(op==="sync"){await load(true);return}
           if(op==="delete"&&id){
@@ -815,9 +926,15 @@
           }else if(op==="ack"&&id)await send(api+"/events/ack",{event_id:id});
           else return;
           if(current()){toast("记录已更新");await load()}
-        }finally{b.disabled=false}
+        }finally{writing=false;b.disabled=false}
       });
       await load();
+      // These two list endpoints read the local store. Cloud alarm sync
+      // (sync=1) and all camera controls remain explicit user actions.
+      if(current())ctx.live?.watch({events:["device.*"],seconds:30,run:({initial,events,signal})=>{
+        if(initial||events?.length&&!events.some(e=>String(e.resource_id).startsWith("ezviz:")))return;
+        return load(false,true,signal);
+      }});
     };
   }
   pages.gallery=archive(true);

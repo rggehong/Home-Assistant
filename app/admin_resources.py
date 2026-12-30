@@ -158,6 +158,8 @@ def overview():
     if container.registry:
         connectivity.update({"ac:" + d["id"]: d["online"] for d in container.registry.cached()
                              if isinstance(d.get("online"), bool)})
+    from app.realtime import snapshot
+    samples = snapshot(lambda key: key in devices)["devices"]
     brands = dict(gree=dict(id="gree", name="格力", alias=aliases.get("gree", ""), setup="discovery",
                             authorization="not_required", token_status="not_required"))
     for did, item in devices.items():
@@ -169,19 +171,26 @@ def overview():
                                authorization=authorization, token_status=token_status)
         brand = brands[bid]
         adapter = container.adapter_registry.resolve(did)
-        state = {True: "online", False: "offline"}.get(connectivity.get(did), "unknown")
+        sample = samples.get(did)
+        connected = connectivity.get(did)
+        if sample and not did.startswith("ezviz:"):
+            connected = sample["online"] if sample["quality"] == "reported" else (
+                connected if sample["quality"] == "cached" else None)
+        state = {True: "online", False: "offline"}.get(connected, "unknown")
         stamp = getattr(monitor, "_connectivity", {}).get(did)
         sync = None
         if stamp:
             seen = time.time() - (time.monotonic() - stamp[0])
             sync = datetime.fromtimestamp(seen, tz=timezone.utc).isoformat()
+        if sample and sample["quality"] == "reported" and not did.startswith("ezviz:"):
+            sync = datetime.fromtimestamp(sample["observed_at"], tz=timezone.utc).isoformat()
         error = {"offline": "最近观测离线"}.get(state, "")
         if brand["authorization"] == "expired":
             error = "本地授权已过期"
         item.update(brand=name, brand_id=bid, setup=setup,
                     adapter=adapter.adapter_id if adapter else ("AliGenie" if did == "tmall" else "未注册"),
                     connection=state, authorization=brand["authorization"], last_sync=sync,
-                    last_connection=sync if stamp and stamp[1] is True else None, error=error)
+                    last_connection=sync if connected is True else None, error=error)
     for bid, brand in brands.items():
         members = [x for x in devices.values() if x["brand_id"] == bid and not x["removed"]]
         brand.update(count=len(members), connection=_connection({x["connection"] for x in members}))

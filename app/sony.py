@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app import realtime
 from app.lan_addresses import bound_ip, identities, neighbor_matches
 from app.core.logging import get_logger
 
@@ -511,6 +512,7 @@ class SonyTV:
         return await self._shared("status", self._read_status)
 
     async def _read_status(self) -> dict[str, Any]:
+        started = time.time()
         result = {
             "id": "sony-living-tv",
             "type": "television",
@@ -542,6 +544,7 @@ class SonyTV:
                 self._last_power = result["power"]
                 self._last_status_at = time.monotonic()
             if not result["power"]:
+                realtime.observe("tv", result, started=started)
                 return result
             inputs, volume, playing = await asyncio.gather(
                 self.call("avContent", "getCurrentExternalInputsStatus"),
@@ -574,6 +577,7 @@ class SonyTV:
                 current = playing[0]
                 result["input_uri"] = current.get("uri")
                 result["input_title"] = current.get("title")
+            realtime.observe("tv", result, started=started)
         except Exception as exc:
             result["error"] = str(exc)
         return result

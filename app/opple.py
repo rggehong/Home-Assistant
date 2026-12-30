@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app import realtime
 from app.lan_addresses import candidate_ips
 
 
@@ -308,7 +309,10 @@ class OppleController:
     async def command(self, payload: OppleCommand) -> dict[str, Any]:
         async with self.lock:
             try:
-                return await asyncio.to_thread(self._command, payload)
+                started = time.time()
+                observed = await asyncio.to_thread(self._command, payload)
+                realtime.observe("opple", observed, started=started)
+                return observed
             except OSError as exc:
                 raise OppleError("欧普灯具通信异常，请检查实际状态") from exc
 

@@ -84,6 +84,8 @@ EXPECTED_ROUTES = [
     ('GET', '/api/plug'),
     ('GET', '/api/purifier'),
     ('GET', '/api/purifier/schedules'),
+    ('GET', '/api/realtime/events'),
+    ('GET', '/api/realtime/snapshot'),
     ('GET', '/api/scenes'),
     ('GET', '/api/schedules'),
     ('GET', '/api/system/connectivity'),

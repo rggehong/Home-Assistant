@@ -24,6 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, StrictBool, StrictInt, model_validator
 
+from app import realtime
 from app.huawei_cloud.api.client import SmartHomeDiscoveryApi
 from app.huawei_cloud.api.errors import AuthExpiredError, SmartHomeApiError
 from app.huawei_cloud.auth.huawei import HuaweiSmartHomeAuthProvider
@@ -364,7 +365,10 @@ class WaterHeaterController:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
         self._api = SmartHomeDiscoveryApi(timeout=20.0)
-        self._mqtt = HuaweiMqttClient(connect_timeout=20.0)
+        def connection_changed(_state):
+            realtime.emit("system.metrics_updated", "mqtt")
+
+        self._mqtt = HuaweiMqttClient(connect_timeout=20.0, on_state_changed=connection_changed)
         self._gateway = HuaweiCommandGateway(self._mqtt, timeout=12.0)
         self._mqtt.set_message_handler(self._handle_mqtt_message)
         self._mqtt.set_message_meta_handler(self._handle_mqtt_message_meta)
@@ -973,6 +977,7 @@ class WaterHeaterController:
                 self._cache_until = now + 10.0
                 return result
             result = self._with_auto_off_meta(result, from_live_poll=True)
+            realtime.observe("water-heater", result, started=time.time() - (time.monotonic() - now))
             self._cache = result
             self._cache_until = now + self.CACHE_SECONDS
             return result
@@ -1300,6 +1305,7 @@ class WaterHeaterController:
 
                 updated = current
                 confirmed = False
+                read_started = time.time()
                 for delay in self.READBACK_RETRY_DELAYS:
                     if not state_event.is_set():
                         wait_task = asyncio.create_task(state_event.wait())
@@ -1317,6 +1323,7 @@ class WaterHeaterController:
                             updated = self._cache
                             confirmed = True
                             break
+                    read_started = time.time()
                     updated = await self._poll_dynamic_locked(store, session)
                     if updated.get(expected_field) == expected_value:
                         confirmed = True
@@ -1334,6 +1341,7 @@ class WaterHeaterController:
             if confirmed:
                 self._cache = result
                 self._cache_until = time.monotonic() + self.CACHE_SECONDS
+                realtime.observe("water-heater", result, started=read_started)
             else:
                 self._cache = None
                 self._cache_until = 0.0

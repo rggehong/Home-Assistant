@@ -30,7 +30,8 @@ from app.timer_workflow import (
     is_workflow_protective_off,
     validate_workflow_safety,
 )
-from app.control_context import control_context
+from app.control_context import control_context, provenance
+from app.realtime import emit
 from app.core.logging import get_logger
 from app.scheduling import run_periodic
 
@@ -128,6 +129,17 @@ class TimerUpdateRequest(TimerCreateRequest):
 
 class TimerToggleRequest(BaseModel):
     enabled: bool
+
+
+@contextlib.contextmanager
+def _live_run(timer_id: str, workflow: bool):
+    topic = "workflow" if workflow else "schedule"
+    emit(f"{topic}.started", timer_id, timer_id=timer_id, status="accepted")
+    try:
+        yield
+    except (Exception, asyncio.CancelledError):
+        emit(f"{topic}.finished", timer_id, timer_id=timer_id, status="failed")
+        raise
 
 
 def _data_dir() -> Path:
@@ -797,6 +809,7 @@ class TimerCenter:
         retry_count: int,
         error: str,
         results: list[dict[str, Any]],
+        workflow: bool = False,
     ) -> dict[str, Any]:
         with self._connect() as conn:
             conn.execute(
@@ -823,6 +836,20 @@ class TimerCenter:
             )
             conn.commit()
             row = conn.execute("SELECT * FROM timer_runs WHERE id = ?", (run_id,)).fetchone()
+        topic = "workflow" if workflow else "schedule"
+        # A checkpoint, skipped condition or notification is not a device receipt.
+        reported = status
+        if status == "success":
+            effects = [r for r in results if (r.get("node_type") or r.get("kind"))
+                       in ("device", "device_action", "parallel", "scene")]
+            if not effects:
+                reported = "completed"
+            elif confirmed and all((r.get("node_type") or r.get("kind")) != "scene"
+                                   and r.get("ok") is True and r.get("confirmed") is True for r in effects):
+                reported = "confirmed"
+            else:
+                reported = "unconfirmed"
+        emit(f"{topic}.finished", timer_id, timer_id=timer_id, status=reported, duration_ms=duration_ms)
         return self._row_to_run(row)
 
     async def _execute_action_list(
@@ -836,10 +863,16 @@ class TimerCenter:
         ok_count = 0
         confirmed_all = True
         errors: list[str] = []
+        timer_id = provenance().get("timer_id")
         for idx, act in enumerate(actions):
             delay_s = int(act.get("delay_seconds") or 0)
             if idx > 0 and delay_s > 0:
+                if timer_id:
+                    emit("schedule.step", timer_id, timer_id=timer_id, action="delay", step=idx + 1, status="waiting_delay")
                 await asyncio.sleep(min(delay_s, 300))
+            if timer_id:
+                emit("schedule.step", timer_id, timer_id=timer_id, step=idx + 1, status="running",
+                     action="scene" if act.get("kind") == "scene" else act.get("action_type"))
             if act.get("kind") == "scene":
                 sid = str(act.get("scene_id") or "")
                 try:
@@ -911,6 +944,7 @@ class TimerCenter:
         t0 = time.monotonic()
         ref_now = now or _now_utc()
         started_iso = ref_now.isoformat()
+        workflow = bool(timer.get("workflow_nodes"))
 
         from app.admin_policy import executable, validate_invoker
         if source in {"manual_run", "retry"}:
@@ -920,7 +954,7 @@ class TimerCenter:
             record = self._record_run(
                 run_id=run_id, timer_id=timer["id"], timer_name=timer["name"], source=source,
                 planned_at=planned_at, started_at=started_iso, finished_at=started_iso, duration_ms=0,
-                status="skipped", confirmed=False, retry_count=retry_count, error=reason, results=[])
+                status="skipped", confirmed=False, retry_count=retry_count, error=reason, results=[], workflow=workflow)
             with self._connect() as db:
                 db.execute("UPDATE timers SET last_run_at=?,last_status='skipped',last_error=? WHERE id=?",
                            (started_iso, reason, timer["id"]))
@@ -948,6 +982,7 @@ class TimerCenter:
                     retry_count=retry_count,
                     error=reason,
                     results=[{"node_type": "condition", "ok": True, "confirmed": True, "detail": reason}],
+                    workflow=workflow,
                 )
                 with self._connect() as conn:
                     conn.execute(
@@ -960,7 +995,7 @@ class TimerCenter:
         # 2. Execute either visual workflow_nodes OR legacy actions list
         wf_nodes = timer.get("workflow_nodes")
         paused_checkpoint: dict[str, Any] | None = None
-        with control_context("timer", timer_id=timer["id"], run_id=run_id, trigger=source):
+        with _live_run(timer["id"], workflow), control_context("timer", timer_id=timer["id"], run_id=run_id, trigger=source):
             if wf_nodes:
                 wf_out = await execute_workflow_nodes(
                     wf_nodes,
@@ -1049,6 +1084,7 @@ class TimerCenter:
             retry_count=retry_count,
             error=error,
             results=results,
+            workflow=workflow,
         )
 
         # Update last_run_at/last_status without changing next_run_at for manual_run/retry
@@ -1155,6 +1191,7 @@ class TimerCenter:
                         retry_count=0,
                         error=msg,
                         results=[],
+                        workflow=bool(timer.get("workflow_nodes")),
                     )
                     with self._connect() as conn:
                         conn.execute(
@@ -1190,10 +1227,13 @@ class TimerCenter:
                             (cur_now.isoformat(), fu["id"]),
                         )
                         conn.commit()
+                    emit("schedule.finished", fu["timer_id"], timer_id=fu["timer_id"], status="skipped")
                     processed += 1
                     continue
                 t0 = time.monotonic()
-                with control_context("followup", timer_id=fu["timer_id"], run_id=fu["run_id"], task_id=fu["id"]):
+                with _live_run(fu["timer_id"], False), control_context(
+                    "followup", timer_id=fu["timer_id"], run_id=fu["run_id"], task_id=fu["id"]
+                ):
                     status, confirmed, error, results = await self._execute_action_list([act], main_module, max_retries=1)
                 fin = _now_utc().isoformat()
                 with self._connect() as conn:
@@ -1234,7 +1274,9 @@ class TimerCenter:
                 if claimed == 0:
                     continue
                 t0 = time.monotonic()
-                with control_context("workflow_resume", timer_id=cp["timer_id"], run_id=cp["run_id"], task_id=cp["id"]):
+                with _live_run(cp["timer_id"], True), control_context(
+                    "workflow_resume", timer_id=cp["timer_id"], run_id=cp["run_id"], task_id=cp["id"]
+                ):
                     wf_out = await execute_workflow_nodes(
                         cp["remaining_nodes"],
                         main_module,
@@ -1289,6 +1331,7 @@ class TimerCenter:
                     retry_count=0,
                     error=wf_out["error"],
                     results=wf_out["results"],
+                    workflow=True,
                 )
                 processed += 1
 

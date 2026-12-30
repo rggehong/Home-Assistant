@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from app.realtime import emit
 from app.automation.models import (
     AutomationRuleCreate,
     AutomationRuleUpdate,
@@ -679,6 +680,7 @@ class AutomationStore:
                     ),
                 )
                 conn.commit()
+        emit("automation.started", automation_id, automation_id=automation_id, status="accepted")
         return eid
 
     def finish_execution(
@@ -1025,7 +1027,10 @@ class AutomationStore:
                     (MAX_LOG_ROWS,),
                 )
                 conn.commit()
-                return int(cur.lastrowid or 0)
+                log_id = int(cur.lastrowid or 0)
+        if not execution_id and status in ("skipped", "cancelled"):
+            emit("automation.log", automation_id, automation_id=automation_id, status=status)
+        return log_id
 
     def query_logs(
         self,

@@ -522,6 +522,7 @@ from app.routers import resources as _resources_router
 from app.routers import analytics as _analytics_router
 from app.routers import identity as _identity_router
 from app.routers import audit as _audit_router
+from app.routers import realtime as _realtime_router
 
 for _router_module in (
     _web_auth_router,
@@ -529,6 +530,7 @@ for _router_module in (
     _analytics_router,
     _identity_router,
     _audit_router,
+    _realtime_router,
     _ac_schedules_router,
     _tv_router,
     _appliances_router,

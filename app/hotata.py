@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from pydantic import BaseModel, Field
 
+from app import realtime
 from app.core.logging import get_logger
 
 logger = get_logger("hotata")
@@ -399,6 +400,7 @@ class HotataController:
                 return self._format_status(base, self._cached_cloud)
             return {**base, "error": "云端请求过于频繁，稍后自动恢复"}
         try:
+            started = time.time()
             state = await asyncio.to_thread(self._state_sync, config)
         except HotataError as exc:
             msg = str(exc)
@@ -412,7 +414,16 @@ class HotataController:
         self._cached_at = now
         self._backoff_until = 0.0
         self._rate_limit_strikes = 0
-        return self._format_status(base, state)
+        result = self._format_status(base, state)
+        # No command ACK, simulated height or fallback-cache defaults.
+        props = state["properties"]
+        observed = {"online": state["online"]}
+        for raw, key in (("LightSwitch", "light"), ("DisinfectionSwitch", "disinfection"),
+                         ("MotorControlMode", "motor_text")):
+            if props.get(raw) is not None:
+                observed[key] = result[key]
+        realtime.observe("hotata", observed, started=started)
+        return result
 
     async def _set_properties(self, config: dict[str, Any], values: dict[str, Any]) -> None:
         payload = self._base_payload(str(config["user_id"]), self._iot_id(config))

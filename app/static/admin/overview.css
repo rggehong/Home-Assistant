@@ -1,4 +1,8 @@
 .pc .pc-body,.pc article {min-width:0}
+.pc .pc-overview {display:contents}
+.pc .pc-service .pc-head {flex-wrap:wrap;gap:8px}
+.pc .pc-service .pc-head .pc-alert-active {color:var(--ds-state-warning-text)}
+.pc .pc-service .pc-head .pc-alert-error {color:var(--ds-state-error-text)}
 .pc #workspace[data-page=""] {
   --pad:clamp(16px,1.28vw,25px);
   --chart:clamp(175px,22vh,315px);
