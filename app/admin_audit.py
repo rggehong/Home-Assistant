@@ -468,3 +468,20 @@ class AuditMiddleware:
                         await asyncio.to_thread(_http, scope, status, int((time.monotonic()-started)*1000), payload, reply)
                 except Exception as exc:
                     log.warning("request audit unavailable: %s", type(exc).__name__)
+
+
+def prune_old_audit(*, keep_days: int = 30, max_rows: int = 10000) -> int:
+    """Prune old admin_audit rows beyond retention window or row cap."""
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, keep_days))).isoformat()
+    with admin_db.connect() as conn:
+        deleted = conn.execute("DELETE FROM admin_audit WHERE at < ?", (cutoff,)).rowcount
+        deleted += conn.execute(
+            """
+            DELETE FROM admin_audit
+            WHERE id NOT IN (SELECT id FROM admin_audit ORDER BY at DESC, id DESC LIMIT ?)
+            """,
+            (max(500, max_rows),),
+        ).rowcount
+        conn.commit()
+    return int(deleted or 0)

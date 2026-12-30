@@ -15,7 +15,7 @@ from app.automation.device_hub import (
     resource_key_for,
 )
 from app.automation.evaluator import evaluate_condition, trigger_matches
-from app.automation.store import AutomationStore
+from app.automation.store import AutomationStore, summarize_latest_logs
 from app.automation.ownership import ResourceFences, action_keys, guarded, owner_label
 from app.domain.models import matches_readback
 from app.automation.validator import validate_rule_integrity
@@ -1219,6 +1219,11 @@ class AutomationEngine:
                 continue
             self._arm_delay_timer(task)
             recovered += 1
+        if hasattr(self.store, "prune_old_records"):
+            try:
+                self.store.prune_old_records()
+            except Exception as exc:
+                logger.debug("automation log prune skipped: %s", type(exc).__name__)
         logger.info("automation recovery: recovered=%d expired=%d cancelled=%d", recovered, expired, cancelled)
         return {"recovered": recovered, "expired": expired, "cancelled": cancelled}
 
@@ -1464,55 +1469,12 @@ class AutomationEngine:
             })
 
         last_triggered_at = rule.get("last_triggered_at")
-        last_exited_at = None
         last_result = rule.get("last_status") or "idle"
-        last_result_text = ""
-        skip_reason = None
-        restore_failure_reason = None
-
-        def _skip_text(code: str, summary: str) -> str:
-            if code == "missing_owner":
-                return "本场景未持有设备控制权，暂未执行自动恢复"
-            if code == "manual_override":
-                return "检测到您已手动接管设备，本次保持现状"
-            if code == "already_active":
-                return "设备已处于目标状态，无需重复操作"
-            return summary
-
-        _generic_exit_skip = "退出动作有跳过项"
-        latest_run_settled = False
-        fallback_skip: str | None = None
-        for entry in logs:
-            phase = entry.get("phase") or ""
-            status = entry.get("status") or ""
-            summary = entry.get("summary") or ""
-            detail = entry.get("detail") or {}
-            code = str(detail.get("code") or "")
-            if last_exited_at is None and phase == "exit":
-                last_exited_at = entry.get("created_at")
-            if not last_result_text and phase in ("readback", "action", "exit", "trigger"):
-                if not (phase == "exit" and status == "skipped" and _generic_exit_skip in summary):
-                    last_result_text = _skip_text(code, summary) if status == "skipped" else summary
-            if not latest_run_settled:
-                if status == "ok" and phase in ("readback", "action", "exit"):
-                    latest_run_settled = True
-                elif skip_reason is None and status == "skipped" and phase in ("action", "exit", "condition"):
-                    if phase == "exit" and not code and _generic_exit_skip in summary:
-                        if fallback_skip is None:
-                            fallback_skip = summary
-                    else:
-                        skip_reason = _skip_text(code, summary)
-                elif restore_failure_reason is None and status in ("failed", "unconfirmed") and phase in ("readback", "action", "exit"):
-                    if code == "restore_failed":
-                        restore_failure_reason = summary or "自动恢复未确认，请检查设备连接"
-                    elif code == "unconfirmed":
-                        restore_failure_reason = "指令已发送但未确认真实状态，未取得控制权"
-                    elif code in ("offline", "unknown"):
-                        restore_failure_reason = summary or "未获取到有效设备状态，暂未执行操作"
-        if skip_reason is None and fallback_skip is not None:
-            skip_reason = fallback_skip
-        if not last_result_text and skip_reason:
-            last_result_text = skip_reason
+        log_summary = summarize_latest_logs(logs)
+        last_exited_at = log_summary["last_exited_at"]
+        last_result_text = log_summary["last_result_text"]
+        skip_reason = log_summary["skip_reason"]
+        restore_failure_reason = log_summary["restore_failure_reason"]
 
         # Summarize latest known trigger device state in plain Chinese
         _friendly_names = {

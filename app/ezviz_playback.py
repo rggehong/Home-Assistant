@@ -96,7 +96,7 @@ class PlaybackSessionManager:
             try:
                 self._reaper_task = asyncio.create_task(self._reaper_loop())
             except RuntimeError:
-                pass
+                logger.debug('reaper loop deferred: no running event loop')
 
     async def _reaper_loop(self) -> None:
         while True:
@@ -311,8 +311,8 @@ class PlaybackSessionManager:
                                 header_lines.append(line)
                             if "Output #0" in line or "Stream mapping:" in line:
                                 header_done.set()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug('playback stderr drain stopped: %s', type(exc).__name__)
                 finally:
                     header_done.set()
 
@@ -349,8 +349,8 @@ class PlaybackSessionManager:
                                 slate_info = _detect_slate_from_stderr(header_lines)
                             ready = not bool(slate_info)
                             break
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        logger.debug('playlist read retry: %s', type(exc).__name__)
                 if proc.returncode is not None:
                     break
                 await asyncio.sleep(0.2)

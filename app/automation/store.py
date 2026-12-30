@@ -3,8 +3,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import logging
 import os
 import sqlite3
+
+logger = logging.getLogger('smarthome.automation.store')
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -159,6 +162,73 @@ def _loads(raw: str | None, default: Any = None) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return default
+
+
+
+def describe_skip_code(code: str, summary: str = "") -> str:
+    """Single source of truth for user-friendly Chinese skip reason text."""
+    if code == "missing_owner":
+        return "本场景未持有设备控制权，暂未执行自动恢复"
+    if code == "manual_override":
+        return "检测到您已手动接管设备，本次保持现状"
+    if code == "already_active":
+        return "设备已处于目标状态，无需重复操作"
+    return summary
+
+
+def describe_failure_code(code: str, summary: str = "") -> str:
+    """Single source of truth for user-friendly Chinese failure reason text."""
+    if code == "restore_failed":
+        return summary or "自动恢复未确认，请检查设备连接"
+    if code == "unconfirmed":
+        return "指令已发送但未确认真实状态，未取得控制权"
+    if code in ("offline", "unknown"):
+        return summary or "未获取到有效设备状态，暂未执行操作"
+    return summary
+
+
+def summarize_latest_logs(logs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Extract latest exit timestamp, result text, and current-run skip/failure reason."""
+    generic_exit_skip = "退出动作有跳过项"
+    last_exited_at = None
+    last_result_text = ""
+    skip_reason = None
+    restore_failure_reason = None
+    latest_run_settled = False
+    fallback_skip = None
+
+    for entry in logs:
+        phase = entry.get("phase") or ""
+        status = entry.get("status") or ""
+        summary = entry.get("summary") or ""
+        code = str((entry.get("detail") or {}).get("code") or "")
+        if last_exited_at is None and phase == "exit":
+            last_exited_at = entry.get("created_at")
+        if not last_result_text and phase in ("readback", "action", "exit", "trigger"):
+            if not (phase == "exit" and status == "skipped" and generic_exit_skip in summary):
+                last_result_text = describe_skip_code(code, summary) if status == "skipped" else summary
+        if latest_run_settled:
+            continue
+        if status == "ok" and phase in ("readback", "action", "exit"):
+            latest_run_settled = True
+        elif skip_reason is None and status == "skipped" and phase in ("action", "exit", "condition"):
+            if phase == "exit" and not code and generic_exit_skip in summary:
+                fallback_skip = fallback_skip or summary
+            else:
+                skip_reason = describe_skip_code(code, summary)
+        elif restore_failure_reason is None and status in ("failed", "unconfirmed") and phase in ("readback", "action", "exit"):
+            restore_failure_reason = describe_failure_code(code, summary)
+
+    if skip_reason is None:
+        skip_reason = fallback_skip
+    if not last_result_text and skip_reason:
+        last_result_text = skip_reason
+    return {
+        "last_exited_at": last_exited_at,
+        "last_result_text": last_result_text,
+        "skip_reason": skip_reason,
+        "restore_failure_reason": restore_failure_reason,
+    }
 
 
 class AutomationStore:
@@ -1170,8 +1240,8 @@ class AutomationStore:
                         prop = act.get("property") or ("power" if act.get("type") in ("device_on", "device_off") else None)
                         if did and prop:
                             settled_keys.add(f"{did}:{prop}")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug('skip malformed delayed action_json: %s', type(exc).__name__)
             return eid, settled_keys
 
     def list_execution_runs(
@@ -1325,8 +1395,8 @@ class AutomationStore:
                     t0 = datetime.fromisoformat(er["started_at"])
                     t1 = datetime.fromisoformat(er["finished_at"])
                     duration_sec = round(max(0.0, (t1 - t0).total_seconds()), 1)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug('skip malformed execution timestamp: %s', type(exc).__name__)
 
             try:
                 owned_res = json.loads(er["owned_resources_json"] or "[]")
@@ -1371,6 +1441,41 @@ class AutomationStore:
             if len(runs) >= limit:
                 break
         return runs
+
+
+    def prune_old_records(self, *, keep_days: int = 30, max_logs: int = 5000, max_executions: int = 1500) -> dict[str, int]:
+        """Prune aged automation_logs and finished automation_executions while preserving active state."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, keep_days))).isoformat()
+        with self._lock, self._connect() as conn:
+            del_logs = conn.execute("DELETE FROM automation_logs WHERE created_at < ?", (cutoff,)).rowcount
+            del_logs += conn.execute(
+                """
+                DELETE FROM automation_logs
+                WHERE rowid NOT IN (
+                    SELECT rowid FROM automation_logs ORDER BY created_at DESC LIMIT ?
+                )
+                """,
+                (max(100, max_logs),),
+            ).rowcount
+            del_execs = conn.execute(
+                """
+                DELETE FROM automation_executions
+                WHERE status NOT IN ('running', 'waiting_delay') AND started_at < ?
+                """,
+                (cutoff,),
+            ).rowcount
+            del_execs += conn.execute(
+                """
+                DELETE FROM automation_executions
+                WHERE status NOT IN ('running', 'waiting_delay')
+                  AND execution_id NOT IN (
+                      SELECT execution_id FROM automation_executions ORDER BY started_at DESC LIMIT ?
+                  )
+                """,
+                (max(50, max_executions),),
+            ).rowcount
+            conn.commit()
+        return {"deleted_logs": int(del_logs or 0), "deleted_executions": int(del_execs or 0)}
 
     def query_logs(
         self,
