@@ -99,8 +99,39 @@ async def command_reservation(engine, command):
 
 
 async def manual_command(services, device_id, fn, payload, *args, **kwargs):
+    import time
+    from app.domain.events import DomainEvent, event_bus
+
     fields = payload.model_dump(exclude_none=True, exclude_unset=True)
     if "action" in fields and fields["action"] in ("disinfection", "light"):
         fields = [fields["action"]]
-    async with external_write(getattr(services, "automation_engine", None), device_id, fields):
-        return await fn(*args, payload, **kwargs)
+    field_list = list(fields) if isinstance(fields, (list, tuple, set)) else list(fields.keys())
+    started = time.monotonic()
+    ok = False
+    err_name = None
+    try:
+        async with external_write(getattr(services, "automation_engine", None), device_id, fields):
+            res = await fn(*args, payload, **kwargs)
+            ok = True
+            return res
+    except Exception as exc:
+        err_name = type(exc).__name__
+        raise
+    finally:
+        duration_ms = round((time.monotonic() - started) * 1000.0, 1)
+        try:
+            await event_bus.publish(
+                DomainEvent(
+                    event_type="action_executed",
+                    device_id=str(device_id),
+                    payload={
+                        "fields": field_list,
+                        "ok": ok,
+                        "duration_ms": duration_ms,
+                        **({"error": err_name} if err_name else {}),
+                    },
+                    source="manual",
+                )
+            )
+        except Exception as pub_exc:
+            _ = pub_exc
