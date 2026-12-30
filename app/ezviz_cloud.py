@@ -1017,6 +1017,7 @@ class EzvizCloudClient:
                 "channelNo": 1,
                 "protocol": 2,  # HLS
                 "type": rec_type,
+                "supportH265": 1,  # Prevent 512x288 H.264 error slate on H.265 cameras
                 "startTime": start_time,
                 "stopTime": stop_time,
                 "expireTime": 300,
@@ -1029,6 +1030,79 @@ class EzvizCloudClient:
             "source": source,
             "url": data.get("url"),
             "expire_time": data.get("expireTime"),
+        }
+
+
+    async def list_recordings(
+        self,
+        camera_id: str,
+        date_str: str,
+        *,
+        source: str = "local",
+    ) -> dict[str, Any]:
+        """Query SD card (recType=2) or cloud (recType=1) recording segments for a Beijing date (YYYY-MM-DD)."""
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+        self._check_rate_limit(f"rec_list:{camera_id}", 12, 60.0)
+        sn = self._require_serial(camera_id)
+        cst = _tz(_td(hours=8))
+        try:
+            day = _dt.strptime(date_str.strip(), "%Y-%m-%d").replace(tzinfo=cst)
+        except ValueError as exc:
+            raise EzvizCloudError("日期格式无效，请使用 YYYY-MM-DD", code="INVALID_DATE", status_code=400) from exc
+        start_ms = int(day.timestamp() * 1000)
+        end_ms = int((day + _td(days=1) - _td(seconds=1)).timestamp() * 1000)
+        rec_type = 1 if source == "cloud" else 2
+        res = await self.api_call(
+            "/api/lapp/video/by/time",
+            {
+                "deviceSerial": sn,
+                "channelNo": 1,
+                "startTime": start_ms,
+                "endTime": end_ms,
+                "recType": rec_type,
+            },
+            allow_error=True,
+        )
+        code = str(res.get("code", ""))
+        if code != "200":
+            # 20007/20014/no recordings -> return empty list gracefully when device has no clips
+            if code in ("20007", "20014", "10029"):
+                return {"ok": True, "camera_id": camera_id, "date": date_str, "source": source, "segments": []}
+            raise EzvizCloudError(f"录像列表查询失败: {res.get('msg') or code}", code=code or "REC_LIST_ERR", status_code=502)
+
+        raw_items = res.get("data") if isinstance(res.get("data"), list) else []
+        segments: list[dict[str, Any]] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            s_ms = item.get("startTime")
+            e_ms = item.get("endTime")
+            if not isinstance(s_ms, (int, float)) or not isinstance(e_ms, (int, float)) or e_ms <= s_ms:
+                continue
+            s_dt = _dt.fromtimestamp(s_ms / 1000.0, tz=cst)
+            e_dt = _dt.fromtimestamp(e_ms / 1000.0, tz=cst)
+            segments.append({
+                "start_ms": int(s_ms),
+                "end_ms": int(e_ms),
+                "start_time": s_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "stop_time": e_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "start_hm": s_dt.strftime("%H:%M:%S"),
+                "stop_hm": e_dt.strftime("%H:%M:%S"),
+                "start_sec": s_dt.hour * 3600 + s_dt.minute * 60 + s_dt.second,
+                "end_sec": e_dt.hour * 3600 + e_dt.minute * 60 + e_dt.second,
+                "duration_sec": max(1, int(round((e_ms - s_ms) / 1000.0))),
+                "type": str(item.get("localType") or ("CLOUD" if source == "cloud" else "LOCAL")),
+                "encrypted": bool(item.get("crypt")),
+            })
+        segments.sort(key=lambda x: x["start_ms"])
+        return {
+            "ok": True,
+            "camera_id": camera_id,
+            "date": date_str,
+            "source": source,
+            "count": len(segments),
+            "segments": segments,
         }
 
     # --- Alarms & Events (P3) ---

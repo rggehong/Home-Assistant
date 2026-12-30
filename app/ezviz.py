@@ -17,6 +17,7 @@ from urllib.parse import SplitResult, quote, urlsplit, urlunsplit
 from xml.sax.saxutils import escape
 
 from app.ezviz_cloud import EzvizCloudClient, EzvizCloudError
+from app.ezviz_playback import PlaybackSessionManager
 from app.lan_addresses import bound_ip, identities, neighbor_matches
 from app.core.logging import get_logger
 
@@ -104,6 +105,7 @@ class EzvizService:
         self._prev_online: dict[str, bool] = {}
         self._bg_task: asyncio.Task[object] | None = None
         self.cloud = EzvizCloudClient()
+        self.playback = PlaybackSessionManager()
 
     @property
     def cameras(self) -> tuple[CameraConfig, ...]:
@@ -269,6 +271,7 @@ class EzvizService:
                 await self._bg_task
         self._bg_task = None
         await self.cloud.stop_all_watchdogs()
+        await self.playback.shutdown()
         for proc in list(self._active_streams):
             if proc.returncode is None:
                 with contextlib.suppress(Exception):

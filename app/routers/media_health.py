@@ -6,7 +6,7 @@ import io
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from app.core import auth
 from app.core.container import container
@@ -491,6 +491,21 @@ async def ezviz_delete_preset(camera_id: str, index: int) -> dict[str, Any]:
         _handle_ezviz_error(exc)
 
 
+@router.get("/api/ezviz/{camera_id}/recordings", dependencies=[Depends(auth.require_token)])
+async def ezviz_recordings(
+    camera_id: str,
+    date: str,
+    source: str = "local",
+) -> dict[str, Any]:
+    try:
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        container.ezviz._assert_not_private(camera_id)
+        return await container.ezviz.cloud.list_recordings(camera_id, date, source=source)
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
 @router.post(
     "/api/ezviz/{camera_id}/playback",
     dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
@@ -507,3 +522,57 @@ async def ezviz_playback(camera_id: str, payload: dict[str, Any]) -> dict[str, A
         return await container.ezviz.cloud.get_playback_address(camera_id, start_time, stop_time, source=source)
     except Exception as exc:
         _handle_ezviz_error(exc)
+
+
+@router.post(
+    "/api/ezviz/{camera_id}/playback/session",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def ezviz_playback_session_start(camera_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        container.ezviz._get_camera(camera_id)
+        await container.ezviz.cloud.sync(container.ezviz.cameras, force=False)
+        container.ezviz._assert_not_private(camera_id)
+        start_time = str(payload.get("start_time") or "").strip()
+        stop_time = str(payload.get("stop_time") or "").strip()
+        if not start_time or not stop_time:
+            raise ValueError("start_time 和 stop_time 不能为空")
+        source = str(payload.get("source") or "local")
+        addr = await container.ezviz.cloud.get_playback_address(camera_id, start_time, stop_time, source=source)
+        upstream_url = str(addr.get("url") or "").strip()
+        if not upstream_url:
+            raise EzvizCloudError("当前时间段暂无录像", code="EMPTY_PLAYBACK", status_code=404)
+        return await container.ezviz.playback.start_session(
+            camera_id,
+            upstream_url,
+            start_time=start_time,
+            stop_time=stop_time,
+            source=source,
+        )
+    except Exception as exc:
+        _handle_ezviz_error(exc)
+
+
+@router.get(
+    "/api/ezviz/playback/sessions/{session_id}/{filename}",
+    dependencies=[Depends(auth.require_token)],
+)
+async def ezviz_playback_session_file(session_id: str, filename: str) -> Response:
+    found = container.ezviz.playback.get_file(session_id, filename)
+    if not found:
+        raise HTTPException(status_code=404, detail="回放会话已过期或分片不存在")
+    path, media_type = found
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+
+
+@router.delete(
+    "/api/ezviz/playback/sessions/{session_id}",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def ezviz_playback_session_stop(session_id: str) -> dict[str, Any]:
+    stopped = await container.ezviz.playback.stop_session(session_id)
+    return {"ok": True, "stopped": stopped}

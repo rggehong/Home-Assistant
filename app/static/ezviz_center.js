@@ -60,6 +60,16 @@
     activeCameraId: null,
     viewMode: "single", // "single" | "multi"
     subTab: "ptz", // "ptz" | "events" | "captures" | "playback"
+    pbSessionId: null,
+    pbHls: null,
+    pbDate: "",
+    pbSegments: [],
+    pbActiveSeg: null,
+    pbLoading: false,
+    pbStatusText: "",
+    pbErrorText: "",
+    pbSpeed: 1,
+    pbMuted: true,
 
     // Player Lifecycle State Machine
     playerState: "uninitialized",
@@ -108,11 +118,66 @@
     deps: null,
   };
 
+
+  let _pbHlsPromise = null;
+  function loadHlsLib() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (_pbHlsPromise) return _pbHlsPromise;
+    _pbHlsPromise = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "/static/admin/vendor/hls.light.min.js?v=1.7.5";
+      s.onload = () => resolve(window.Hls || null);
+      s.onerror = () => resolve(null);
+      document.head.appendChild(s);
+    });
+    return _pbHlsPromise;
+  }
+
+  function mapPlaybackError(err) {
+    const raw = String((err && err.message) || err || "");
+    if (/隐私|遮蔽/.test(raw)) return "摄像头已开启隐私遮蔽，暂不可回放历史录像";
+    if (/离线|offline/i.test(raw)) return "摄像头暂时离线，请检查网络连接";
+    if (/401|403|授权|token|过期/i.test(raw)) return "录像访问授权已过期，请刷新页面重试";
+    if (/暂无录像|EMPTY_PLAYBACK|404/i.test(raw)) return "当前时间段暂无录像";
+    if (/H264|H265|HEVC|编码|格式|MEDIA_ERR_SRC_NOT_SUPPORTED/i.test(raw)) return "当前录像格式暂不支持直接播放，请重试兼容模式";
+    if (/network|网络|timeout|超时|中断/i.test(raw)) return "网络连接中断，请点击重新连接";
+    return "录像加载失败，请重新尝试";
+  }
+
+  function stopPlaybackSession({ keepUi = false } = {}) {
+    if (state.pbHls) {
+      try { state.pbHls.destroy(); } catch {}
+      state.pbHls = null;
+    }
+    const vid = document.getElementById("ezcPbVideo");
+    if (vid) {
+      try { vid.pause(); } catch {}
+      vid.removeAttribute("src");
+      try { vid.load(); } catch {}
+    }
+    const sid = state.pbSessionId;
+    state.pbSessionId = null;
+    if (sid) {
+      try {
+        fetch(`/api/ezviz/playback/sessions/${encodeURIComponent(sid)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+          keepalive: true,
+        }).catch(() => {});
+      } catch {}
+    }
+    if (!keepUi) {
+      state.pbLoading = false;
+      state.pbStatusText = "";
+    }
+  }
+
   function backStack() {
     return window.SmartHomeUI && window.SmartHomeUI.backStack ? window.SmartHomeUI.backStack : null;
   }
 
   function setSubTab(tabId) {
+    if (state.subTab === 'playback' && tabId !== 'playback') stopPlaybackSession();
     state.subTab = tabId;
     const bs = backStack();
     if (tabId === "ptz") {
@@ -1008,6 +1073,7 @@
   });
   window.addEventListener("pagehide", () => {
     stopPtzIfActive();
+    stopPlaybackSession();
     destroyPlayer("pagehide", "stopped");
   });
   window.addEventListener("blur", () => {
@@ -2086,39 +2152,237 @@
     `;
     panel.append(stRow);
 
+    const bjNow = new Date(Date.now() + 8 * 3600000);
+    const today = bjNow.toISOString().slice(0, 10);
+    if (!state.pbDate) state.pbDate = today;
+
+    // 1. In-App Compatible Video Player Stage (H.264+AAC HLS for iPhone Safari/PWA & PC Chrome/Edge)
+    const stage = document.createElement("div");
+    stage.className = "ezc-pb-stage";
+    stage.innerHTML = `
+      <video id="ezcPbVideo" class="ezc-pb-video" playsinline webkit-playsinline controls ${state.pbMuted ? "muted" : ""}></video>
+      <div class="ezc-pb-overlay" id="ezcPbOverlay" ${state.pbSessionId ? "hidden" : ""}>
+        <div class="ezc-pb-status" id="ezcPbStatus">${esc(state.pbErrorText || state.pbStatusText || (mediaBlocked(cam) ? "隐私遮蔽已开启，请先关闭隐私保护后再回放" : "请选择日期与录像片段开始回放"))}</div>
+        <div class="ezc-pb-overlay-actions">
+          <button type="button" class="ezc-pb-mini-btn" id="ezcPbRetryBtn" hidden>重新播放</button>
+          <button type="button" class="ezc-pb-mini-btn is-primary" id="ezcPbBackLiveBtn">返回实时观看</button>
+        </div>
+      </div>
+    `;
+    panel.append(stage);
+
+    // Quick transport bar (Play/Pause, -15s, +15s, Speed, Sound, Fullscreen, Back to Live)
+    const ctrlBar = document.createElement("div");
+    ctrlBar.className = "ezc-pb-controls";
+    ctrlBar.innerHTML = `
+      <button type="button" class="ezc-pb-ctrl" data-pb-act="toggle">播放/暂停</button>
+      <button type="button" class="ezc-pb-ctrl" data-pb-act="rew">-15秒</button>
+      <button type="button" class="ezc-pb-ctrl" data-pb-act="fwd">+15秒</button>
+      <button type="button" class="ezc-pb-ctrl" data-pb-act="speed">${state.pbSpeed}x</button>
+      <button type="button" class="ezc-pb-ctrl" data-pb-act="mute">${state.pbMuted ? "静音" : "有声"}</button>
+      <button type="button" class="ezc-pb-ctrl" data-pb-act="fs">全屏</button>
+      <button type="button" class="ezc-pb-ctrl is-live" data-pb-act="live">实时</button>
+    `;
+    panel.append(ctrlBar);
+
+    const setOverlay = (text, { isError = false, show = true } = {}) => {
+      state.pbStatusText = isError ? "" : text;
+      state.pbErrorText = isError ? text : "";
+      const ov = document.getElementById("ezcPbOverlay");
+      const stEl = document.getElementById("ezcPbStatus");
+      const retryEl = document.getElementById("ezcPbRetryBtn");
+      if (stEl) stEl.textContent = text;
+      if (retryEl) retryEl.hidden = !isError;
+      if (ov) ov.hidden = !show;
+    };
+
+    const startCompatPlayback = async (startTime, stopTime) => {
+      if (mediaBlocked(cam)) {
+        setOverlay("摄像头已开启隐私遮蔽，暂不可回放历史录像", { isError: true });
+        return;
+      }
+      if (!cam.online) {
+        setOverlay("摄像头暂时离线，请检查网络连接", { isError: true });
+        return;
+      }
+      state.pbActiveSeg = { start_time: startTime, stop_time: stopTime };
+      stopPlaybackSession({ keepUi: true });
+      state.pbLoading = true;
+      setOverlay("正在切换兼容播放模式并加载历史录像…", { show: true });
+      try {
+        const res = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/playback/session`, {
+          method: "POST",
+          body: JSON.stringify({
+            start_time: startTime,
+            stop_time: stopTime,
+            source: cam.sd_card_ok ? "local" : "cloud",
+          }),
+        });
+        if (!res || !res.hls_url) throw new Error("EMPTY_PLAYBACK");
+        state.pbSessionId = res.session_id;
+        const vid = document.getElementById("ezcPbVideo");
+        if (!vid) return;
+        vid.muted = state.pbMuted;
+        vid.playbackRate = state.pbSpeed;
+        const onFail = () => setOverlay("网络连接中断或录像加载失败，请点击重新播放", { isError: true });
+        vid.onerror = onFail;
+        vid.onloadeddata = () => {
+          state.pbLoading = false;
+          setOverlay("", { show: false });
+        };
+        if (vid.canPlayType("application/vnd.apple.mpegurl")) {
+          vid.src = res.hls_url;
+          vid.play().catch(() => setOverlay("录像已就绪，请点击播放按钮", { show: false }));
+        } else {
+          const Hls = await loadHlsLib();
+          if (!Hls || !Hls.isSupported()) {
+            setOverlay("当前浏览器暂不支持此录像格式", { isError: true });
+            return;
+          }
+          const hls = new Hls({ maxBufferLength: 20, maxMaxBufferLength: 40, backBufferLength: 15 });
+          state.pbHls = hls;
+          hls.on(Hls.Events.ERROR, (_, data) => { if (data && data.fatal) onFail(); });
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            vid.play().catch(() => {});
+          });
+          hls.loadSource(res.hls_url);
+          hls.attachMedia(vid);
+        }
+      } catch (err) {
+        state.pbLoading = false;
+        setOverlay(mapPlaybackError(err), { isError: true });
+      }
+    };
+
+    stage.querySelector("#ezcPbBackLiveBtn")?.addEventListener("click", () => {
+      stopPlaybackSession();
+      setSubTab("ptz");
+    });
+    stage.querySelector("#ezcPbRetryBtn")?.addEventListener("click", () => {
+      if (state.pbActiveSeg) startCompatPlayback(state.pbActiveSeg.start_time, state.pbActiveSeg.stop_time);
+    });
+
+    ctrlBar.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-pb-act]");
+      if (!btn) return;
+      const act = btn.dataset.pbAct;
+      const vid = document.getElementById("ezcPbVideo");
+      if (act === "live") {
+        stopPlaybackSession();
+        setSubTab("ptz");
+        return;
+      }
+      if (!vid) return;
+      if (act === "toggle") {
+        if (vid.paused) vid.play().catch(() => {});
+        else vid.pause();
+      } else if (act === "rew") {
+        vid.currentTime = Math.max(0, (vid.currentTime || 0) - 15);
+      } else if (act === "fwd") {
+        vid.currentTime = (vid.currentTime || 0) + 15;
+      } else if (act === "speed") {
+        const speeds = [0.5, 1, 1.5, 2];
+        state.pbSpeed = speeds[(speeds.indexOf(state.pbSpeed) + 1) % speeds.length];
+        vid.playbackRate = state.pbSpeed;
+        btn.textContent = `${state.pbSpeed}x`;
+      } else if (act === "mute") {
+        state.pbMuted = !state.pbMuted;
+        vid.muted = state.pbMuted;
+        btn.textContent = state.pbMuted ? "静音" : "有声";
+      } else if (act === "fs") {
+        if (typeof vid.webkitEnterFullscreen === "function") vid.webkitEnterFullscreen();
+        else if (typeof vid.requestFullscreen === "function") vid.requestFullscreen().catch(() => {});
+      }
+    });
+
+    // 2. Date Selector + 24-Hour Recording Timeline
+    const timelineBox = document.createElement("div");
+    timelineBox.className = "ezc-pb-timeline-box";
+    timelineBox.innerHTML = `
+      <div class="ezc-pb-tl-head">
+        <label class="ezc-pb-field"><span>录像日期</span><input type="date" id="ezcPbDate" value="${esc(state.pbDate)}" max="${today}"></label>
+        <button type="button" class="ezc-pb-mini-btn" id="ezcPbRefreshTl">刷新片段</button>
+      </div>
+      <div class="ezc-pb-tl-track" id="ezcPbTrack" title="点击高亮片段开始回放"></div>
+      <div class="ezc-pb-tl-scale"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+      <div class="ezc-pb-seg-list" id="ezcPbSegList"><span class="ezc-muted-note">正在查询当日录像片段…</span></div>
+    `;
+    panel.append(timelineBox);
+
+    const loadRecordingsForDate = async (dateStr) => {
+      const track = document.getElementById("ezcPbTrack");
+      const listEl = document.getElementById("ezcPbSegList");
+      if (!track || !listEl) return;
+      if (mediaBlocked(cam)) {
+        listEl.innerHTML = `<span class="ezc-muted-note">隐私遮蔽开启中，暂不可查询录像片段</span>`;
+        track.innerHTML = "";
+        return;
+      }
+      listEl.innerHTML = `<span class="ezc-muted-note">正在查询 ${esc(dateStr)} 录像片段…</span>`;
+      try {
+        const src = cam.sd_card_ok ? "local" : "cloud";
+        const res = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/recordings?date=${encodeURIComponent(dateStr)}&source=${encodeURIComponent(src)}`);
+        const segs = Array.isArray(res?.segments) ? res.segments : [];
+        state.pbSegments = segs;
+        if (!segs.length) {
+          track.innerHTML = "";
+          listEl.innerHTML = `<span class="ezc-muted-note">当前日期暂无录像片段</span>`;
+          return;
+        }
+        track.innerHTML = segs.map((s, idx) => {
+          const left = ((s.start_sec / 86400) * 100).toFixed(3);
+          const width = Math.max(0.45, ((Math.max(30, s.end_sec - s.start_sec) / 86400) * 100)).toFixed(3);
+          return `<span class="ezc-pb-tl-bar${s.type === "ALARM" ? " is-alarm" : ""}" data-seg-idx="${idx}" style="left:${left}%;width:${width}%" title="${esc(s.start_hm)} - ${esc(s.stop_hm)}"></span>`;
+        }).join("");
+        const recent = segs.slice(-24).reverse();
+        listEl.innerHTML = recent.map((s) => {
+          const origIdx = segs.indexOf(s);
+          const dur = s.duration_sec >= 60 ? `${Math.round(s.duration_sec / 60)}分钟` : `${s.duration_sec}秒`;
+          return `<button type="button" class="ezc-pb-seg-chip" data-seg-idx="${origIdx}"><span>${esc(s.start_hm)}</span><small>${esc(dur)}</small></button>`;
+        }).join("");
+      } catch (err) {
+        track.innerHTML = "";
+        listEl.innerHTML = `<span class="ezc-muted-note">${esc(mapPlaybackError(err))}</span>`;
+      }
+    };
+
+    const onSegClick = (ev) => {
+      const el = ev.target.closest("[data-seg-idx]");
+      if (!el) return;
+      const seg = state.pbSegments[Number(el.dataset.segIdx)];
+      if (!seg) return;
+      const sInp = document.getElementById("ezcPbStart");
+      const eInp = document.getElementById("ezcPbEnd");
+      if (sInp) sInp.value = seg.start_hm.slice(0, 5);
+      if (eInp) eInp.value = seg.stop_hm.slice(0, 5);
+      startCompatPlayback(seg.start_time, seg.stop_time);
+    };
+    timelineBox.querySelector("#ezcPbTrack")?.addEventListener("click", onSegClick);
+    timelineBox.querySelector("#ezcPbSegList")?.addEventListener("click", onSegClick);
+    timelineBox.querySelector("#ezcPbDate")?.addEventListener("change", (e) => {
+      state.pbDate = e.target.value || today;
+      loadRecordingsForDate(state.pbDate);
+    });
+    timelineBox.querySelector("#ezcPbRefreshTl")?.addEventListener("click", () => loadRecordingsForDate(state.pbDate));
+    setTimeout(() => loadRecordingsForDate(state.pbDate), 0);
+
+    // 3. Custom Time Range Form
     const form = document.createElement("div");
     form.className = "ezc-playback-bar";
-    const today = new Date().toISOString().slice(0, 10);
     form.innerHTML = `
-      <label class="ezc-pb-field"><span>日期</span><input type="date" id="ezcPbDate" value="${today}"></label>
       <label class="ezc-pb-field"><span>开始</span><input type="time" id="ezcPbStart" value="08:00"></label>
-      <label class="ezc-pb-field"><span>结束</span><input type="time" id="ezcPbEnd" value="09:00"></label>
+      <label class="ezc-pb-field"><span>结束</span><input type="time" id="ezcPbEnd" value="08:30"></label>
     `;
     const queryBtn = document.createElement("button");
     queryBtn.type = "button";
     queryBtn.className = "ezc-primary-pill";
-    queryBtn.textContent = "获取回放地址";
-    queryBtn.addEventListener("click", async () => {
-      const d = (document.getElementById("ezcPbDate") || {}).value || today;
+    queryBtn.textContent = "开始兼容回放";
+    queryBtn.addEventListener("click", () => {
+      const d = (document.getElementById("ezcPbDate") || {}).value || state.pbDate || today;
       const s = (document.getElementById("ezcPbStart") || {}).value || "08:00";
-      const e = (document.getElementById("ezcPbEnd") || {}).value || "09:00";
-      try {
-        const res = await apiCall(`/api/ezviz/${encodeURIComponent(cam.id)}/playback`, {
-          method: "POST",
-          body: JSON.stringify({
-            start_time: `${d} ${s}:00`,
-            stop_time: `${d} ${e}:00`,
-            source: cam.sd_card_ok ? "local" : "cloud",
-          }),
-        });
-        if (res && res.url) {
-          window.open(res.url, "_blank", "noopener");
-        } else {
-          toast("已获取录像回放信息");
-        }
-      } catch (err) {
-        toast(err.message || "该时间段暂无录像或不支持云端回放");
-      }
+      const e = (document.getElementById("ezcPbEnd") || {}).value || "08:30";
+      if (s >= e) { toast("结束时间须晚于开始时间"); return; }
+      startCompatPlayback(`${d} ${s}:00`, `${d} ${e}:00`);
     });
     form.append(queryBtn);
     panel.append(form);
