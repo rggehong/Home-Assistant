@@ -16,6 +16,8 @@ from app.automation.device_hub import (
 )
 from app.automation.evaluator import evaluate_condition, trigger_matches
 from app.automation.store import AutomationStore
+from app.automation.ownership import ResourceFences, action_keys, guarded, owner_label
+from app.domain.models import matches_readback
 from app.automation.validator import validate_rule_integrity
 from app.domain.scene_result import scene_result
 from app.control_context import control_context
@@ -24,16 +26,15 @@ from app.core.logging import get_logger
 
 logger = get_logger("automation.engine")
 
-# Expired delayed tasks older than this grace window on restart are marked expired instead of firing late.
-RECOVERY_GRACE_SECONDS = 120.0
-
-
 class AutomationEngine:
     """Independent event-driven automation runtime."""
 
     def __init__(self, store: AutomationStore | None = None) -> None:
         self.store = store or AutomationStore()
         self._main: Any = None
+        self.fences = ResourceFences()
+        self._edges = {}
+        self._generations = {}
         self._device_states: dict[str, dict[str, Any]] = {}
         self._state_since: dict[tuple[str, str], float] = {}
         self._rule_locks: dict[str, asyncio.Lock] = {}
@@ -63,11 +64,14 @@ class AutomationEngine:
 
     # --- Manual Override Priority ---
 
-    def on_manual_control(self, device_id: str, properties: list[str] | tuple[str, ...]) -> None:
-        """Called whenever a user controls a device directly via Web/H5 API."""
+    def on_manual_control(self, device_id, properties, *, source="manual"):
+        """Invalidate only targeted properties, even when the explicit value stays the same."""
         for prop in properties:
-            rk = f"{device_id}:{prop}"
-            prev = self.store.mark_manual_override(rk)
+            rk = resource_key_for(device_id, prop, "device_set_value")
+            self.fences.invalidate(rk)
+            edge = (device_id, prop)
+            self._edges[edge] = self._edges.get(edge, 0) + 1
+            prev = self.store.mark_manual_override(rk, source=source)
             if prev and prev.get("owner_type") == "automation" and prev.get("automation_id"):
                 aid = str(prev["automation_id"])
                 rule = self.store.get_rule(aid)
@@ -79,8 +83,10 @@ class AutomationEngine:
                     device_id=device_id,
                     phase="manual_override",
                     status="ok",
-                    summary=f"检测到用户手动操作 {rk}，已将控制权移交用户（自动化后续不越权覆盖）",
-                    detail={"resource_key": rk},
+                    summary=("用户手动操作优先" if source == "manual" else "其他任务已接管") + "，本规则不再恢复该属性",
+                    detail={"resource_key": rk, "version": prev.get("execution_version"), "source": source,
+                            "code": "manual_override" if source == "manual" else "other_owner",
+                            "owner_before": "automation", "owner_after": "manual" if source == "manual" else "other"},
                 )
 
     # --- State Event Ingestion & Deduplication ---
@@ -117,6 +123,9 @@ class AutomationEngine:
         if not changed_fields:
             return []  # Strict dedup: repeated identical reports never re-trigger
 
+        for field in changed_fields:
+            key = (device_id, field)
+            self._edges[key] = self._edges.get(key, 0) + 1
         local_dt = self._local_now(now_local)
         rules = self.store.list_rules(enabled_only=True)
         tasks = []
@@ -134,6 +143,12 @@ class AutomationEngine:
                 )
             )
         results = await asyncio.gather(*tasks, return_exceptions=True)
+        for rule, result in zip(rules, results):
+            if isinstance(result, Exception):
+                self.store.add_log(automation_id=rule["automation_id"], automation_name=rule["name"],
+                                   device_id=device_id, phase="error", status="failed",
+                                   summary="触发处理失败：" + type(result).__name__,
+                                   detail={"version": rule.get("version"), "source": source})
         return [r for r in results if isinstance(r, dict)]
 
     async def _evaluate_rule_for_event(
@@ -167,7 +182,7 @@ class AutomationEngine:
                     return await self._run_exit_condition(
                         rule=rule,
                         device_id=device_id,
-                        trigger_state=new_state,
+                        trigger_state=new_state, exit_trigger=trig, source=source,
                         now_local=now_local,
                         now_mono=now_mono,
                     )
@@ -194,7 +209,7 @@ class AutomationEngine:
         return await self.trigger_rule(
             rule,
             trigger_device=device_id,
-            trigger_state=new_state,
+            trigger_state=new_state, source=source, trigger_prop=matched_trigger.get("property"),
             trigger_reason=f"{device_id}.{matched_trigger.get('property') or matched_trigger.get('type')} 满足触发条件 ({source})",
             now_local=now_local,
             now_mono=now_mono,
@@ -207,6 +222,8 @@ class AutomationEngine:
         trigger_device: str | None = None,
         trigger_state: dict[str, Any] | None = None,
         trigger_reason: str = "事件触发",
+        source: str = "automation",
+        trigger_prop: str | None = None,
         bypass_conditions: bool = False,
         now_local: datetime | None = None,
         now_mono: float | None = None,
@@ -215,6 +232,14 @@ class AutomationEngine:
         name = rule["name"]
         policy = rule.get("execution_policy") or {}
         cooldown = int(policy.get("cooldown_seconds") or 0)
+        if trigger_device in ("manual", "clock"):
+            source = trigger_device
+        edge_key = (trigger_device, trigger_prop)
+        edge = (edge_key, self._edges.get(edge_key, 0)) if trigger_prop else None
+        stamps = {k: self.fences.changes[k] for k in action_keys(rule["actions"])}
+        if policy.get("overlap_policy") == "restart":
+            self._generations[aid] = self._generations.get(aid, 0) + 1
+        generation = self._generations.get(aid)
         mono = time.monotonic() if now_mono is None else now_mono
         local_dt = self._local_now(now_local)
 
@@ -223,30 +248,35 @@ class AutomationEngine:
             validate_invoker("automation", rule)
         if not executable("automation", aid, rule):
             self.store.add_log(automation_id=aid, automation_name=name, phase="trigger", status="skipped",
-                               summary="执行授权失效")
+                               summary="执行授权失效", detail={"source": source, "code": "permission_revoked"})
             return {"automation_id": aid, "status": "skipped", "reason": "permission_revoked"}
         lock = self._rule_lock(aid)
-        if lock.locked() and policy.get("overlap_policy", "ignore") == "ignore":
+        # Coalesce a genuine second ON behind its OFF. Never replay a mixed rule
+        # (e.g. containing heat) or skip a manual takeover to defeat the cooldown.
+        protect_only = bool(edge and rule["actions"]) and all(
+            a.get("type") == "device_set_value" and a.get("property") == "privacy_mask"
+            and a.get("value") is True and a.get("claim_ownership") for a in rule["actions"])
+        if not protect_only and lock.locked() and policy.get("overlap_policy", "ignore") == "ignore":
             self.store.add_log(
                 automation_id=aid,
                 automation_name=name,
                 device_id=trigger_device,
                 phase="trigger",
                 status="skipped",
-                summary="规则正在执行中，已跳过重复并发触发",
+                summary="规则正在执行中，已跳过重复并发触发", detail={"source": source, "code": "overlap"},
             )
             return {"automation_id": aid, "status": "skipped", "reason": "already_running"}
 
         async with lock:
             last_t = self._last_rule_fire.get(aid)
-            if not bypass_conditions and cooldown > 0 and last_t is not None and (mono - last_t) < cooldown:
+            if not protect_only and not bypass_conditions and cooldown > 0 and last_t is not None and (mono - last_t) < cooldown:
                 self.store.add_log(
                     automation_id=aid,
                     automation_name=name,
                     device_id=trigger_device,
                     phase="trigger",
                     status="skipped",
-                    summary=f"处于冷却期 ({cooldown}s)，跳过重复触发",
+                    summary=f"处于冷却期 ({cooldown}s)，跳过重复触发", detail={"source": source, "code": "cooldown"},
                 )
                 return {"automation_id": aid, "status": "skipped", "reason": "cooldown"}
 
@@ -267,7 +297,7 @@ class AutomationEngine:
                     phase="condition",
                     status="ok" if cond_ok else "skipped",
                     summary=f"条件判断{'通过' if cond_ok else '不满足'}：{trace}",
-                    detail={"matched": cond_ok, "trace": trace},
+                    detail={"matched": cond_ok, "trace": trace, "source": source, "code": "condition"},
                 )
                 if not cond_ok:
                     return {"automation_id": aid, "status": "skipped", "reason": trace}
@@ -289,13 +319,15 @@ class AutomationEngine:
                 phase="trigger",
                 status="ok",
                 summary=f"规则已触发：{trigger_reason}",
-                detail={"trigger_state": trigger_state},
+                detail={"trigger_state": trigger_state, "version": exec_version, "source": source, "code": "triggered"},
             )
 
             ctx = {
                 "rule": rule,
                 "execution_id": exec_id,
                 "execution_version": exec_version,
+                "edge": edge, "generation": generation, "stamps": stamps, "trial": trigger_device == "manual",
+                "source": source,
                 "owned_resources": [],
                 "had_failure": False,
                 "had_delay": False,
@@ -305,9 +337,10 @@ class AutomationEngine:
             try:
                 with control_context("automation", automation_id=aid, execution_id=exec_id):
                     await self._run_action_list(rule.get("actions") or [], ctx)
-                final_status = "failed" if ctx["had_failure"] else ("waiting_delay" if ctx["had_delay"] else "completed")
+                final_status = ("failed" if ctx["had_failure"] else "waiting_delay" if ctx["had_delay"]
+                                else "skipped" if ctx.get("skipped") and not ctx.get("device_receipt") else "completed")
                 self.store.finish_execution(exec_id, final_status, owned_resources=ctx["owned_resources"])
-                self.store.record_rule_run(aid, "failed" if ctx["had_failure"] else "ok")
+                self.store.record_rule_run(aid, final_status if final_status in ("failed", "skipped") else "ok")
                 self._report_result(ctx, final_status)
                 return {
                     "automation_id": aid,
@@ -316,7 +349,7 @@ class AutomationEngine:
                     "owned_resources": ctx["owned_resources"],
                 }
             except Exception as exc:
-                self.store.finish_execution(exec_id, "failed", error_message=str(exc))
+                self.store.finish_execution(exec_id, "failed", error_message=type(exc).__name__)
                 self.store.record_rule_run(aid, "failed")
                 self._report_result(ctx, "failed")
                 self.store.add_log(
@@ -325,7 +358,7 @@ class AutomationEngine:
                     execution_id=exec_id,
                     phase="error",
                     status="failed",
-                    summary=f"规则执行异常：{exc}",
+                    summary="规则执行异常：" + type(exc).__name__,
                 )
                 return {"automation_id": aid, "execution_id": exec_id, "status": "failed", "error": str(exc)}
 
@@ -359,16 +392,236 @@ class AutomationEngine:
                 status = "confirmed"
         emit("automation.finished", aid, automation_id=aid, status=status)
 
+    def _current(self, ctx):
+        rule = self.store.get_rule(ctx["rule"]["automation_id"])
+        if not rule or rule["version"] != ctx["execution_version"]:
+            return False
+        if not rule["enabled"] and not ctx.get("trial"):
+            return False
+        edge = ctx.get("edge")
+        if edge and self._edges.get(edge[0], 0) != edge[1]:
+            return False
+        generation = ctx.get("generation")
+        return generation is None or self._generations.get(rule["automation_id"]) == generation
+
+    def _log_action(self, ctx, did, key, code, message, start, *, status="skipped",
+                    before=None, after=None, owner=None):
+        rule = ctx["rule"]
+        if status == "failed":
+            ctx["had_failure"] = True
+        if status == "skipped":
+            ctx["skipped"] = True
+        aid = rule["automation_id"]
+        detail = dict(code=code, resource_key=key, version=ctx["execution_version"],
+                      source=ctx.get("source", "automation"), duration_ms=int((time.monotonic()-start)*1000),
+                      before=before, after=after, owner_before=owner_label(owner, aid),
+                      owner_after=owner_label(self.store.get_ownership(key), aid))
+        if owner and owner.get("owner_type") == "automation":
+            detail["owner_rule_id"] = owner["automation_id"]
+            detail["owner_execution_id"] = owner["execution_id"]
+        self.store.add_log(automation_id=aid, automation_name=rule["name"], execution_id=ctx["execution_id"],
+                           device_id=did, phase="readback" if status in ("ok", "failed", "unconfirmed") else "action",
+                           status=status, summary=message, detail=detail)
+
+    async def _device_action(self, act, ctx):
+        """Serialize one physical attribute, and recheck the lease at the actual write boundary."""
+        did = act.get("device_id") or ""
+        typ, prop, value = act["type"], act.get("property"), act.get("value")
+        key = resource_key_for(did, prop, typ)
+        field = key.rsplit(":", 1)[1]
+        expected = typ == "device_on" if typ in ("device_on", "device_off") else value
+        if typ == "device_off" and field == "mode":
+            expected = 0
+        rule = ctx["rule"]
+        aid = rule["automation_id"]
+        policy = rule.get("execution_policy") or {}
+        version, eid = ctx["execution_version"], ctx["execution_id"]
+        claim = bool(act.get("claim_ownership") and policy.get("ownership_tracking", True))
+        restore = bool(act.get("require_ownership"))
+        privacy = field == "privacy_mask"
+        started = time.monotonic()
+        stamp = ctx.get("stamps", {}).get(key, self.fences.changes[key])
+        async with self.fences.lock(key):
+            owner = self.store.get_ownership(key)
+            label = owner_label(owner, aid)
+            previous = None
+
+            def log(code, msg, status="skipped", after=None):
+                self._log_action(ctx, did, key, code, msg, started, status=status,
+                                 before=previous, after=after, owner=owner)
+
+            def revoke():
+                if owner and owner["owner_type"] == "automation":
+                    self.store.release_ownership(key, automation_id=owner["automation_id"])
+                self.fences.proofs.pop(key, None)
+
+            def valid():
+                return (self._current(ctx) and self.fences.changes[key] == stamp
+                        and self.store.get_ownership(key) == owner)
+
+            if not valid():
+                return log("stale_task", "操作已被接管或任务已失效，未执行")
+            if (ctx.get("delayed") and policy.get("respect_manual_override", True) and not restore
+                    and owner != ctx.get("scheduled_owners", {}).get(key)
+                    and (label != "automation" or owner["execution_id"] != eid)):
+                return log("manual_override" if label == "manual" else "other_owner",
+                           "延时期间该属性已被接管，跳过旧操作")
+            if privacy and type(expected) is not bool:
+                return log("invalid_state", "遮蔽目标不是明确开关，禁止执行", "failed")
+            if privacy and not expected and (not restore or not policy.get("respect_manual_override", True)
+                                              or not policy.get("ownership_tracking", True)):
+                return log("missing_owner", "解除隐私遮蔽必须验证本场景的控制权")
+            if restore:
+                if label == "manual":
+                    return log("manual_override", "用户已经手动接管，不再恢复")
+                if label == "other":
+                    return log("other_owner", "其他规则已接管，不再恢复")
+                if label != "automation" or owner["execution_version"] != version:
+                    return log("missing_owner", "未获得本版本的控制权，不恢复设备")
+                if ctx.get("delayed") and owner["execution_id"] != eid:
+                    return log("stale_task", "较新的执行已接管，旧延时任务失效")
+            proof = self.fences.proofs.get(key)
+            revision = None
+            if claim or restore or privacy or act.get("skip_if_already_active"):
+                live = await read_device_state(did, self._main, force=True)
+                if not valid():
+                    return log("stale_task", "状态读取期间发生接管或规则已改变")
+                previous = live.get(field)
+                if live.get("online") is not True or (privacy and live.get("cloud_online") is not True):
+                    if privacy:
+                        self.fences.proofs.pop(key, None)
+                    return log("offline", "设备离线或无法确认在线状态，未执行", "failed")
+                if privacy:
+                    revision = live.get("privacy_revision")
+                if (previous is None or live.get("_unverified") or live.get("stale")
+                        or (privacy and (type(previous) is not bool or type(revision) is not int))):
+                    if privacy:
+                        self.fences.proofs.pop(key, None)
+                    return log("unknown", "未取得有效的设备反馈，保持当前状态", "failed")
+                if restore and privacy and proof != (eid if ctx.get("delayed") else owner["execution_id"], revision):
+                    revoke()
+                    return log("state_changed", "遮蔽状态或来源已变化，保留隐私保护")
+                if matches_readback(previous, expected):
+                    if label == "other" and privacy and expected:
+                        # Two simultaneous privacy demands: neither exit may unmask the other.
+                        revoke()
+                        return log("other_owner", "多条规则要求遮蔽，停止自动解除")
+                    if restore:
+                        revoke()
+                    return log("already_active", "目标状态已满足，不重复操作、不接管", after=previous)
+                if claim and label == "other" and owner["owner_type"] == "automation" and not (privacy and expected):
+                    return log("other_owner", "其他规则持有控制权，不抢占")
+                if restore:
+                    evidence = self.store.lease_evidence(key, owner["execution_id"])
+                    if not evidence or not matches_readback(previous, evidence["after"]):
+                        revoke()
+                        return log("state_changed", "设备已被更改或缺少原始确认记录，不执行恢复")
+                if privacy and restore:
+                    # Last fresh verification AFTER camera I/O. A slow read must not unmask on a new ON.
+                    if not await self._exit_still_true(ctx):
+                        return log("stale_task", "退出条件已改变或未确认，保留遮蔽")
+
+            def dispatch():
+                if not valid():
+                    return False
+                if privacy and revision is not None:
+                    cloud = getattr(getattr(self._main, "ezviz", None), "cloud", None)
+                    if cloud is not None and cloud.privacy_revision(did.partition(":")[2]) != revision:
+                        return False
+                return True
+
+            if not dispatch():
+                return log("stale_task", "已失效的指令，未下发")
+            timeout = float(policy.get("timeout_seconds") or 15)
+            retries = 0 if (privacy or restore or claim) else int(policy.get("max_retries", 1))
+            with guarded(dispatch):
+                res = await execute_device_action(
+                    device_id=did, action_type=typ, prop=prop, value=value,
+                    params=act.get("params") or {}, main_module=self._main, source="automation",
+                    timeout=timeout, max_retries=retries,
+                )
+            if not valid():
+                if self.store.get_ownership(key) == owner and privacy:
+                    revoke()
+                return log("stale_task", "操作期间规则或控制权已变更，忽略旧回执")
+            if not res.get("ok") and res.get("code") != "UNCONFIRMED":
+                if res.get("code") == "STALE_ACTION":
+                    return log("stale_task", "下发前检测到更新，旧操作已取消")
+                code = "offline" if res.get("offline") else "restore_failed" if restore else "failed"
+                reason = "设备离线" if res.get("offline") else ("确认超时" if res.get("code") == "COMMAND_TIMEOUT" else "设备未完成操作")
+                return log(code, ("恢复失败：" if restore else "执行失败：") + reason, "failed")
+            ctx["device_receipt"] = True
+            state = res.get("state") or {}
+            actual = state.get(field, state.get("on") if field == "power" else None)
+            confirmed = res.get("confirmed") is True and res.get("ok") is True
+            if claim or restore or privacy:
+                confirmed = (confirmed and matches_readback(actual, expected)
+                             and not state.get("stale") and state.get("online") is not False)
+            if privacy:
+                confirmed = (confirmed and actual is expected and state.get("online") is True
+                             and state.get("cloud_online") is True and state.get("privacy_revision") == revision+1)
+            if not confirmed:
+                ctx["unconfirmed"] = True
+                if privacy:
+                    self.fences.proofs.pop(key, None)
+                if not restore and owner and label != "manual":
+                    revoke()
+                if claim or restore or privacy:
+                    ctx["had_failure"] = True
+                return log("restore_failed" if restore else "unconfirmed",
+                           "恢复未确认，保留原归属但不自动重试" if restore else "指令已受理，未确认实际状态，未取得控制权",
+                           "unconfirmed", actual)
+            if state:
+                self._device_states[did] = {**self._device_states.get(did, {}), **state}
+            if restore:
+                revoke()
+                log("released", "恢复成功，回读已确认，控制权已释放", "ok", actual)
+            elif claim and rule["enabled"]:
+                self.store.claim_ownership(key, automation_id=aid, execution_id=eid, execution_version=version,
+                                           before=previous, after=actual)
+                if privacy:
+                    self.fences.proofs[key] = (eid, state["privacy_revision"])
+                ctx["owned_resources"].append(key)
+                log("claimed", "设备状态变化已确认，本规则取得控制权", "ok", actual)
+            else:
+                revoke()
+                log("confirmed", "设备动作执行成功（回读已确认）", "ok", actual)
+
+    async def _exit_still_true(self, ctx):
+        exit_cfg = ctx["rule"].get("exit_conditions") or {}
+        if not ctx.get("exit_trigger") or not exit_cfg.get("verify_real_state", True):
+            return False
+        trig = ctx["exit_trigger"]
+        did = trig["device_id"]
+        # NOT(offline/unknown) must never qualify as a verified condition.
+        states = {}
+        required = {}
+        def visit(node):
+            if node.get("device_id"):
+                required.setdefault(node["device_id"], set()).add(node.get("property"))
+            for child in node.get("children") or []:
+                visit(child)
+        visit(exit_cfg.get("conditions") or {})
+        for target in sorted(set(required) | {did}, key=lambda key: key == did):
+            state = await read_device_state(target, self._main, force=True)
+            if (state.get("online") is not True or state.get("_unverified") or state.get("stale")
+                    or any(state.get(p) is None for p in required.get(target, ()))):
+                return False
+            states[target] = state
+        live = states[did]
+        if ((trig.get("type") != "device_online" and live.get(trig.get("property")) is None)
+                or not trigger_matches(trig, live)):
+            return False
+        return self._current(ctx) and evaluate_condition(
+            exit_cfg.get("conditions"), states=states,
+            now_local=self._local_now(), state_since=self._state_since, now_mono=time.monotonic())[0]
+
     async def _run_action_list(self, actions: list[dict[str, Any]], ctx: dict[str, Any]) -> None:
         rule = ctx["rule"]
         aid = rule["automation_id"]
         name = rule["name"]
         exec_id = ctx["execution_id"]
         exec_ver = ctx["execution_version"]
-        policy = rule.get("execution_policy") or {}
-        timeout = float(policy.get("timeout_seconds") or 15.0)
-        max_retries = int(policy["max_retries"]) if policy.get("max_retries") is not None else 1
-
         from app.admin_policy import executable
 
         for act in actions:
@@ -385,6 +638,11 @@ class AutomationEngine:
                     phase="action", status="skipped", summary=f"{atype} 执行授权失效",
                 )
                 continue
+
+            if atype in {"notify", "cancel_task", "delay", "execute_scene", "wait_until"} and not self._current(ctx):
+                self._log_action(ctx, act.get("device_id"), "", "stale_task", "旧任务已失效，停止剩余步骤",
+                                 time.monotonic())
+                return
 
             if atype == "parallel":
                 sub_acts = act.get("actions") or []
@@ -412,7 +670,13 @@ class AutomationEngine:
                     async with sem:
                         await self._run_action_list([one], ctx)
 
-                await asyncio.gather(*(_run_par(sa) for sa in valid_subs), return_exceptions=True)
+                results = await asyncio.gather(*(_run_par(sa) for sa in valid_subs), return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException):
+                        ctx["had_failure"] = True
+                        self.store.add_log(automation_id=aid, automation_name=name, execution_id=exec_id,
+                                           phase="error", status="failed",
+                                           summary="并行动作失败：" + type(result).__name__)
                 continue
 
             if atype == "notify":
@@ -499,7 +763,9 @@ class AutomationEngine:
                     execution_id=exec_id,
                     device_id=dev_id or "multi",
                     resource_key=rk,
-                    action={"actions": follow_actions},
+                    action={"actions": follow_actions, "scheduled_owners": {
+                        k: self.store.get_ownership(k) for k in set(action_keys(follow_actions)) | ({rk} if rk else set())
+                    }},
                     delay_seconds=delay_sec,
                     execution_version=exec_ver,
                 )
@@ -601,96 +867,7 @@ class AutomationEngine:
 
             # Device control actions: device_on / device_off / device_set_mode / device_set_value
             if atype in ("device_on", "device_off", "device_set_mode", "device_set_value"):
-                dev_id = act.get("device_id") or ""
-                prop = act.get("property")
-                val = act.get("value")
-                rk = resource_key_for(dev_id, prop, atype)
-
-                # Ownership guard: never turn off a resource owned by manual user or another automation
-                if act.get("require_ownership") and policy.get("respect_manual_override", True):
-                    owner = self.store.get_ownership(rk)
-                    if not owner or owner.get("owner_type") != "automation" or owner.get("automation_id") != aid:
-                        reason = "当前归属为用户手动操作，跳过自动关闭" if (owner and owner.get("owner_type") == "manual") else "该资源并非由本自动化开启，跳过关闭"
-                        self.store.add_log(
-                            automation_id=aid,
-                            automation_name=name,
-                            execution_id=exec_id,
-                            device_id=dev_id,
-                            phase="action",
-                            status="skipped",
-                            summary=f"{rk}：{reason}",
-                            detail={"owner": owner},
-                        )
-                        continue
-
-                # Skip-if-already-active guard: do NOT resend or hijack user's existing ON state
-                if act.get("skip_if_already_active") and self._main:
-                    live = await read_device_state(dev_id, self._main, force=True)
-                    self._device_states[dev_id] = live
-                    check_prop = (rk.rsplit(":", 1)[-1] if atype in ("device_on", "device_off")
-                                  else prop or "power")
-                    expected_val = True if atype == "device_on" else (False if atype == "device_off" else val)
-                    if live.get("online") and live.get(check_prop) == expected_val:
-                        self.store.add_log(
-                            automation_id=aid,
-                            automation_name=name,
-                            execution_id=exec_id,
-                            device_id=dev_id,
-                            phase="action",
-                            status="skipped",
-                            summary=f"{dev_id}.{check_prop} 已处于目标状态 ({expected_val})，不重复下发也不接管控制权",
-                        )
-                        continue
-
-                res = await execute_device_action(
-                    device_id=dev_id,
-                    action_type=atype,
-                    prop=prop,
-                    value=val,
-                    params=act.get("params") or {},
-                    main_module=self._main,
-                    source="automation",
-                    timeout=timeout,
-                    max_retries=max_retries,
-                )
-                if res.get("state"):
-                    self._device_states[dev_id] = {**(self._device_states.get(dev_id) or {}), **res["state"]}
-
-                if res.get("ok"):
-                    ctx["device_receipt"] = True
-                    if res.get("confirmed") is not True:
-                        ctx["unconfirmed"] = True
-                    if act.get("claim_ownership") and policy.get("ownership_tracking", True):
-                        self.store.claim_ownership(
-                            rk, automation_id=aid, execution_id=exec_id, execution_version=exec_ver
-                        )
-                        ctx["owned_resources"].append(rk)
-                    elif act.get("require_ownership"):
-                        self.store.release_ownership(rk, automation_id=aid)
-
-                    receipt = "回读已确认" if res.get("confirmed") else "指令已下发，未确认回读"
-                    self.store.add_log(
-                        automation_id=aid,
-                        automation_name=name,
-                        execution_id=exec_id,
-                        device_id=dev_id,
-                        phase="readback",
-                        status="ok",
-                        summary=f"已执行 {dev_id}.{prop or atype} -> {val if val is not None else atype}（{receipt}）",
-                        detail={"confirmed": res.get("confirmed"), "resource_key": rk},
-                    )
-                else:
-                    ctx["had_failure"] = True
-                    self.store.add_log(
-                        automation_id=aid,
-                        automation_name=name,
-                        execution_id=exec_id,
-                        device_id=dev_id,
-                        phase="readback",
-                        status="failed",
-                        summary=f"执行 {dev_id}.{prop or atype} 失败：{res.get('error') or '未知错误'}",
-                        detail={"offline": res.get("offline"), "error": res.get("error")},
-                    )
+                await self._device_action(act, ctx)
 
     # --- Exit Condition Execution ---
 
@@ -700,6 +877,8 @@ class AutomationEngine:
         rule: dict[str, Any],
         device_id: str,
         trigger_state: dict[str, Any],
+        exit_trigger: dict[str, Any],
+        source: str,
         now_local: datetime,
         now_mono: float,
     ) -> dict[str, Any]:
@@ -707,18 +886,21 @@ class AutomationEngine:
         name = rule["name"]
         exit_cfg = rule.get("exit_conditions") or {}
 
-        # Only skip if there are no pending delayed tasks, no owned resources, AND no unconditional exit actions
-        pending_tasks = self.store.list_delayed_tasks(automation_id=aid, status="pending")
-        owned = [o for o in self.store.list_ownership() if o.get("owner_type") == "automation" and o.get("automation_id") == aid]
-        exit_actions = exit_cfg.get("actions") or []
-        has_unconditional_action = any(not a.get("require_ownership") for a in exit_actions)
-        if not pending_tasks and not owned and not has_unconditional_action:
-            return {"automation_id": aid, "status": "skipped", "reason": "no_active_task_or_ownership"}
+        key = (device_id, exit_trigger.get("property"))
+        edge = (key, self._edges.get(key, 0))
+        stamps = {k: self.fences.changes[k] for k in action_keys(exit_cfg.get("actions") or [])}
 
         async with self._rule_lock(aid):
-            # Step 1: Re-verify real device state before firing exit actions
             if exit_cfg.get("verify_real_state", True) and self._main:
                 verified = await read_device_state(device_id, self._main, force=True)
+                if (self._edges.get(key, 0) != edge[1] or verified.get("_unverified") or verified.get("stale")
+                        or (key[1] and verified.get(key[1]) is None)
+                        or not trigger_matches(exit_trigger, verified)
+                        or (exit_trigger.get("type") == "device_state" and verified.get("online") is not True)):
+                    self.store.add_log(automation_id=aid, automation_name=name, device_id=device_id,
+                                       phase="exit", status="skipped", summary="触发状态已变化或无法确认，取消恢复",
+                                       detail={"code": "stale_task", "source": source, "version": rule["version"]})
+                    return {"automation_id": aid, "status": "skipped", "reason": "exit_verify_failed"}
                 self._device_states[device_id] = verified
             if exit_cfg.get("conditions"):
                 ok, trace = evaluate_condition(
@@ -740,6 +922,12 @@ class AutomationEngine:
                     return {"automation_id": aid, "status": "skipped", "reason": "exit_verify_failed"}
 
             exec_ver = int(rule.get("version") or 1)
+            current = self.store.get_rule(aid)
+            if not current or not current["enabled"] or current["version"] != exec_ver:
+                self.store.add_log(automation_id=aid, automation_name=name, device_id=device_id, phase="exit",
+                                   status="skipped", summary="规则已变更，旧退出动作失效",
+                                   detail={"code": "stale_task", "version": exec_ver, "source": source})
+                return {"automation_id": aid, "status": "skipped", "reason": "stale_task"}
             exec_id = self.store.create_execution(
                 automation_id=aid,
                 execution_version=exec_ver,
@@ -769,15 +957,22 @@ class AutomationEngine:
                 "rule": rule,
                 "execution_id": exec_id,
                 "execution_version": exec_ver,
+                "exit_trigger": exit_trigger, "stamps": stamps, "edge": edge, "source": "exit:" + source,
                 "owned_resources": [],
                 "had_failure": False,
                 "had_delay": False,
                 "now_local": now_local,
                 "now_mono": now_mono,
             }
-            with control_context("automation_exit", automation_id=aid, execution_id=exec_id):
-                await self._run_action_list(exit_cfg.get("actions") or [], ctx)
-            status = "failed" if ctx["had_failure"] else "exited"
+            try:
+                with control_context("automation_exit", automation_id=aid, execution_id=exec_id):
+                    await self._run_action_list(exit_cfg.get("actions") or [], ctx)
+            except Exception as exc:
+                ctx["had_failure"] = True
+                self.store.add_log(automation_id=aid, automation_name=name, execution_id=exec_id,
+                                   phase="exit", status="failed", summary="恢复过程发生异常：" + type(exc).__name__,
+                                   detail={"source": source, "version": exec_ver, "code": "restore_failed"})
+            status = "failed" if ctx["had_failure"] else ("skipped" if ctx.get("skipped") else "exited")
             self.store.finish_execution(exec_id, status)
             self._report_result(ctx, status)
             self.store.add_log(
@@ -785,9 +980,11 @@ class AutomationEngine:
                 automation_name=name,
                 execution_id=exec_id,
                 device_id=device_id,
+                status="ok" if status == "exited" else status,
+                summary={"exited":"退出条件执行完成", "failed":"恢复失败，检查设备状态",
+                         "skipped":"退出动作有跳过项，请查看具体原因"}[status],
+                detail={"source": source, "version": exec_ver, "code": status},
                 phase="exit",
-                status="failed" if ctx["had_failure"] else "ok",
-                summary="退出条件执行完成" if not ctx["had_failure"] else "退出条件执行存在设备离线或失败",
             )
             return {"automation_id": aid, "execution_id": exec_id, "status": status}
 
@@ -817,7 +1014,8 @@ class AutomationEngine:
         except asyncio.CancelledError:
             return
         finally:
-            self._delay_handles.pop(task_id, None)
+            if self._delay_handles.get(task_id) is asyncio.current_task():
+                self._delay_handles.pop(task_id, None)
 
     async def execute_delayed_task(self, task_id: str) -> dict[str, Any]:
         """Idempotently execute a due persistent delayed task with version & ownership checks."""
@@ -845,11 +1043,14 @@ class AutomationEngine:
         rk = task.get("resource_key")
         policy = rule.get("execution_policy") or {}
 
-        # Verify ownership / manual override before firing
+        scheduled_owners = (task.get("action") or {}).get("scheduled_owners") or {}
+        # A manual setting made before scheduling is not a mid-countdown override.
+        # A guarded follow-up still has to belong to this exact execution.
         if rk and policy.get("respect_manual_override", True):
             owner = self.store.get_ownership(rk)
-            if owner and owner.get("owner_type") == "manual":
+            if owner and owner.get("owner_type") == "manual" and owner != scheduled_owners.get(rk):
                 self.store.mark_task_status(task_id, "cancelled", cancel_reason="已被用户手动覆盖")
+                self.store.settle_delays(task["execution_id"])
                 emit("automation.finished", aid, automation_id=aid, status="cancelled")
                 self.store.add_log(
                     automation_id=aid,
@@ -859,6 +1060,7 @@ class AutomationEngine:
                     phase="delay_fire",
                     status="cancelled",
                     summary=f"延时任务 {task_id} 到期，但 {rk} 已被用户手动操作覆盖，取消自动关闭",
+                    detail={"code": "manual_override", "source": "delay", "resource_key": rk},
                 )
                 return {"task_id": task_id, "status": "cancelled", "reason": "manual_override"}
 
@@ -868,6 +1070,8 @@ class AutomationEngine:
             "rule": rule,
             "execution_id": task["execution_id"],
             "execution_version": task["execution_version"],
+            "delayed": True, "source": "delay", "scheduled_owners": scheduled_owners,
+            "stamps": {k: self.fences.changes[k] for k in action_keys(follow_actions)},
             "owned_resources": [],
             "had_failure": False,
             "had_delay": False,
@@ -877,9 +1081,9 @@ class AutomationEngine:
         try:
             with control_context("delay", automation_id=aid, execution_id=task["execution_id"], task_id=task_id):
                 await self._run_action_list(follow_actions, ctx)
-            final_st = "failed" if ctx["had_failure"] else "completed"
+            final_st = "failed" if ctx["had_failure"] else ("cancelled" if ctx.get("skipped") else "completed")
             self.store.mark_task_status(task_id, final_st)
-            self.store.finish_execution(task["execution_id"], final_st)
+            self.store.settle_delays(task["execution_id"])
             self._report_result(ctx, final_st)
             self.store.add_log(
                 automation_id=aid,
@@ -887,25 +1091,40 @@ class AutomationEngine:
                 execution_id=task["execution_id"],
                 device_id=task["device_id"],
                 phase="delay_fire",
-                status="failed" if ctx["had_failure"] else "ok",
-                summary=f"延时任务 {task_id} 到期执行{'成功' if not ctx['had_failure'] else '失败'}",
+                status="ok" if final_st == "completed" else final_st,
+                summary={"completed":"延时动作执行完成", "failed":"延时执行失败", "cancelled":"延时动作未执行"}[final_st],
             )
             return {"task_id": task_id, "status": final_st}
         except Exception as exc:
-            self.store.mark_task_status(task_id, "failed", cancel_reason=str(exc))
+            self.store.mark_task_status(task_id, "failed", cancel_reason=type(exc).__name__)
+            self.store.settle_delays(task["execution_id"])
+            self.store.add_log(automation_id=aid, automation_name=name, execution_id=task["execution_id"],
+                               phase="delay_fire", status="failed", summary="延时执行异常：" + type(exc).__name__,
+                               detail={"version": task["execution_version"], "source": "delay", "code": "failed"})
             self._report_result(ctx, "failed")
             return {"task_id": task_id, "status": "failed", "error": str(exc)}
 
     def cancel_delayed_task(self, task_id: str, reason: str = "手动取消") -> bool:
+        if not self.store.cancel_delayed_task(task_id, reason):
+            return False
+        task = self.store.get_delayed_task(task_id)
+        if task:
+            self.store.settle_delays(task["execution_id"])
         handle = self._delay_handles.pop(task_id, None)
         if handle and not handle.done():
             handle.cancel()
-        return self.store.cancel_delayed_task(task_id, reason)
+        return True
 
     def cancel_tasks_for_automation(self, automation_id: str, reason: str = "任务取消") -> list[dict[str, Any]]:
         cancelled = self.store.cancel_tasks_for_automation(automation_id, reason)
-        for t in cancelled:
-            h = self._delay_handles.pop(t["task_id"], None)
+        for eid in {t["execution_id"] for t in cancelled}:
+            self.store.settle_delays(eid)
+        # Store invalidation can have atomically cancelled pending tasks already.
+        for tid in list(self._delay_handles):
+            task = self.store.get_delayed_task(tid)
+            if task and (task["automation_id"] != automation_id or task["status"] != "cancelled"):
+                continue
+            h = self._delay_handles.pop(tid, None)
             if h and not h.done():
                 h.cancel()
         return cancelled
@@ -922,24 +1141,42 @@ class AutomationEngine:
             self._arm_delay_timer(updated)
         return updated
 
+    def _retire_task(self, task, status, reason):
+        aid = task["automation_id"]
+        self.store.mark_task_status(task["task_id"], status, cancel_reason=reason)
+        self.store.settle_delays(task["execution_id"])
+        self.store.add_log(automation_id=aid, automation_name=(self.store.get_rule(aid) or {}).get("name", aid),
+                           execution_id=task["execution_id"], device_id=task["device_id"],
+                           phase="delay_fire", status=status, summary=reason,
+                           detail={"version": task["execution_version"], "source": "restart",
+                                   "code": "stale_task", "task_id": task["task_id"]})
+
     def recover_pending_tasks(self, *, now_utc: datetime | None = None) -> dict[str, int]:
         """Restore valid unexpired pending delayed tasks and finalize orphaned running executions after restart."""
         now = now_utc or datetime.now(timezone.utc)
-        stale_closed = self.store.finalize_stale_running_executions("服务重启导致执行中断")
-        pending = self.store.list_delayed_tasks(status="pending", limit=500)
+        for row in self.store.retire_stale_owners():
+            self.store.add_log(automation_id=row["automation_id"], automation_name=row["name"] or "历史规则",
+                               execution_id=row["execution_id"], phase="ownership", status="cancelled",
+                               summary="服务重启，历史控制依据已失效；未发送恢复指令",
+                               detail={"code": "stale_task", "resource_key": row["resource_key"],
+                                       "version": row["execution_version"], "source": "restart"})
+        self.store.finalize_stale_running_executions("服务重启导致执行中断")
+        for task in self.store.list_delayed_tasks(status="running", limit=-1):
+            self._retire_task(task, "failed", "上次执行中断，结果未知，不重发指令")
+        pending = self.store.list_delayed_tasks(status="pending", limit=-1)
         recovered = 0
         expired = 0
         cancelled = 0
         for task in pending:
             rule = self.store.get_rule(task["automation_id"])
             if not rule or not rule.get("enabled") or int(rule.get("version") or 1) != int(task["execution_version"]):
-                self.store.mark_task_status(task["task_id"], "cancelled", cancel_reason="重启恢复时规则已变更或禁用")
+                self._retire_task(task, "cancelled", "重启恢复时规则已变更或禁用")
                 cancelled += 1
                 continue
             sched_dt = datetime.fromisoformat(task["scheduled_at"])
             age_past = (now - sched_dt).total_seconds()
-            if age_past > RECOVERY_GRACE_SECONDS:
-                self.store.mark_task_status(task["task_id"], "expired", cancel_reason="服务离线期间任务已过期")
+            if age_past > 0:
+                self._retire_task(task, "expired", "服务离线期间任务已过期")
                 expired += 1
                 continue
             self._arm_delay_timer(task)

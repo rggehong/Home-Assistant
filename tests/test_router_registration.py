@@ -219,6 +219,11 @@ class RouterRegistrationTests(unittest.TestCase):
         )
         self.assertEqual(actual, EXPECTED_ROUTES)
 
+    def test_automation_update_exposes_optional_version_guard(self):
+        schema = main.app.openapi()["components"]["schemas"]["AutomationRuleUpdate"]
+        self.assertIn("expected_version", schema["properties"])
+        self.assertNotIn("expected_version", schema.get("required", ()))
+
     def test_routers_import_without_bootstrapping_application(self):
         # In-process imports would be hidden by the already initialized app.
         check = """

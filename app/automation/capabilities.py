@@ -304,6 +304,7 @@ class DeviceSpec:
             "name": self.name,
             "room": self.room,
             "protocol": self.protocol,
+            "switch_property": self.switch_property,
             "schedule_supported": self.schedule_supported,
             "verification_status": self.verification_status,
             "properties": [cap.to_legacy_property_dict() for cap in self.capabilities],
@@ -325,6 +326,7 @@ STATIC_DEVICE_SPECS: tuple[DeviceSpec, ...] = (
     DeviceSpec(
         device_id="aupu",
         device_type="bath_heater",
+        switch_property="mode",  # standby is mode=0, not an independent switch
         name="奥普浴霸",
         room="厨卫",
         protocol="miIO LAN",

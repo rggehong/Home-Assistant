@@ -814,6 +814,15 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
         target = next((c for c in cams if isinstance(c, dict) and c.get("id") == cam_id), None)
         if not target:
             return DeviceStateSnapshot(online=False, source=StateSource.UNKNOWN)
+        if force and (target.get("online") is not True or target.get("cloud_online") is not True
+                      or any(target.get(key) for key in ("stale", "cached", "from_cache"))
+                      or type(target.get("privacy_revision")) is not int or type(target.get("privacy_mask")) is not bool):
+            # Local reachability or a cached cloud payload is not privacy evidence.
+            return DeviceStateSnapshot(
+                online=target.get("online") is True,
+                cached={**target, "privacy_mask": None, "privacy_revision": None},
+                source=StateSource.UNKNOWN,
+            )
         return DeviceStateSnapshot(
             online=bool(target.get("online")),
             reported=target if force else {},
@@ -831,7 +840,9 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
         events = self.controller.cloud.store.list_events(camera_id=device_id.split(":", 1)[1], limit=1)
         return {
             "online": raw["online"],
+            "cloud_online": raw.get("cloud_online"),
             "privacy_mask": raw.get("privacy_mask"),
+            "privacy_revision": snapshot.reported.get("privacy_revision"),
             "defence": raw.get("defence"),
             "indicator_light": raw.get("indicator_light"),
             "sd_card_ok": raw.get("sd_card_ok"),
@@ -853,7 +864,26 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
             ):
                 return ActionResult(False, False, command.device_id, code="PRIVACY_LOCKED", error="镜头遮蔽中，禁止抓拍或移动云台")
             if field == "privacy_mask":
-                res = await self.controller.cloud.set_privacy(cam_id, cam.name, bool(command.value))
+                from app.automation.ownership import dispatch_allowed
+
+                if type(command.value) is not bool:
+                    return ActionResult(False, False, command.device_id, code="INVALID_VALUE", error="隐私遮蔽必须为布尔值")
+                if not dispatch_allowed():
+                    return ActionResult(False, False, command.device_id, code="STALE_ACTION", error="操作已被接管或作废")
+                ack = await self.controller.cloud.set_privacy(cam_id, cam.name, command.value)
+                ok = isinstance(ack, dict) and ack.get("ok") is True
+                state = {"privacy_mask": None, "privacy_revision": None}
+                confirm = getattr(self.controller, "confirm_privacy", None)
+                if ok and confirm is not None:
+                    state = await confirm(cam_id, command.value, ack)
+                confirmed = (ok and state.get("confirmed") is True and state.get("privacy_mask") is command.value
+                             and state.get("online") is True and state.get("cloud_online") is True
+                             and type(state.get("privacy_revision")) is int)
+                return ActionResult(
+                    ok, confirmed, command.device_id, code="OK" if confirmed else ("UNCONFIRMED" if ok else "ERROR"),
+                    error="" if confirmed else ("隐私遮蔽状态未确认" if ok else "隐私遮蔽设置失败"),
+                    state=state, duration_ms=int((time.monotonic() - started) * 1000),
+                )
             elif field == "defence":
                 res = await self.controller.cloud.set_defence(cam_id, cam.name, bool(command.value))
             elif field == "indicator_light":
@@ -869,6 +899,8 @@ class EzvizCameraAdapter(BaseDeviceAdapter):
             ok = bool(res.get("ok")) if isinstance(res, dict) else False
             return ActionResult(ok=ok, confirmed=ok, device_id=command.device_id, code="OK" if ok else "ERROR", error="" if ok else f"摄像头设置 {field} 失败", state=res if isinstance(res, dict) else {}, duration_ms=int((time.monotonic() - started) * 1000))
         except Exception as exc:
+            if getattr(exc, "code", None) == "STALE_ACTION":
+                return ActionResult(False, False, command.device_id, code="STALE_ACTION", error="操作已被接管或作废")
             return _err_result(command.device_id, exc, started)
 
 

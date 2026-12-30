@@ -4,9 +4,15 @@ from __future__ import annotations
 import copy
 import json
 import math
-from typing import Any
 import uuid
+from dataclasses import dataclass
+from itertools import count
+from typing import Any
 
+from pydantic import ValidationError
+
+from app.automation.device_hub import resource_key_for
+from app.automation.models import AutomationRuleCreate
 from app.automation.semantics import humanize_device_name, humanize_property_name
 
 WEEK_MINUTES = 7 * 1440  # 10080
@@ -17,13 +23,15 @@ def _hhmm_to_min(hhmm: str) -> int:
     return int(h) * 60 + int(m)
 
 
-def _collect_leaves(node: dict[str, Any] | None, out: list[dict[str, Any]]) -> None:
+def _collect_leaves(node: dict[str, Any] | None, out: list[dict[str, Any]], *, and_only: bool = False) -> None:
     if not isinstance(node, dict):
         return
     op = str(node.get("operator") or "AND").upper()
     if op in ("AND", "OR", "NOT"):
+        if and_only and op != "AND":
+            return
         for ch in node.get("children") or []:
-            _collect_leaves(ch, out)
+            _collect_leaves(ch, out, and_only=and_only)
         return
     out.append(node)
 
@@ -155,42 +163,47 @@ def _collect_action_targets(actions: list[dict[str, Any]] | None, out: list[tupl
             continue
         atype = str(act.get("type") or "")
         dev = str(act.get("device_id") or "")
-        prop = str(act.get("property") or ("power" if atype in ("device_on", "device_off") else ""))
+        prop = resource_key_for(dev, act.get("property"), atype)[len(dev) + 1:]
         val = True if atype == "device_on" else (False if atype == "device_off" else act.get("value"))
         if dev and atype in ("device_on", "device_off", "device_set_mode", "device_set_value"):
             out.append((dev, prop, val, atype))
-        if atype in ("delay", "condition", "action_group", "parallel"):
+        if atype in ("delay", "condition", "wait_until", "action_group", "parallel"):
             _collect_action_targets(act.get("then_actions"), out)
             _collect_action_targets(act.get("else_actions"), out)
             _collect_action_targets(act.get("actions"), out)
 
 
-def _check_parallel_conflicts(actions: list[dict[str, Any]] | None, errors: list[dict[str, str]]) -> None:
+def _check_parallel_conflicts(actions: list[dict[str, Any]] | None, errors: list[dict[str, str]],
+                              path: str = "actions") -> None:
     for idx, act in enumerate(actions or []):
         if not isinstance(act, dict):
             continue
         if act.get("type") == "parallel":
             sub = act.get("actions") or []
+            if len(sub) > 4:
+                errors.append({"field": f"{path}[{idx}]", "message": "并行组最多执行四个动作，请拆分后再保存。"})
             seen: set[str] = set()
             for s in sub:
                 did = str(s.get("device_id") or "")
                 if did and did in seen:
                     errors.append({
-                        "field": f"actions[{idx}]",
+                        "field": f"{path}[{idx}]",
                         "message": f"并行执行组内不能对同一设备 ({did}) 同时下发多个冲突动作",
                     })
                 if did:
                     seen.add(did)
         for key in ("then_actions", "else_actions", "actions"):
             if isinstance(act.get(key), list):
-                _check_parallel_conflicts(act[key], errors)
+                _check_parallel_conflicts(act[key], errors, f"{path}[{idx}].{key}")
 
 
 def _canonical_without_ids(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_canonical_without_ids(x) for x in obj]
     if isinstance(obj, dict):
-        return {k: _canonical_without_ids(v) for k, v in sorted(obj.items()) if k not in ("id",)}
+        # An ID in command params or in a target value is not an editor node ID.
+        return {k: v if k in ("params", "value") else _canonical_without_ids(v)
+                for k, v in sorted(obj.items()) if k != "id"}
     return obj
 
 
@@ -220,7 +233,8 @@ def _logic_signature(rule: dict[str, Any]) -> dict[str, Any]:
         "actions": _canonical_without_ids(rule.get("actions") or []),
         "exit_conditions": _canonical_without_ids(rule.get("exit_conditions")),
         "execution_policy": _canonical_without_ids(rule.get("execution_policy") or {}),
-        "priority": int(rule.get("priority") or 50),
+        "priority": int(rule.get("priority", 50)),
+        "enabled": rule.get("enabled", True),
     }
 
 
@@ -235,6 +249,7 @@ def rules_are_merge_equivalent(a: dict[str, Any], b: dict[str, Any]) -> tuple[bo
         "exit_conditions": "退出恢复策略不同",
         "execution_policy": "冷却时间/重试/手动优先策略不同",
         "priority": "规则优先级不同",
+        "enabled": "启用状态不同，合并可能意外启用已停用的时段",
     }
     for k, label in labels.items():
         if json.dumps(sa[k], sort_keys=True, ensure_ascii=False) != json.dumps(sb[k], sort_keys=True, ensure_ascii=False):
@@ -371,14 +386,154 @@ def analyze_rule_relationships(rules: list[dict[str, Any]]) -> dict[str, list[di
     return out
 
 
+@dataclass
+class _ControlPoint:
+    order: int
+    field: str
+    branches: dict[str, str]
+    delayed_by: str | None
+    parallel: dict[str, int]
+    exiting: bool
+
+    def may_precede(self, restore: _ControlPoint) -> bool:
+        if self.exiting and not restore.exiting:
+            return False
+        # The two sides of a single IF or wait can never run together.
+        if any(restore.branches.get(k, side) != side for k, side in self.branches.items()):
+            return False
+        if self.order < restore.order:
+            return True
+        # A delay registers work rather than blocking the next action. There
+        # is also no guaranteed ordering between children of a parallel group.
+        if restore.delayed_by and self.delayed_by != restore.delayed_by:
+            return True
+        return any(self.parallel.get(k, i) != i for k, i in restore.parallel.items())
+
+
+def _verifiable_exit(trigger: dict[str, Any]) -> bool:
+    if not trigger.get("device_id"):
+        return False
+    if trigger.get("type") == "device_online":
+        return True
+    return (trigger.get("type") in ("device_state", "sensor_value")
+            and bool((trigger.get("property") or "").strip()) and trigger.get("value") is not None)
+
+
+def validate_ownership(rule: dict[str, Any]) -> dict[str, Any]:
+    """Trace possible acquisitions, not actual ownership. Only the runtime can confirm a change."""
+    errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    policy = rule.get("execution_policy") or {}
+    exit_cfg = rule.get("exit_conditions") or {}
+    exit_triggers = exit_cfg.get("triggers") or []
+    tracking = policy.get("ownership_tracking", True)
+    respect = policy.get("respect_manual_override", True)
+    if not respect:
+        warnings.append({"field": "execution_policy.respect_manual_override",
+                         "message": "手动操作优先已关闭，请核对自动操作风险。"})
+
+    claims: dict[tuple[str, str], list[_ControlPoint]] = {}
+    restores: list[tuple[_ControlPoint, tuple[str, str]]] = []
+    scenes: list[_ControlPoint] = []
+    order = count()
+
+    def walk(actions, path, branches, parallel, *, exiting=False, delayed_by=None, concurrent=False):
+        for index, action in enumerate(actions or []):
+            field = f"{path}[{index}]"
+            kind = action.get("type")
+            claim = action.get("claim_ownership")
+            require = action.get("require_ownership")
+            lanes = {**parallel, path: index} if concurrent else parallel
+            point = _ControlPoint(next(order), field, branches, delayed_by, lanes, exiting)
+            if kind not in ("device_set_value", "device_set_mode", "device_on", "device_off"):
+                if claim or require:
+                    errors.append({"field": field, "message": "控制权必须配置在具体设备动作上，不能配置在分组、延时或场景上。"})
+                if kind == "execute_scene":
+                    if (action.get("scene_id") or "").strip():
+                        scenes.append(point)
+                    else:
+                        errors.append({"field": field, "message": "请选择要执行的联动场景。"})
+                elif kind in ("action_group", "parallel"):
+                    walk(action.get("actions"), field + ".actions", branches, lanes,
+                         exiting=exiting, delayed_by=delayed_by, concurrent=kind == "parallel")
+                elif kind == "delay":
+                    walk(action.get("then_actions"), field + ".then_actions", branches, lanes,
+                         exiting=exiting, delayed_by=field)
+                elif kind in ("condition", "wait_until"):
+                    for side in ("then_actions", "else_actions"):
+                        walk(action.get(side), field + "." + side, {**branches, field: side}, lanes,
+                             exiting=exiting, delayed_by=delayed_by)
+                continue
+
+            device = action.get("device_id") or ""
+            prop = action.get("property")
+            if not device.strip() or (kind == "device_set_value" and not (prop or "").strip()):
+                errors.append({"field": field, "message": "设备动作缺少目标设备或属性。"})
+                continue
+            resource = resource_key_for(device, prop, kind)
+            key = (device, resource[len(device) + 1:])
+            privacy = prop == "privacy_mask"
+            if privacy:
+                value = action.get("value")
+                if kind != "device_set_value" or not isinstance(value, bool):
+                    errors.append({"field": field, "message": "镜头隐私遮蔽必须明确选择开启或关闭。"})
+                elif not value:
+                    if not require:
+                        errors.append({"field": field, "message": "解除隐私遮蔽必须仅恢复本场景取得控制权的镜头。"})
+                    # Only immediate exit actions retain the triggering event
+                    # for the mandatory last-moment live state check.
+                    if not exiting or delayed_by:
+                        errors.append({"field": field, "message": "解除隐私遮蔽只能放在可实时复核的退出动作中，不能使用进入或延时动作。"})
+                    elif not exit_triggers or not all(_verifiable_exit(t) for t in exit_triggers):
+                        errors.append({"field": "exit_conditions.triggers", "message": "解除隐私遮蔽需要可在线复核的设备退出事件。"})
+                    if exiting and not exit_cfg.get("verify_real_state", True):
+                        errors.append({"field": field, "message": "解除隐私遮蔽前必须复核设备真实状态。"})
+            if claim and require:
+                errors.append({"field": field, "message": "同一动作不能同时获取控制权和要求已有控制权。"})
+            if (claim or require) and not tracking:
+                errors.append({"field": field, "message": "使用控制权保护时必须开启控制权跟踪。"})
+            if require:
+                if not respect:
+                    errors.append({"field": field, "message": "受保护的恢复动作必须开启手动操作优先。"})
+                restores.append((point, key))
+            elif exiting or delayed_by:
+                warnings.append({"field": field, "message": "结束动作不检查控制权，可能覆盖设备原有状态或手动操作。"})
+            if claim and not require and (not privacy or (not exiting and action.get("value") is True)):
+                claims.setdefault(key, []).append(point)
+
+    walk(rule.get("actions"), "actions", {}, {})
+    if exit_cfg.get("enabled"):
+        walk(exit_cfg.get("actions"), "exit_conditions.actions", {}, {}, exiting=True)
+    for restore, key in restores:
+        device, prop = key
+        label = humanize_device_name(device) + "的" + humanize_property_name(device, prop)
+        source = next((p for p in claims.get(key, ()) if p.may_precede(restore)), None)
+        opaque = any(s.may_precede(restore) for s in scenes)
+        if not source and (prop == "privacy_mask" or not opaque):
+            errors.append({"field": restore.field, "message": f"恢复{label}前，缺少同一设备、同一属性的控制权获取动作。"})
+        elif opaque or restore.delayed_by or (source and (source.branches or source.delayed_by or source.parallel)):
+            warnings.append({"field": restore.field, "message": f"分支、延时或联动场景可能影响{label}的控制权，执行时未确认归属将跳过恢复。"})
+    return {"valid": not errors, "errors": errors, "warnings": warnings}
+
+
 def validate_rule_integrity(
     rule: dict[str, Any],
     *,
     existing_rules: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Check a single rule for missing fields, intra-rule window overlaps, contradictions & cross-rule relations."""
-    errors: list[dict[str, str]] = []
-    warnings: list[dict[str, str]] = []
+    # Validate raw previews as strictly as FastAPI's typed save endpoints. Never
+    # reflect rejected input values (possibly device metadata) in diagnostics.
+    try:
+        rule = AutomationRuleCreate.model_validate(rule).model_dump()
+    except ValidationError as exc:
+        return {"valid": False, "warnings": [], "errors": [
+            {"field": ".".join(map(str, error["loc"])), "message": "规则字段缺失、格式错误或不受支持，请检查配置。"}
+            for error in exc.errors(include_input=False)
+        ]}
+    ownership = validate_ownership(rule)
+    errors = ownership["errors"]
+    warnings = ownership["warnings"]
 
     name = str(rule.get("name") or "").strip()
     if not name:
@@ -400,6 +555,9 @@ def validate_rule_integrity(
     if not actions:
         errors.append({"field": "actions", "message": "至少需要配置一个执行动作"})
     _check_parallel_conflicts(actions, errors)
+    exit_cfg = rule.get("exit_conditions") or {}
+    if exit_cfg.get("enabled"):
+        _check_parallel_conflicts(exit_cfg.get("actions"), errors, "exit_conditions.actions")
 
     # Check intra-rule time windows
     ws = extract_rule_time_windows(rule)
@@ -411,11 +569,11 @@ def validate_rule_integrity(
     cond = rule.get("conditions")
     if isinstance(cond, dict) and str(cond.get("operator") or "AND").upper() == "AND":
         leaves: list[dict[str, Any]] = []
-        _collect_leaves(cond, leaves)
+        _collect_leaves(cond, leaves, and_only=True)
         seen_sigs: set[str] = set()
         eq_map: dict[tuple[str, str], Any] = {}
-        lt_bound: dict[tuple[str, str], float] = {}
-        gt_bound: dict[tuple[str, str], float] = {}
+        lt_bound: dict[tuple[str, str], tuple[float, bool]] = {}
+        gt_bound: dict[tuple[str, str], tuple[float, bool]] = {}
 
         for leaf in leaves:
             op = str(leaf.get("operator") or "").upper()
@@ -438,20 +596,22 @@ def validate_rule_integrity(
                     errors.append({"field": "conditions", "message": f"互斥条件：{did}.{prop} 不能同时等于 {eq_map[key]} 和 {val}"})
                 eq_map[key] = val
             if op in ("LT", "LTE") and isinstance(val, (int, float)) and not isinstance(val, bool):
-                lt_bound[key] = min(lt_bound.get(key, float("inf")), float(val))
+                lt_bound[key] = min(lt_bound.get(key, (float("inf"), True)), (float(val), op == "LTE"))
             if op in ("GT", "GTE") and isinstance(val, (int, float)) and not isinstance(val, bool):
-                gt_bound[key] = max(gt_bound.get(key, float("-inf")), float(val))
+                gt_bound[key] = max(gt_bound.get(key, (float("-inf"), False)), (float(val), op == "GT"))
 
         for key in set(lt_bound) & set(gt_bound):
-            if gt_bound[key] >= lt_bound[key]:
+            low, strict_low = gt_bound[key]
+            high, inclusive_high = lt_bound[key]
+            if low > high or (low == high and (strict_low or not inclusive_high)):
                 errors.append({
                     "field": "conditions",
-                    "message": f"互斥数值区间：{key[0]}.{key[1]} 要求 >{gt_bound[key]} 且 <{lt_bound[key]}，永远不可能成立",
+                    "message": f"互斥数值区间：{key[0]}.{key[1]} 的上下限无法同时满足",
                 })
 
     if existing_rules:
         probe = dict(rule)
-        probe.setdefault("automation_id", "__draft__")
+        probe["automation_id"] = probe.get("automation_id") or "__draft__"
         probe["enabled"] = True
         combined = [r for r in existing_rules if r.get("automation_id") != probe["automation_id"]] + [probe]
         rels = analyze_rule_relationships(combined).get(probe["automation_id"], [])
@@ -488,6 +648,20 @@ def build_merge_preview(
 
     base = source_rules[0]
     reasons: list[str] = []
+    if len({r["automation_id"] for r in source_rules}) != len(source_rules):
+        reasons.append("不能重复选择同一条规则")
+    for source in source_rules:
+        report = validate_rule_integrity(source)
+        reasons.extend(issue["message"] for issue in report["errors"])
+        # Flattening a TIME_RANGE under OR/NOT or intersecting multiple ranges
+        # would change when the rule fires. Only union standalone AND terms.
+        cond = source.get("conditions") or {}
+        leaves: list[dict[str, Any]] = []
+        _collect_leaves(cond, leaves)
+        ranges = [item for item in leaves if item.get("operator") == "TIME_RANGE"]
+        if len(ranges) > 1 or (ranges and cond is not ranges[0] and (
+                cond.get("operator") != "AND" or ranges[0] not in cond.get("children", []))):
+            reasons.append("复杂时间条件不能安全地合并为多个任选时段")
     for other in source_rules[1:]:
         ok, diffs = rules_are_merge_equivalent(base, other)
         if not ok:
@@ -507,12 +681,12 @@ def build_merge_preview(
     for r in source_rules:
         ws = extract_rule_time_windows(r)
         if ws is None:
-            ws = [{"id": uuid.uuid4().hex[:8], "name": r.get("name") or "全天", "enabled": True, "start_time": "00:00", "end_time": "00:00", "weekdays": [1, 2, 3, 4, 5, 6, 7]}]
+            ws = [{"id": uuid.uuid4().hex[:8], "name": (r.get("name") or "全天")[:40], "enabled": True, "start_time": "00:00", "end_time": "00:00", "weekdays": [1, 2, 3, 4, 5, 6, 7]}]
         for idx, w in enumerate(ws):
             w_copy = dict(w)
             if w_copy.get("name") in ("默认时段", "生效时段", ""):
                 w_copy["name"] = (r.get("name") or f"时段{idx+1}")[:24]
-            sig = json.dumps([w_copy["start_time"], w_copy["end_time"], w_copy.get("weekdays"), w_copy.get("date_start"), w_copy.get("date_end")], sort_keys=True)
+            sig = json.dumps([w_copy["enabled"], w_copy["start_time"], w_copy["end_time"], w_copy.get("weekdays"), w_copy.get("date_start"), w_copy.get("date_end")], sort_keys=True)
             if sig in seen_w_sigs:
                 continue
             seen_w_sigs.add(sig)
@@ -522,7 +696,7 @@ def build_merge_preview(
     merged = copy.deepcopy(base)
     merged["automation_id"] = None
     merged["name"] = (merged_name or "").strip() or f"{base.get('name', '联动规则')}（多时段合并）"[:80]
-    merged["enabled"] = True
+    merged["enabled"] = base.get("enabled", True)
 
     # Rebuild conditions: preserve all non-time conditions + attach multi-window TIME_RANGE
     non_time = _strip_time_conditions(base.get("conditions"))
@@ -534,9 +708,10 @@ def build_merge_preview(
     else:
         merged["conditions"] = {"operator": "AND", "children": [tr_node, non_time]}
 
+    validation = validate_rule_integrity(merged)
     return {
-        "eligible": True,
-        "reasons": [],
+        "eligible": validation["valid"],
+        "reasons": [issue["message"] for issue in validation["errors"]],
         "source_rules": [
             {
                 "automation_id": r["automation_id"],
@@ -546,6 +721,6 @@ def build_merge_preview(
             for r in source_rules
         ],
         "merged_windows": merged_windows,
-        "window_warnings": analyze_intra_rule_windows(merged_windows),
-        "merged_rule": merged,
+        "window_warnings": list(dict.fromkeys(issue["message"] for issue in validation["warnings"])),
+        "merged_rule": merged if validation["valid"] else None,
     }

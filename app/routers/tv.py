@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.core import auth
 from app.core.container import container
+from app.automation.ownership import manual_command
 from app.sony import SonyError, TVCommand
 
 router = APIRouter()
@@ -60,6 +61,6 @@ async def tv_cleanup_apps() -> dict[str, Any]:
 @router.post("/api/tv/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def tv_command(payload: TVCommand) -> dict[str, Any]:
     try:
-        return await container.sony_tv.command(payload)
+        return await manual_command(container, "tv", container.sony_tv.command, payload)
     except SonyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

@@ -1,12 +1,17 @@
 """Media routes: isolated event/capture store, no network, ffmpeg or real images."""
 from __future__ import annotations
 
+import secrets
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from tests._env import ensure_isolated_data_dir
 from tests._t05_asgi import RouteCase
+from app import admin_db, admin_identity
+from app.automation.engine import AutomationEngine
+from app.automation.store import AutomationStore
+from app.core import auth
 from app.core.container import container
 from app.ezviz import CameraConfig, EzvizService
 from app.ezviz_cloud import EzvizCloudClient, EzvizStore
@@ -32,6 +37,8 @@ class CameraRoutes(RouteCase):
         config = CameraConfig("test", "门口", "192.0.2.1", "")
         self.enterContext(patch("app.ezviz._camera_config", return_value=(config,)))
         self.enterContext(patch.object(container, "ezviz", self.camera))
+        self.engine = AutomationEngine(AutomationStore(self.root / "rules.db"))
+        self.enterContext(patch.object(container, "automation_engine", self.engine))
         self.sync = self.enterContext(patch.object(self.cloud, "sync"))
         self.call = self.enterContext(patch.object(self.cloud, "api_call", side_effect=AssertionError("unexpected cloud I/O")))
         self.verify = self.enterContext(patch.object(self.camera, "_verified", side_effect=AssertionError("unexpected camera I/O")))
@@ -106,13 +113,94 @@ class CameraRoutes(RouteCase):
             await self.api("GET", "/api/ezviz/test/stream-info?quality=hd", status=503)
             probe.assert_awaited_once_with("test", quality="hd")
 
-    async def test_camera_commands_keep_explicit_false_and_ptz_parameters(self):
+    def claim_privacy(self):
+        key = "ezviz:test:privacy_mask"
+        self.engine.store.claim_ownership(key, automation_id="home", execution_id="run",
+                                          execution_version=1, before=False, after=True)
+        self.engine.fences.proofs[key] = ("run", 2)
+        return key
+
+    async def test_invalid_privacy_intent_does_not_dispatch_or_revoke_owner(self):
+        key = self.claim_privacy()
         await self.api("POST", "/api/ezviz/unknown/privacy", {"enabled": True}, status=404)
         await self.api("POST", "/api/ezviz/test/privacy", {"enabled": False},
                        headers=self.session("cross-site"), status=403)
+        for payload in ({}, {"enabled": None}, {"enabled": 0}, {"enabled": 1}, {"enabled": "false"}):
+            with self.subTest(payload=payload):
+                await self.api("POST", "/api/ezviz/test/privacy", payload, status=422)
+        self.assertEqual(self.engine.store.get_ownership(key)["owner_type"], "automation")
+        self.assertEqual(self.engine.fences.proofs[key], ("run", 2))
         self.sync.assert_not_awaited()
+        self.call.assert_not_awaited()
+
+    async def test_revoked_video_permission_cannot_take_over_or_send(self):
+        admin_db.migrate(admin_db.database())
+        key = self.claim_privacy()
+        await self.api("PUT", "/api/admin/roles/manager", {"permissions": ["device.view", "video.privacy"]})
+        secret = secrets.token_hex(12) + "Yv!"
+        await self.api("POST", "/api/admin/users", {"username": "camera-user", "name": "家庭成员",
+                                                    "role": "manager", "password": secret})
+
+        def login():
+            _, cookie, _ = admin_identity.login("camera-user", secret, 900)
+            return {"Cookie": f"{auth.SESSION_COOKIE}={cookie}", "Sec-Fetch-Site": "same-origin"}
+
+        original = login()
+        await self.api("PUT", "/api/admin/roles/manager", {"permissions": ["device.view"]})
+        for headers, status in ((original, 401), (login(), 403)):
+            await self.api("POST", "/api/ezviz/test/privacy", {"enabled": False}, headers=headers, status=status)
+        self.assertEqual(self.engine.store.get_ownership(key)["owner_type"], "automation")
+        self.assertEqual(self.engine.fences.proofs[key], ("run", 2))
+        self.sync.assert_not_awaited()
+        self.call.assert_not_awaited()
+
+    async def test_privacy_rechecks_login_after_sync(self):
+        self.claim_privacy()
+        from fastapi import HTTPException
+        with patch.object(auth, "require_token", side_effect=HTTPException(401)) as recheck:
+            await self.api("POST", "/api/ezviz/test/privacy", {"enabled": False}, status=401)
+            recheck.assert_called_once()
+        self.sync.assert_awaited_once()
+        self.call.assert_not_awaited()
+
+    async def test_same_value_manual_takeover_precedes_io_even_when_ack_is_unconfirmed(self):
+        key = self.claim_privacy()
+        self.cloud._cam_serial_map = {"test": "fixture"}
+
+        async def check_takeover(*args, **kwargs):
+            self.assertEqual(self.engine.store.get_ownership(key)["owner_type"], "manual")
+            self.assertNotIn(key, self.engine.fences.proofs)
+            self.assertIsNone(self.engine.store.lease_evidence(key, "run"))
+
+        self.sync.side_effect = check_takeover
+        self.call.side_effect = None
+        self.call.return_value = {"code": "200", "data": {"enable": 1}}
+        with patch.object(self.camera, "status", return_value={"cameras": []}) as read, \
+                patch("app.ezviz_cloud.realtime.invalidate_privacy"):
+            body = await self.api("POST", "/api/ezviz/test/privacy", {"enabled": True}, status=409)
+        self.assertIn("尚未确认", body["detail"])
+        self.sync.assert_awaited_once()
+        self.call.assert_awaited_once_with("/api/lapp/device/scene/switch/set", {"deviceSerial": "fixture", "enable": 1})
+        read.assert_awaited_once_with(force_cloud=True)
+        self.assertTrue(self.cloud.is_privacy_enabled("test"))
+        self.assertEqual(self.engine.store.get_ownership(key)["owner_type"], "manual")
+
+    async def test_confirmed_manual_unmask_returns_only_public_fields(self):
+        key = self.claim_privacy()
+        ack = {"ok": True, "camera_id": "test", "confirmed": False, "privacy_mask": None}
+        public = {"ok": True, "camera_id": "test", "confirmed": True, "privacy_mask": False}
+        state = {**public, "online": True, "cloud_online": True, "privacy_revision": 3}
+        with patch.object(self.cloud, "set_privacy", return_value=ack) as send, \
+                patch.object(self.camera, "confirm_privacy", return_value=state) as confirm:
+            result = await self.api("POST", "/api/ezviz/test/privacy", {"enabled": False})
+        self.assertEqual(result, public)
+        send.assert_awaited_once_with("test", "门口", False)
+        confirm.assert_awaited_once_with("test", False, ack)
+        self.assertEqual(self.engine.store.get_ownership(key)["owner_type"], "manual")
+
+    async def test_camera_commands_keep_explicit_false_and_ptz_parameters(self):
+        key = self.claim_privacy()
         for path, method, args, kwargs in (
-            ("privacy", "set_privacy", ("test", "门口", False), {}),
             ("defence", "set_defence", ("test", "门口", False), {}),
             ("indicator-light", "set_indicator_light", ("test", False), {}),
             ("mirror", "mirror_flip", ("test", "center"), {}),
@@ -123,6 +211,8 @@ class CameraRoutes(RouteCase):
                 payload = {"direction": "right", "speed": 2, "max_seconds": 1.5} if path.startswith("ptz") else {"enabled": False}
                 self.assertTrue((await self.api("POST", "/api/ezviz/test/" + path, payload))["ok"])
                 op.assert_awaited_once_with(*args, **kwargs)
+        self.assertEqual(self.engine.store.get_ownership(key)["owner_type"], "automation")
+        self.assertEqual(self.engine.fences.proofs[key], ("run", 2))
 
     async def test_preset_index_and_local_label(self):
         path = "/api/ezviz/test/presets"

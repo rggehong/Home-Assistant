@@ -63,6 +63,8 @@ class AppContainer:
                 registry=self.adapter_registry,
                 bus=self.event_bus,
             )
+        if self.automation_engine is not None and isinstance(self.device_executor, DeviceExecutor):
+            self.device_executor.automation_engine = self.automation_engine
 
     def bind_platform_services(
         self,
@@ -118,6 +120,8 @@ class AppContainer:
         self.scene_manager = scene_manager
         self.alert_monitor = alert_monitor
         self.automation_engine = automation_engine
+        if isinstance(self.device_executor, DeviceExecutor):
+            self.device_executor.automation_engine = automation_engine
         self.timer_center = timer_center
         self.zero_cold_schedules = zero_cold_schedules
         self.purifier_schedules = purifier_schedules

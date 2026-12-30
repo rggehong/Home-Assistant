@@ -1,5 +1,7 @@
 # SmartHome Platform 当前版本与项目状态 (`docs/project-status.md`)
 
+2026-12-30 · [SCENE-01 发布交接](scene-ownership.md)：发布基线 main `362f3a5`，已授权备份 v11 并仅修改两项入口保护，目标 v12，以上线回读为准。断网 Linux Python 530、Node 110、9 个隔离浏览器入口通过；无真实设备操作。
+
 PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。
 
 ## 2026-12-30 · PC 管理后台研发快照（非生产变更）

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from app.control_context import control_context
 from app.core import auth
 from app.core.container import container
+from app.automation.ownership import manual_command
 from app.ais_light import AisLightCommand, AisLightError
 from app.aupu import AupuCommand, AupuError, AupuQrStartRequest
 from app.dreame import DreameCommand, DreameError, DreameLoginRequest, DreameSettingRequest
@@ -62,12 +63,7 @@ async def aupu_qr_status(session_id: str) -> dict[str, Any]:
 @router.post("/api/aupu/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def aupu_command(payload: AupuCommand) -> dict[str, Any]:
     try:
-        res = await container.change_aupu(payload)
-        try:
-            container.automation_engine.on_manual_control("aupu", payload.model_dump(exclude_none=True))
-        except Exception as fallback_error:
-            logger.debug("manual mode notification: %s", type(fallback_error).__name__)
-        return res
+        return await manual_command(container, "aupu", container.change_aupu, payload)
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -75,7 +71,7 @@ async def aupu_command(payload: AupuCommand) -> dict[str, Any]:
 @router.post("/api/aupu/timed-mode", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def aupu_timed_mode(payload: AupuTimedMode) -> dict[str, Any]:
     try:
-        return await container.change_aupu(AupuCommand(mode=payload.mode), timed=True)
+        return await manual_command(container, "aupu", container.change_aupu, AupuCommand(mode=payload.mode), timed=True)
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -98,7 +94,7 @@ async def hotata_login(payload: HotataLoginRequest) -> dict[str, Any]:
 @router.post("/api/hotata/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def hotata_command(payload: HotataCommand) -> dict[str, Any]:
     try:
-        return await container.hotata.command(payload)
+        return await manual_command(container, "hotata", container.hotata.command, payload)
     except HotataError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -122,12 +118,7 @@ async def plug_status() -> dict[str, Any]:
 @router.post("/api/plug/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def plug_command(payload: PlugCommand) -> dict[str, Any]:
     try:
-        res = await container.plug.command(payload)
-        try:
-            container.automation_engine.on_manual_control("plug", payload.model_dump(exclude_none=True))
-        except Exception as fallback_error:
-            logger.debug("manual plug notification: %s", type(fallback_error).__name__)
-        return res
+        return await manual_command(container, "plug", container.plug.command, payload)
     except AupuError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -143,12 +134,7 @@ async def opple_status() -> dict[str, Any]:
 @router.post("/api/opple/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def opple_command(payload: OppleCommand) -> dict[str, Any]:
     try:
-        res = await container.opple_light.command(payload)
-        try:
-            container.automation_engine.on_manual_control("opple", payload.model_dump(exclude_none=True))
-        except Exception as fallback_error:
-            logger.debug("manual light notification: %s", type(fallback_error).__name__)
-        return res
+        return await manual_command(container, "opple", container.opple_light.command, payload)
     except OppleError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -164,7 +150,7 @@ async def ais_light_status() -> dict[str, Any]:
 @router.post("/api/ais-light/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def ais_light_command(payload: AisLightCommand) -> dict[str, Any]:
     try:
-        return await container.ais_light.command(payload)
+        return await manual_command(container, "ais-light", container.ais_light.command, payload)
     except AisLightError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -253,14 +239,7 @@ async def purifier_command(payload: PurifierCommand, request: Request, response:
         actor = "api_token" if auth._has_valid_api_token_header(request) else "household_session"
         with control_context("manual", actor=actor,
                              surface=surface if surface in ("home", "desktop", "detail") else "api"):
-            res = await container.purifier.set_control(payload)
-        if res.get("result") == "rejected":
-            return res
-        try:
-            container.automation_engine.on_manual_control("purifier", payload.model_dump(exclude_none=True))
-        except Exception as fallback_error:
-            logger.debug("manual purifier notification: %s", type(fallback_error).__name__)
-        return res
+            return await manual_command(container, "purifier", container.purifier.set_control, payload)
     except PurifierControlError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -284,7 +263,7 @@ async def hood_command(payload: RangeHoodCommand, request: Request, response: Re
     _check_kitchen_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await container.range_hood.command(payload)
+        return await manual_command(container, "hood", container.range_hood.command, payload)
     except KitchenApplianceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -302,7 +281,7 @@ async def oven_command(payload: SteamOvenCommand, request: Request, response: Re
     _check_kitchen_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await container.steam_oven.command(payload)
+        return await manual_command(container, "oven", container.steam_oven.command, payload)
     except KitchenApplianceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -399,10 +378,7 @@ async def water_heater_command(payload: WaterHeaterCommand, request: Request, re
     auth.require_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     try:
-        changed = [k for k in ('power', 'preheat', 'boost', 'target_temperature', 'mode') if getattr(payload, k, None) is not None]
-        if changed:
-            container.automation_engine.on_manual_control('water-heater', changed)
-        return await container.water_heater.command(payload)
+        return await manual_command(container, "water-heater", container.water_heater.command, payload)
     except WaterHeaterError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -472,7 +448,7 @@ async def dreame_login(payload: DreameLoginRequest) -> dict[str, Any]:
 @router.post("/api/dreame/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def dreame_command(payload: DreameCommand) -> dict[str, Any]:
     try:
-        return await container.dreame.command(payload)
+        return await manual_command(container, "dreame", container.dreame.command, payload)
     except DreameError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

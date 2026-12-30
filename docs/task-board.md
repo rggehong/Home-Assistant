@@ -1,5 +1,7 @@
 # SmartHome Platform 双智能体任务看板 (`docs/task-board.md`)
 
+**SCENE-01 · 智能场景归属与恢复可靠性**（Codex，2026-12-30）：1–5 已完成候选研发与隔离验证；6 已授权发布及单条规则修复，实机由用户验收。基线 `362f3a5`，分支 `codex/scene-ownership`。[范围、风险和门禁](scene-ownership.md)。
+
 PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。
 
 ## 2026-12-30 · PC-10～13 发布复核

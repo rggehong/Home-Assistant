@@ -393,14 +393,14 @@ LIFE_SCENE_TEMPLATES: list[dict[str, Any]] = [
         "id": "life_home_privacy",
         "category": "回家",
         "name": "回家开灯自动隐私保护",
-        "summary": "打开客厅照明时自动开启客厅摄像头镜头隐私遮蔽；关灯后自动关闭隐私遮蔽。",
+        "summary": "开灯时遮蔽客厅镜头并撤防；关灯后仅解除本规则确认开启、且未被手动接管的遮蔽。",
         "rule": {
             "name": "回家开灯自动隐私保护",
             "category": "回家",
             "enabled": False,
             "triggers": [{"type": "device_state", "device_id": "opple", "property": "power", "operator": "EQ", "value": True, "on_enter_only": True}],
             "actions": [
-                {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "privacy_mask", "value": True},
+                {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "privacy_mask", "value": True, "skip_if_already_active": True, "claim_ownership": True},
                 {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "defence", "value": False},
             ],
             "exit_conditions": {
@@ -409,22 +409,22 @@ LIFE_SCENE_TEMPLATES: list[dict[str, Any]] = [
                 "conditions": {"operator": "EQ", "device_id": "opple", "property": "power", "value": False},
                 "verify_real_state": True,
                 "cancel_delayed_tasks": True,
-                "actions": [{"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "privacy_mask", "value": False, "require_ownership": False}],
+                "actions": [{"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "privacy_mask", "value": False, "require_ownership": True}],
             },
+            "execution_policy": {"ownership_tracking": True, "respect_manual_override": True},
         },
     },
     {
         "id": "life_away_security",
         "category": "离家",
         "name": "离家家庭安防",
-        "summary": "工作日 08:30 自动关闭客厅摄像头隐私遮蔽并开启安防布防，同时关闭客厅照明。",
+        "summary": "工作日 08:30 自动开启客厅摄像头安防布防、关闭客厅照明，不解除镜头隐私遮蔽。",
         "rule": {
             "name": "离家家庭安防",
             "category": "离家",
             "enabled": False,
             "triggers": [{"type": "schedule", "at_time": "08:30", "weekdays": [1, 2, 3, 4, 5]}],
             "actions": [
-                {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "privacy_mask", "value": False},
                 {"type": "device_set_value", "device_id": "ezviz:cam-living", "property": "defence", "value": True},
                 {"type": "device_off", "device_id": "opple"},
             ],

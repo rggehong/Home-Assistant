@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from app.core import auth
 from app.core.container import container
+from app.automation.ownership import manual_command
 from app.adapters.gree.ac import Command
 from app.aupu import MODE_LABELS, AupuCommand
 from app.core.config import PROJECT_ROOT
@@ -275,14 +276,11 @@ async def _aligenie_control(
     if name in {"TurnOn", "TurnOff"}:
         enabled = name == "TurnOn"
         if kind == "gree":
-            await container.registry.command(
-                device_id.removeprefix("gree:"),
-                Command(power=enabled),
-            )
+            await manual_command(container, "ac:" + device_id.removeprefix("gree:"), container.registry.command, Command(power=enabled), device_id.removeprefix("gree:"))
         elif kind == "plug":
-            await container.plug.command(PlugCommand(on=enabled))
+            await manual_command(container, "plug", container.plug.command, PlugCommand(on=enabled))
         else:
-            await container.opple_light.command(OppleCommand(power=enabled))
+            await manual_command(container, "opple", container.opple_light.command, OppleCommand(power=enabled))
         return
     if kind == "gree" and name in {
         "SetTemperature",
@@ -297,10 +295,7 @@ async def _aligenie_control(
                 step = -step
             temperature = float(state.get("target_temperature") or 26) + step
         temperature = max(16, min(30, round(temperature * 2) / 2))
-        await container.registry.command(
-            device_id.removeprefix("gree:"),
-            Command(target_temperature=temperature),
-        )
+        await manual_command(container, "ac:" + device_id.removeprefix("gree:"), container.registry.command, Command(target_temperature=temperature), device_id.removeprefix("gree:"))
         return
     if kind == "gree" and name == "SetMode":
         modes = {
@@ -318,10 +313,7 @@ async def _aligenie_control(
         mode = modes.get(str(value).lower())
         if not mode:
             raise ValueError("unsupported mode")
-        await container.registry.command(
-            device_id.removeprefix("gree:"),
-            Command(mode=mode),
-        )
+        await manual_command(container, "ac:" + device_id.removeprefix("gree:"), container.registry.command, Command(mode=mode), device_id.removeprefix("gree:"))
         return
     if kind == "opple" and name in {
         "SetBrightness",
@@ -340,7 +332,7 @@ async def _aligenie_control(
             if name == "AdjustDownBrightness":
                 step = -step
             brightness = int(state.get("brightness") or 50) + step
-        await container.opple_light.command(
+        await manual_command(container, "opple", container.opple_light.command,
             OppleCommand(brightness=max(4, min(100, brightness)))
         )
         return
@@ -490,7 +482,7 @@ async def _personal_air_conditioner(
     if command.action not in fields:
         raise ValueError("不支持的空调操作")
     payload = Command(**{fields[command.action]: command.value})
-    state = await container.registry.command(str(device["id"]), payload)
+    state = await manual_command(container, "ac:" + str(device["id"]), container.registry.command, payload, str(device["id"]))
     if command.action == "temperature":
         return state, f"已把{command.room}空调调到{command.value:g}度"
     replies = {
@@ -519,7 +511,7 @@ async def _run_personal_command(command: PersonalCommand) -> str:
             if state.get("on") is None or not state.get("online"):
                 return "暂时无法确认智能插座状态"
             return f"智能插座目前{'打开' if state.get('on') else '关闭'}"
-        await container.plug.command(PlugCommand(on=bool(command.value)))
+        await manual_command(container, "plug", container.plug.command, PlugCommand(on=bool(command.value)))
         return f"已{'打开' if command.value else '关闭'}智能插座"
     if command.device == "light":
         if command.room not in (None, "餐厅"):
@@ -530,9 +522,9 @@ async def _run_personal_command(command: PersonalCommand) -> str:
                 return "暂时无法读取餐厅灯状态"
             return f"餐厅灯目前{'打开' if state.get('power') else '关闭'}"
         if command.action == "brightness":
-            await container.opple_light.command(OppleCommand(brightness=int(command.value)))
+            await manual_command(container, "opple", container.opple_light.command, OppleCommand(brightness=int(command.value)))
             return f"已把灯光亮度调到百分之{int(command.value)}"
-        state = await container.opple_light.command(OppleCommand(power=bool(command.value)))
+        state = await manual_command(container, "opple", container.opple_light.command, OppleCommand(power=bool(command.value)))
         if state.get("power") != command.value:
             return "未确认餐厅灯已切换，请检查实际状态"
         return f"已{'打开' if command.value else '关闭'}餐厅灯"
@@ -541,15 +533,15 @@ async def _run_personal_command(command: PersonalCommand) -> str:
             state = await container.sony_tv.status()
             return f"客厅电视目前{'打开' if state.get('power') else '关闭'}"
         if command.action == "mute":
-            await container.sony_tv.command(TVCommand(mute=bool(command.value)))
+            await manual_command(container, "tv", container.sony_tv.command, TVCommand(mute=bool(command.value)))
             return "已静音" if command.value else "已恢复电视声音"
-        await container.sony_tv.command(TVCommand(power=bool(command.value)))
+        await manual_command(container, "tv", container.sony_tv.command, TVCommand(power=bool(command.value)))
         return f"已{'打开' if command.value else '关闭'}客厅电视"
     if command.device == "aupu":
         if command.action == "status":
             state = await container.aupu.status()
             return f"浴霸当前模式是{state.get('mode_name') or '未知'}"
-        await container.change_aupu(AupuCommand(mode=int(command.value)))
+        await manual_command(container, "aupu", container.change_aupu, AupuCommand(mode=int(command.value)))
         return f"已将浴霸切换到{MODE_LABELS[int(command.value)]}"
     if command.device == "dreame":
         if command.action == "status":
@@ -558,7 +550,7 @@ async def _run_personal_command(command: PersonalCommand) -> str:
                 f"追觅扫地机器人当前"
                 f"{state.get('status_label') or state.get('state_label') or '在线'}"
             )
-        await container.dreame.command(DreameCommand(action=command.action))
+        await manual_command(container, "dreame", container.dreame.command, DreameCommand(action=command.action))
         replies = {
             "start": "追觅扫地机器人已开始全屋清扫",
             "pause": "已暂停追觅扫地机器人",

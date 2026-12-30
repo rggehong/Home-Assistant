@@ -338,6 +338,19 @@
 }
 
 /* Editor Sections */
+.auto-editor .auto-section-head {flex-wrap:wrap}
+.auto-editor :is(.auto-card-head,.auto-section-title,.auto-select,.auto-input) {min-width:0;max-width:100%}
+.auto-editor .auto-step-tag {flex:none}
+.auto-strategy {display:grid;gap:6px}
+.auto-strategy button {
+  padding:8px 10px;min-height:44px;text-align:left;border-radius:10px;cursor:pointer;
+  color:var(--ds-text-primary);background:var(--ds-surface-card);border:1px solid var(--ds-border);
+  font-size:13px;line-height:1.45;
+}
+.auto-strategy [aria-pressed=true] {color:var(--ds-brand-fill);background:var(--ds-brand-soft);border-color:currentColor;font-weight:600}
+.auto-policy-check {min-height:44px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.auto-policy-check input {width:19px;height:19px;accent-color:var(--ds-brand-fill);flex:none}
+.auto-log-detail,.auto-preview-banner {overflow-wrap:anywhere}
 .auto-editor {
   display: flex;
   flex-direction: column;

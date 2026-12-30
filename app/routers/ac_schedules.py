@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core import auth
 from app.core.container import container
+from app.automation.ownership import manual_command
 from app.adapters.gree.ac import Command
 from app.legacy_schedules import (
     AUPU_DEVICE_ID,
@@ -48,7 +49,7 @@ async def device(device_id: str) -> dict[str, Any]:
 @router.post("/api/devices/{device_id}/command", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def command(device_id: str, payload: Command) -> dict[str, Any]:
     try:
-        return await container.registry.command(device_id, payload)
+        return await manual_command(container, "ac:" + device_id, container.registry.command, payload, device_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="device not found") from exc
 

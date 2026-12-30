@@ -125,10 +125,10 @@ _scene_progress = ContextVar("scene_progress", default=None)
 
 
 @contextmanager
-def _live_scene(scene_id):
+def _live_scene(scene_id, engine):
     # Child tasks in concurrent branches share a dispatch counter, not a
     # percentage: offline/skipped targets need not dispatch anything.
-    token = _scene_progress.set((scene_id, count(1)))
+    token = _scene_progress.set((scene_id, count(1), engine))
     emit("scene.started", scene_id, scene_id=scene_id, status="accepted")
     try:
         yield
@@ -146,10 +146,17 @@ async def _send(did, action, fn, *args, params=None, verified=False):
 
     progress = _scene_progress.get()
     if progress:
-        scene_id, counter = progress
+        scene_id, counter, _ = progress
         emit("scene.step", scene_id, scene_id=scene_id, action=action, step=next(counter), status="running")
+    from app.automation.ownership import external_write
+    fields = params or (args[-1].model_dump(exclude_none=True) if args and hasattr(args[-1], "model_dump") else {})
+
+    async def send():
+        async with external_write(progress[2] if progress else None, did, fields or [action], source="scene"):
+            return await fn(*args)
+
     if not admin_db.database().is_file():
-        return await fn(*args)
+        return await send()
     sid = provenance().get("scene_id")
     if sid:
         admin_policy.guard_scene(sid)
@@ -158,9 +165,8 @@ async def _send(did, action, fn, *args, params=None, verified=False):
     with audit_context(native_command_id=""):
         started = time.monotonic()
         result, raw = "unknown", {}
-        fields = params or (args[-1].model_dump(exclude_none=True) if args and hasattr(args[-1], "model_dump") else {})
         try:
-            reply = await fn(*args)
+            reply = await send()
             raw = reply if isinstance(reply, dict) else {}
             stage = raw.get("result")
             if stage in ("rejected", "failed", "blocked") or raw.get("ok") is False:
@@ -232,7 +238,7 @@ class SceneManager:
             scene = SCENE_MAP[scene_id]
             started_at = _now_iso()
             started = time.monotonic()
-            with _live_scene(scene_id), control_context("scene", scene_id=scene_id):
+            with _live_scene(scene_id, getattr(main_module, "automation_engine", None)), control_context("scene", scene_id=scene_id):
                 if scene_id == "away":
                     results = await self._run_away(main_module)
                 elif scene_id == "sleep":

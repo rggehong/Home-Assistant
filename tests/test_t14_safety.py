@@ -1,9 +1,11 @@
 """Offline DR1600HF2 control + scheduler integration; no real API/network."""
 import json
 from datetime import datetime, timedelta
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 from app.automation.device_hub import resource_key_for
+from app.automation.engine import AutomationEngine
+from app.automation.store import AutomationStore
 from app.control_context import control_context, provenance
 from app.core.container import container
 from app.purifier import PurifierControlError
@@ -25,8 +27,9 @@ class SafetyTests(RouteCase):
         self.ctrl = self.mock.ctrl
         self.ctrl.path = self.root / "purifier.json"
         self.store = PurifierScheduleStore()
+        engine = AutomationEngine(AutomationStore(self.root / "automation.db"))
         self.enterContext(patch.multiple(container, purifier=self.ctrl, purifier_schedules=self.store,
-                                         device_executor=None, automation_engine=Mock()))
+                                         device_executor=None, automation_engine=engine))
         self.now = datetime(2026, 12, 29, 9, tzinfo=fixtures.CHINA)
         self.rule = self.store.add_rule(PurifierScheduleCreate(start_time="09:00", end_time="11:00"))
         self.rid = self.rule["id"]
@@ -175,6 +178,7 @@ class SafetyTests(RouteCase):
         a, b = self.ctrl.safety.load()["commands"]
         self.assertEqual((a["source"], a["timer_id"], a["scene_id"]), ("timer", "tm", "cooking"))
         self.assertEqual(b["actor"], "household_session")
+        self.assertEqual(container.automation_engine.store.get_ownership("purifier:heating")["owner_type"], "manual")
         self.assertEqual((b["source"], b["surface"], b["command_id"]), ("manual", "detail", result["command_id"]))
 
     def test_legacy_alias_is_not_power(self):
