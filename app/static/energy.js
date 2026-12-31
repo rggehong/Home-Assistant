@@ -22,6 +22,7 @@
     let authStep = "start"; // start | verify
     let authId = "";
     let authMode = "sms";
+    let draftPhone = "";
     let busy = false;
 
     async function load(accountId = selectedAccountId) {
@@ -67,8 +68,8 @@
     function renderAuthModal() {
       if (!authModalOpen) return "";
       return `
-        <div class="en-modal-backdrop" data-en-act="close-auth">
-          <div class="en-modal" onclick="event.stopPropagation()">
+        <div class="en-modal-backdrop" data-en-backdrop="close-auth">
+          <div class="en-modal">
             <div class="en-modal-head">
               <strong>网上国网只读授权</strong>
               <button type="button" class="en-btn-ghost" data-en-act="close-auth">关闭</button>
@@ -81,7 +82,7 @@
               </div>
               <label class="en-field">
                 <span>注册手机号</span>
-                <input id="enPhoneInput" type="tel" inputmode="numeric" maxlength="11" placeholder="请输入 11 位手机号" autocomplete="tel">
+                <input id="enPhoneInput" type="tel" inputmode="numeric" maxlength="11" value="${esc(draftPhone)}" placeholder="请输入 11 位手机号" autocomplete="tel">
               </label>
               ${authMode === "password" ? `
                 <label class="en-field">
@@ -250,6 +251,21 @@
 
     function bind() {
       if (!container) return;
+      const backdrop = container.querySelector("[data-en-backdrop='close-auth']");
+      if (backdrop) {
+        backdrop.addEventListener("click", (ev) => {
+          if (ev.target === backdrop) {
+            authModalOpen = false;
+            render();
+          }
+        });
+      }
+      const phoneInput = container.querySelector("#enPhoneInput");
+      if (phoneInput) {
+        phoneInput.addEventListener("input", () => {
+          draftPhone = phoneInput.value;
+        });
+      }
       container.querySelectorAll("[data-en-acc]").forEach((btn) => {
         btn.addEventListener("click", () => {
           selectedAccountId = btn.dataset.enAcc;
@@ -264,6 +280,8 @@
       });
       container.querySelectorAll("[data-en-auth-mode]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          const inp = container.querySelector("#enPhoneInput");
+          if (inp) draftPhone = inp.value;
           authMode = btn.dataset.enAuthMode;
           render();
         });
@@ -332,6 +350,7 @@
                 body: JSON.stringify({ auth_id: authId, sms_code: smsCode }),
               });
               authModalOpen = false;
+              draftPhone = "";
               showToast("授权成功并已完成数据同步");
               await load();
             } catch (err) {

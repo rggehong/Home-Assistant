@@ -109,6 +109,7 @@ const realtimeRefreshIntervals = {
   hotata: 0,
   scenes: 0,
   automations: 0,
+  energy: 0,
 };
 
 const modeToApi = { Auto: "auto", Cool: "cool", Dry: "dry", Fan: "fan", Heat: "heat" };

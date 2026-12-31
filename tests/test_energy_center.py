@@ -236,6 +236,10 @@ class EnergyCenterTests(unittest.IsolatedAsyncioTestCase):
         h5_css = (root / "app/static/h5.css").read_text(encoding="utf-8")
         self.assertIn("let energyPanel;", h5_js)
         self.assertIn('body[data-view="energy"] #controlView { display: none; }', h5_css)
+        energy_js = (root / "app/static/energy.js").read_text(encoding="utf-8")
+        grid_js = (root / "app/static/admin/energy_grid.js").read_text(encoding="utf-8")
+        self.assertNotIn("onclick=", energy_js)
+        self.assertNotIn("onclick=", grid_js)
 
 
 if __name__ == "__main__":
