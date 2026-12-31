@@ -1,5 +1,5 @@
 // Shared Whole-Home Scenes, Overview & Feishu Alerts panel for H5 (V2.0 Action-First) and Desktop.
-function createScenesAlertsPanel({ container, mobile, api, headers, showToast }) {
+function createScenesAlertsPanel({ container, mobile, api, headers, showToast, onNavigate }) {
   if (!container) return { load: async () => {} };
 
   let scenes = [];
@@ -187,7 +187,13 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
       : "未配置 Webhook";
 
     const alertsHtml = alerts.length
-      ? `<div class="sa-v2-alert-banner">${alerts.map((a) => `<div><strong>${esc(a.title)}</strong>：${esc(a.detail)}</div>`).join("")}</div>`
+      ? `<div class="sa-v2-alert-banner">${alerts.map((a) => {
+          const isEnergy = a.category === "energy" || String(a.id || "").startsWith("energy_");
+          if (isEnergy) {
+            return `<button type="button" class="sa-v2-alert-link" data-sa-goto="energy"><span><strong>${esc(a.title)}</strong>：${esc(a.detail)}</span><em>查看 ›</em></button>`;
+          }
+          return `<div><strong>${esc(a.title)}</strong>：${esc(a.detail)}</div>`;
+        }).join("")}</div>`
       : "";
 
     const scenesHtml = scenes.map((s) => {
@@ -378,6 +384,12 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast })
     container.querySelector("[data-sa-open-result]")?.addEventListener("click", () => {
       activeSheet = { type: "result" };
       render();
+    });
+    container.querySelectorAll("[data-sa-goto]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-sa-goto");
+        if (target && typeof onNavigate === "function") onNavigate(target);
+      });
     });
     container.querySelectorAll("[data-sa-scene-detail]").forEach((btn) => {
       btn.addEventListener("click", () => {

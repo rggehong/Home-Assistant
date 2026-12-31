@@ -242,5 +242,49 @@ class EnergyCenterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("onclick=", grid_js)
 
 
+    def test_h5_energy_profile_entry_and_clean_home(self):
+        root = Path(__file__).resolve().parents[1]
+        home_js = (root / "app/static/home_dashboard.js").read_text(encoding="utf-8")
+        h5_html = (root / "app/static/h5.html").read_text(encoding="utf-8")
+        h5_js = (root / "app/static/h5.js").read_text(encoding="utf-8")
+        energy_js = (root / "app/static/energy.js").read_text(encoding="utf-8")
+        sa_js = (root / "app/static/scenes_alerts.js").read_text(encoding="utf-8")
+
+        # 1. Home must not show energy card or call /api/energy/summary on load
+        self.assertNotIn("hd-energy-card", home_js)
+        self.assertNotIn("/api/energy/summary", home_js)
+
+        # 2. Top-right profile dialog hosts 「家庭用电」 entry with unified SVG icon
+        self.assertIn('id="openEnergyFromAuth"', h5_html)
+        self.assertIn('#openEnergyFromAuth', h5_js)
+
+        # 3. Energy page supports 7d/30d/monthly/yearly, multi-account conditional bar, and energy-only refresh
+        self.assertIn("accounts.length > 1", energy_js)
+        self.assertIn('"yearly"', energy_js)
+        self.assertIn('"monthly"', energy_js)
+        self.assertIn("syncNow", energy_js)
+        self.assertIn('curView === "energy"', h5_js)
+
+        # 4. Alerts in notification center navigate to energy page on click
+        self.assertIn('data-sa-goto="energy"', sa_js)
+
+    def test_yearly_stats_real_aggregation(self):
+        self.store.upsert_account(account_id="acc_yr", province="上海", org_name="浦东", billing_type="postpaid")
+        self.store.upsert_monthly_bills("acc_yr", [
+            {"bill_month": "2026-10", "total_kwh": 200.0, "total_cost": 120.5},
+            {"bill_month": "2026-11", "total_kwh": 250.0, "total_cost": 152.0},
+        ])
+        self.store.upsert_daily_readings("acc_yr", [
+            {"usage_date": "2026-12-30", "total_kwh": 15.0, "peak_kwh": 9.0, "flat_kwh": 0.0, "valley_kwh": 6.0},
+        ])
+        summary = self.svc.build_summary("acc_yr")
+        self.assertEqual(summary["metrics"]["last_bill"]["bill_month"], "2026-11")
+        self.assertEqual(summary["metrics"]["last_bill"]["total_cost"], 152.0)
+        self.assertEqual(len(summary["yearly_stats"]), 1)
+        self.assertEqual(summary["yearly_stats"][0]["year"], "2026")
+        self.assertEqual(summary["yearly_stats"][0]["total_kwh"], 465.0)
+        self.assertEqual(summary["yearly_stats"][0]["total_cost"], 272.5)
+
+
 if __name__ == "__main__":
     unittest.main()

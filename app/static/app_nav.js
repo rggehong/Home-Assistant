@@ -116,6 +116,13 @@ function createAppNavigation({ onViewActivate }) {
       return true;
     }
 
+    // 3. Close Energy auth modal if open
+    const energyCloseBtn = doc.querySelector(".en-modal-backdrop [data-en-act='close-auth']");
+    if (energyCloseBtn && typeof energyCloseBtn.click === "function") {
+      energyCloseBtn.click();
+      return true;
+    }
+
     return false;
   }
 

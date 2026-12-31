@@ -1,4 +1,4 @@
-/* SmartHome H5 Home Energy Center (State Grid read-only view + controlled SMS/password auth) */
+/* SmartHome H5 Home Energy Center — Lightweight Daily Query View (State Grid Read-Only) */
 (function (global) {
   "use strict";
 
@@ -14,55 +14,171 @@
     return unit ? `${s} ${unit}` : s;
   }
 
+  function fmtShortTime(iso) {
+    if (!iso) return "—";
+    const s = String(iso);
+    return s.length >= 16 ? s.slice(5, 16).replace("T", " ") : s;
+  }
+
   function createEnergyPanel({ container, api, headers, showToast, onSummary }) {
     let summary = null;
     let selectedAccountId = null;
-    let activeTab = "7d"; // 7d | 30d | bills | tou | devices
+    let activeTrend = "7d"; // 7d | 30d | monthly | yearly
     let authModalOpen = false;
     let authStep = "start"; // start | verify
     let authId = "";
     let authMode = "sms";
     let draftPhone = "";
     let busy = false;
+    let lastSyncNotice = "";
 
     async function load(accountId = selectedAccountId) {
       const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
       try {
-        summary = await api(`/api/energy/summary${qs}`, { headers: headers() });
-        if (summary && summary.selected_account) {
-          selectedAccountId = summary.selected_account.account_id;
+        const next = await api(`/api/energy/summary${qs}`, { headers: headers() });
+        if (next && typeof next === "object") {
+          summary = next;
+          if (summary.selected_account) {
+            selectedAccountId = summary.selected_account.account_id;
+          }
+          if (typeof onSummary === "function") onSummary(summary);
         }
-        if (typeof onSummary === "function") onSummary(summary);
       } catch (err) {
-        if (!summary) summary = { ok: false, authorized: false, accounts: [], error: err?.message || "加载失败" };
+        const msg = err?.message || "加载能源数据失败";
+        if (summary) {
+          lastSyncNotice = `${msg}（已保留上次数据）`;
+        } else {
+          summary = { ok: false, authorized: false, accounts: [], error: msg };
+        }
       }
       render();
       return summary;
     }
 
-    function renderMiniBars(items, height = 110) {
-      if (!items || !items.length) return `<div class="en-empty">暂无已发布日用电数据</div>`;
-      const maxVal = Math.max(1, ...items.map((r) => Number(r.total_kwh || 0)));
-      const w = 320, padL = 8, padR = 8, padT = 16, padB = 22;
-      const pw = w - padL - padR, ph = height - padT - padB;
-      const step = pw / items.length;
-      const bw = Math.max(4, Math.min(22, step * 0.62));
-      const bars = items.map((r, i) => {
-        const val = Number(r.total_kwh || 0);
-        const h = Math.max(2, (val / maxVal) * ph);
+    async function syncNow() {
+      if (busy) return summary;
+      if (!summary || !summary.authorized) {
+        authModalOpen = true;
+        authStep = "start";
+        authId = "";
+        render();
+        return summary;
+      }
+      busy = true;
+      lastSyncNotice = "";
+      render();
+      try {
+        await api("/api/energy/sync", { method: "POST", headers: headers(true) });
+        showToast("家庭用电数据已更新");
+        await load(selectedAccountId);
+      } catch (err) {
+        const msg = err?.message || "同步失败";
+        const dataDate = summary?.metrics?.latest_data_date;
+        lastSyncNotice = dataDate ? `${msg} · 当前展示 ${dataDate} 已同步数据` : msg;
+        showToast(msg);
+        await load(selectedAccountId);
+      } finally {
+        busy = false;
+        render();
+      }
+      return summary;
+    }
+
+    function renderBarChart(points, { height = 132, showValues = false, labelFmt = (x) => x, unit = "度" } = {}) {
+      if (!points || !points.length) {
+        return `<div class="en-empty">暂无该维度真实用电数据</div>`;
+      }
+      const maxVal = Math.max(0.1, ...points.map((p) => Number(p.value || 0)));
+      const w = 320;
+      const padL = 6;
+      const padR = 6;
+      const padT = showValues ? 18 : 10;
+      const padB = 22;
+      const pw = w - padL - padR;
+      const ph = height - padT - padB;
+      const step = pw / points.length;
+      const bw = Math.max(4, Math.min(24, step * 0.58));
+
+      const bars = points.map((p, i) => {
+        const val = Number(p.value || 0);
+        const h = Math.max(3, (val / maxVal) * ph);
         const x = padL + i * step + (step - bw) / 2;
         const y = padT + ph - h;
-        const showLabel = items.length <= 8 || i === 0 || i === items.length - 1 || i === Math.floor(items.length / 2);
-        const lbl = String(r.usage_date || "").slice(5);
+        const isLast = i === points.length - 1;
+        const showLabel = points.length <= 8
+          || i === 0
+          || i === points.length - 1
+          || (points.length > 8 && i === Math.floor(points.length / 2));
         return `<g>
-          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="var(--app-accent, #007AFF)" opacity="${i === items.length - 1 ? 1 : 0.72}">
-            <title>${esc(r.usage_date)} · ${fmt(val, "kWh")}</title>
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(4, bw / 2).toFixed(1)}" fill="var(--app-accent, #007AFF)" opacity="${isLast ? "1" : "0.68"}">
+            <title>${esc(p.title || p.label)} · ${fmt(val, unit, 2)}</title>
           </rect>
-          ${items.length <= 7 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="var(--app-muted)">${fmt(val, "", 1)}</text>` : ""}
-          ${showLabel ? `<text x="${(x + bw / 2).toFixed(1)}" y="${height - 5}" text-anchor="middle" font-size="9.5" fill="var(--app-muted)">${esc(lbl)}</text>` : ""}
+          ${showValues ? `<text x="${(x + bw / 2).toFixed(1)}" y="${Math.max(11, y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="var(--app-muted)">${fmt(val, "", 1)}</text>` : ""}
+          ${showLabel ? `<text x="${(x + bw / 2).toFixed(1)}" y="${height - 5}" text-anchor="middle" font-size="9.5" fill="var(--app-muted)">${esc(labelFmt(p.label))}</text>` : ""}
         </g>`;
       }).join("");
-      return `<svg class="en-svg" viewBox="0 0 ${w} ${height}" role="img" aria-label="日用电趋势">${bars}</svg>`;
+
+      return `<svg class="en-svg" viewBox="0 0 ${w} ${height}" role="img" aria-label="用电趋势图">${bars}</svg>`;
+    }
+
+    function renderTrendBody() {
+      if (activeTrend === "7d") {
+        const items = summary.recent_7d || [];
+        const pts = items.map((r) => ({ label: String(r.usage_date || "").slice(5), title: r.usage_date, value: r.total_kwh }));
+        const sum7 = items.reduce((acc, r) => acc + Number(r.total_kwh || 0), 0);
+        const avg7 = items.length ? sum7 / items.length : null;
+        return `
+          ${renderBarChart(pts, { height: 132, showValues: true })}
+          ${items.length ? `<div class="en-chart-meta"><span>近 ${items.length} 日合计 ${fmt(sum7, "度", 1)}</span><span>日均 ${fmt(avg7, "度", 1)}</span></div>` : ""}
+        `;
+      }
+      if (activeTrend === "30d") {
+        const items = summary.recent_30d || [];
+        const pts = items.map((r) => ({ label: String(r.usage_date || "").slice(5), title: r.usage_date, value: r.total_kwh }));
+        const sum30 = items.reduce((acc, r) => acc + Number(r.total_kwh || 0), 0);
+        const maxRow = items.reduce((best, r) => (!best || Number(r.total_kwh || 0) > Number(best.total_kwh || 0)) ? r : best, null);
+        return `
+          ${renderBarChart(pts, { height: 132, showValues: false })}
+          ${items.length ? `<div class="en-chart-meta"><span>近 ${items.length} 日合计 ${fmt(sum30, "度", 1)}</span><span>峰值 ${maxRow ? `${String(maxRow.usage_date).slice(5)} · ${fmt(maxRow.total_kwh, "度", 1)}` : "—"}</span></div>` : ""}
+        `;
+      }
+      if (activeTrend === "monthly") {
+        const items = (summary.monthly_series && summary.monthly_series.length)
+          ? summary.monthly_series
+          : ((summary.formal_bills && summary.formal_bills.length) ? summary.formal_bills : (summary.daily_monthly || []));
+        const pts = items.map((b) => ({
+          label: `${String(b.bill_month || "").slice(5)}月`,
+          title: b.bill_month,
+          value: b.total_kwh,
+        }));
+        return `
+          ${renderBarChart(pts, { height: 136, showValues: items.length <= 6 })}
+          ${items.length ? `<div class="en-chart-meta"><span>共 ${items.length} 个月真实记录</span><span>最新 ${esc(items[items.length - 1].bill_month)} · ${fmt(items[items.length - 1].total_kwh, "度", 1)}</span></div>` : ""}
+        `;
+      }
+      // yearly
+      const years = summary.yearly_stats || [];
+      if (!years.length) {
+        return `<div class="en-empty">暂无已同步的年度统计数据</div>`;
+      }
+      const maxYr = Math.max(1, ...years.map((y) => Number(y.total_kwh || 0)));
+      return `
+        <div class="en-year-list">
+          ${years.slice().reverse().map((y) => {
+            const pct = Math.max(6, Math.round((Number(y.total_kwh || 0) / maxYr) * 100));
+            return `
+              <div class="en-year-row">
+                <div class="en-year-head">
+                  <strong>${esc(y.year)} 年</strong>
+                  <span>${fmt(y.total_kwh, "度", 1)}${y.total_cost != null ? ` · ¥${fmt(y.total_cost, "", 2)}` : ""}</span>
+                </div>
+                <div class="en-progress"><i style="width:${pct}%"></i></div>
+                <small class="en-hint">已汇总 ${y.months} 个月${y.formal_months ? `（含 ${y.formal_months} 期正式账单）` : ""}</small>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
     }
 
     function renderAuthModal() {
@@ -77,7 +193,7 @@
             <p class="en-hint">仅用于只读查询电费余额、日用电与账单，不涉及缴费或账户变更，凭据本地加密保存。</p>
             ${authStep === "start" ? `
               <div class="en-seg">
-                <button type="button" class="en-seg-btn${authMode === "sms" ? " is-active" : ""}" data-en-auth-mode="sms">短信验证码登录（推荐）</button>
+                <button type="button" class="en-seg-btn${authMode === "sms" ? " is-active" : ""}" data-en-auth-mode="sms">短信验证码（推荐）</button>
                 <button type="button" class="en-seg-btn${authMode === "password" ? " is-active" : ""}" data-en-auth-mode="password">密码登录</button>
               </div>
               <label class="en-field">
@@ -106,18 +222,23 @@
     function render() {
       if (!container) return;
       if (!summary) {
-        container.innerHTML = `<div class="en-empty">正在读取家庭用电数据…</div>`;
+        container.innerHTML = `<div class="en-empty">正在读取本地已同步的用电数据…</div>`;
         return;
       }
+
       const accounts = summary.accounts || [];
       const sel = summary.selected_account;
       const m = summary.metrics || {};
+      const auth = summary.auth || {};
 
       if (!summary.authorized && !accounts.length) {
         container.innerHTML = `
           <div class="en-card en-onboarding">
+            <div class="en-onboarding-ico">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+            </div>
             <strong>连接「网上国网」家庭用电</strong>
-            <p class="en-hint">支持多户号（如上海浦东 + 江苏南通）、每日峰谷电量、电费余额、月度正式账单与阶梯进度，仅只读查询。</p>
+            <p class="en-hint">只读查询电费余额、日/月/年用电趋势、峰谷占比与阶梯进度，数据本地加密保存。</p>
             <button type="button" class="en-btn-primary" data-en-act="open-auth">开始授权登录</button>
           </div>
           ${renderAuthModal()}
@@ -126,106 +247,72 @@
         return;
       }
 
-      const balText = m.balance !== null && m.balance !== undefined
+      // 4 Core KPIs
+      const isPostpaid = m.balance === null || m.balance === undefined;
+      const balLabel = !isPostpaid ? "电费余额" : (m.amount_due != null ? "待缴电费" : "电费余额");
+      const balValue = !isPostpaid
         ? `¥${fmt(m.balance, "", 2)}`
-        : (m.amount_due !== null && m.amount_due !== undefined ? `待缴 ¥${fmt(m.amount_due, "", 2)}` : "—");
+        : (m.amount_due != null ? `¥${fmt(m.amount_due, "", 2)}` : "—");
+
+      const monthTitle = m.active_month_is_current
+        ? "本月累计用电"
+        : (m.active_month ? `${Number(String(m.active_month).slice(5))}月累计用电` : "本月累计用电");
+
+      const latestDateShort = m.latest_data_date ? String(m.latest_data_date).slice(5) : "—";
       const deltaBadge = m.delta_vs_prev_kwh !== null && m.delta_vs_prev_kwh !== undefined
-        ? `<span class="en-delta ${m.delta_vs_prev_kwh > 0 ? "is-up" : "is-down"}">${m.delta_vs_prev_kwh > 0 ? "+" : ""}${fmt(m.delta_vs_prev_kwh, "度", 1)}</span>`
+        ? `<span class="en-delta ${m.delta_vs_prev_kwh > 0 ? "is-up" : "is-down"}">${m.delta_vs_prev_kwh > 0 ? "+" : ""}${fmt(m.delta_vs_prev_kwh, "", 1)}</span>`
         : "";
+
+      const lastBill = m.last_bill;
+      const lastBillTitle = lastBill?.bill_month
+        ? `上月实际电费（${Number(String(lastBill.bill_month).slice(5))}月）`
+        : "上月实际电费";
+      const lastBillValue = lastBill && lastBill.total_cost !== null && lastBill.total_cost !== undefined
+        ? `¥${fmt(lastBill.total_cost, "", 2)}`
+        : "—";
+
       const tou = m.tou || {};
       const lad = m.ladder || {};
       const est = m.estimate || {};
+      const bills = (summary.formal_bills && summary.formal_bills.length) ? summary.formal_bills : [];
+      const totalTou = Number(tou.peak_kwh || 0) + Number(tou.flat_kwh || 0) + Number(tou.valley_kwh || 0);
+      const pPct = totalTou > 0 ? ((tou.peak_kwh / totalTou) * 100).toFixed(1) : 0;
+      const fPct = totalTou > 0 ? ((tou.flat_kwh / totalTou) * 100).toFixed(1) : 0;
+      const vPct = totalTou > 0 ? ((tou.valley_kwh / totalTou) * 100).toFixed(1) : 0;
 
-      let tabBody = "";
-      if (activeTab === "7d") {
-        tabBody = renderMiniBars(summary.recent_7d || [], 132);
-      } else if (activeTab === "30d") {
-        tabBody = renderMiniBars(summary.recent_30d || [], 132);
-      } else if (activeTab === "bills") {
-        const bills = (summary.formal_bills && summary.formal_bills.length) ? summary.formal_bills : (summary.daily_monthly || []);
-        const isFormal = Boolean(summary.formal_bills && summary.formal_bills.length);
-        tabBody = `
-          ${est.projected_cost !== null && est.projected_cost !== undefined ? `
-            <div class="en-est-box">
-              <span>${esc(est.month)} 预估电费（<em class="en-tag-est">估算</em>）</span>
-              <strong>约 ¥${fmt(est.projected_cost, "", 2)} · ${fmt(est.projected_kwh, "kWh", 1)}</strong>
-              <small>${esc(est.note || "")}</small>
-            </div>
-          ` : ""}
-          ${bills.length ? `<div class="en-list">${bills.slice().reverse().map((b) => `
-            <div class="en-list-row">
-              <span><strong>${esc(b.bill_month)}</strong>${isFormal ? "" : " <small>日汇总</small>"}</span>
-              <span>${fmt(b.total_kwh, "kWh", 1)}${b.total_cost != null ? ` · <strong>¥${fmt(b.total_cost, "", 2)}</strong>` : ""}</span>
-            </div>
-          `).join("")}</div>` : `<div class="en-empty">暂无月度账单记录</div>`}
-        `;
-      } else if (activeTab === "tou") {
-        const totalTou = (tou.peak_kwh || 0) + (tou.flat_kwh || 0) + (tou.valley_kwh || 0);
-        const pPct = totalTou > 0 ? ((tou.peak_kwh / totalTou) * 100).toFixed(1) : 0;
-        const fPct = totalTou > 0 ? ((tou.flat_kwh / totalTou) * 100).toFixed(1) : 0;
-        const vPct = totalTou > 0 ? ((tou.valley_kwh / totalTou) * 100).toFixed(1) : 0;
-        tabBody = `
-          <div class="en-subblock">
-            <div class="en-subhead"><strong>分时峰谷占比（${esc(m.active_month || "")}）</strong><span>${tou.valley_share_pct != null ? `谷电 ${tou.valley_share_pct}%` : "暂无分时数据"}</span></div>
-            ${totalTou > 0 ? `
-              <div class="en-tou-bar">
-                <i style="width:${pPct}%;background:#f97316" title="峰 ${tou.peak_kwh} kWh"></i>
-                <i style="width:${fPct}%;background:#3b82f6" title="平 ${tou.flat_kwh} kWh"></i>
-                <i style="width:${vPct}%;background:#10b981" title="谷 ${tou.valley_kwh} kWh"></i>
-              </div>
-              <div class="en-tou-legend">
-                <span><i style="background:#f97316"></i>峰 ${fmt(tou.peak_kwh, "kWh", 1)}</span>
-                <span><i style="background:#3b82f6"></i>平 ${fmt(tou.flat_kwh, "kWh", 1)}</span>
-                <span><i style="background:#10b981"></i>谷 ${fmt(tou.valley_kwh, "kWh", 1)}</span>
-              </div>
-            ` : `<div class="en-empty">当前区间暂无峰谷明细</div>`}
-          </div>
-          <div class="en-subblock">
-            <div class="en-subhead"><strong>阶梯电价进度（${esc(lad.tier_label || "第1档")}）</strong><span>年累计 ${fmt(lad.year_kwh, "kWh", 1)}</span></div>
-            <div class="en-progress"><i style="width:${Math.min(100, Number(lad.progress_pct || 0))}%"></i></div>
-            <small class="en-hint">距下一档阈值（${fmt(lad.next_limit_kwh, "kWh", 0)}）还剩 ${fmt(lad.remaining_to_next_kwh, "kWh", 1)}</small>
-          </div>
-        `;
-      } else if (activeTab === "devices") {
-        const rows = (summary.device_breakdown || []).slice().reverse().slice(0, 7);
-        tabBody = `
-          <p class="en-hint" style="margin:0 0 8px">将国网全屋日用电与已接入计量的米家智能插座按自然日对齐，估算其他未计量设备用电。</p>
-          ${rows.length ? `<div class="en-list">${rows.map((r) => `
-            <div class="en-list-row">
-              <span>${esc(r.usage_date)}</span>
-              <span>全屋 <strong>${fmt(r.grid_kwh, "度", 1)}</strong> · 插座 ${r.metered_plug_kwh != null ? fmt(r.metered_plug_kwh, "度", 2) : "—"} · 其他 ${r.unmetered_estimated_kwh != null ? fmt(r.unmetered_estimated_kwh, "度", 1) : "—"}</span>
-            </div>
-          `).join("")}</div>` : `<div class="en-empty">暂无可对比数据</div>`}
-        `;
-      }
+      const syncWarn = lastSyncNotice
+        || (auth.last_sync_status && auth.last_sync_status !== "ok" && auth.last_sync_error
+          ? `上次同步未完成：${auth.last_sync_error}（当前保留 ${m.latest_data_date || "历史"} 数据）`
+          : "");
 
       container.innerHTML = `
-        <div class="en-top-actions">
-          <div class="en-acc-pills">
-            ${accounts.map((a) => `<button type="button" class="en-pill${sel && a.account_id === sel.account_id ? " is-active" : ""}" data-en-acc="${esc(a.account_id)}">${esc(a.nickname || a.masked_id)}</button>`).join("")}
+        ${accounts.length > 1 ? `
+          <div class="en-acc-bar" role="tablist" aria-label="切换户号">
+            ${accounts.map((a) => `
+              <button type="button" role="tab" aria-selected="${sel && a.account_id === sel.account_id ? "true" : "false"}" class="en-pill${sel && a.account_id === sel.account_id ? " is-active" : ""}" data-en-acc="${esc(a.account_id)}">${esc(a.nickname || a.masked_id)}</button>
+            `).join("")}
           </div>
-          <div class="en-btn-group">
-            <button type="button" class="en-btn-ghost" data-en-act="sync" ${busy ? "disabled" : ""}>${busy ? "同步中…" : "手动同步"}</button>
-            <button type="button" class="en-btn-ghost" data-en-act="open-auth">${summary.authorized ? "重授权" : "授权"}</button>
-          </div>
-        </div>
+        ` : ""}
+
+        ${busy ? `<div class="en-sync-banner">正在从网上国网同步当前能源数据…</div>` : ""}
+        ${syncWarn ? `<div class="en-sync-warn">${esc(syncWarn)}</div>` : ""}
 
         <div class="en-kpi-grid">
           <div class="en-kpi">
-            <span>最新日用电（${esc(m.latest_data_date || "—")}）</span>
-            <strong>${fmt(m.latest_day_kwh, "kWh", 2)} ${deltaBadge}</strong>
+            <span>${esc(balLabel)}</span>
+            <strong>${esc(balValue)}</strong>
           </div>
           <div class="en-kpi">
-            <span>${esc(m.active_month || "本月")} 累计</span>
-            <strong>${fmt(m.active_month_kwh, "kWh", 1)}</strong>
+            <span>${esc(monthTitle)}</span>
+            <strong>${fmt(m.active_month_kwh, "度", 1)}</strong>
           </div>
           <div class="en-kpi">
-            <span>电费余额 / 待缴</span>
-            <strong>${esc(balText)}</strong>
+            <span>最新日用电（${esc(latestDateShort)}）</span>
+            <strong>${fmt(m.latest_day_kwh, "度", 1)} ${deltaBadge}</strong>
           </div>
           <div class="en-kpi">
-            <span>当前阶梯 · 年累计</span>
-            <strong>${esc(lad.tier_label || "—")} · ${fmt(m.year_kwh, "度", 0)}</strong>
+            <span>${esc(lastBillTitle)}</span>
+            <strong>${esc(lastBillValue)}</strong>
           </div>
         </div>
 
@@ -236,13 +323,74 @@
         ` : ""}
 
         <div class="en-card">
-          <div class="en-tabs">
-            ${[["7d", "近7天"], ["30d", "近30天"], ["bills", "月账单"], ["tou", "峰谷/阶梯"], ["devices", "设备对比"]].map(([k, lbl]) =>
-              `<button type="button" class="en-tab${activeTab === k ? " is-active" : ""}" data-en-tab="${k}">${lbl}</button>`
-            ).join("")}
+          <div class="en-card-head">
+            <strong>用电趋势</strong>
+            <div class="en-tabs" role="tablist">
+              ${[["7d", "7天"], ["30d", "30天"], ["monthly", "月度"], ["yearly", "年度"]].map(([k, lbl]) =>
+                `<button type="button" role="tab" aria-selected="${activeTrend === k ? "true" : "false"}" class="en-tab${activeTrend === k ? " is-active" : ""}" data-en-tab="${k}">${lbl}</button>`
+              ).join("")}
+            </div>
           </div>
-          <div class="en-tab-body">${tabBody}</div>
-          <div class="en-foot-meta">数据所属日：${esc(m.latest_data_date || "—")} · 最近同步：${esc(String(m.synced_at || "—").replace("T", " ").slice(0, 16))}</div>
+          <div class="en-tab-body">${renderTrendBody()}</div>
+        </div>
+
+        ${totalTou > 0 ? `
+          <div class="en-card">
+            <div class="en-subhead">
+              <strong>峰谷用电分析（${esc(m.active_month || "")}）</strong>
+              <span class="en-accent-val">${tou.valley_share_pct != null ? `谷电 ${tou.valley_share_pct}%` : ""}</span>
+            </div>
+            <div class="en-tou-bar">
+              <i style="width:${pPct}%;background:#f97316" title="峰 ${tou.peak_kwh} kWh"></i>
+              <i style="width:${fPct}%;background:#3b82f6" title="平 ${tou.flat_kwh} kWh"></i>
+              <i style="width:${vPct}%;background:#10b981" title="谷 ${tou.valley_kwh} kWh"></i>
+            </div>
+            <div class="en-tou-legend">
+              <span><i style="background:#f97316"></i>峰 ${fmt(tou.peak_kwh, "度", 1)}</span>
+              <span><i style="background:#3b82f6"></i>平 ${fmt(tou.flat_kwh, "度", 1)}</span>
+              <span><i style="background:#10b981"></i>谷 ${fmt(tou.valley_kwh, "度", 1)}</span>
+            </div>
+          </div>
+        ` : ""}
+
+        <div class="en-card">
+          <div class="en-subhead">
+            <strong>阶梯电价进度 · ${esc(lad.tier_label || "第1档")}</strong>
+            <span>年累计 ${fmt(lad.year_kwh, "度", 0)}</span>
+          </div>
+          <div class="en-progress"><i style="width:${Math.min(100, Number(lad.progress_pct || 0))}%"></i></div>
+          <div class="en-chart-meta">
+            <span>当前档位进度 ${fmt(lad.progress_pct, "%", 0)}</span>
+            <span>距下一档余 ${fmt(lad.remaining_to_next_kwh, "度", 0)}</span>
+          </div>
+        </div>
+
+        ${bills.length ? `
+          <div class="en-card">
+            <div class="en-subhead">
+              <strong>历史电费账单</strong>
+              <span>共 ${bills.length} 期</span>
+            </div>
+            ${est.projected_cost != null ? `
+              <div class="en-est-row">
+                <span>${esc(est.month)} 预估 <em class="en-tag-est">估算</em></span>
+                <span>约 ${fmt(est.projected_kwh, "度", 0)} · <strong>¥${fmt(est.projected_cost, "", 2)}</strong></span>
+              </div>
+            ` : ""}
+            <div class="en-list">
+              ${bills.slice().reverse().slice(0, 6).map((b) => `
+                <div class="en-list-row">
+                  <span><strong>${esc(b.bill_month)}</strong>${b.meter_reading != null ? ` <small class="en-muted">表底 ${fmt(b.meter_reading, "", 1)}</small>` : ""}</span>
+                  <span>${fmt(b.total_kwh, "度", 1)}${b.total_cost != null ? ` · <strong>¥${fmt(b.total_cost, "", 2)}</strong>` : ""}</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+
+        <div class="en-foot-bar">
+          <span>数据截至 ${esc(m.latest_data_date || "—")} · 同步于 ${esc(fmtShortTime(m.synced_at))}</span>
+          <button type="button" class="en-link-btn" data-en-act="open-auth">${summary.authorized ? "授权管理" : "重新授权"}</button>
         </div>
         ${renderAuthModal()}
       `;
@@ -269,12 +417,13 @@
       container.querySelectorAll("[data-en-acc]").forEach((btn) => {
         btn.addEventListener("click", () => {
           selectedAccountId = btn.dataset.enAcc;
+          lastSyncNotice = "";
           load(selectedAccountId);
         });
       });
       container.querySelectorAll("[data-en-tab]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          activeTab = btn.dataset.enTab;
+          activeTrend = btn.dataset.enTab;
           render();
         });
       });
@@ -297,20 +446,6 @@
           } else if (act === "close-auth") {
             authModalOpen = false;
             render();
-          } else if (act === "sync") {
-            if (busy) return;
-            busy = true;
-            render();
-            try {
-              await api("/api/energy/sync", { method: "POST", headers: headers(true) });
-              showToast("网上国网用电数据已同步");
-              await load(selectedAccountId);
-            } catch (err) {
-              showToast(err?.message || "同步失败");
-            } finally {
-              busy = false;
-              render();
-            }
           } else if (act === "auth-start") {
             const phone = (container.querySelector("#enPhoneInput")?.value || "").trim();
             const password = (container.querySelector("#enPwdInput")?.value || "").trim();
@@ -329,6 +464,7 @@
                 showToast(res.message || "短信验证码已发送");
               } else {
                 authModalOpen = false;
+                draftPhone = "";
                 showToast("授权并首次同步成功");
                 await load();
               }
@@ -364,7 +500,7 @@
       });
     }
 
-    return { load, render, getSummary: () => summary };
+    return { load, syncNow, render, getSummary: () => summary };
   }
 
   global.createEnergyPanel = createEnergyPanel;

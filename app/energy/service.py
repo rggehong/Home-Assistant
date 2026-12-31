@@ -615,7 +615,55 @@ class EnergyService:
 
         formal_bills = self.store.query_monthly_bills(aid)
         daily_monthly = self.store.query_monthly_from_daily(aid)
-        last_month_bill = formal_bills[-1] if formal_bills else (daily_monthly[-1] if daily_monthly else None)
+        formal_with_cost = [b for b in formal_bills if b.get("total_cost") is not None]
+        last_month_bill = formal_with_cost[-1] if formal_with_cost else (formal_bills[-1] if formal_bills else None)
+
+        # Build real monthly_series (formal bills merged with any newer unbilled daily-monthly totals)
+        monthly_map: dict[str, dict[str, Any]] = {}
+        for dm in daily_monthly:
+            ym = dm.get("bill_month")
+            if ym:
+                monthly_map[ym] = {
+                    "bill_month": ym,
+                    "total_kwh": dm.get("total_kwh"),
+                    "total_cost": None,
+                    "source": "daily_sum",
+                }
+        for fb in formal_bills:
+            ym = fb.get("bill_month")
+            if ym:
+                monthly_map[ym] = {
+                    "bill_month": ym,
+                    "total_kwh": fb.get("total_kwh"),
+                    "total_cost": fb.get("total_cost"),
+                    "meter_reading": fb.get("meter_reading"),
+                    "source": "formal_bill",
+                }
+        monthly_series = [monthly_map[k] for k in sorted(monthly_map.keys())]
+
+        # Build real yearly_stats strictly from persisted monthly records (never fabricate empty years)
+        yearly_bucket: dict[str, dict[str, Any]] = {}
+        for row in monthly_series:
+            yr = str(row["bill_month"])[:4]
+            b = yearly_bucket.setdefault(yr, {"year": yr, "total_kwh": 0.0, "billed_cost": 0.0, "has_cost": False, "months": 0, "formal_months": 0})
+            if row.get("total_kwh") is not None:
+                b["total_kwh"] = round(b["total_kwh"] + float(row["total_kwh"]), 2)
+                b["months"] += 1
+            if row.get("total_cost") is not None:
+                b["billed_cost"] = round(b["billed_cost"] + float(row["total_cost"]), 2)
+                b["has_cost"] = True
+                b["formal_months"] += 1
+        yearly_stats = [
+            {
+                "year": v["year"],
+                "total_kwh": v["total_kwh"],
+                "total_cost": v["billed_cost"] if v["has_cost"] else None,
+                "months": v["months"],
+                "formal_months": v["formal_months"],
+            }
+            for _, v in sorted(yearly_bucket.items())
+            if v["months"] > 0
+        ]
 
         year_kwh = bal.get("current_year_usage")
         if year_kwh is None:
@@ -713,6 +761,8 @@ class EnergyService:
             "recent_7d": daily_30[-7:],
             "recent_30d": daily_30[-30:],
             "formal_bills": formal_bills,
+            "monthly_series": monthly_series[-12:],
+            "yearly_stats": yearly_stats,
             "daily_monthly": daily_monthly,
             "device_breakdown": p6_rows,
             "alerts": alerts,

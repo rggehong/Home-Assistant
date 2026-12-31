@@ -2658,9 +2658,22 @@ el("#xiaomiScaleRefresh").addEventListener("click", async () => {
 });
 
 el("#syncButton").addEventListener("click", async () => {
+  const curView = document.body.dataset.view || "control";
+  if (curView === "energy") {
+    if (energyPanel && typeof energyPanel.syncNow === "function") {
+      await energyPanel.syncNow();
+    } else {
+      await loadViewData("energy", true);
+    }
+    return;
+  }
   await loadAll(true);
-  await loadViewData(document.body.dataset.view || "control", true);
+  await loadViewData(curView, true);
   scheduleRealtimeRefresh();
+});
+el("#openEnergyFromAuth")?.addEventListener("click", () => {
+  if (authDialog.open) authDialog.close();
+  switchView("energy", null, { source: "push" });
 });
 el("#authButton").addEventListener("click", openAuthDialog);
 el("#closeDialog").addEventListener("click", () => authDialog.close());
@@ -2710,7 +2723,7 @@ async function bootstrap() {
   const h5ScenesHost = el("#h5ScenesHost") || el("#scenesView");
   const h5AutoHost = el("#h5AutomationsHost");
   if (typeof createScenesAlertsPanel === "function") {
-    scenesAlertsPanel = createScenesAlertsPanel({ container: h5ScenesHost, mobile: true, api, headers: requestHeaders, showToast });
+    scenesAlertsPanel = createScenesAlertsPanel({ container: h5ScenesHost, mobile: true, api, headers: requestHeaders, showToast, onNavigate: (v) => switchView(v, null, { source: "push" }) });
   }
   if (typeof createAutomationsPanel === "function" && h5AutoHost) {
     automationsPanel = createAutomationsPanel({ container: h5AutoHost, mobile: true, api, headers: requestHeaders, showToast });
