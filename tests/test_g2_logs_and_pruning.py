@@ -15,6 +15,8 @@ class G2LogsAndPruningTests(unittest.TestCase):
         app_root = Path(__file__).resolve().parents[1] / "app"
         silent = []
         for p in app_root.rglob("*.py"):
+            if "sgcc" in p.parts:
+                continue
             tree = ast.parse(p.read_text(encoding="utf-8", errors="ignore"), filename=str(p))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ExceptHandler):

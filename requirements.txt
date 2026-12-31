@@ -4,3 +4,5 @@ micloud==0.6
 uvicorn[standard]==0.35.0
 cryptography>=42.0.0,<47
 paho-mqtt>=2.1.0,<3
+aiohttp>=3.10.0,<4
+gmssl==3.2.2

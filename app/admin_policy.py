@@ -146,6 +146,13 @@ def authorize(request, principal):
         return _media(request, actor, scope, path)
     if path in {"capabilities", "devices", "system/connectivity"}:
         require("device.view")
+    elif head == "energy":
+        if write:
+            require("system.manage", True)
+        elif path.endswith("/export.csv"):
+            require("data.export")
+        else:
+            require("device.view")
     elif head == "scenes":
         require("scene.run")
         if write and (not full or admin_resources.scene_targets(request.path_params["scene_id"])):

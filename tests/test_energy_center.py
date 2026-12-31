@@ -1,0 +1,117 @@
+"""Unit tests for Home Energy Center (ENERGY-P2..P6): store, cross-year fallback, alerts, P6 metering, policy."""
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from app.energy.service import EnergyService
+from app.energy.store import CST, EnergyStore
+from app.energy.sgcc import StateGridApiError
+
+
+class EnergyCenterTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="energy_test_")
+        self.data_dir = Path(self._tmp.name)
+        self.store = EnergyStore(self.data_dir / "energy.db")
+        self.svc = EnergyService(store=self.store, data_dir=self.data_dir)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_wal_mode_no_duplicate_daily_and_never_fabricates_zero(self):
+        with sqlite3.connect(self.store.db_path) as c:
+            jm = c.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(jm.lower(), "wal")
+
+        self.store.upsert_account(account_id="310000004701", province="上海市", org_name="浦东供电", billing_type="postpaid")
+        saved = self.store.upsert_daily_readings("310000004701", [
+            {"usage_date": "2026-12-29", "total_kwh": 12.5, "peak_kwh": 8.0, "valley_kwh": 4.5},
+            {"usage_date": "2026-12-30", "total_kwh": 15.2, "peak_kwh": 9.2, "valley_kwh": 6.0},
+            {"usage_date": "2026-12-31", "total_kwh": None},  # unpublished day MUST be skipped, never stored as 0
+        ])
+        self.assertEqual(saved, 2)
+        # Re-sync with corrected value -> must update in place, no duplicates
+        self.store.upsert_daily_readings("310000004701", [
+            {"usage_date": "2026-12-30", "total_kwh": 16.0, "peak_kwh": 10.0, "valley_kwh": 6.0},
+        ])
+        rows = self.store.query_daily("310000004701", days=10)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]["total_kwh"], 16.0)
+
+    async def test_jan1_cross_year_bill_fallback_fetches_previous_year_and_meter(self):
+        class FakeApi:
+            async def async_query_daily_usage(self, account, start_d, end_d):
+                if start_d.year == 2026:
+                    return [SimpleNamespace(day=date(2026, 12, 30), usage=14.0, peak=8.0, flat=None, valley=6.0, sharp=None)], 14.0
+                return [], None
+
+            async def async_query_monthly_bills(self, account, year):
+                if year == 2027:
+                    raise StateGridApiError("no_data", "2027年暂无账单")
+                return SimpleNamespace(
+                    usage=3200.0,
+                    charge=1950.0,
+                    bills=(SimpleNamespace(month=date(2026, 12, 1), usage=280.0, charge=172.5, ladder_level="1"),),
+                )
+
+            async def async_query_month_end_meter(self, account, bill):
+                return SimpleNamespace(reading=12345.6, transformer_ratio=1.0)
+
+            async def async_query_account_balance(self, account):
+                return SimpleNamespace(balance=42.5, amount_due=0.0)
+
+        acc = SimpleNamespace(account_id="3206000024aa", province="江苏省", org_name="南通供电")
+        res = await self.svc._sync_single_account(FakeApi(), acc, date(2027, 1, 1))
+        self.assertEqual(res["daily_saved"], 1)
+        self.assertEqual(res["bills_saved"], 1)
+        bills = self.store.query_monthly_bills("3206000024aa", year=2026)
+        self.assertEqual(len(bills), 1)
+        self.assertEqual(bills[0]["bill_month"], "2026-12")
+        self.assertEqual(bills[0]["meter_reading"], 12345.6)
+
+    def test_p5_alerts_and_p6_plug_subtraction_and_csv_import(self):
+        self.store.upsert_account(account_id="acc_sh", province="上海市", org_name="浦东", billing_type="prepaid")
+        self.store.upsert_balance_snapshot(account_id="acc_sh", balance=25.0, amount_due=0.0, billing_type="prepaid", latest_data_date="2026-12-30")
+        self.store.upsert_daily_readings("acc_sh", [
+            {"usage_date": "2026-12-25", "total_kwh": 10.0, "peak_kwh": 6.0, "valley_kwh": 4.0},
+            {"usage_date": "2026-12-26", "total_kwh": 11.0, "peak_kwh": 6.5, "valley_kwh": 4.5},
+            {"usage_date": "2026-12-27", "total_kwh": 10.5, "peak_kwh": 6.0, "valley_kwh": 4.5},
+            {"usage_date": "2026-12-28", "total_kwh": 9.8, "peak_kwh": 5.8, "valley_kwh": 4.0},
+            {"usage_date": "2026-12-29", "total_kwh": 10.2, "peak_kwh": 6.2, "valley_kwh": 4.0},
+            {"usage_date": "2026-12-30", "total_kwh": 26.0, "peak_kwh": 16.0, "valley_kwh": 10.0},  # anomaly > 1.8x
+        ])
+
+        # Create mock admin.db with plug samples for 2026-12-30 (delta = 2.5 kWh)
+        adb = self.data_dir / "admin.db"
+        with sqlite3.connect(adb) as c:
+            c.execute("CREATE TABLE samples (observed_at INTEGER, device_id TEXT, capability TEXT, value TEXT)")
+            t1 = int(datetime(2026, 12, 30, 8, 0, tzinfo=CST).timestamp())
+            t2 = int(datetime(2026, 12, 30, 22, 0, tzinfo=CST).timestamp())
+            c.execute("INSERT INTO samples VALUES (?,?,?,?)", (t1, "plug", "energy_kwh", "100.0"))
+            c.execute("INSERT INTO samples VALUES (?,?,?,?)", (t2, "plug", "energy_kwh", "102.5"))
+            c.commit()
+
+        summary = self.svc.build_summary("acc_sh")
+        self.assertTrue(summary["metrics"]["estimate"]["is_estimate"])
+        alert_ids = [a["id"] for a in summary["alerts"]]
+        self.assertIn("energy_low_balance:acc_sh", alert_ids)
+        self.assertIn("energy_daily_anomaly:acc_sh", alert_ids)
+
+        # P6: 26.0 - 2.5 = 23.5 kWh unmetered
+        row30 = next(r for r in summary["device_breakdown"] if r["usage_date"] == "2026-12-30")
+        self.assertEqual(row30["metered_plug_kwh"], 2.5)
+        self.assertEqual(row30["unmetered_estimated_kwh"], 23.5)
+
+        # Scheme C CSV fallback import
+        imp = self.svc.import_bills_csv("acc_sh", "bill_month,total_kwh,total_cost\n2026-11,310.5,191.2\n")
+        self.assertEqual(imp["bills_imported"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

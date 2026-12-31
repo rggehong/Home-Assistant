@@ -54,6 +54,8 @@ class ScheduleCoordinator:
             asyncio.create_task(services.oven_schedules.run_loop(executor=executor), name="schedule:cooking"),
             asyncio.create_task(services.timer_center.run_loop(services), name="schedule:timers"),
         ]
+        if getattr(services, "energy", None) is not None:
+            self._tasks.append(asyncio.create_task(services.energy.run_loop(), name="schedule:energy"))
 
     async def stop(self) -> None:
         tasks = self._tasks

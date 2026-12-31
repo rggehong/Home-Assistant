@@ -535,6 +535,12 @@ class AlertMonitor:
         app_active, app_alerts, purifier_filters = self._evaluate_appliance_states(main_module, states, cfg, now)
         active_devices = ac_active + app_active
         alerts = ac_alerts + app_alerts
+        energy_svc = getattr(main_module, 'energy', None)
+        if energy_svc is not None:
+            try:
+                alerts.extend(energy_svc.evaluate_alerts())
+            except Exception as exc:
+                logger.debug('energy alerts skipped: %s', type(exc).__name__)
 
         previous = self._observed_alerts
         self._observed_alerts = {item["id"]: dict(item) for item in alerts}

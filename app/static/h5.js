@@ -404,6 +404,17 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
         await kitchenPanels?.refreshHood(force && !realtime);
       } else if (view === "oven") {
         await kitchenPanels?.refreshOven(force && !realtime);
+      } else if (view === "energy") {
+        if (!energyPanel && typeof window.createEnergyPanel === "function") {
+          energyPanel = window.createEnergyPanel({
+            container: el("#energyPanelMount"),
+            api,
+            headers: requestHeaders,
+            showToast,
+            onSummary: (sum) => { model.energySummary = sum; },
+          });
+        }
+        if (energyPanel) await energyPanel.load();
       } else if (view === "water-heater") {
         const whUrl = (force && !realtime) ? "/api/water-heater?refresh=1" : "/api/water-heater";
         model.waterHeater = await api(whUrl, { headers: requestHeaders() });
@@ -2400,6 +2411,7 @@ const SUBPAGE_TITLES = {
   "smart-device": "天猫精灵",
   purifier: "史密斯净水机",
   "water-heater": "燃气热水器",
+  energy: "家庭用电",
   hood: "史密斯油烟机",
   oven: "史密斯蒸烤箱",
 };

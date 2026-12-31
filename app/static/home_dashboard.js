@@ -227,6 +227,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
   let loading = true;
   let scenes = [];
   let overview = null;
+  let energySummary = null;
   let snapshot = {
     opple: null,
     plug: null,
@@ -871,6 +872,33 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
           <strong class="hd-env-val">${summary.alertCount > 0 ? `${summary.alertCount} 条` : "一切正常"}</strong>
         </button>
       </section>
+      ${(() => {
+        const es = energySummary || model.energySummary;
+        const m = es && es.metrics;
+        if (!es || (!es.authorized && !(es.accounts && es.accounts.length))) {
+          return `<button type="button" class="hd-energy-card" data-hd-goto="energy">
+            <div class="hd-energy-head"><strong>家庭用电（网上国网）</strong><span>未授权 · 点击配置</span></div>
+            <div class="hd-energy-m"><span>查看每日峰谷用电、电费余额与月度账单</span></div>
+          </button>`;
+        }
+        const balStr = m && m.balance != null ? `¥${Number(m.balance).toFixed(2)}` : (m && m.amount_due != null ? `待缴 ¥${Number(m.amount_due).toFixed(2)}` : "—");
+        const dayStr = m && m.latest_day_kwh != null ? `${Number(m.latest_day_kwh).toFixed(1)} 度` : "—";
+        const monStr = m && m.active_month_kwh != null ? `${Number(m.active_month_kwh).toFixed(1)} 度` : "—";
+        const spark = (es.recent_7d || []);
+        const maxS = Math.max(1, ...spark.map((x) => Number(x.total_kwh || 0)));
+        return `<button type="button" class="hd-energy-card" data-hd-goto="energy">
+          <div class="hd-energy-head">
+            <strong>家庭用电 · ${esc(es.selected_account?.nickname || "网上国网")}</strong>
+            <span>更新至 ${esc(m?.latest_data_date || "—")} ›</span>
+          </div>
+          <div class="hd-energy-metrics">
+            <div class="hd-energy-m"><span>最新日用电</span><strong>${esc(dayStr)}</strong></div>
+            <div class="hd-energy-m"><span>${esc(m?.active_month || "本月")}累计</span><strong>${esc(monStr)}</strong></div>
+            <div class="hd-energy-m"><span>电费余额/待缴</span><strong>${esc(balStr)}</strong></div>
+          </div>
+          ${spark.length ? `<div class="hd-energy-spark">${spark.map((x) => `<i style="height:${Math.max(14, Math.round((Number(x.total_kwh || 0) / maxS) * 100))}%"></i>`).join("")}</div>` : ""}
+        </button>`;
+      })()}
 
       <section class="hd-section" aria-label="常用智能场景">
         <div class="hd-section-head">
@@ -1009,7 +1037,8 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     render();
     const whLoadSeq = whSeq;
     const url = force ? "/api/overview?include_snapshots=1&refresh=1" : "/api/overview?include_snapshots=1";
-    const bundled = await safeGet(url);
+    const [bundled, energyData] = await Promise.all([safeGet(url), safeGet("/api/energy/summary")]);
+    if (energyData) { energySummary = energyData; model.energySummary = energyData; }
     if (bundled && bundled.snapshots) {
       const s = bundled.snapshots;
       loading = false;

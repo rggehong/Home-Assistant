@@ -259,7 +259,11 @@
     if(!rooms.some(r=>r.id==="none")&&devices.some(d=>!d.room_id||d.room_id==="none"))roomList.push(["none","未分配"]);
     const now=stamp(),duration=history?86400:604800;
     const dateInput=(label,k,t)=>field(label,`<input name="${k}" type="datetime-local" required step="1" value="${local(t)}">`);
-    root.innerHTML=`<div class="pc-stack an-page"><form class="pc-box pc-stack an-filter">
+    const gridBar=energy?`<div class="pc-toolbar" data-en-switcher style="margin-bottom:8px">
+      <button type="button" class="pc-btn pc-primary" data-en-pane="grid">家庭电网（网上国网）</button>
+      <button type="button" class="pc-btn" data-en-pane="devices">已接入设备能耗</button>
+    </div><div id="anGridHost"></div>`:"";
+    root.innerHTML=`${gridBar}<div class="pc-stack an-page"${energy?' id="anDevicesPane" hidden':""}><form class="pc-box pc-stack an-filter">
       <div class="pc-toolbar an-fields">${select("所属房间","room",[["","全部房间"],...roomList])}
       <details class="an-picker"><summary>设备 · 全部</summary><div>${btn("clear","清空选择")}${deviceChecks||note("暂无设备")}</div></details>
       ${sample?select("设备属性","capability",[["","全部属性"],...capabilities.map(k=>[k,metric(k)])]):""}
@@ -590,7 +594,22 @@
       params.set("offset",Math.max(0,Number(params.get("offset"))+(action==="next"?step:-step)));
       load(params);
     };
-    await load();
+    if(energy&&window.AdminEnergyGrid){
+      const gridHost=$("#anGridHost"),devPane=$("#anDevicesPane");
+      let devLoaded=false;
+      root.querySelectorAll("[data-en-pane]").forEach(btn=>{
+        btn.onclick=async()=>{
+          const pane=btn.dataset.enPane;
+          root.querySelectorAll("[data-en-pane]").forEach(b=>b.classList.toggle("pc-primary",b.dataset.enPane===pane));
+          if(gridHost)gridHost.hidden=pane!=="grid";
+          if(devPane)devPane.hidden=pane!=="devices";
+          if(pane==="devices"&&!devLoaded){devLoaded=true;await load();}
+        };
+      });
+      await window.AdminEnergyGrid.mount(gridHost,ctx,chart);
+    }else{
+      await load();
+    }
     ctx.live?.watch({seconds:60,events:live?["telemetry.persisted"]:key==="performance"?["device.command_updated"]:[],
       run:({initial,manual,events,signal})=>{
         if(!lastQuery||busy||(!manual&&(initial&&!events.length||live&&!controls.auto.checked)))return;

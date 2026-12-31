@@ -53,6 +53,7 @@ class AppContainer:
     alert_monitor: Any = None
     automation_engine: Any = None
     timer_center: Any = None
+    energy: Any = None
     zero_cold_schedules: Any = None
     purifier_schedules: Any = None
     oven_schedules: Any = None
@@ -90,6 +91,7 @@ class AppContainer:
         alert_monitor: Any,
         automation_engine: Any,
         timer_center: Any,
+        energy: Any = None,
         zero_cold_schedules: Any,
         purifier_schedules: Any,
         oven_schedules: Any,
@@ -123,6 +125,7 @@ class AppContainer:
         if isinstance(self.device_executor, DeviceExecutor):
             self.device_executor.automation_engine = automation_engine
         self.timer_center = timer_center
+        self.energy = energy
         self.zero_cold_schedules = zero_cold_schedules
         self.purifier_schedules = purifier_schedules
         self.oven_schedules = oven_schedules
@@ -162,6 +165,7 @@ class AppContainer:
                     "alert_monitor",
                     "automation_engine",
                     "timer_center",
+                    "energy",
                 )
                 if getattr(self, name, None) is not None
             ],

@@ -392,6 +392,7 @@ schedules = ScheduleStore()
 scene_manager = SceneManager()
 alert_monitor = AlertMonitor()
 from app.timers import timer_center
+from app.energy import energy_service
 
 gree_adapter = GreeACAdapter(registry)
 container.bind_platform_services(
@@ -419,6 +420,7 @@ container.bind_platform_services(
     alert_monitor=alert_monitor,
     automation_engine=automation_engine,
     timer_center=timer_center,
+    energy=energy_service,
     zero_cold_schedules=zero_cold_schedules,
     purifier_schedules=purifier_schedules,
     oven_schedules=oven_schedules,
@@ -523,6 +525,7 @@ from app.routers import analytics as _analytics_router
 from app.routers import identity as _identity_router
 from app.routers import audit as _audit_router
 from app.routers import realtime as _realtime_router
+from app.routers import energy as _energy_router
 
 for _router_module in (
     _web_auth_router,
@@ -539,6 +542,7 @@ for _router_module in (
     _scenes_alerts_router,
     _automations_router,
     _timers_router,
+    _energy_router,
 ):
     app.include_router(_router_module.router)
 
