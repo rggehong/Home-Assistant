@@ -10,7 +10,10 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
   let savingConfig = false;
   let testingPush = false;
   let configExpanded = !mobile;
-  let activeSheet = null; // null | { type: 'overview' } | { type: 'scene', id } | { type: 'result' }
+  let activeSheetHandle = null;
+  let activeSheetKind = ""; // "" | "overview" | "scene" | "result"
+  let deviceFilter = "all"; // "all" | "attention" | "active" | "standby"
+  let sheetRefreshing = false;
 
   const SCENE_ICONS = {
     away: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
@@ -22,6 +25,9 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
     movie: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>`,
     default: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.4L20 10.5l-5.8 2.1L12 18l-2.2-5.4L4 10.5l5.8-2.1L12 3Z"/></svg>`,
   };
+
+  const CHEVRON_SVG = `<svg class="ln-icon sa-ds-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
+  const REFRESH_SVG = `<svg class="ln-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
 
   function iconForScene(s) {
     const id = String(s?.id || "").toLowerCase();
@@ -36,6 +42,13 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
     if (id.includes("bath") || name.includes("沐浴") || name.includes("洗澡")) return { svg: SCENE_ICONS.bath, tone: "warm" };
     if (id.includes("movie") || id.includes("cinema") || name.includes("影院") || name.includes("观影")) return { svg: SCENE_ICONS.movie, tone: "night" };
     return { svg: SCENE_ICONS.default, tone: "sage" };
+  }
+
+  function deviceIconSvg(kind, size = 20) {
+    if (window.SmartHomeUI && typeof window.SmartHomeUI.getDeviceIcon === "function") {
+      return window.SmartHomeUI.getDeviceIcon(kind, size);
+    }
+    return SCENE_ICONS.home;
   }
 
   function shortSummary(s) {
@@ -59,6 +72,443 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
     return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  function fallbackItemsFromLegacy(devices) {
+    if (!Array.isArray(devices)) return [];
+    return devices.map((d, idx) => {
+      const name = String(d?.name || "设备");
+      const detail = String(d?.detail || "");
+      const online = Boolean(d?.online);
+      let kind = "default";
+      let view = "home";
+      if (name.includes("空调")) { kind = "ac"; view = "control"; }
+      else if (name.includes("电视")) { kind = "tv"; view = "tv"; }
+      else if (name.includes("浴霸")) { kind = "bath"; view = "aupu"; }
+      else if (name.includes("照明")) { kind = "light"; view = "opple"; }
+      else if (name.includes("插座")) { kind = "plug"; view = "plug"; }
+      else if (name.includes("净水")) { kind = "purifier"; view = "purifier"; }
+      else if (name.includes("热水器")) { kind = "heater"; view = "water-heater"; }
+      else if (name.includes("油烟机")) { kind = "hood"; view = "hood"; }
+      else if (name.includes("蒸烤箱")) { kind = "oven"; view = "oven"; }
+      const isActive = online && /开机|运行|开启|通电|零冷水|加热|档/.test(detail);
+      return {
+        id: `legacy-${idx}`,
+        kind,
+        icon: kind,
+        name,
+        room: "",
+        view,
+        target_id: null,
+        online,
+        connection_state: online ? "online" : "offline",
+        run_state: !online ? "unknown" : (isActive ? "active" : "standby"),
+        abnormal: !online,
+        status_label: !online ? "离线" : (isActive ? "运行中" : "待机"),
+        detail: detail || (online ? "在线" : "离线"),
+        sort_rank: !online ? 10 : (isActive ? 30 : 40),
+      };
+    }).sort((a, b) => a.sort_rank - b.sort_rank);
+  }
+
+  function getDeviceItems() {
+    if (Array.isArray(overview?.device_items) && overview.device_items.length > 0) {
+      return overview.device_items;
+    }
+    return fallbackItemsFromLegacy(overview?.devices || []);
+  }
+
+  function computeDeviceStats(items) {
+    const s = overview?.summary || {};
+    if (typeof s.device_total === "number" && items.length === s.device_total) {
+      return {
+        total: s.device_total,
+        online: Number(s.online_count || 0),
+        offline: Number(s.offline_count || 0),
+        unknown: Number(s.unknown_count || 0),
+        fault: Number(s.fault_count || 0),
+        abnormal: Number(s.abnormal_count || 0),
+      };
+    }
+    let online = 0;
+    let offline = 0;
+    let unknown = 0;
+    let fault = 0;
+    let abnormal = 0;
+    items.forEach((item) => {
+      if (item.connection_state === "online") online += 1;
+      else if (item.connection_state === "offline") offline += 1;
+      else unknown += 1;
+      if (item.run_state === "fault") fault += 1;
+      if (item.abnormal) abnormal += 1;
+    });
+    return { total: items.length, online, offline, unknown, fault, abnormal };
+  }
+
+  function pillClassForItem(item) {
+    if (item.run_state === "fault" || item.connection_state === "offline") {
+      return "is-error";
+    }
+    if (item.connection_state === "unknown" || item.abnormal) {
+      return "is-warning";
+    }
+    if (item.run_state === "active") {
+      return "is-active";
+    }
+    if (item.connection_state === "online" && item.status_label === "在线") {
+      return "is-online";
+    }
+    return "is-standby";
+  }
+
+  function isAttentionItem(item) {
+    return Boolean(
+      item.abnormal ||
+      item.run_state === "fault" ||
+      item.connection_state === "offline"
+    );
+  }
+
+  function isActiveItem(item) {
+    return item.connection_state === "online" && item.run_state === "active" && !isAttentionItem(item);
+  }
+
+  function isStandbyItem(item) {
+    return item.connection_state === "online" && item.run_state !== "active" && !isAttentionItem(item);
+  }
+
+  function isPassiveUnknownItem(item) {
+    return item.connection_state === "unknown" && !isAttentionItem(item);
+  }
+
+  function renderDeviceRow(item) {
+    const tone = pillClassForItem(item);
+    const showRoom = Boolean(item.room && !String(item.name || "").startsWith(String(item.room)));
+    const navView = item.view ? esc(item.view) : "";
+    const navTarget = item.target_id ? esc(item.target_id) : "";
+    return `
+      <button type="button" class="sa-ds-row ${isAttentionItem(item) ? "is-attention" : ""}" data-ds-nav-view="${navView}" data-ds-nav-target="${navTarget}">
+        <span class="sa-ds-ico ${tone}" aria-hidden="true">${deviceIconSvg(item.icon || item.kind, 20)}</span>
+        <span class="sa-ds-copy">
+          <span class="sa-ds-name-line">
+            <span class="sa-ds-name">${esc(item.name)}</span>
+            ${showRoom ? `<span class="sa-ds-room">${esc(item.room)}</span>` : ""}
+          </span>
+          <span class="sa-ds-detail">${esc(item.detail || item.status_label || "")}</span>
+        </span>
+        <span class="sa-ds-trail">
+          <span class="sh-status-pill ${tone}">${esc(item.status_label || (item.online ? "在线" : "离线"))}</span>
+          ${CHEVRON_SVG}
+        </span>
+      </button>
+    `;
+  }
+
+  function renderDeviceGroup(title, count, items, toneClass = "") {
+    if (!items.length) return "";
+    return `
+      <section class="sa-ds-group">
+        <div class="sa-ds-group-head ${toneClass}">
+          <span>${esc(title)}</span>
+          <em>${count}</em>
+        </div>
+        <div class="sa-ds-card">
+          ${items.map(renderDeviceRow).join("")}
+        </div>
+      </section>
+    `;
+  }
+
+  function buildDeviceStatusSheetHtml() {
+    const items = getDeviceItems();
+    const stats = computeDeviceStats(items);
+    const attentionItems = items.filter(isAttentionItem);
+    const activeItems = items.filter(isActiveItem);
+    const standbyItems = items.filter(isStandbyItem);
+    const passiveItems = items.filter(isPassiveUnknownItem);
+
+    const summaryHtml = `
+      <div class="sa-ds-summary-grid" role="group" aria-label="全屋设备统计">
+        <div class="sa-ds-stat">
+          <strong>${stats.total}</strong>
+          <span>设备总数</span>
+        </div>
+        <div class="sa-ds-stat is-online">
+          <strong>${stats.online}</strong>
+          <span>在线</span>
+        </div>
+        <div class="sa-ds-stat ${stats.offline > 0 ? "is-error" : ""}">
+          <strong>${stats.offline}</strong>
+          <span>离线</span>
+        </div>
+        <div class="sa-ds-stat ${stats.unknown > 0 ? "is-warning" : ""}">
+          <strong>${stats.unknown}</strong>
+          <span>状态未知</span>
+        </div>
+      </div>
+    `;
+
+    const filters = [
+      { id: "all", label: "全部", count: items.length, alert: false },
+      { id: "attention", label: "需关注", count: attentionItems.length, alert: attentionItems.length > 0 },
+      { id: "active", label: "运行中", count: activeItems.length, alert: false },
+      { id: "standby", label: "待机", count: standbyItems.length + passiveItems.length, alert: false },
+    ];
+
+    const filtersHtml = `
+      <div class="sa-ds-filters" role="tablist" aria-label="设备状态筛选">
+        ${filters.map((f) => `
+          <button type="button" role="tab" aria-selected="${deviceFilter === f.id ? "true" : "false"}"
+            class="sa-ds-filter-chip ${deviceFilter === f.id ? "is-selected" : ""} ${f.alert ? "has-alert" : ""}"
+            data-ds-filter="${esc(f.id)}">
+            <span>${esc(f.label)}</span>
+            <em>${f.count}</em>
+          </button>
+        `).join("")}
+      </div>
+    `;
+
+    let listHtml = "";
+    if (!items.length) {
+      listHtml = `<div class="sh-sheet-empty">暂无设备状态数据，请点击右上角刷新同步。</div>`;
+    } else if (deviceFilter === "attention") {
+      listHtml = attentionItems.length
+        ? renderDeviceGroup("异常 / 离线 / 需关注", attentionItems.length, attentionItems, "is-error")
+        : `<div class="sh-sheet-empty">当前所有已接入设备连接正常，无异常或离线项。</div>`;
+    } else if (deviceFilter === "active") {
+      listHtml = activeItems.length
+        ? renderDeviceGroup("当前运行中", activeItems.length, activeItems, "is-active")
+        : `<div class="sh-sheet-empty">当前没有运行中的设备，全屋处于待机或关闭状态。</div>`;
+    } else if (deviceFilter === "standby") {
+      const combined = standbyItems.concat(passiveItems);
+      listHtml = combined.length
+        ? (
+          renderDeviceGroup("待机与已关闭", standbyItems.length, standbyItems) +
+          renderDeviceGroup("按需连接 / 状态未知", passiveItems.length, passiveItems, "is-warning")
+        )
+        : `<div class="sh-sheet-empty">当前没有待机设备。</div>`;
+    } else {
+      listHtml =
+        renderDeviceGroup("异常与离线", attentionItems.length, attentionItems, "is-error") +
+        renderDeviceGroup("运行中", activeItems.length, activeItems, "is-active") +
+        renderDeviceGroup("待机与已关闭", standbyItems.length, standbyItems) +
+        renderDeviceGroup("按需连接 / 状态未知", passiveItems.length, passiveItems, "is-warning");
+    }
+
+    return `
+      <div class="sa-ds-sheet-wrap">
+        ${summaryHtml}
+        ${filtersHtml}
+        <div class="sa-ds-groups">${listHtml}</div>
+      </div>
+    `;
+  }
+
+  function buildSheetRefreshButtonHtml() {
+    return `<button type="button" class="sa-sheet-refresh-btn ${sheetRefreshing ? "is-busy" : ""}" data-sa-sheet-refresh ${sheetRefreshing ? "disabled" : ""} aria-label="刷新设备状态">${REFRESH_SVG}<span>${sheetRefreshing ? "同步中" : "刷新"}</span></button>`;
+  }
+
+  function bindOverviewSheetEvents(sheetEl, handle) {
+    if (!sheetEl || typeof sheetEl.querySelectorAll !== "function") return;
+    sheetEl.querySelectorAll("[data-ds-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("data-ds-filter") || "all";
+        if (next === deviceFilter) return;
+        deviceFilter = next;
+        updateOverviewSheetContent(handle);
+      });
+    });
+    sheetEl.querySelectorAll("[data-ds-nav-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const view = btn.getAttribute("data-ds-nav-view");
+        const targetId = btn.getAttribute("data-ds-nav-target") || null;
+        if (!view) return;
+        handle.close("navigate");
+        if (typeof onNavigate === "function") {
+          onNavigate(view, targetId);
+        }
+      });
+    });
+    const refreshBtn = sheetEl.querySelector("[data-sa-sheet-refresh]");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", async () => {
+        if (sheetRefreshing) return;
+        await refreshOverviewForSheet(handle, true);
+      });
+    }
+  }
+
+  function updateOverviewSheetContent(handle) {
+    if (!handle || activeSheetHandle !== handle || activeSheetKind !== "overview") return;
+    const subtitle = overview?.checked_at
+      ? `最近同步 ${formatTime(overview.checked_at)}`
+      : "正在同步全屋设备…";
+    handle.setSubtitle(subtitle);
+    handle.setHeaderAction(buildSheetRefreshButtonHtml());
+    handle.setContent(buildDeviceStatusSheetHtml());
+    bindOverviewSheetEvents(handle.el, handle);
+  }
+
+  async function refreshOverviewForSheet(handle, force) {
+    sheetRefreshing = true;
+    updateOverviewSheetContent(handle);
+    try {
+      const url = force
+        ? "/api/overview?include_snapshots=1&refresh=1"
+        : "/api/overview?include_snapshots=1";
+      const ov = await api(url, { headers: headers() });
+      if (ov && typeof ov === "object") {
+        overview = ov;
+        render();
+      }
+      if (force) showToast("全屋设备状态已刷新");
+    } catch (err) {
+      if (force) showToast(err.message || "刷新设备状态失败");
+    } finally {
+      sheetRefreshing = false;
+      updateOverviewSheetContent(handle);
+    }
+  }
+
+  function openOverviewSheet() {
+    if (!window.SmartHomeUI || typeof window.SmartHomeUI.openBottomSheet !== "function") return;
+    deviceFilter = "all";
+    const subtitle = overview?.checked_at
+      ? `最近同步 ${formatTime(overview.checked_at)}`
+      : "正在同步全屋设备…";
+    const handle = window.SmartHomeUI.openBottomSheet({
+      id: "sa-device-status",
+      title: "全屋设备状态",
+      subtitle,
+      headerAction: buildSheetRefreshButtonHtml(),
+      className: "sa-device-sheet",
+      content: buildDeviceStatusSheetHtml(),
+      onMount: (sheetEl, h) => {
+        activeSheetHandle = h;
+        activeSheetKind = "overview";
+        bindOverviewSheetEvents(sheetEl, h);
+      },
+      onClose: () => {
+        if (activeSheetHandle === handle) {
+          activeSheetHandle = null;
+          activeSheetKind = "";
+        }
+      },
+    });
+    activeSheetHandle = handle;
+    activeSheetKind = "overview";
+    const hasRichItems = Array.isArray(overview?.device_items) && overview.device_items.length > 0 && Boolean(overview?.snapshots);
+    if (!hasRichItems && !sheetRefreshing) {
+      refreshOverviewForSheet(handle, false);
+    }
+  }
+
+  async function executeScene(sceneId) {
+    const scene = scenes.find((item) => item.id === sceneId);
+    if (!scene || runningSceneId) return;
+    if (!window.confirm(scene.confirm || `确认执行「${scene.name}」？`)) return;
+    if (activeSheetHandle && typeof activeSheetHandle.close === "function") {
+      activeSheetHandle.close("run-scene");
+    }
+    runningSceneId = sceneId;
+    render();
+    try {
+      lastExecution = await api(`/api/scenes/${encodeURIComponent(sceneId)}/run`, {
+        method: "POST",
+        headers: headers(),
+      });
+      showToast(`${scene.name}：${lastExecution.summary}`);
+      await load(false);
+    } catch (err) {
+      showToast(err.message || "场景执行失败");
+    } finally {
+      runningSceneId = "";
+      render();
+    }
+  }
+
+  function openSceneSheet(sceneId) {
+    if (!window.SmartHomeUI || typeof window.SmartHomeUI.openBottomSheet !== "function") return;
+    const s = scenes.find((item) => item.id === sceneId);
+    if (!s) return;
+    const contentHtml = `
+      <div class="sa-sheet-detail-body">
+        <p class="sa-sheet-desc">${esc(s.description)}</p>
+        ${s.note ? `<p class="sa-sheet-note">${esc(s.note)}</p>` : ""}
+        <div class="sa-ds-card">
+          <div class="sa-ds-meta-row">
+            <span>上次执行</span>
+            <strong>${s.last_run_at ? `${esc(formatTime(s.last_run_at))} · ${esc(s.last_summary || "")}` : "尚未执行"}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+    const footerHtml = `
+      <button type="button" class="sa-sheet-cta" data-sa-sheet-run="${esc(s.id)}" ${runningSceneId ? "disabled" : ""}>
+        ${runningSceneId === s.id ? "执行中…" : `立即执行「${esc(s.name)}」`}
+      </button>
+    `;
+    const handle = window.SmartHomeUI.openBottomSheet({
+      id: "sa-scene-detail",
+      title: s.name,
+      subtitle: "一键场景联动 · 逐台回读确认",
+      content: contentHtml,
+      footer: footerHtml,
+      onMount: (sheetEl, h) => {
+        activeSheetHandle = h;
+        activeSheetKind = "scene";
+        const runBtn = sheetEl.querySelector("[data-sa-sheet-run]");
+        if (runBtn) {
+          runBtn.addEventListener("click", () => {
+            executeScene(runBtn.getAttribute("data-sa-sheet-run"));
+          });
+        }
+      },
+      onClose: () => {
+        if (activeSheetHandle === handle) {
+          activeSheetHandle = null;
+          activeSheetKind = "";
+        }
+      },
+    });
+    activeSheetHandle = handle;
+    activeSheetKind = "scene";
+  }
+
+  function openResultSheet() {
+    if (!lastExecution) return;
+    if (!window.SmartHomeUI || typeof window.SmartHomeUI.openBottomSheet !== "function") return;
+    const rows = Array.isArray(lastExecution.results) ? lastExecution.results : [];
+    const contentHtml = rows.length
+      ? `
+        <div class="sa-ds-card">
+          ${rows.map((r) => `
+            <div class="sa-ds-meta-row">
+              <span>${esc(r.target)}（${esc(r.action)}）</span>
+              <span class="sa-status-${esc(r.status)}">${esc(r.detail)}</span>
+            </div>
+          `).join("")}
+        </div>
+      `
+      : `<div class="sh-sheet-empty">暂无回读明细</div>`;
+    const handle = window.SmartHomeUI.openBottomSheet({
+      id: "sa-scene-result",
+      title: `${lastExecution.name} · 执行回读`,
+      subtitle: lastExecution.summary || "",
+      content: contentHtml,
+      onMount: (_sheetEl, h) => {
+        activeSheetHandle = h;
+        activeSheetKind = "result";
+      },
+      onClose: () => {
+        if (activeSheetHandle === handle) {
+          activeSheetHandle = null;
+          activeSheetKind = "";
+        }
+      },
+    });
+    activeSheetHandle = handle;
+    activeSheetKind = "result";
   }
 
   function renderFeishuForm(cfg) {
@@ -103,80 +553,6 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
     `;
   }
 
-  function renderMobileSheet() {
-    if (!activeSheet) return "";
-    if (activeSheet.type === "overview") {
-      const devices = overview?.devices || [];
-      return `
-        <div class="sa-v2-sheet-backdrop" data-sa-sheet-close>
-          <div class="sa-v2-sheet" role="dialog" aria-modal="true" aria-label="全屋设备状态详情">
-            <div class="sa-v2-sheet-handle"></div>
-            <div class="sa-v2-sheet-head">
-              <h4>全屋设备状态</h4>
-              <button type="button" class="sa-v2-sheet-close" data-sa-sheet-close aria-label="关闭">×</button>
-            </div>
-            <p class="sa-v2-sheet-desc">${overview?.checked_at ? `最近同步：${esc(formatTime(overview.checked_at))}` : "等待同步"}</p>
-            <div class="sa-v2-sheet-list">
-              ${devices.map((d) => `
-                <div class="sa-v2-sheet-row ${d.online ? "" : "is-off"}">
-                  <strong>${esc(d.name)}</strong>
-                  <span>${esc(d.detail)}</span>
-                </div>
-              `).join("") || `<div class="sa-v2-sheet-row"><span>暂无设备状态数据</span></div>`}
-            </div>
-          </div>
-        </div>
-      `;
-    }
-    if (activeSheet.type === "scene") {
-      const s = scenes.find((item) => item.id === activeSheet.id);
-      if (!s) return "";
-      return `
-        <div class="sa-v2-sheet-backdrop" data-sa-sheet-close>
-          <div class="sa-v2-sheet" role="dialog" aria-modal="true" aria-label="${esc(s.name)}规则详情">
-            <div class="sa-v2-sheet-handle"></div>
-            <div class="sa-v2-sheet-head">
-              <h4>${esc(s.name)}</h4>
-              <button type="button" class="sa-v2-sheet-close" data-sa-sheet-close aria-label="关闭">×</button>
-            </div>
-            <p class="sa-v2-sheet-desc">${esc(s.description)}</p>
-            ${s.note ? `<p class="sa-v2-sheet-desc">${esc(s.note)}</p>` : ""}
-            <div class="sa-v2-sheet-row">
-              <span>上次执行</span>
-              <span>${s.last_run_at ? `${esc(formatTime(s.last_run_at))} · ${esc(s.last_summary || "")}` : "尚未执行"}</span>
-            </div>
-            <button type="button" class="sa-v2-sheet-cta" data-run-scene="${esc(s.id)}" ${runningSceneId ? "disabled" : ""}>
-              ${runningSceneId === s.id ? "执行中…" : `立即执行「${esc(s.name)}」`}
-            </button>
-          </div>
-        </div>
-      `;
-    }
-    if (activeSheet.type === "result" && lastExecution) {
-      return `
-        <div class="sa-v2-sheet-backdrop" data-sa-sheet-close>
-          <div class="sa-v2-sheet" role="dialog" aria-modal="true" aria-label="场景执行回读结果">
-            <div class="sa-v2-sheet-handle"></div>
-            <div class="sa-v2-sheet-head">
-              <h4>${esc(lastExecution.name)} · 执行回读</h4>
-              <button type="button" class="sa-v2-sheet-close" data-sa-sheet-close aria-label="关闭">×</button>
-            </div>
-            <p class="sa-v2-sheet-desc">${esc(lastExecution.summary)}</p>
-            <div class="sa-v2-sheet-list">
-              ${(lastExecution.results || []).map((r) => `
-                <div class="sa-v2-sheet-row">
-                  <span>${esc(r.target)}（${esc(r.action)}）</span>
-                  <span class="sa-status-${esc(r.status)}">${esc(r.detail)}</span>
-                </div>
-              `).join("")}
-            </div>
-          </div>
-        </div>
-      `;
-    }
-    return "";
-  }
-
   function renderMobile() {
     const summary = overview?.summary || { ac_online: 0, ac_total: 0, active_count: 0, alert_count: 0 };
     const alerts = overview?.alerts || [];
@@ -186,13 +562,20 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
       ? `${cfg.enabled ? "已启用" : "已暂停"} · ${esc(cfg.webhook_preview)}`
       : "未配置 Webhook";
 
+    const unreadAlertCount = typeof summary.unread_alert_count === "number"
+      ? summary.unread_alert_count
+      : alerts.filter((a) => a && a.read !== true).length;
+
     const alertsHtml = alerts.length
       ? `<div class="sa-v2-alert-banner">${alerts.map((a) => {
           const isEnergy = a.category === "energy" || String(a.id || "").startsWith("energy_");
+          const isRead = a.read === true;
+          const stateCls = isRead ? "is-read" : "is-unread";
+          const dotHtml = isRead ? "" : `<i class="sa-v2-unread-dot" aria-hidden="true"></i>`;
           if (isEnergy) {
-            return `<button type="button" class="sa-v2-alert-link" data-sa-goto="energy"><span><strong>${esc(a.title)}</strong>：${esc(a.detail)}</span><em>查看 ›</em></button>`;
+            return `<button type="button" class="sa-v2-alert-link ${stateCls}" data-sa-goto="energy"><span class="sa-v2-alert-text">${dotHtml}<span><strong>${esc(a.title)}</strong>：${esc(a.detail)}</span></span><em>查看 ›</em></button>`;
           }
-          return `<div><strong>${esc(a.title)}</strong>：${esc(a.detail)}</div>`;
+          return `<div class="sa-v2-alert-entry ${stateCls}">${dotHtml}<span><strong>${esc(a.title)}</strong>：${esc(a.detail)}</span></div>`;
         }).join("")}</div>`
       : "";
 
@@ -232,7 +615,7 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
         ${activeDevices.map((x) => `
           <div class="sa-v2-run-row">
             <span class="sa-v2-run-left"><i class="sa-v2-run-dot"></i>${esc(x.device)}</span>
-            <span class="sa-v2-run-state">${esc(x.detail || "运行中")}</span>
+            <span class="sa-v2-run-state">${esc(x.state || x.detail || "运行中")}</span>
           </div>
         `).join("")}
       </div>
@@ -244,7 +627,7 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
           <div class="sa-v2-kpis">
             <div class="sa-v2-kpi"><strong>${summary.ac_online}/${summary.ac_total}</strong><span>空调在线</span></div>
             <div class="sa-v2-kpi"><strong>${summary.active_count}</strong><span>运行中</span></div>
-            <div class="sa-v2-kpi ${summary.alert_count ? "has-alert" : ""}"><strong>${summary.alert_count}</strong><span>告警</span></div>
+            <div class="sa-v2-kpi ${unreadAlertCount ? "has-alert" : ""}"><strong>${summary.alert_count}</strong><span>告警</span></div>
           </div>
           <button type="button" class="sa-v2-status-btn" data-sa-open-overview>设备状态 ›</button>
         </div>
@@ -271,7 +654,6 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
           ${configExpanded ? renderFeishuForm(cfg) : ""}
         </div>
       </div>
-      ${renderMobileSheet()}
     `;
     bindEvents();
   }
@@ -378,12 +760,10 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
       render();
     });
     container.querySelector("[data-sa-open-overview]")?.addEventListener("click", () => {
-      activeSheet = { type: "overview" };
-      render();
+      openOverviewSheet();
     });
     container.querySelector("[data-sa-open-result]")?.addEventListener("click", () => {
-      activeSheet = { type: "result" };
-      render();
+      openResultSheet();
     });
     container.querySelectorAll("[data-sa-goto]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -393,41 +773,12 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
     });
     container.querySelectorAll("[data-sa-scene-detail]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        activeSheet = { type: "scene", id: btn.getAttribute("data-sa-scene-detail") };
-        render();
+        openSceneSheet(btn.getAttribute("data-sa-scene-detail"));
       });
     });
-    container.querySelectorAll("[data-sa-sheet-close]").forEach((el) => {
-      el.addEventListener("click", (e) => {
-        if (e.target === el) {
-          activeSheet = null;
-          render();
-        }
-      });
-    });
-
     container.querySelectorAll("[data-run-scene]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const sceneId = btn.getAttribute("data-run-scene");
-        const scene = scenes.find((item) => item.id === sceneId);
-        if (!scene || runningSceneId) return;
-        if (!window.confirm(scene.confirm || `确认执行「${scene.name}」？`)) return;
-        activeSheet = null;
-        runningSceneId = sceneId;
-        render();
-        try {
-          lastExecution = await api(`/api/scenes/${encodeURIComponent(sceneId)}/run`, {
-            method: "POST",
-            headers: headers(),
-          });
-          showToast(`${scene.name}：${lastExecution.summary}`);
-          await load(false);
-        } catch (err) {
-          showToast(err.message || "场景执行失败");
-        } finally {
-          runningSceneId = "";
-          render();
-        }
+      btn.addEventListener("click", () => {
+        executeScene(btn.getAttribute("data-run-scene"));
       });
     });
 
@@ -490,21 +841,27 @@ function createScenesAlertsPanel({ container, mobile, api, headers, showToast, o
 
   async function load(notify = false) {
     try {
+      const overviewUrl = mobile
+        ? (notify ? "/api/overview?include_snapshots=1&refresh=1" : "/api/overview?include_snapshots=1")
+        : (notify ? "/api/overview?refresh=1" : "/api/overview");
       const [sceneList, ov, cfg] = await Promise.all([
         api("/api/scenes", { headers: headers() }),
-        api("/api/overview", { headers: headers() }),
+        api(overviewUrl, { headers: headers() }),
         api("/api/alerts/config", { headers: headers() }),
       ]);
       scenes = Array.isArray(sceneList) ? sceneList : [];
       overview = ov;
       alertConfig = cfg;
       render();
+      if (activeSheetHandle && activeSheetKind === "overview") {
+        updateOverviewSheetContent(activeSheetHandle);
+      }
       if (notify) showToast("全屋总览已刷新");
     } catch (err) {
       if (notify) showToast(err.message || "加载场景总览失败");
     }
   }
 
-  return { load };
+  return { load, openDeviceStatusSheet: openOverviewSheet };
 }
 

@@ -512,9 +512,9 @@ html[data-custom-bg="true"][data-custom-tone="dark"] {
   --z-base: 1;
   --z-sticky: 15;
   --z-nav: 20;
-  --z-toast: 50;
   --z-sheet: 1100;
   --z-modal: 1200;
+  --z-toast: 1300;
   --z-overlay: 9500;
   --z-portal-fs: 2147483000;
   --z-portal-lb: 2147483100;

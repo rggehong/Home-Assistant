@@ -7,42 +7,87 @@
   const priority={error:0,warning:1};
 
   pages.alerts=async ctx=>{
-    const {esc:e,root}=ctx;
-    let alerts=new Map(),detail,selected,checked;
-    const draw=grid(ctx,"当前告警",["等级","关联设备","告警内容","说明","本次检测","查看"],[],{
+    const {esc:e,root,send,toast}=ctx;
+    let alerts=new Map(),detail,selected,checked,lastConfig={},busy=false;
+    const draw=grid(ctx,"当前告警",["等级","关联设备","告警内容","状态","说明","本次检测","操作"],[],{
       filter:"等级",immediate:true,empty:"当前没有可展示的活动告警",
       before:'<p class="pc-muted">正在读取监测缓存…</p>',
-      actions:'<a class="pc-btn" href="/admin/notifications">通知设置</a>'});
+      actions:'<button type="button" class="pc-btn" data-alert-read-all="1">全部已读</button><a class="pc-btn" href="/admin/notifications">通知设置</a>'});
+    const readBadge=a=>a.acknowledged?ctx.badge("已知晓","green"):a.read?ctx.badge("已读","gray"):ctx.badge("未读","amber");
+    function repaintTable(){
+      const rows=[...alerts.values()].sort((a,b)=>(priority[a.severity]??2)-(priority[b.severity]??2)).map(a=>({
+        id:a.id,tag:a.severity==="error"?"异常":a.severity==="warning"?"预警":"提醒",
+        cells:[status(ctx,a.severity),e(clean(a.device)),e(clean(a.title)),readBadge(a),e(clean(a.detail)),dt(checked),
+          `<span class="pc-toolbar"><button data-alert="${e(a.id)}">详情</button>`+
+          `${!a.read?`<button data-alert-read="${e(a.id)}">标为已读</button>`:""}`+
+          `${!a.acknowledged?`<button data-alert-ack="${e(a.id)}">已知晓</button>`:""}</span>`]}));
+      const total=checked?rows.length:"待检测";
+      const unreadTotal=checked?[...alerts.values()].filter(a=>!a.read).length:"—";
+      draw.update(rows,facts(ctx,[["本次告警",total],["未读",unreadTotal],["异常",checked?rows.filter(x=>x.tag==="异常").length:"—"],
+        ["告警推送",yesNo(lastConfig?.enabled,"已启用","未启用")],["最近推送",dt(lastConfig?.last_push_at)]])+
+        `<p class="pc-muted">监测缓存 · ${checked?"最近检测 "+dt(checked):"等待检测，尚不能判定有无告警"}${lastConfig?.last_push_error?" · 上次推送失败":""}</p>`);
+    }
     function updateDetail(){
       if(!detail||!selected)return;
       const current=alerts.get(selected.id);
       if(current)selected=current;
       const {device,title,detail:description,severity}=selected;
       const state=current?status(ctx,severity):checked?ctx.badge("已恢复","green"):ctx.badge("待检测","gray");
-      patch(detail,`<div class="pc-stack"><div class="pc-toolbar">${state} ${e(clean(device))}</div>
-        <h2>${e(clean(title))}</h2><p>${e(clean(description))}</p>
+      const ackState=current?readBadge(current):"";
+      const controls=current
+        ? `<div class="pc-toolbar">${!current.read?`<button type="button" class="pc-btn" data-alert-read="${e(current.id)}">标为已读</button>`:""}`+
+          `${!current.acknowledged?`<button type="button" class="pc-btn primary" data-alert-ack="${e(current.id)}">已知晓</button>`:""}</div>`
+        : "";
+      patch(detail,`<div class="pc-stack"><div class="pc-toolbar">${state} ${ackState} ${e(clean(device))}</div>
+        <h2>${e(clean(title))}</h2><p>${e(clean(description))}</p>${controls}
         <p class="pc-muted">最近检测：${dt(checked)}${current?"":" · 上方为最近一次告警内容"}</p></div>`);
     }
-    ctx.on(root,"click",event=>{
-      const button=event.target.closest("[data-alert]");
-      if(!button||!alerts.has(button.dataset.alert))return;
-      const item=alerts.get(button.dataset.alert);
-      detail=ctx.panel("告警详情","",{drawer:true,onClose:()=>{detail=selected=null}});
-      selected=item;updateDetail();
-    });
+    async function mutateAlert(kind,id){
+      if(busy||typeof send!=="function")return;
+      busy=true;
+      try{
+        if(kind==="read-all"){
+          await send("/api/alerts/read-all",{});
+          for(const [k,item] of alerts)alerts.set(k,{...item,read:true});
+          toast?.("已全部标为已读");
+        }else if(kind==="read"&&id){
+          await send("/api/alerts/read",{alert_id:id});
+          const cur=alerts.get(id);
+          if(cur)alerts.set(id,{...cur,read:true});
+          toast?.("已标为已读");
+        }else if(kind==="ack"&&id){
+          await send("/api/alerts/ack",{alert_id:id,acknowledged:true});
+          const cur=alerts.get(id);
+          if(cur)alerts.set(id,{...cur,read:true,acknowledged:true});
+          toast?.("已确认知晓");
+        }
+        if(ctx.current()){repaintTable();updateDetail()}
+        ctx.live?.sync?.();
+      }catch{
+        toast?.("操作未完成，请稍后重试",true);
+      }finally{busy=false}
+    }
+    function handleAction(event){
+      const target=event.target?.closest?.("[data-alert-read-all],[data-alert-read],[data-alert-ack],[data-alert]");
+      if(!target?.dataset)return;
+      if(target.dataset.alertReadAll){mutateAlert("read-all");return}
+      if(target.dataset.alertRead){mutateAlert("read",target.dataset.alertRead);return}
+      if(target.dataset.alertAck){mutateAlert("ack",target.dataset.alertAck);return}
+      if(target.dataset.alert&&alerts.has(target.dataset.alert)){
+        const item=alerts.get(target.dataset.alert);
+        detail=ctx.panel("告警详情","",{drawer:true,onClose:()=>{detail=selected=null}});
+        if(detail)ctx.on(detail,"click",handleAction);
+        selected=item;updateDetail();
+      }
+    }
+    ctx.on(root,"click",handleAction);
     ctx.live?.watch({seconds:30,events:["alert.*","notification.*"],run:({signal,snapshot})=>{
       const d=snapshot.alerts;
       if(!valid(ctx,signal)||!Array.isArray(d?.alerts))return;
       checked=d.checked_at;
+      lastConfig=d.config||{};
       alerts=new Map(d.alerts.map(a=>[a.id,a]));
-      const rows=[...alerts.values()].sort((a,b)=>(priority[a.severity]??2)-(priority[b.severity]??2)).map(a=>({
-        id:a.id,tag:a.severity==="error"?"异常":a.severity==="warning"?"预警":"提醒",
-        cells:[status(ctx,a.severity),e(clean(a.device)),e(clean(a.title)),e(clean(a.detail)),dt(checked),
-          `<button data-alert="${e(a.id)}">详情</button>`]}));
-      const total=checked?rows.length:"待检测";
-      draw.update(rows,facts(ctx,[["本次告警",total],["异常",checked?rows.filter(x=>x.tag==="异常").length:"—"],
-        ["告警推送",yesNo(d.config?.enabled,"已启用","未启用")],["最近推送",dt(d.config?.last_push_at)]])+
-        `<p class="pc-muted">监测缓存 · ${checked?"最近检测 "+dt(checked):"等待检测，尚不能判定有无告警"}${d.config?.last_push_error?" · 上次推送失败":""}</p>`);
+      repaintTable();
       updateDetail();
     }});
   };

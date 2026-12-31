@@ -182,10 +182,10 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
   }
 }
 
-function createHomeDashboard({ model, api, headers, showToast, purifierPanel, switchView, selectAcRoom, onWaterHeaterUpdate }) {
+function createHomeDashboard({ model, api, headers, showToast, purifierPanel, switchView, selectAcRoom, onWaterHeaterUpdate, onOpenAlerts, onOverviewUpdate }) {
   const container = document.querySelector("#homeView");
   if (!container || typeof container.querySelectorAll !== "function") {
-    return { load: async () => {}, render: () => {}, updateHeader: () => {}, syncWaterHeater: () => {} };
+    return { load: async () => {}, render: () => {}, updateHeader: () => {}, syncWaterHeater: () => {}, syncAlertState: () => {} };
   }
 
   const ICONS = {
@@ -628,32 +628,55 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
   function computeEnvSummary(tiles) {
     const acs = Array.isArray(model.devices) ? model.devices : [];
     const temps = acs
-      .map((d) => Number(d.current_temperature ?? d.ambient_temperature))
+      .map((d) => {
+        if (!d || d.online === false) return NaN;
+        const cur = d.current_temperature;
+        const amb = d.ambient_temperature;
+        const raw = (cur !== null && cur !== undefined && cur !== "")
+          ? cur
+          : ((amb !== null && amb !== undefined && amb !== "") ? amb : null);
+        return raw === null ? NaN : Number(raw);
+      })
       .filter((v) => Number.isFinite(v) && v > -20 && v < 60);
     const avgTemp = temps.length ? `${(temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)}°C` : "—";
     const onlineCount = tiles.filter((t) => t.online).length;
     const activeCount = tiles.filter((t) => t.on).length;
-    const alertCount = overview && Array.isArray(overview.alerts) ? overview.alerts.length : 0;
-    return { avgTemp, onlineCount, totalCount: tiles.length, activeCount, alertCount };
+    const alerts = overview && Array.isArray(overview.alerts) ? overview.alerts : [];
+    const activeAlertCount = alerts.length;
+    const unreadAlertCount = overview && overview.summary && Number.isFinite(Number(overview.summary.unread_alert_count))
+      ? Math.max(0, Number(overview.summary.unread_alert_count))
+      : alerts.filter((a) => !a.read).length;
+    return {
+      avgTemp,
+      onlineCount,
+      totalCount: tiles.length,
+      activeCount,
+      alertCount: activeAlertCount,
+      activeAlertCount,
+      unreadAlertCount,
+    };
   }
 
   function updateHeader(summary) {
     const envEl = document.querySelector("#homeEnvSummary");
     const badgeEl = document.querySelector("#alertBellBadge");
     const navDot = document.querySelector("#scenesNavDot");
+    const unread = summary ? Math.max(0, Number(summary.unreadAlertCount) || 0) : 0;
+    const activeAlerts = summary ? Math.max(0, Number(summary.activeAlertCount) || 0) : 0;
     if (envEl && summary) {
       const parts = [];
       if (summary.avgTemp !== "—") parts.push(`室温 ${summary.avgTemp}`);
       parts.push(`${summary.activeCount} 台运行中`);
-      if (summary.alertCount > 0) parts.push(`${summary.alertCount} 条提醒`);
+      if (unread > 0) parts.push(`${unread} 条未读`);
+      else if (activeAlerts > 0) parts.push(`${activeAlerts} 条已知晓`);
       envEl.textContent = parts.join(" · ");
     }
     if (badgeEl && summary) {
-      badgeEl.hidden = summary.alertCount === 0;
-      badgeEl.textContent = summary.alertCount > 9 ? "9+" : String(summary.alertCount || "");
+      badgeEl.hidden = unread === 0;
+      badgeEl.textContent = unread > 99 ? "99+" : (unread > 0 ? String(unread) : "");
     }
-    if (navDot && summary) {
-      navDot.hidden = summary.alertCount === 0;
+    if (navDot) {
+      navDot.hidden = true;
     }
   }
 
@@ -866,9 +889,9 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
           <span class="hd-env-label">运行中</span>
           <strong class="hd-env-val">${summary.activeCount} <em>台</em></strong>
         </div>
-        <button type="button" class="hd-env-item hd-env-btn${summary.alertCount > 0 ? " has-alert" : ""}" data-hd-goto="scenes">
+        <button type="button" class="hd-env-item hd-env-btn${summary.unreadAlertCount > 0 ? " has-alert" : ""}" data-hd-open-alerts="1">
           <span class="hd-env-label">提醒状态</span>
-          <strong class="hd-env-val">${summary.alertCount > 0 ? `${summary.alertCount} 条` : "一切正常"}</strong>
+          <strong class="hd-env-val">${summary.unreadAlertCount > 0 ? `${summary.unreadAlertCount} 条未读` : (summary.activeAlertCount > 0 ? `${summary.activeAlertCount} 条已知晓` : "一切正常")}</strong>
         </button>
       </section>
 
@@ -907,6 +930,13 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
 
     container.querySelectorAll("[data-hd-goto]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.hdGoto));
+    });
+
+    container.querySelectorAll("[data-hd-open-alerts]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (typeof onOpenAlerts === "function") onOpenAlerts();
+        else switchView("scenes");
+      });
     });
 
     container.querySelectorAll("[data-hd-room]").forEach((btn) => {
@@ -1005,6 +1035,28 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     render();
   }
 
+  function syncAlertState(nextUnread, nextActive) {
+    const unread = Math.max(0, Number(nextUnread) || 0);
+    if (!overview) {
+      overview = { summary: { alert_count: Math.max(0, Number(nextActive) || 0), unread_alert_count: unread }, alerts: [] };
+    } else {
+      overview = {
+        ...overview,
+        summary: {
+          ...(overview.summary || {}),
+          unread_alert_count: unread,
+          ...(nextActive !== undefined && Number.isFinite(Number(nextActive))
+            ? { alert_count: Math.max(0, Number(nextActive)) }
+            : {}),
+        },
+        alerts: unread === 0 && Array.isArray(overview.alerts)
+          ? overview.alerts.map((a) => ({ ...a, read: true }))
+          : overview.alerts,
+      };
+    }
+    render();
+  }
+
   async function load(force = false) {
     render();
     const whLoadSeq = whSeq;
@@ -1028,6 +1080,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
       if (s.purifier) model.purifier = s.purifier;
       if (s.dreame) { snapshot.dreame = s.dreame; model.dreame = s.dreame; }
       if (s.ezviz) { snapshot.ezviz = s.ezviz; model.ezviz = s.ezviz; }
+      if (typeof onOverviewUpdate === "function") onOverviewUpdate(overview);
       render();
       return;
     }
@@ -1060,11 +1113,14 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     if (ovenData) snapshot.oven = ovenData;
     if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
     if (ezvizData) { snapshot.ezviz = ezvizData; model.ezviz = ezvizData; }
-    if (bundled) overview = bundled;
+    if (bundled) {
+      overview = bundled;
+      if (typeof onOverviewUpdate === "function") onOverviewUpdate(overview);
+    }
     render();
   }
 
-  return { load, render, updateHeader, syncWaterHeater };
+  return { load, render, updateHeader, syncWaterHeater, syncAlertState };
 }
 
 if (typeof module !== "undefined" && module.exports) {

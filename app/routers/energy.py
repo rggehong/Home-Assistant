@@ -40,6 +40,7 @@ class EnergyAuthVerifyRequest(BaseModel):
 class EnergyAccountUpdateRequest(BaseModel):
     nickname: str | None = Field(default=None, max_length=40)
     ladder_config: dict[str, Any] | None = None
+    bind_local_plug: bool | None = None
 
 
 class EnergyAlertConfigRequest(BaseModel):
@@ -146,7 +147,15 @@ async def energy_update_account(account_id: str, payload: EnergyAccountUpdateReq
     )
     if not updated:
         raise HTTPException(status_code=404, detail="未找到对应电表户号")
-    return {"ok": True, "account": updated}
+    if payload.bind_local_plug is True:
+        container.energy.store.set_plug_account_id(account_id)
+    elif payload.bind_local_plug is False:
+        container.energy.store.set_plug_account_id("")
+    return {
+        "ok": True,
+        "account": updated,
+        "plug_account_id": container.energy.store.get_plug_account_id(),
+    }
 
 
 @router.put("/alerts/config", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])

@@ -541,10 +541,13 @@ function createDesktopDashboard({ state, api, headers, showToast, purifierPanel,
     const avgTemp = temps.length ? `${(temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)}°C` : "—";
     const onlineCount = tiles.filter((t) => t.online).length;
     const activeCount = tiles.filter((t) => t.on).length;
-    const alertCount = overview && Array.isArray(overview.alerts) ? overview.alerts.length : 0;
+    const activeAlertCount = overview && Array.isArray(overview.alerts) ? overview.alerts.length : 0;
+    const unreadAlertCount = overview && overview.summary && Number.isFinite(Number(overview.summary.unread_alert_count))
+      ? Number(overview.summary.unread_alert_count)
+      : (overview && Array.isArray(overview.alerts) ? overview.alerts.filter((a) => !a.read).length : 0);
 
     const dot = document.querySelector("#deskScenesDot");
-    if (dot) dot.hidden = alertCount === 0;
+    if (dot) dot.hidden = unreadAlertCount === 0;
 
     const visibleTiles = activeRoom === "all" ? tiles : tiles.filter((t) => t.roomGroup === activeRoom);
 
@@ -553,9 +556,9 @@ function createDesktopDashboard({ state, api, headers, showToast, purifierPanel,
         <div class="do-kpi"><span>室内均温</span><strong>${esc(avgTemp)}</strong></div>
         <div class="do-kpi"><span>在线设备</span><strong>${onlineCount} <em>/ ${tiles.length}</em></strong></div>
         <div class="do-kpi"><span>运行中</span><strong>${activeCount} <em>台</em></strong></div>
-        <button type="button" class="do-kpi do-kpi-btn${alertCount > 0 ? " has-alert" : ""}" data-do-tab="scenes">
+        <button type="button" class="do-kpi do-kpi-btn${unreadAlertCount > 0 ? " has-alert" : ""}" data-do-tab="scenes">
           <span>异常提醒</span>
-          <strong>${alertCount > 0 ? `${alertCount} 条` : "一切正常"}</strong>
+          <strong>${unreadAlertCount > 0 ? `${unreadAlertCount} 条未读` : (activeAlertCount > 0 ? `${activeAlertCount} 条已知晓` : "一切正常")}</strong>
         </button>
       </section>
 

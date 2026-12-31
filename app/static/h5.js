@@ -80,6 +80,7 @@ let timersV2Panel;
 let h5ScenesSubTab = "scenes";
 let waterHeaterPanel;
 let energyPanel;
+let alertCenter;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
 const dreameSetupDialog = el("#dreameSetupDialog");
 const hotataSetupDialog = el("#hotataSetupDialog");
@@ -2438,7 +2439,7 @@ function syncHeaderChrome(view) {
   if (subTitle) subTitle.textContent = SUBPAGE_TITLES[view] || "";
   const todayEl = document.querySelector("#today");
   if (todayEl && TAB_TITLES[view]) todayEl.textContent = TAB_TITLES[view];
-  const navKey = isSubpage ? "home" : view;
+  const navKey = view === "energy" ? "" : (isSubpage ? "home" : view);
   document.querySelectorAll(".view-nav button").forEach((item) => {
     item.classList.toggle("active", item.dataset.view === navKey);
   });
@@ -2511,7 +2512,7 @@ document.querySelector("#subpageBackBtn")?.addEventListener("click", () => {
     switchView("home", null, { source: "tab" });
   }
 });
-document.querySelector("#alertBellButton")?.addEventListener("click", () => switchView("scenes", null, { source: "push" }));
+document.querySelector("#alertBellButton")?.addEventListener("click", () => (alertCenter ? alertCenter.open() : switchView("scenes", null, { source: "push" })));
 
 el("#plugScheduleButton").addEventListener("click", () => {
   switchView("schedule", MIJIA_PLUG_DEVICE_ID);
@@ -2722,8 +2723,34 @@ async function bootstrap() {
   }
   const h5ScenesHost = el("#h5ScenesHost") || el("#scenesView");
   const h5AutoHost = el("#h5AutomationsHost");
+  const navigateFromSheet = (view, targetId = null) => {
+    if (view === "control" && targetId) {
+      model.selectedId = targetId;
+      if (typeof renderTabs === "function") renderTabs();
+      if (typeof renderDevice === "function") renderDevice();
+    }
+    switchView(view, targetId || null, { source: "push" });
+  };
+  if (typeof createAlertCenter === "function") {
+    alertCenter = createAlertCenter({
+      api,
+      headers: requestHeaders,
+      showToast,
+      onNavigate: navigateFromSheet,
+      onUnreadChange: (unread, active) => {
+        homeDashboard?.syncAlertState?.(unread, active);
+      },
+    });
+  }
   if (typeof createScenesAlertsPanel === "function") {
-    scenesAlertsPanel = createScenesAlertsPanel({ container: h5ScenesHost, mobile: true, api, headers: requestHeaders, showToast, onNavigate: (v) => switchView(v, null, { source: "push" }) });
+    scenesAlertsPanel = createScenesAlertsPanel({
+      container: h5ScenesHost,
+      mobile: true,
+      api,
+      headers: requestHeaders,
+      showToast,
+      onNavigate: navigateFromSheet,
+    });
   }
   if (typeof createAutomationsPanel === "function" && h5AutoHost) {
     automationsPanel = createAutomationsPanel({ container: h5AutoHost, mobile: true, api, headers: requestHeaders, showToast });
@@ -2783,6 +2810,13 @@ async function bootstrap() {
         if (typeof renderTabs === "function") renderTabs();
         if (typeof renderDevice === "function") renderDevice();
       },
+      onOpenAlerts: () => {
+        if (alertCenter) alertCenter.open();
+        else switchView("scenes", null, { source: "push" });
+      },
+      onOverviewUpdate: (ov) => {
+        alertCenter?.syncFromOverview?.(ov);
+      },
       onWaterHeaterUpdate: (updated) => {
         if (!updated || typeof updated !== "object") return;
         model.waterHeater = updated;
@@ -2811,6 +2845,9 @@ async function bootstrap() {
   syncAmbientForView(initialView);
   await loadAll(true);
   await loadViewData(initialView);
+  if (initialView !== "home") {
+    alertCenter?.refreshBadge?.();
+  }
   scheduleRealtimeRefresh();
 }
 

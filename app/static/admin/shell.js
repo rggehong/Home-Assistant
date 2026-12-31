@@ -173,7 +173,8 @@
   const request=(p,b)=>api(p,b,b?"POST":"GET");
   const ui={el,icon,esc,panel,request};
   let syncService;
-  const unread=new Set(),notified=new Set();
+  let unreadCount=0;
+  const notified=new Set();
   function syncStatus(mode,last){
     const button=el("#syncSettings");
     button.dataset.mode=mode;
@@ -185,21 +186,25 @@
     if(last&&!document.body.dataset.snapshot)el("#timestamp").textContent="同步于 "+time;
   }
   function indicator(){
-    const button=el("#bell"),n=unread.size;
+    const button=el("#bell"),n=Math.max(0,Number(unreadCount)||0);
     button.dataset.unread=n?String(Math.min(99,n)):"";
     button.setAttribute("aria-label",n?"通知 · "+n+" 条未读":"通知");
   }
   function announcements(data,events){
     if(!permitted("alerts")||!Array.isArray(data?.alerts)||data.count==null)return;
     const seen=new Set(data.alerts.map(a=>String(a.id)));
-    for(const id of notified)if(!seen.has(id)){notified.delete(id);unread.delete(id)}
+    for(const id of notified)if(!seen.has(id))notified.delete(id);
+    const serverUnread=Number.isFinite(data.unread_count)
+      ? data.unread_count
+      : data.alerts.filter(a=>!a.read).length;
+    unreadCount=Math.max(0,serverUnread);
     let level=0;
     for(const item of data.alerts){
       const id=String(item.id);
+      if(item.read){notified.add(id);continue}
       if(notified.has(id))continue;
       notified.add(id);
       if(location.pathname==="/admin/alerts")continue;
-      unread.add(id);
       if(events.some(e=>e.type==="alert.created"||e.type==="notification.created"))
         level=Math.max(level,["critical","error","danger","high"].includes(item.severity)?2:1);
     }
@@ -208,7 +213,7 @@
   }
   function startSync(){
     syncService?.stop();
-    notified.clear();unread.clear();indicator();
+    notified.clear();unreadCount=0;indicator();
     syncService=AdminRealtime.create({
       get:(path,signal)=>api(path,undefined,"GET",signal),alerts:announcements,changed:syncStatus,
       authorized:scope=>scope.id===principal?.id&&scope.role===principal.role&&
@@ -389,7 +394,6 @@
     }
     const ctx=context(key,id);
     highlight(key,id);
-    if(key==='alerts'){unread.clear();indicator()}
     const ws=el("#workspace");
     ws.dataset.page=key;
     ws.replaceChildren(ctx.root);

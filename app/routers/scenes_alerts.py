@@ -6,12 +6,29 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 
 from app.core import auth
 from app.core.container import container
-from app.alerts import AlertConfigUpdate
+from app.alerts import AlertConfigUpdate, _publish
 
 router = APIRouter()
+
+
+class AlertReadRequest(BaseModel):
+    alert_id: str | None = Field(default=None, max_length=256)
+    alert_ids: list[str] | None = Field(default=None, max_length=200)
+
+
+class AlertAckRequest(BaseModel):
+    alert_id: str = Field(min_length=1, max_length=256)
+    acknowledged: bool = True
+
+
+def _principal_id() -> str:
+    from app.admin_policy import principal
+    actor = principal()
+    return str(actor.get("id") or "legacy") if isinstance(actor, dict) else "legacy"
 
 
 def _check_same_origin(request: Request) -> None:
@@ -53,6 +70,7 @@ async def home_overview(include_snapshots: bool = False, refresh: bool = False) 
         include_snapshots=include_snapshots,
         force=refresh,
     )
+    data = container.alert_monitor.decorate_overview(data, _principal_id())
     if include_snapshots:
         from app.admin_policy import allowed, has, principal
         from app import admin_identity
@@ -87,13 +105,62 @@ async def home_overview(include_snapshots: bool = False, refresh: bool = False) 
 
 
 @router.get("/api/alerts", dependencies=[Depends(auth.require_token)])
-async def list_alerts() -> dict[str, Any]:
+async def list_alerts(include_resolved: bool = False) -> dict[str, Any]:
     overview = await container.alert_monitor.collect_overview(container)
+    decorated = container.alert_monitor.decorate_for_principal(
+        overview["alerts"],
+        _principal_id(),
+        include_resolved=include_resolved,
+    )
     return {
         "checked_at": overview["checked_at"],
-        "alerts": overview["alerts"],
+        "alerts": decorated["alerts"],
+        "resolved_alerts": decorated["resolved_alerts"],
+        "active_count": decorated["active_count"],
+        "unread_count": decorated["unread_count"],
+        "unacknowledged_count": decorated["unacknowledged_count"],
         "config": container.alert_monitor.public_config(),
     }
+
+
+@router.post("/api/alerts/read", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def mark_alerts_read(payload: AlertReadRequest, request: Request, response: Response) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    ids: list[str] = list(payload.alert_ids or [])
+    if payload.alert_id:
+        ids.append(payload.alert_id)
+    cleaned = [x.strip() for x in ids if isinstance(x, str) and x.strip()]
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="缺少告警 ID")
+    res = container.alert_monitor.state_store().mark_read(_principal_id(), cleaned)
+    _publish("alert.updated", cleaned[0] if len(cleaned) == 1 else "batch", "info")
+    return res
+
+
+@router.post("/api/alerts/read-all", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def mark_all_alerts_read(request: Request, response: Response) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    res = container.alert_monitor.state_store().mark_all_read(_principal_id())
+    _publish("alert.updated", "all", "info")
+    return res
+
+
+@router.post("/api/alerts/ack", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def ack_alert(payload: AlertAckRequest, request: Request, response: Response) -> dict[str, Any]:
+    _check_same_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        res = container.alert_monitor.state_store().acknowledge(
+            _principal_id(),
+            payload.alert_id,
+            acknowledged=payload.acknowledged,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="告警不存在或已过期") from exc
+    _publish("alert.updated", payload.alert_id, "info")
+    return res
 
 
 @router.get("/api/alerts/config", dependencies=[Depends(auth.require_token)])

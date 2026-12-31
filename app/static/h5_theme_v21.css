@@ -311,7 +311,7 @@ body[data-view="home"] .mobile-header .home-title-stack span {
    -------------------------------------------------------------------------- */
 .sa-v2-status-card,
 .sa-v2-exec-bar,
-.sa-v2-running-list,
+.sa-v2-running-card,
 .sa-v2-scene-card,
 .sa-v2-scene-card[data-scene-tone] {
   background: var(--ds-surface-card);
@@ -340,12 +340,6 @@ body[data-view="home"] .mobile-header .home-title-stack span {
   background: var(--ds-state-error-soft);
   border-color: var(--ds-state-error-border);
   color: var(--ds-state-error-text);
-}
-
-.sa-v2-sheet {
-  background: var(--ds-surface-dialog);
-  color: var(--ds-text-primary);
-  border-top: 1px solid var(--ds-border);
 }
 
 /* --------------------------------------------------------------------------

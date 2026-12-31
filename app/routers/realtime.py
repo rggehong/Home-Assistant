@@ -77,7 +77,7 @@ async def snapshot(request: Request, response: Response):
                                                            online=online, state={}))
             if key.startswith("ezviz:") and sample["online"] is None:
                 sample["online"] = online
-    return {**base, **await metrics_snapshot(system=system, overview=overview, alerts=system, devices=base["devices"])}
+    return {**base, **await metrics_snapshot(system=system, overview=overview, alerts=system, devices=base["devices"], principal_id=viewer.actor["id"])}
 
 
 def _frame(kind, revision, events=()):

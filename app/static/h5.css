@@ -1158,7 +1158,7 @@ body[data-view="xiaomi-scale"] #xiaomiScaleView { display: grid; }
 body[data-view="energy"] #controlView { display: none; }
 body[data-view="energy"] .room-tabs { display: none; }
 body[data-view="energy"] .status-line { display: none; }
-body[data-view="energy"] #energyView { display: grid; }
+body[data-view="energy"] #energyView { display: block; }
 .opple-view.is-busy { opacity: .68; }
 .opple-card {
   display: grid;

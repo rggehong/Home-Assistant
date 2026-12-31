@@ -200,7 +200,12 @@ async def _sample_config():
 
 
 async def metrics_snapshot(
-    *, system: bool = True, overview: bool = True, alerts: bool = True, devices: dict[str, Any] | None = None,
+    *,
+    system: bool = True,
+    overview: bool = True,
+    alerts: bool = True,
+    devices: dict[str, Any] | None = None,
+    principal_id: str | None = None,
 ) -> dict[str, Any]:
     """Never poll a controller, start a monitor, post a notification, or initialize a database."""
     reads = {}
@@ -220,6 +225,21 @@ async def metrics_snapshot(
         cached = container.alert_monitor.cached_alerts()
         config = dict(data["config"] or {}, last_push_at=cached["last_push_at"], last_push_error=cached["last_push_error"])
         fields = ("id", "severity", "device", "title", "detail")
-        rows = [{key: _text(item.get(key)) for key in fields} for item in cached["alerts"]]
-        result["alerts"] = {"alerts": rows, "checked_at": cached["checked_at"], "count": cached["count"], "config": config}
+        base_rows = [{key: _text(item.get(key)) for key in fields} for item in cached["alerts"]]
+        decorated = container.alert_monitor.decorate_for_principal(
+            base_rows,
+            principal_id or "legacy",
+            read_only=True,
+        )
+        rows = decorated["alerts"]
+        unread_count = decorated["unread_count"] if cached["checked_at"] else None
+        unack_count = decorated["unacknowledged_count"] if cached["checked_at"] else None
+        result["alerts"] = {
+            "alerts": rows,
+            "checked_at": cached["checked_at"],
+            "count": cached["count"],
+            "unread_count": unread_count,
+            "unacknowledged_count": unack_count,
+            "config": config,
+        }
     return result

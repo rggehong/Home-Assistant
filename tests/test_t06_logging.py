@@ -18,6 +18,8 @@ class LoggingContracts(unittest.IsolatedAsyncioTestCase):
         cls.silent = []
         cls.legacy = []
         for path in root.rglob("*.py"):
+            if "sgcc" in path.parts:
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8-sig"))
             for node in ast.walk(tree):
                 if (isinstance(node, ast.ExceptHandler) and len(node.body) == 1

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.alert_state import AlertStateStore
 from app.core.logging import get_logger
 
 logger = get_logger("alerts")
@@ -173,6 +174,41 @@ class AlertMonitor:
         self._overview_inflight: dict[bool, asyncio.Task[dict[str, Any]]] = {}
         self._last_push_at: str | None = None
         self._last_push_error: str | None = None
+
+    def state_store(self) -> AlertStateStore:
+        explicit = getattr(self, "path", None)
+        if explicit is not None:
+            return AlertStateStore(Path(explicit).parent / "alerts_state.db")
+        return AlertStateStore()
+
+    def _sync_alert_state(self, alerts: list[dict[str, Any]], *, now_iso: str | None = None) -> None:
+        try:
+            self.state_store().sync_active_alerts(alerts, now_iso=now_iso)
+        except OSError as exc:
+            logger.warning("alert state sync failed: %s", type(exc).__name__)
+
+    def decorate_for_principal(
+        self,
+        alerts: list[dict[str, Any]],
+        principal_id: str | None,
+        *,
+        include_resolved: bool = False,
+        read_only: bool = False,
+    ) -> dict[str, Any]:
+        return self.state_store().decorate_alerts(
+            alerts,
+            principal_id,
+            include_resolved=include_resolved,
+            read_only=read_only,
+        )
+
+    def decorate_overview(self, overview: dict[str, Any], principal_id: str | None) -> dict[str, Any]:
+        decorated = self.decorate_for_principal(overview.get("alerts") or [], principal_id)
+        summary = dict(overview.get("summary") or {})
+        summary["alert_count"] = decorated["active_count"]
+        summary["unread_alert_count"] = decorated["unread_count"]
+        summary["unacknowledged_alert_count"] = decorated["unacknowledged_count"]
+        return {**overview, "summary": summary, "alerts": decorated["alerts"]}
 
     def cached_alerts(self) -> dict[str, Any]:
         rows = [dict(item) for item in self._observed_alerts.values()]
@@ -515,6 +551,1254 @@ class AlertMonitor:
             {"name": "史密斯蒸烤箱", "online": bool(oven and oven.get("online")), "detail": str(oven.get("status_label") or "待机") if (oven and oven.get("online")) else "离线"},
         ]
 
+
+    _AC_MODE_CN = {
+        "auto": "自动",
+        "cool": "制冷",
+        "dry": "除湿",
+        "fan": "送风",
+        "heat": "制热",
+    }
+
+    @staticmethod
+    def _join_parts(*parts: Any, limit: int = 3) -> str:
+        clean = [str(p).strip() for p in parts if p is not None and str(p).strip()]
+        return " · ".join(clean[:limit])
+
+    @staticmethod
+    def _device_item(
+        *,
+        item_id: str,
+        kind: str,
+        icon: str,
+        name: str,
+        room: str,
+        view: str,
+        connection_state: str,
+        run_state: str,
+        status_label: str,
+        detail: str,
+        target_id: str | None = None,
+        abnormal: bool = False,
+        passive: bool = False,
+    ) -> dict[str, Any]:
+        if run_state == "fault":
+            sort_rank = 0
+        elif connection_state == "offline":
+            sort_rank = 10
+        elif abnormal and connection_state == "unknown":
+            sort_rank = 20
+        elif abnormal:
+            sort_rank = 25
+        elif connection_state == "online" and run_state == "active":
+            sort_rank = 30
+        elif connection_state == "online":
+            sort_rank = 40
+        else:
+            sort_rank = 50 if passive else 22
+        return {
+            "id": item_id,
+            "kind": kind,
+            "icon": icon,
+            "name": name,
+            "room": room,
+            "view": view,
+            "target_id": target_id,
+            "online": connection_state == "online",
+            "connection_state": connection_state,
+            "run_state": run_state,
+            "abnormal": bool(abnormal),
+            "status_label": status_label,
+            "detail": detail,
+            "sort_rank": sort_rank,
+        }
+
+    @classmethod
+    def _item_from_ac(cls, ac: dict[str, Any], alert_ids: set[str]) -> dict[str, Any]:
+        dev_id = str(ac.get("id") or "")
+        room = str(ac.get("room") or "空调")
+        name = f"{room}空调" if not room.endswith("空调") else room
+        has_long_on = f"ac_long_on:{dev_id}" in alert_ids
+        has_off_alert = f"ac_offline:{dev_id}" in alert_ids
+        if not bool(ac.get("online", True)):
+            return cls._device_item(
+                item_id=f"ac:{dev_id}",
+                kind="ac",
+                icon="ac",
+                name=name,
+                room=room,
+                view="control",
+                target_id=dev_id,
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail=str(ac.get("error") or "设备未响应，请检查供电或 Wi-Fi"),
+                abnormal=True,
+            )
+        raw_room = ac.get("current_temperature")
+        if raw_room is None:
+            raw_room = ac.get("ambient_temperature")
+        room_txt = f"室温 {raw_room}℃" if raw_room is not None else ""
+        if ac.get("defrost") is True:
+            return cls._device_item(
+                item_id=f"ac:{dev_id}",
+                kind="ac",
+                icon="ac",
+                name=name,
+                room=room,
+                view="control",
+                target_id=dev_id,
+                connection_state="online",
+                run_state="active",
+                status_label="化霜中",
+                detail=cls._join_parts("化霜中", room_txt),
+                abnormal=has_long_on,
+            )
+        if ac.get("auto_clean") is True:
+            return cls._device_item(
+                item_id=f"ac:{dev_id}",
+                kind="ac",
+                icon="ac",
+                name=name,
+                room=room,
+                view="control",
+                target_id=dev_id,
+                connection_state="online",
+                run_state="active",
+                status_label="自清洁",
+                detail=cls._join_parts("自动清洁中", room_txt),
+                abnormal=has_long_on,
+            )
+        if ac.get("steady_heat") is True:
+            return cls._device_item(
+                item_id=f"ac:{dev_id}",
+                kind="ac",
+                icon="ac",
+                name=name,
+                room=room,
+                view="control",
+                target_id=dev_id,
+                connection_state="online",
+                run_state="active",
+                status_label="保温中",
+                detail=cls._join_parts("8℃保温", room_txt),
+                abnormal=has_long_on,
+            )
+        if bool(ac.get("power")):
+            mode_key = str(ac.get("mode") or "").lower()
+            mode_cn = cls._AC_MODE_CN.get(mode_key, mode_key or "运行")
+            tgt = ac.get("target_temperature")
+            if isinstance(tgt, (int, float)):
+                tgt_txt = f"{tgt:g}℃"
+            elif tgt is not None:
+                tgt_txt = f"{tgt}℃"
+            else:
+                tgt_txt = ""
+            primary = f"{mode_cn} {tgt_txt}".strip()
+            label = f"{mode_cn}中" if mode_cn in ("制冷", "制热", "除湿", "送风") else "运行中"
+            return cls._device_item(
+                item_id=f"ac:{dev_id}",
+                kind="ac",
+                icon="ac",
+                name=name,
+                room=room,
+                view="control",
+                target_id=dev_id,
+                connection_state="online",
+                run_state="active",
+                status_label="久开提醒" if has_long_on else label,
+                detail=cls._join_parts(primary, room_txt),
+                abnormal=has_long_on or has_off_alert,
+            )
+        return cls._device_item(
+            item_id=f"ac:{dev_id}",
+            kind="ac",
+            icon="ac",
+            name=name,
+            room=room,
+            view="control",
+            target_id=dev_id,
+            connection_state="online",
+            run_state="off",
+            status_label="已关闭",
+            detail=cls._join_parts("已关闭", room_txt),
+            abnormal=has_off_alert,
+        )
+
+    @classmethod
+    def _item_from_tv(cls, tv: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(tv, dict):
+            return cls._device_item(
+                item_id="tv",
+                kind="tv",
+                icon="tv",
+                name="客厅电视",
+                room="客厅",
+                view="tv",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到电视状态",
+                abnormal=True,
+            )
+        if tv.get("configured") is False:
+            return cls._device_item(
+                item_id="tv",
+                kind="tv",
+                icon="tv",
+                name="客厅电视",
+                room="客厅",
+                view="tv",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待配置",
+                detail="尚未配置索尼电视连接",
+                passive=True,
+            )
+        if not tv.get("online"):
+            return cls._device_item(
+                item_id="tv",
+                kind="tv",
+                icon="tv",
+                name="客厅电视",
+                room="客厅",
+                view="tv",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="局域网未响应",
+                abnormal=True,
+            )
+        if tv.get("power"):
+            inp = tv.get("input_title")
+            vol = tv.get("volume")
+            vol_txt = "静音" if tv.get("mute") else (f"音量 {vol}" if vol is not None else "")
+            return cls._device_item(
+                item_id="tv",
+                kind="tv",
+                icon="tv",
+                name="客厅电视",
+                room="客厅",
+                view="tv",
+                connection_state="online",
+                run_state="active",
+                status_label="已开机",
+                detail=cls._join_parts("开机", inp, vol_txt),
+            )
+        return cls._device_item(
+            item_id="tv",
+            kind="tv",
+            icon="tv",
+            name="客厅电视",
+            room="客厅",
+            view="tv",
+            connection_state="online",
+            run_state="standby",
+            status_label="待机",
+            detail="网络待机中",
+        )
+
+    @classmethod
+    def _item_from_aupu(cls, aupu: dict[str, Any] | None, alert_ids: set[str]) -> dict[str, Any]:
+        long_on = "aupu_long_on" in alert_ids
+        if not isinstance(aupu, dict):
+            return cls._device_item(
+                item_id="aupu",
+                kind="aupu",
+                icon="bath",
+                name="奥普浴霸",
+                room="卫生间",
+                view="aupu",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到浴霸状态",
+                abnormal=True,
+            )
+        if aupu.get("configured") is False:
+            return cls._device_item(
+                item_id="aupu",
+                kind="aupu",
+                icon="bath",
+                name="奥普浴霸",
+                room="卫生间",
+                view="aupu",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待连接",
+                detail="等待连接米家凭据",
+                passive=True,
+            )
+        if not aupu.get("online"):
+            return cls._device_item(
+                item_id="aupu",
+                kind="aupu",
+                icon="bath",
+                name="奥普浴霸",
+                room="卫生间",
+                view="aupu",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="浴霸未响应",
+                abnormal=True,
+            )
+        mode_num = aupu.get("mode")
+        mode_on = mode_num not in (None, 0)
+        light_on = bool(aupu.get("light"))
+        if mode_on:
+            mode_name = str(aupu.get("mode_name") or f"模式 {mode_num}")
+            return cls._device_item(
+                item_id="aupu",
+                kind="aupu",
+                icon="bath",
+                name="奥普浴霸",
+                room="卫生间",
+                view="aupu",
+                connection_state="online",
+                run_state="active",
+                status_label="久开提醒" if long_on else "运行中",
+                detail=cls._join_parts(mode_name, "照明开启" if light_on else ""),
+                abnormal=long_on,
+            )
+        if light_on:
+            return cls._device_item(
+                item_id="aupu",
+                kind="aupu",
+                icon="bath",
+                name="奥普浴霸",
+                room="卫生间",
+                view="aupu",
+                connection_state="online",
+                run_state="active",
+                status_label="照明中",
+                detail="浴霸照明已开启",
+            )
+        return cls._device_item(
+            item_id="aupu",
+            kind="aupu",
+            icon="bath",
+            name="奥普浴霸",
+            room="卫生间",
+            view="aupu",
+            connection_state="online",
+            run_state="standby",
+            status_label="待机",
+            detail="待机中",
+        )
+
+    @classmethod
+    def _item_from_opple(cls, opple: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(opple, dict):
+            return cls._device_item(
+                item_id="opple",
+                kind="opple",
+                icon="light",
+                name="欧普照明",
+                room="客厅",
+                view="opple",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到灯具状态",
+                abnormal=True,
+            )
+        if not opple.get("online"):
+            return cls._device_item(
+                item_id="opple",
+                kind="opple",
+                icon="light",
+                name="欧普照明",
+                room="客厅",
+                view="opple",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="局域网未响应",
+                abnormal=True,
+            )
+        if opple.get("power"):
+            br = opple.get("brightness")
+            ct = opple.get("color_temperature")
+            br_txt = f"亮度 {br}%" if br is not None else ""
+            ct_txt = f"{ct}K" if ct is not None else ""
+            return cls._device_item(
+                item_id="opple",
+                kind="opple",
+                icon="light",
+                name="欧普照明",
+                room="客厅",
+                view="opple",
+                connection_state="online",
+                run_state="active",
+                status_label="已开启",
+                detail=cls._join_parts("照明开启", br_txt, ct_txt),
+            )
+        return cls._device_item(
+            item_id="opple",
+            kind="opple",
+            icon="light",
+            name="欧普照明",
+            room="客厅",
+            view="opple",
+            connection_state="online",
+            run_state="off",
+            status_label="已关闭",
+            detail="已关闭",
+        )
+
+    @classmethod
+    def _item_from_plug(cls, plug: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(plug, dict):
+            return cls._device_item(
+                item_id="plug",
+                kind="plug",
+                icon="plug",
+                name="米家插座",
+                room="客厅",
+                view="plug",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到插座状态",
+                abnormal=True,
+            )
+        if plug.get("configured") is False:
+            return cls._device_item(
+                item_id="plug",
+                kind="plug",
+                icon="plug",
+                name="米家插座",
+                room="客厅",
+                view="plug",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待连接",
+                detail="等待连接米家凭据",
+                passive=True,
+            )
+        if not plug.get("online"):
+            return cls._device_item(
+                item_id="plug",
+                kind="plug",
+                icon="plug",
+                name="米家插座",
+                room="客厅",
+                view="plug",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="插座未响应",
+                abnormal=True,
+            )
+        fault = plug.get("fault")
+        if fault not in (None, 0):
+            fault_name = str(plug.get("fault_name") or f"故障 {fault}")
+            return cls._device_item(
+                item_id="plug",
+                kind="plug",
+                icon="plug",
+                name="米家插座",
+                room="客厅",
+                view="plug",
+                connection_state="online",
+                run_state="fault",
+                status_label="故障",
+                detail=f"异常：{fault_name}",
+                abnormal=True,
+            )
+        if plug.get("on"):
+            watts = plug.get("electric_power")
+            kwh = plug.get("energy_kwh")
+            if isinstance(watts, (int, float)):
+                w_txt = f"{watts:g}W"
+            elif watts is not None:
+                w_txt = f"{watts}W"
+            else:
+                w_txt = ""
+            k_txt = f"{kwh:g}kWh" if isinstance(kwh, (int, float)) else ""
+            return cls._device_item(
+                item_id="plug",
+                kind="plug",
+                icon="plug",
+                name="米家插座",
+                room="客厅",
+                view="plug",
+                connection_state="online",
+                run_state="active",
+                status_label="通电中",
+                detail=cls._join_parts("通电", w_txt, k_txt),
+            )
+        return cls._device_item(
+            item_id="plug",
+            kind="plug",
+            icon="plug",
+            name="米家插座",
+            room="客厅",
+            view="plug",
+            connection_state="online",
+            run_state="off",
+            status_label="已断电",
+            detail="已断电",
+        )
+
+    @classmethod
+    def _item_from_purifier(cls, purifier: dict[str, Any] | None, alert_ids: set[str]) -> dict[str, Any]:
+        filter_warn = any(aid.startswith("purifier_filter:") for aid in alert_ids)
+        if not isinstance(purifier, dict):
+            return cls._device_item(
+                item_id="purifier",
+                kind="purifier",
+                icon="purifier",
+                name="史密斯净水机",
+                room="厨房",
+                view="purifier",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到净水机状态",
+                abnormal=True,
+            )
+        state = str(purifier.get("state") or "")
+        if purifier.get("configured") is False or state == "unconfigured":
+            return cls._device_item(
+                item_id="purifier",
+                kind="purifier",
+                icon="purifier",
+                name="史密斯净水机",
+                room="厨房",
+                view="purifier",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="请先完成 AI-LiNK 家庭授权",
+                passive=True,
+            )
+        if state == "auth_expired":
+            return cls._device_item(
+                item_id="purifier",
+                kind="purifier",
+                icon="purifier",
+                name="史密斯净水机",
+                room="厨房",
+                view="purifier",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="AI-LiNK 授权已过期，请重新登录",
+                abnormal=True,
+            )
+        if purifier.get("stale") or state in ("unavailable", "unknown", "family_required", "not_found", "ambiguous"):
+            msg_map = {
+                "unavailable": "云端暂不可用，数据待更新",
+                "family_required": "家庭授权不完整",
+                "not_found": "家庭中未匹配到净水机",
+                "ambiguous": "匹配到多台净水机",
+            }
+            return cls._device_item(
+                item_id="purifier",
+                kind="purifier",
+                icon="purifier",
+                name="史密斯净水机",
+                room="厨房",
+                view="purifier",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail=msg_map.get(state, "数据待更新"),
+                abnormal=True,
+            )
+        if purifier.get("online") is not True:
+            return cls._device_item(
+                item_id="purifier",
+                kind="purifier",
+                icon="purifier",
+                name="史密斯净水机",
+                room="厨房",
+                view="purifier",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="净水机云端离线",
+                abnormal=True,
+            )
+        metrics = purifier.get("metrics") or []
+        metric_map = {str(m.get("key") or ""): m.get("value") for m in metrics if isinstance(m, dict)}
+        hot_t = metric_map.get("hot_water_temperature")
+        tds = metric_map.get("clean_tds")
+        ctl = purifier.get("control") if isinstance(purifier.get("control"), dict) else {}
+        heating = ctl.get("heating")
+        keep_warm = ctl.get("keep_warm") if isinstance(ctl.get("keep_warm"), dict) else {}
+        setpoint = keep_warm.get("value")
+        if isinstance(hot_t, (int, float)):
+            temp_txt = f"水温 {hot_t:g}℃"
+        elif setpoint is not None:
+            temp_txt = f"保温 {setpoint}℃"
+        else:
+            temp_txt = ""
+        tds_txt = f"TDS {tds:g}" if isinstance(tds, (int, float)) else ""
+        heat_txt = "允许加热" if heating is True else ("加热关闭" if heating is False else "在线")
+        run_state = "active" if heating is True else "standby"
+        label = "滤芯提醒" if filter_warn else ("允许加热" if heating is True else "在线")
+        return cls._device_item(
+            item_id="purifier",
+            kind="purifier",
+            icon="purifier",
+            name="史密斯净水机",
+            room="厨房",
+            view="purifier",
+            connection_state="online",
+            run_state=run_state,
+            status_label=label,
+            detail=cls._join_parts(heat_txt, temp_txt, tds_txt),
+            abnormal=filter_warn,
+        )
+
+    @classmethod
+    def _item_from_water_heater(cls, wh: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(wh, dict):
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到热水器状态",
+                abnormal=True,
+            )
+        if wh.get("auth_expired"):
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="华为智慧生活授权已过期",
+                abnormal=True,
+            )
+        is_online = bool(wh.get("online") or wh.get("reachable"))
+        if not is_online:
+            if wh.get("cloud_authorized") is False:
+                return cls._device_item(
+                    item_id="water-heater",
+                    kind="water-heater",
+                    icon="heater",
+                    name="燃气热水器",
+                    room="厨卫",
+                    view="water-heater",
+                    connection_state="unknown",
+                    run_state="unknown",
+                    status_label="待授权",
+                    detail="等待华为智慧生活账号授权",
+                    passive=True,
+                )
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail=str(wh.get("status_text") or "热水器离线"),
+                abnormal=True,
+            )
+        fault_code = wh.get("fault_code")
+        if fault_code or wh.get("gas_safe") is False or wh.get("machine_safe") is False:
+            reason = f"故障码 {fault_code}" if fault_code else "安全检测异常"
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="online",
+                run_state="fault",
+                status_label="故障",
+                detail=reason,
+                abnormal=True,
+            )
+        cur_t = wh.get("current_temperature")
+        tgt_t = wh.get("target_temperature")
+        cur_txt = f"水温 {cur_t:g}℃" if isinstance(cur_t, (int, float)) else ""
+        tgt_txt = f"设定 {tgt_t:g}℃" if isinstance(tgt_t, (int, float)) else ""
+        if wh.get("burning"):
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="online",
+                run_state="active",
+                status_label="加热中",
+                detail=cls._join_parts("燃烧加热", cur_txt or tgt_txt),
+            )
+        if wh.get("preheat") or wh.get("looping"):
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="online",
+                run_state="active",
+                status_label="零冷水",
+                detail=cls._join_parts("零冷水开启", tgt_txt or cur_txt),
+            )
+        if wh.get("power") is False:
+            return cls._device_item(
+                item_id="water-heater",
+                kind="water-heater",
+                icon="heater",
+                name="燃气热水器",
+                room="厨卫",
+                view="water-heater",
+                connection_state="online",
+                run_state="off",
+                status_label="已关闭",
+                detail="已关机",
+            )
+        return cls._device_item(
+            item_id="water-heater",
+            kind="water-heater",
+            icon="heater",
+            name="燃气热水器",
+            room="厨卫",
+            view="water-heater",
+            connection_state="online",
+            run_state="standby",
+            status_label="待机",
+            detail=cls._join_parts("待机", tgt_txt or cur_txt),
+        )
+
+    @classmethod
+    def _item_from_hood(cls, hood: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(hood, dict):
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到油烟机状态",
+                abnormal=True,
+            )
+        state = str(hood.get("state") or "")
+        if hood.get("configured") is False or state == "unconfigured":
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="需完成 AI-LiNK 家庭授权",
+                passive=True,
+            )
+        if state == "auth_expired":
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="AI-LiNK 授权已过期",
+                abnormal=True,
+            )
+        if not hood.get("online"):
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="油烟机离线",
+                abnormal=True,
+            )
+        faults = hood.get("faults") or []
+        if isinstance(faults, list) and faults:
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="online",
+                run_state="fault",
+                status_label="故障",
+                detail=f"异常：{faults[0]}",
+                abnormal=True,
+            )
+        if hood.get("power"):
+            spd = hood.get("wind_speed")
+            if isinstance(spd, (int, float)) and spd > 0:
+                lbl = f"{spd:g}档"
+            else:
+                lbl = str(hood.get("wind_label") or "")
+            if lbl == "关闭":
+                lbl = ""
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="online",
+                run_state="active",
+                status_label="排烟中",
+                detail=cls._join_parts("排烟中", lbl, "照明" if hood.get("light") else ""),
+            )
+        if hood.get("light"):
+            return cls._device_item(
+                item_id="hood",
+                kind="hood",
+                icon="hood",
+                name="史密斯油烟机",
+                room="厨房",
+                view="hood",
+                connection_state="online",
+                run_state="active",
+                status_label="照明中",
+                detail="油烟机照明已开启",
+            )
+        return cls._device_item(
+            item_id="hood",
+            kind="hood",
+            icon="hood",
+            name="史密斯油烟机",
+            room="厨房",
+            view="hood",
+            connection_state="online",
+            run_state="off",
+            status_label="已关闭",
+            detail="已关闭",
+        )
+
+    @classmethod
+    def _item_from_oven(cls, oven: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(oven, dict):
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="状态未知",
+                detail="暂未获取到蒸烤箱状态",
+                abnormal=True,
+            )
+        state = str(oven.get("state") or "")
+        if oven.get("configured") is False or state == "unconfigured":
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="需完成 AI-LiNK 家庭授权",
+                passive=True,
+            )
+        if state == "auth_expired":
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="AI-LiNK 授权已过期",
+                abnormal=True,
+            )
+        if not oven.get("online"):
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail="蒸烤箱离线",
+                abnormal=True,
+            )
+        faults = oven.get("faults") or []
+        if oven.get("hot_warning") or (isinstance(faults, list) and faults):
+            msg = "高温提醒" if oven.get("hot_warning") else f"故障：{faults[0]}"
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="online",
+                run_state="fault",
+                status_label="高温提醒" if oven.get("hot_warning") else "故障",
+                detail=msg,
+                abnormal=True,
+            )
+        if oven.get("device_status") == 1:
+            mode = str(oven.get("work_model_name") or "烹饪中")
+            temp = oven.get("temperature")
+            rem = oven.get("remaining_minutes")
+            t_txt = f"{temp}℃" if temp else ""
+            r_txt = f"剩 {rem}分" if rem else ""
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="online",
+                run_state="active",
+                status_label="烹饪中",
+                detail=cls._join_parts(mode, t_txt, r_txt),
+            )
+        descale = bool(oven.get("descaling_needed"))
+        door_open = bool(oven.get("door_open"))
+        if descale:
+            return cls._device_item(
+                item_id="oven",
+                kind="oven",
+                icon="oven",
+                name="史密斯蒸烤箱",
+                room="厨房",
+                view="oven",
+                connection_state="online",
+                run_state="standby",
+                status_label="需除垢",
+                detail="待机 · 建议执行除垢程序",
+                abnormal=True,
+            )
+        return cls._device_item(
+            item_id="oven",
+            kind="oven",
+            icon="oven",
+            name="史密斯蒸烤箱",
+            room="厨房",
+            view="oven",
+            connection_state="online",
+            run_state="standby",
+            status_label="炉门开启" if door_open else "待机",
+            detail="炉门已打开" if door_open else str(oven.get("status_label") or "待机"),
+        )
+
+    @classmethod
+    def _item_from_dreame(cls, dreame: dict[str, Any]) -> dict[str, Any]:
+        name = str(dreame.get("device_name") or "追觅扫地机")
+        if dreame.get("configured") is False:
+            return cls._device_item(
+                item_id="dreame",
+                kind="dreame",
+                icon="vacuum",
+                name=name,
+                room="全屋",
+                view="dreame",
+                connection_state="unknown",
+                run_state="unknown",
+                status_label="待授权",
+                detail="尚未连接 Dreamehome 账号",
+                passive=True,
+            )
+        if not dreame.get("online"):
+            return cls._device_item(
+                item_id="dreame",
+                kind="dreame",
+                icon="vacuum",
+                name=name,
+                room="全屋",
+                view="dreame",
+                connection_state="offline",
+                run_state="unknown",
+                status_label="离线",
+                detail=str(dreame.get("error") or "扫地机离线"),
+                abnormal=True,
+            )
+        bat = dreame.get("battery")
+        bat_txt = f"电量 {bat}%" if isinstance(bat, (int, float)) else ""
+        faults = dreame.get("faults") or []
+        if dreame.get("error") or (isinstance(faults, list) and faults):
+            err_txt = str(dreame.get("error") or faults[0])
+            return cls._device_item(
+                item_id="dreame",
+                kind="dreame",
+                icon="vacuum",
+                name=name,
+                room="全屋",
+                view="dreame",
+                connection_state="online",
+                run_state="fault",
+                status_label="故障",
+                detail=cls._join_parts(err_txt, bat_txt),
+                abnormal=True,
+            )
+        default_state = "充电中" if dreame.get("charging_status") == 1 else "待机"
+        status_txt = str(dreame.get("status_text") or dreame.get("state_text") or default_state)
+        is_working = any(word in status_txt for word in ("清扫", "扫拖", "拖地", "工作", "回充", "清洗"))
+        prog = dreame.get("cleaning_progress")
+        prog_txt = f"{status_txt} {prog}%" if is_working and isinstance(prog, (int, float)) and prog > 0 else status_txt
+        return cls._device_item(
+            item_id="dreame",
+            kind="dreame",
+            icon="vacuum",
+            name=name,
+            room="全屋",
+            view="dreame",
+            connection_state="online",
+            run_state="active" if is_working else "standby",
+            status_label="工作中" if is_working else "待机",
+            detail=cls._join_parts(prog_txt, bat_txt),
+        )
+
+    @classmethod
+    def _items_from_ezviz(cls, ezviz: dict[str, Any]) -> list[dict[str, Any]]:
+        cameras = ezviz.get("cameras")
+        if not isinstance(cameras, list):
+            return []
+        rows: list[dict[str, Any]] = []
+        for idx, cam in enumerate(cameras):
+            if not isinstance(cam, dict):
+                continue
+            cid = str(cam.get("id") or f"cam-{idx + 1}")
+            cname = str(cam.get("name") or f"萤石摄像头 {idx + 1}")
+            room = str(cam.get("room") or "安防")
+            if cam.get("online") is False:
+                rows.append(
+                    cls._device_item(
+                        item_id=f"ezviz:{cid}",
+                        kind="ezviz",
+                        icon="camera",
+                        name=cname,
+                        room=room,
+                        view="ezviz",
+                        target_id=cid,
+                        connection_state="offline",
+                        run_state="unknown",
+                        status_label="离线",
+                        detail="摄像头离线",
+                        abnormal=True,
+                    )
+                )
+                continue
+            priv = cam.get("privacy_mask") is True
+            armed = cam.get("defence") is True
+            if priv:
+                rows.append(
+                    cls._device_item(
+                        item_id=f"ezviz:{cid}",
+                        kind="ezviz",
+                        icon="camera",
+                        name=cname,
+                        room=room,
+                        view="ezviz",
+                        target_id=cid,
+                        connection_state="online",
+                        run_state="off",
+                        status_label="隐私遮蔽",
+                        detail="在线 · 镜头已物理遮蔽",
+                    )
+                )
+            elif armed:
+                rows.append(
+                    cls._device_item(
+                        item_id=f"ezviz:{cid}",
+                        kind="ezviz",
+                        icon="camera",
+                        name=cname,
+                        room=room,
+                        view="ezviz",
+                        target_id=cid,
+                        connection_state="online",
+                        run_state="active",
+                        status_label="布防中",
+                        detail="在线 · 活动检测布防中",
+                    )
+                )
+            else:
+                rows.append(
+                    cls._device_item(
+                        item_id=f"ezviz:{cid}",
+                        kind="ezviz",
+                        icon="camera",
+                        name=cname,
+                        room=room,
+                        view="ezviz",
+                        target_id=cid,
+                        connection_state="online",
+                        run_state="standby",
+                        status_label="在线",
+                        detail="画面在线 · 随时查看",
+                    )
+                )
+        return rows
+
+    @classmethod
+    def _item_from_hotata_cached(cls, main_module: Any) -> dict[str, Any] | None:
+        hotata = getattr(main_module, "hotata", None)
+        if hotata is None or not isinstance(getattr(hotata, "_cached_at", None), (int, float)):
+            return None
+        cached_cloud = getattr(hotata, "_cached_cloud", None)
+        if isinstance(cached_cloud, dict):
+            props = cached_cloud.get("properties") if isinstance(cached_cloud.get("properties"), dict) else {}
+            if not bool(cached_cloud.get("online")):
+                return cls._device_item(
+                    item_id="hotata",
+                    kind="hotata",
+                    icon="rack",
+                    name="好太太晾衣机",
+                    room="阳台",
+                    view="hotata",
+                    connection_state="offline",
+                    run_state="unknown",
+                    status_label="离线",
+                    detail="缓存状态：离线",
+                    abnormal=True,
+                )
+            try:
+                motor_mode = int(float(props.get("MotorControlMode", 0)))
+            except (TypeError, ValueError):
+                motor_mode = 0
+            light_on = props.get("LightSwitch") in (True, 1, "1", "true")
+            disinf_on = props.get("DisinfectionSwitch") in (True, 1, "1", "true")
+            motor_txt = {0: "已停止", 1: "上升中", 2: "下降中"}.get(motor_mode, "已停止")
+            active = motor_mode in (1, 2) or light_on or disinf_on
+            return cls._device_item(
+                item_id="hotata",
+                kind="hotata",
+                icon="rack",
+                name="好太太晾衣机",
+                room="阳台",
+                view="hotata",
+                connection_state="online",
+                run_state="active" if active else "standby",
+                status_label="运行中" if active else "待机",
+                detail=cls._join_parts(motor_txt, "照明" if light_on else "", "除菌中" if disinf_on else ""),
+            )
+        return cls._device_item(
+            item_id="hotata",
+            kind="hotata",
+            icon="rack",
+            name="好太太晾衣机",
+            room="阳台",
+            view="hotata",
+            connection_state="unknown",
+            run_state="unknown",
+            status_label="按需连接",
+            detail="阳台 · 按需连接（不后台轮询）",
+            passive=True,
+        )
+
+    @classmethod
+    def _item_from_scale_cached(cls, main_module: Any) -> dict[str, Any] | None:
+        scale = getattr(main_module, "xiaomi_scale", None)
+        cached_fn = getattr(scale, "cached_status", None) if scale is not None else None
+        if not callable(cached_fn):
+            return None
+        try:
+            snap = cached_fn()
+        except Exception as exc:
+            logger.debug("scale cached status skipped: %s", type(exc).__name__)
+            return None
+        if not isinstance(snap, dict) or not isinstance(snap.get("history_count"), int):
+            return None
+        hist = int(snap.get("history_count") or 0)
+        latest = snap.get("latest") if isinstance(snap.get("latest"), dict) else None
+        weight = latest.get("weight_kg") if latest else None
+        w_txt = f"最近 {weight:g}kg" if isinstance(weight, (int, float)) else ""
+        h_txt = f"{hist}条记录" if hist > 0 else "蓝牙待同步"
+        return cls._device_item(
+            item_id="xiaomi-scale",
+            kind="xiaomi-scale",
+            icon="scale",
+            name="小米电子秤",
+            room="健康",
+            view="xiaomi-scale",
+            connection_state="unknown",
+            run_state="unknown",
+            status_label="蓝牙秤",
+            detail=cls._join_parts(w_txt, h_txt),
+            passive=True,
+        )
+
+    @classmethod
+    def _build_device_items(
+        cls,
+        main_module: Any,
+        ac_devices: list[dict[str, Any]],
+        states: dict[str, Any],
+        alerts: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        alert_ids = {str(a.get("id") or "") for a in alerts if isinstance(a, dict)}
+        items: list[dict[str, Any]] = []
+        for ac in ac_devices:
+            if isinstance(ac, dict):
+                items.append(cls._item_from_ac(ac, alert_ids))
+        items.append(cls._item_from_tv(states.get("tv")))
+        items.append(cls._item_from_aupu(states.get("aupu"), alert_ids))
+        items.append(cls._item_from_opple(states.get("opple")))
+        items.append(cls._item_from_plug(states.get("plug")))
+        items.append(cls._item_from_purifier(states.get("purifier"), alert_ids))
+        items.append(cls._item_from_water_heater(states.get("water-heater")))
+        items.append(cls._item_from_hood(states.get("hood")))
+        items.append(cls._item_from_oven(states.get("oven")))
+        if isinstance(states.get("dreame"), dict):
+            items.append(cls._item_from_dreame(states["dreame"]))
+        if isinstance(states.get("ezviz"), dict):
+            items.extend(cls._items_from_ezviz(states["ezviz"]))
+        hotata_item = cls._item_from_hotata_cached(main_module)
+        if hotata_item is not None:
+            items.append(hotata_item)
+        scale_item = cls._item_from_scale_cached(main_module)
+        if scale_item is not None:
+            items.append(scale_item)
+        indexed = list(enumerate(items))
+        indexed.sort(key=lambda pair: (pair[1]["sort_rank"], pair[0]))
+        return [item for _, item in indexed]
+
     async def _collect_overview_uncached(
         self,
         main_module: Any,
@@ -545,6 +1829,7 @@ class AlertMonitor:
         previous = self._observed_alerts
         self._observed_alerts = {item["id"]: dict(item) for item in alerts}
         self._last_check_at = _now_iso()
+        self._sync_alert_state(alerts, now_iso=self._last_check_at)
         for key, item in self._observed_alerts.items():
             if key not in previous or item["severity"] != previous[key]["severity"]:
                 _publish("alert.created", key, item["severity"])
@@ -552,6 +1837,7 @@ class AlertMonitor:
             if key not in self._observed_alerts:
                 _publish("alert.resolved", key, item["severity"])
 
+        device_items = self._build_device_items(main_module, ac_devices, states, alerts)
         result: dict[str, Any] = {
             "checked_at": self._last_check_at,
             "summary": {
@@ -559,9 +1845,16 @@ class AlertMonitor:
                 "ac_online": ac_online,
                 "active_count": len(active_devices),
                 "alert_count": len(alerts),
+                "device_total": len(device_items),
+                "online_count": sum(1 for d in device_items if d["connection_state"] == "online"),
+                "offline_count": sum(1 for d in device_items if d["connection_state"] == "offline"),
+                "unknown_count": sum(1 for d in device_items if d["connection_state"] == "unknown"),
+                "fault_count": sum(1 for d in device_items if d["run_state"] == "fault"),
+                "abnormal_count": sum(1 for d in device_items if d["abnormal"]),
             },
             "active_devices": active_devices,
             "devices": self._build_device_summaries(ac_devices, ac_online, states),
+            "device_items": device_items,
             "purifier_filters": purifier_filters,
             "alerts": alerts,
         }

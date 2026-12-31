@@ -187,6 +187,42 @@ class EnergyStore:
             conn.commit()
         return cfg
 
+    def get_plug_account_id(self) -> str | None:
+        """Return persisted local-plug account binding: None=unset (auto), ''=explicitly unbound, or account_id."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value_json FROM energy_settings WHERE key='plug_account_id'").fetchone()
+            if not row:
+                return None
+            try:
+                data = json.loads(row["value_json"])
+            except (ValueError, TypeError):
+                return None
+            if isinstance(data, dict):
+                raw = data.get("account_id")
+                return None if raw is None else str(raw).strip()
+            if isinstance(data, str):
+                return data.strip()
+            return None
+
+    def set_plug_account_id(self, account_id: str | None) -> str | None:
+        """Persist local-plug household binding (None resets to auto, '' explicitly unbinds)."""
+        with self._lock, self._connect() as conn:
+            if account_id is None:
+                conn.execute("DELETE FROM energy_settings WHERE key='plug_account_id'")
+                conn.commit()
+                return None
+            val = str(account_id).strip()
+            conn.execute(
+                """
+                INSERT INTO energy_settings (key, value_json, updated_at)
+                VALUES ('plug_account_id', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+                """,
+                (json.dumps({"account_id": val}, ensure_ascii=False), now_cst_iso()),
+            )
+            conn.commit()
+            return val
+
     def upsert_account(
         self,
         *,

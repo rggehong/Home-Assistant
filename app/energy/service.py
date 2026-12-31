@@ -573,6 +573,32 @@ class EnergyService:
             prev_last = last_v
         return deltas
 
+    def _resolve_plug_account(self, accounts: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+        """Resolve which State Grid account owns the local LAN Mijia smart plug (prevents cross-household mixing)."""
+        if not accounts:
+            return None, "empty"
+        saved_id = self.store.get_plug_account_id()
+        if saved_id is not None:
+            if saved_id == "":
+                return None, "explicit_unbound"
+            matched = next((a for a in accounts if a["account_id"] == saved_id), None)
+            if matched:
+                return matched, "explicit"
+        if len(accounts) == 1:
+            return accounts[0], "single_account"
+        sh_matches = [
+            a for a in accounts
+            if (
+                str(a.get("province") or "").strip() == "上海"
+                or "上海" in str(a.get("province") or "")
+                or str(a.get("org_name") or "").strip().startswith("31")
+                or "上海" in str(a.get("nickname") or "")
+            )
+        ]
+        if len(sh_matches) == 1:
+            return sh_matches[0], "local_region"
+        return None, "ambiguous"
+
     def build_summary(self, account_id: str | None = None) -> dict[str, Any]:
         """Primary read-only payload for H5 Home Card, H5 Detail & PC Energy Overview."""
         auth_st = self.auth_status()
@@ -584,6 +610,16 @@ class EnergyService:
                 "auth": auth_st,
                 "accounts": [],
                 "selected_account": None,
+                "plug_account_id": None,
+                "device_breakdown": [],
+                "device_breakdown_meta": {
+                    "bound": False,
+                    "bound_account_id": None,
+                    "bound_account_nickname": "",
+                    "binding_mode": "empty",
+                    "device_name": "米家智能插座",
+                    "reason": "暂无已授权电表户号",
+                },
                 "alerts": [],
                 "alert_config": self.store.get_alert_config(),
             }
@@ -668,12 +704,12 @@ class EnergyService:
         year_kwh = bal.get("current_year_usage")
         if year_kwh is None:
             active_year = active_ym[:4]
-            yr_bills = [b for b in formal_bills if b["bill_month"].startswith(active_year) and b.get("total_kwh") is not None]
-            if yr_bills:
-                year_kwh = round(sum(b["total_kwh"] for b in yr_bills), 2)
-            else:
-                yr_dm = [m for m in daily_monthly if m["bill_month"].startswith(active_year) and m.get("total_kwh") is not None]
-                year_kwh = round(sum(m["total_kwh"] for m in yr_dm), 2) if yr_dm else 0.0
+            yr_series = [
+                row for row in monthly_series
+                if str(row.get("bill_month") or "").startswith(active_year)
+                and row.get("total_kwh") is not None
+            ]
+            year_kwh = round(sum(float(row["total_kwh"]) for row in yr_series), 2) if yr_series else 0.0
 
         ladder_cfg = selected.get("ladder_config") or {}
         ladder = self._compute_ladder(float(year_kwh or 0.0), ladder_cfg)
@@ -688,24 +724,53 @@ class EnergyService:
             unit_p = float(ladder_cfg.get(f"tier{ladder['current_tier']}_price") or 0.617)
             est_month_cost = round(est_month_kwh * unit_p, 2)
 
-        plug_deltas = self._plug_daily_deltas(days=30)
-        p6_rows = []
-        for r in daily_30[-14:]:
-            d = r["usage_date"]
-            g_kwh = r["total_kwh"]
-            m_kwh = plug_deltas.get(d)
-            p6_rows.append({
-                "usage_date": d,
-                "grid_kwh": g_kwh,
-                "metered_plug_kwh": m_kwh,
-                "unmetered_estimated_kwh": round(max(0.0, g_kwh - m_kwh), 2) if (g_kwh is not None and m_kwh is not None) else None,
-            })
+        bound_acc, bind_mode = self._resolve_plug_account(accounts)
+        bound_id = bound_acc["account_id"] if bound_acc else None
+        bound_nick = (bound_acc["nickname"] or bound_acc["masked_id"]) if bound_acc else ""
+        plug_bound = bool(bound_id and aid == bound_id)
+
+        p6_rows: list[dict[str, Any]] = []
+        if plug_bound:
+            plug_deltas = self._plug_daily_deltas(days=30)
+            if plug_deltas:
+                for r in daily_30[-14:]:
+                    d = r["usage_date"]
+                    g_kwh = r["total_kwh"]
+                    m_kwh = plug_deltas.get(d)
+                    p6_rows.append({
+                        "usage_date": d,
+                        "grid_kwh": g_kwh,
+                        "metered_plug_kwh": m_kwh,
+                        "unmetered_estimated_kwh": (
+                            round(max(0.0, g_kwh - m_kwh), 2)
+                            if (g_kwh is not None and m_kwh is not None)
+                            else None
+                        ),
+                    })
+            device_breakdown_meta = {
+                "bound": True,
+                "bound_account_id": aid,
+                "bound_account_nickname": bound_nick,
+                "binding_mode": bind_mode,
+                "device_name": "米家智能插座",
+                "has_samples": bool(plug_deltas),
+            }
+        else:
+            device_breakdown_meta = {
+                "bound": False,
+                "bound_account_id": bound_id,
+                "bound_account_nickname": bound_nick,
+                "binding_mode": bind_mode,
+                "device_name": "米家智能插座",
+                "reason": "本地米家智能插座未绑定至当前户号，不混算其他户号用电",
+            }
 
         alerts = self.evaluate_alerts(account_id=aid)
         return {
             "ok": True,
             "authorized": auth_st["authorized"],
             "auth": auth_st,
+            "plug_account_id": bound_id,
             "accounts": [
                 {
                     "account_id": a["account_id"],
@@ -714,6 +779,7 @@ class EnergyService:
                     "province": a["province"],
                     "org_name": a["org_name"],
                     "billing_type": a["billing_type"],
+                    "is_local_plug_bound": bool(bound_id and a["account_id"] == bound_id),
                 }
                 for a in accounts
             ],
@@ -725,6 +791,7 @@ class EnergyService:
                 "org_name": selected["org_name"],
                 "billing_type": selected["billing_type"] or bal.get("billing_type") or "",
                 "ladder_config": ladder_cfg,
+                "is_local_plug_bound": plug_bound,
             },
             "metrics": {
                 "latest_data_date": latest_row["usage_date"] if latest_row else bal.get("latest_data_date"),
@@ -765,6 +832,7 @@ class EnergyService:
             "yearly_stats": yearly_stats,
             "daily_monthly": daily_monthly,
             "device_breakdown": p6_rows,
+            "device_breakdown_meta": device_breakdown_meta,
             "alerts": alerts,
             "alert_config": self.store.get_alert_config(),
         }
@@ -815,8 +883,8 @@ class EnergyService:
                         "id": f"energy_daily_anomaly:{aid}",
                         "severity": "warning",
                         "device": f"家庭用电({label})",
-                        "title": f"{label} 单日用电偏高（{latest_val:.1f} kWh）",
-                        "detail": f"数据日 {daily[-1]['usage_date']} 用电量达近期中位数（{baseline:.1f} kWh）的 {latest_val / baseline:.1f} 倍。",
+                        "title": f"{label} 单日用电偏高（{latest_val:.1f} 度）",
+                        "detail": f"数据日 {daily[-1]['usage_date']} 用电量达近期中位数（{baseline:.1f} 度）的 {latest_val / baseline:.1f} 倍。",
                     })
 
         return alerts

@@ -213,8 +213,11 @@ function createAppNavigation({ onViewActivate }) {
       todayEl.textContent = meta.title;
     }
 
-    // Bottom nav highlights current root tab, or the root tab at the base of the stack
-    const navKey = ROOT_TABS.has(view) ? view : (stack[0] && ROOT_TABS.has(stack[0].view) ? stack[0].view : "home");
+    // Bottom nav highlights current root tab, or the root tab at the base of the stack.
+    // Standalone profile/utility views (e.g. energy) do not belong to any bottom tab.
+    const navKey = view === "energy"
+      ? ""
+      : (ROOT_TABS.has(view) ? view : (stack[0] && ROOT_TABS.has(stack[0].view) ? stack[0].view : "home"));
     if (typeof doc.querySelectorAll === "function") {
       doc.querySelectorAll(".view-nav button").forEach((item) => {
         item.classList.toggle("active", item.dataset.view === navKey);

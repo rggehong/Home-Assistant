@@ -19,11 +19,6 @@ body[data-view="scenes"] #scenesView {
   display: block;
 }
 
-.view-nav button[data-view="scenes"]::before {
-  content: "SCENE";
-  font-size: 7px;
-}
-
 .sa-stack {
   display: grid;
   gap: 12px;

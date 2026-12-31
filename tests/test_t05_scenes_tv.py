@@ -73,12 +73,26 @@ class SceneAlertRoutes(RouteCase):
         await self.api("POST", "/api/alerts/test", status=502)
 
     async def test_alerts_project_only_public_overview_fields(self):
-        snapshot = {"checked_at": "2026-01-01T00:00:00Z", "alerts": [{"level": "warning"}], "devices": []}
+        snapshot = {
+            "checked_at": "2026-01-01T00:00:00Z",
+            "alerts": [{"id": "test_alert:1", "severity": "warning", "title": "测试提醒", "detail": "详情"}],
+            "devices": [],
+        }
         with patch.object(self.alerts, "collect_overview", return_value=snapshot):
-            self.assertEqual(await self.api("GET", "/api/overview"), snapshot)
+            overview = await self.api("GET", "/api/overview")
             alerts = await self.api("GET", "/api/alerts")
-        self.assertEqual(set(alerts), {"checked_at", "alerts", "config"})
-        self.assertEqual(alerts["alerts"], snapshot["alerts"])
+        self.assertEqual(overview["checked_at"], snapshot["checked_at"])
+        self.assertEqual(overview["devices"], [])
+        self.assertEqual(overview["alerts"][0]["id"], "test_alert:1")
+        self.assertFalse(overview["alerts"][0]["read"])
+        self.assertEqual(
+            set(alerts),
+            {"checked_at", "alerts", "resolved_alerts", "active_count", "unread_count", "unacknowledged_count", "config"},
+        )
+        self.assertEqual(alerts["active_count"], 1)
+        self.assertEqual(alerts["unread_count"], 1)
+        self.assertEqual(alerts["alerts"][0]["id"], "test_alert:1")
+        self.assertNotIn("devices", alerts)
         self.assertNotIn("webhook_secret", alerts["config"])
 
 

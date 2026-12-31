@@ -284,6 +284,80 @@ class EnergyCenterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["yearly_stats"][0]["year"], "2026")
         self.assertEqual(summary["yearly_stats"][0]["total_kwh"], 465.0)
         self.assertEqual(summary["yearly_stats"][0]["total_cost"], 272.5)
+        self.assertEqual(summary["metrics"]["year_kwh"], 465.0)
+        self.assertEqual(summary["metrics"]["ladder"]["year_kwh"], 465.0)
+
+    def test_multi_account_plug_isolation_and_explicit_binding(self):
+        self.store.upsert_account(account_id="310000004701", province="上海", org_name="3140302", billing_type="postpaid")
+        self.store.upsert_account(account_id="3200000024aa", province="江苏", org_name="324060619", billing_type="prepaid")
+        self.store.upsert_daily_readings("310000004701", [
+            {"usage_date": "2026-12-30", "total_kwh": 22.61, "flat_kwh": 16.96, "valley_kwh": 5.65},
+        ])
+        self.store.upsert_daily_readings("3200000024aa", [
+            {"usage_date": "2026-12-30", "total_kwh": 2.66, "peak_kwh": 1.55, "valley_kwh": 1.11},
+        ])
+        adb = self.data_dir / "admin.db"
+        with sqlite3.connect(adb) as c:
+            c.execute("CREATE TABLE samples (observed_at INTEGER, device_id TEXT, capability TEXT, value TEXT)")
+            t1 = int(datetime(2026, 12, 30, 8, 0, tzinfo=CST).timestamp())
+            t2 = int(datetime(2026, 12, 30, 22, 0, tzinfo=CST).timestamp())
+            c.execute("INSERT INTO samples VALUES (?,?,?,?)", (t1, "plug", "energy_kwh", "50.0"))
+            c.execute("INSERT INTO samples VALUES (?,?,?,?)", (t2, "plug", "energy_kwh", "53.2"))
+            c.commit()
+
+        # Default auto-binding: Shanghai bound, Jiangsu strictly isolated
+        sh = self.svc.build_summary("310000004701")
+        js = self.svc.build_summary("3200000024aa")
+        self.assertTrue(sh["device_breakdown_meta"]["bound"])
+        self.assertEqual(len(sh["device_breakdown"]), 1)
+        self.assertEqual(sh["device_breakdown"][0]["metered_plug_kwh"], 3.2)
+        self.assertEqual(sh["device_breakdown"][0]["unmetered_estimated_kwh"], 19.41)
+
+        self.assertFalse(js["device_breakdown_meta"]["bound"])
+        self.assertEqual(js["device_breakdown"], [])
+        self.assertIn("不混算", js["device_breakdown_meta"]["reason"])
+
+        # Explicit unbind ("") isolates ALL accounts
+        self.store.set_plug_account_id("")
+        sh_unb = self.svc.build_summary("310000004701")
+        self.assertFalse(sh_unb["device_breakdown_meta"]["bound"])
+        self.assertEqual(sh_unb["device_breakdown"], [])
+
+        # Explicit bind to Jiangsu moves plug exclusively to Jiangsu
+        self.store.set_plug_account_id("3200000024aa")
+        sh_after = self.svc.build_summary("310000004701")
+        js_after = self.svc.build_summary("3200000024aa")
+        self.assertFalse(sh_after["device_breakdown_meta"]["bound"])
+        self.assertEqual(sh_after["device_breakdown"], [])
+        self.assertTrue(js_after["device_breakdown_meta"]["bound"])
+        self.assertEqual(js_after["device_breakdown"][0]["metered_plug_kwh"], 3.2)
+
+    def test_h5_energy_redesign_css_and_js_invariants(self):
+        root = Path(__file__).resolve().parents[1]
+        energy_js = (root / "app/static/energy.js").read_text(encoding="utf-8")
+        devices_css = (root / "app/static/h5_devices.css").read_text(encoding="utf-8")
+
+        # 1. Zero undefined legacy tokens (--app-surface / --app-muted)
+        self.assertNotIn("--app-surface", energy_js)
+        self.assertNotIn("--app-muted", energy_js)
+        self.assertNotIn("--app-surface", devices_css)
+        self.assertNotIn("--app-muted", devices_css)
+
+        # 2. #energyView is part of the unified scroll viewport rules
+        self.assertIn('body[data-view="energy"] #energyView', devices_css)
+        self.assertIn("#energyView {", devices_css)
+        self.assertNotIn(".en-modal-backdrop", devices_css)
+        self.assertNotIn(".sa-v2-alert-link", devices_css)
+
+        # 3. 4-tab IA + Global Bottom Sheet + zero inline onclick
+        for tab_label in ("用电趋势", "电费账单", "峰谷阶梯", "设备能耗"):
+            self.assertIn(tab_label, energy_js)
+        self.assertIn("openBottomSheet", energy_js)
+        self.assertNotIn("onclick=", energy_js)
+
+        # 4. Backend anomaly alerts use unified 度 unit
+        svc_src = (root / "app/energy/service.py").read_text(encoding="utf-8")
+        self.assertIn("单日用电偏高（{latest_val:.1f} 度）", svc_src)
 
 
 if __name__ == "__main__":
