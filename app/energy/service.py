@@ -43,6 +43,34 @@ class EnergyError(RuntimeError):
         self.status_code = status_code
 
 
+_PROVINCE_PREFIX_MAP = {
+    "11": "北京", "12": "天津", "13": "河北", "14": "山西", "15": "内蒙古",
+    "21": "辽宁", "22": "吉林", "23": "黑龙江",
+    "31": "上海", "32": "江苏", "33": "浙江", "34": "安徽", "35": "福建", "36": "江西", "37": "山东",
+    "41": "河南", "42": "湖北", "43": "湖南", "44": "广东", "45": "广西", "46": "海南",
+    "50": "重庆", "51": "四川", "52": "贵州", "53": "云南", "54": "西藏",
+    "61": "陕西", "62": "甘肃", "63": "青海", "64": "宁夏", "65": "新疆",
+}
+
+
+def _resolve_account_region(account: Any) -> tuple[str, str]:
+    raw = getattr(account, "raw", None)
+    raw = raw if isinstance(raw, dict) else {}
+    pro_no = str(getattr(account, "pro_no", "") or raw.get("proNo") or raw.get("provinceId") or "")
+    province = (
+        str(getattr(account, "province", "") or getattr(account, "province_name", "") or raw.get("proName") or raw.get("provinceName") or "").strip()
+        or _PROVINCE_PREFIX_MAP.get(pro_no[:2], "")
+    )
+    org_name = str(
+        getattr(account, "org_name", "")
+        or raw.get("orgName")
+        or raw.get("powerOrgName")
+        or getattr(account, "org_no", "")
+        or ""
+    ).strip()
+    return province, org_name
+
+
 def _mask_phone(phone: str | None) -> str:
     s = str(phone or "").strip()
     if len(s) >= 7:
@@ -152,6 +180,7 @@ class EnergyService:
                     self._pending_auth[auth_id] = {
                         "phone": phone,
                         "password": "",
+                        "verify_kind": "login_sms",
                         "code_key": code_key,
                         "device_state": dev_state,
                         "profile": profile,
@@ -180,6 +209,7 @@ class EnergyService:
                     self._pending_auth[auth_id] = {
                         "phone": phone,
                         "password": password,
+                        "verify_kind": "device_sms",
                         "code_key": code_key,
                         "device_state": dev_state,
                         "profile": profile,
@@ -192,7 +222,7 @@ class EnergyService:
                         "message": "服务端要求新设备短信验证，验证码已发送，请输入 6 位验证码",
                     }
             except StateGridInteractiveChallengeRequired as exc:
-                raise EnergyError(f"网上国网要求交互式安全校验，已安全中止（不绕过）：{exc}", code="CHALLENGE_REQUIRED", status_code=403) from exc
+                raise EnergyError(f"网上国网要求交互式安全校验，已安全中止（不绕过）：{exc}", code="CHALLENGE_REQUIRED", status_code=428) from exc
             except (StateGridAuthenticationError, StateGridApiError, StateGridNetworkError) as exc:
                 raise EnergyError(f"网上国网认证失败：{exc}", code="AUTH_FAILED", status_code=400) from exc
 
@@ -214,7 +244,13 @@ class EnergyService:
                 profile=pending["profile"],
             )
             try:
-                session = await api.async_sms_login(sms_code, pending["code_key"])
+                if pending.get("verify_kind") == "device_sms":
+                    session = await api.async_login(
+                        verification_code=sms_code,
+                        code_key=pending["code_key"],
+                    )
+                else:
+                    session = await api.async_sms_login(sms_code, pending["code_key"])
             except (StateGridAuthenticationError, StateGridApiError, StateGridNetworkError) as exc:
                 raise EnergyError(f"短信验证失败：{exc}", code="SMS_VERIFY_FAILED", status_code=400) from exc
 
@@ -225,20 +261,30 @@ class EnergyService:
             dev_state=pending["device_state"],
             session=session,
         )
-        sync_res = await self.sync_now(trigger_source="auth_verify", force=True)
-        return {
-            "ok": True,
-            "status": "authorized",
-            "message": "授权成功并已完成首次数据同步",
-            "sync": sync_res,
-        }
+        try:
+            sync_res = await self.sync_now(trigger_source="auth_verify", force=True)
+            return {
+                "ok": True,
+                "status": "authorized",
+                "message": "授权成功并已完成首次数据同步",
+                "sync": sync_res,
+            }
+        except EnergyError as exc:
+            logger.warning("Initial sync after auth_verify returned error: %s", exc)
+            return {
+                "ok": True,
+                "status": "authorized",
+                "message": f"授权已保存，但首次同步暂未完成：{exc}",
+                "sync": None,
+                "sync_error": str(exc),
+            }
 
     def _persist_session(self, *, phone: str, password: str, dev_state: dict[str, Any], session: LoginSession) -> None:
         self._vault.save({
             "username": phone,
             "password": password,
             "device_state": dev_state,
-            "session": session.to_dict(),
+            "session": session.as_dict() if hasattr(session, "as_dict") else session.to_dict(),
             "saved_at": now_cst_iso(),
         })
 
@@ -322,7 +368,7 @@ class EnergyService:
                     error_code="DEVICE_VERIFY_REQUIRED", error_message=str(exc),
                     duration_ms=dur_ms, started_at=started_at,
                 )
-                raise EnergyError("登录状态需要重新短信验证，请点击「重新授权」", code="AUTH_REQUIRED", status_code=401) from exc
+                raise EnergyError("登录状态需要重新短信验证，请点击「重新授权」", code="AUTH_REQUIRED", status_code=428) from exc
             except Exception as exc:
                 dur_ms = (time.monotonic() - started_mono) * 1000.0
                 self.store.record_sync_run(
@@ -337,8 +383,7 @@ class EnergyService:
         from app.energy.sgcc.api import _month_period
 
         acc_id = account.account_id
-        province = getattr(account, "province", "") or getattr(account, "province_name", "") or ""
-        org_name = getattr(account, "org_name", "") or ""
+        province, org_name = _resolve_account_region(account)
 
         # 1. Daily usage for recent 2 calendar months (60+ days)
         daily_rows: list[dict[str, Any]] = []
@@ -355,7 +400,7 @@ class EnergyService:
                         "peak_kwh": r.peak,
                         "flat_kwh": r.flat,
                         "valley_kwh": r.valley,
-                        "sharp_kwh": r.sharp,
+                        "sharp_kwh": getattr(r, "tip", None),
                     })
             except StateGridAuthenticationError:
                 raise

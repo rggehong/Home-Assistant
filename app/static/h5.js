@@ -79,6 +79,7 @@ let automationsPanel;
 let timersV2Panel;
 let h5ScenesSubTab = "scenes";
 let waterHeaterPanel;
+let energyPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
 const dreameSetupDialog = el("#dreameSetupDialog");
 const hotataSetupDialog = el("#hotataSetupDialog");

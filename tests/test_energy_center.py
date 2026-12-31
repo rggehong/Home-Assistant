@@ -113,5 +113,130 @@ class EnergyCenterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(imp["bills_imported"], 1)
 
 
+    async def test_real_sgcc_models_persist_and_sync(self):
+        from unittest.mock import AsyncMock, patch
+        from app.energy.sgcc.models import (
+            AccountBalance,
+            DailyReading,
+            LoginSession,
+            MeterReading,
+            MonthlyBill,
+            PowerAccount,
+            YearlyBilling,
+        )
+
+        real_session = LoginSession(
+            token="tok_demo_123456",
+            user_id="uid_999",
+            expires_at=9999999999.0,
+            user_info={"userId": "uid_999"},
+        )
+        self.svc._persist_session(
+            phone="13800138000",
+            password="",
+            dev_state={"app_guid": "a" * 60},
+            session=real_session,
+        )
+        loaded = self.svc._vault.load()
+        self.assertIsNotNone(loaded)
+        restored = LoginSession.from_dict(loaded["session"])
+        self.assertEqual(restored.token, "tok_demo_123456")
+        self.assertEqual(restored.user_id, "uid_999")
+
+        real_acc = PowerAccount(
+            account_id="31011500004701",
+            cons_no="31011500004701",
+            cons_no_src="31011500004701",
+            pro_no="31102",
+            org_no="3140101",
+            elec_type="01",
+            address="上海市浦东新区",
+            raw={"proNo": "31102", "orgName": "国网上海浦东供电"},
+        )
+
+        class RealModelApi:
+            async def async_query_daily_usage(self, account, start_d, end_d):
+                if start_d.month == 12:
+                    return (
+                        [
+                            DailyReading(
+                                day=date(2026, 12, 30),
+                                usage=14.2,
+                                charge=8.5,
+                                valley=5.1,
+                                flat=2.0,
+                                peak=6.8,
+                                tip=0.3,
+                            )
+                        ],
+                        14.2,
+                    )
+                return ([], None)
+
+            async def async_query_monthly_bills(self, account, year):
+                if year == 2026:
+                    return YearlyBilling(
+                        year=2026,
+                        bills=(
+                            MonthlyBill(
+                                month=date(2026, 12, 1),
+                                usage=380.0,
+                                charge=225.4,
+                                start_date=date(2026, 12, 1),
+                                end_date=date(2026, 12, 31),
+                            ),
+                        ),
+                        usage=3800.0,
+                        charge=2300.0,
+                    )
+                return YearlyBilling(year=year, bills=(), usage=None, charge=None)
+
+            async def async_query_month_end_meter(self, account, bill):
+                return MeterReading(day=date(2026, 12, 31), reading=54321.5, transformer_ratio=1.0)
+
+            async def async_query_account_balance(self, account):
+                return AccountBalance(
+                    cons_type="2",
+                    sum_money=188.6,
+                    account_balance=0.0,
+                    prepay_balance=None,
+                    history_owe=0.0,
+                    penalty=0.0,
+                    date="2026-12-31",
+                )
+
+        res = await self.svc._sync_single_account(RealModelApi(), real_acc, date(2027, 1, 1))
+        self.assertEqual(res["daily_saved"], 1)
+        self.assertEqual(res["bills_saved"], 1)
+        accs = self.store.list_accounts()
+        acc_map = {a["account_id"]: a for a in accs}
+        self.assertEqual(acc_map["31011500004701"]["province"], "上海")
+        self.assertEqual(acc_map["31011500004701"]["billing_type"], "postpaid")
+        daily = self.store.query_daily("31011500004701", days=10)
+        self.assertEqual(daily[-1]["sharp_kwh"], 0.3)
+
+        # Verify auth_verify works end-to-end with real LoginSession (login_sms)
+        self.svc._pending_auth["auth_test_1"] = {
+            "phone": "13800138000",
+            "password": "",
+            "verify_kind": "login_sms",
+            "code_key": "ck_1",
+            "device_state": {"app_guid": "a" * 60},
+            "profile": object(),
+            "created_at": 10**12,
+        }
+        with patch("app.energy.service.StateGridAppApi.async_sms_login", new=AsyncMock(return_value=real_session)),              patch.object(self.svc, "sync_now", new=AsyncMock(return_value={"ok": True, "accounts": []})):
+            out = await self.svc.auth_verify(auth_id="auth_test_1", sms_code="123456")
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["status"], "authorized")
+
+    def test_h5_energy_view_wiring(self):
+        root = Path(__file__).resolve().parents[1]
+        h5_js = (root / "app/static/h5.js").read_text(encoding="utf-8")
+        h5_css = (root / "app/static/h5.css").read_text(encoding="utf-8")
+        self.assertIn("let energyPanel;", h5_js)
+        self.assertIn('body[data-view="energy"] #controlView { display: none; }', h5_css)
+
+
 if __name__ == "__main__":
     unittest.main()

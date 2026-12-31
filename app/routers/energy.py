@@ -10,16 +10,19 @@ from pydantic import BaseModel, Field
 
 from app.core import auth
 from app.core.container import container
+from app.core.logging import get_logger
 from app.energy import EnergyError
 
+logger = get_logger("energy.router")
 router = APIRouter(prefix="/api/energy", tags=["energy"])
 
 
 def _handle(exc: Exception) -> None:
     if isinstance(exc, EnergyError):
-        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if isinstance(exc, ValueError):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    logger.exception("Energy API unexpected error")
     raise HTTPException(status_code=500, detail=f"能源服务异常: {type(exc).__name__}") from exc
 
 
