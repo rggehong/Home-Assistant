@@ -208,7 +208,7 @@
           else if (act === "cancel-auth") { authStep = "idle"; render(); }
           else if (act === "sync") {
             busy = true; render();
-            try { await send("/api/energy/sync", { method: "POST" }); toast("网上国网用电数据已同步"); await load(selectedAccountId); }
+            try { await send("/api/energy/sync", {}, "POST"); toast("网上国网用电数据已同步"); await load(selectedAccountId); }
             catch (err) { toast(err?.message || "同步失败", true); }
             finally { busy = false; render(); }
           } else if (act === "auth-start") {
@@ -216,7 +216,7 @@
             const password = (host.querySelector("#egPwd")?.value || "").trim();
             busy = true; render();
             try {
-              const res = await send("/api/energy/auth/start", { method: "POST", body: { phone, mode: authMode, password } });
+              const res = await send("/api/energy/auth/start", { phone, mode: authMode, password }, "POST");
               if (res && res.status === "sms_required") { authId = res.auth_id; authStep = "verify"; toast(res.message || "验证码已发送"); }
               else { authStep = "idle"; toast("授权并首次同步成功"); await load(); }
             } catch (err) { toast(err?.message || "授权失败", true); }
@@ -225,19 +225,19 @@
             const sms_code = (host.querySelector("#egSms")?.value || "").trim();
             busy = true; render();
             try {
-              await send("/api/energy/auth/verify", { method: "POST", body: { auth_id: authId, sms_code } });
+              await send("/api/energy/auth/verify", { auth_id: authId, sms_code }, "POST");
               authStep = "idle"; toast("授权成功并已完成首次同步"); await load();
             } catch (err) { toast(err?.message || "验证码验证失败", true); }
             finally { busy = false; render(); }
           } else if (act === "save-nick" && selectedAccountId) {
             const nickname = (host.querySelector("#egNick")?.value || "").trim();
-            try { await send(`/api/energy/accounts/${encodeURIComponent(selectedAccountId)}`, { method: "PUT", body: { nickname } }); toast("户号备注已保存"); await load(selectedAccountId); }
+            try { await send(`/api/energy/accounts/${encodeURIComponent(selectedAccountId)}`, { nickname }, "PUT"); toast("户号备注已保存"); await load(selectedAccountId); }
             catch (err) { toast(err?.message || "保存失败", true); }
           } else if (act === "save-alerts") {
             const low_balance_yuan = Number(host.querySelector("#egLowBal")?.value);
             const daily_anomaly_ratio = Number(host.querySelector("#egAnomRatio")?.value);
             const monthly_budget_kwh = Number(host.querySelector("#egBudget")?.value);
-            try { await send("/api/energy/alerts/config", { method: "PUT", body: { low_balance_yuan, daily_anomaly_ratio, monthly_budget_kwh } }); toast("提醒阈值已保存"); await load(selectedAccountId); }
+            try { await send("/api/energy/alerts/config", { low_balance_yuan, daily_anomaly_ratio, monthly_budget_kwh }, "PUT"); toast("提醒阈值已保存"); await load(selectedAccountId); }
             catch (err) { toast(err?.message || "保存失败", true); }
           }
         };

@@ -25,6 +25,7 @@ function createAppNavigation({ onViewActivate }) {
     plug: { title: "米家智能插座", isRoot: false, showStatus: false },
     purifier: { title: "史密斯净水机", isRoot: false, showStatus: false },
     "water-heater": { title: "燃气热水器", isRoot: false, showStatus: false },
+    energy: { title: "家庭用电", isRoot: false, showStatus: false },
     hood: { title: "史密斯油烟机", isRoot: false, showStatus: false },
     oven: { title: "史密斯蒸烤箱", isRoot: false, showStatus: false },
     hotata: { title: "好太太晾衣机", isRoot: false, showStatus: false },
