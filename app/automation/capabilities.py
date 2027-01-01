@@ -1316,6 +1316,354 @@ def build_ezviz_camera_spec(cam: Any, cloud_info: dict[str, Any]) -> DeviceSpec:
     )
 
 
+LOCK_BASE_EVENT_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "unlocked_outside", "label": "门外开锁"},
+    {"value": "unlocked_inside", "label": "门内开锁"},
+    {"value": "doorbell_ring", "label": "有人按门铃"},
+    {"value": "human_wandering", "label": "门口异常徘徊"},
+    {"value": "alarm", "label": "门锁异常告警"},
+    {"value": "low_battery", "label": "门锁电量偏低"},
+    {"value": "offline", "label": "门锁离线"},
+)
+
+LOCK_DOOR_SENSOR_EVENT_OPTION: dict[str, str] = {
+    "value": "door_open_too_long",
+    "label": "入户门未关超时",
+}
+
+LOCK_SLEEP_STATE_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "online", "label": "在线唤醒"},
+    {"value": "sleeping", "label": "休眠省电"},
+    {"value": "offline", "label": "离线"},
+    {"value": "unknown", "label": "未知"},
+)
+
+LOCK_DIRECTION_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "outside", "label": "门外"},
+    {"value": "inside", "label": "门内"},
+    {"value": "remote", "label": "远程"},
+    {"value": "unknown", "label": "未知"},
+)
+
+
+def is_lock_device_id(device_id: str | None) -> bool:
+    """Return True when device_id targets the smart lock (always control-forbidden in automation/timers)."""
+    s = str(device_id or "").strip().lower()
+    return s == "lock" or s.startswith("lock:")
+
+
+def lock_supports_door_sensor(smart_lock_service: Any = None, device: dict[str, Any] | None = None) -> bool:
+    """Return True ONLY when real hardware door-contact sensor support is explicitly confirmed."""
+    def _caps_confirm(caps: Any) -> bool:
+        if not isinstance(caps, dict):
+            return False
+        for key in ("supports_door_sensor", "support_door_sensor", "door_sensor"):
+            val = caps.get(key)
+            if val is True or (isinstance(val, int) and val == 1):
+                return True
+        return False
+
+    if isinstance(device, dict):
+        if device.get("supports_door_sensor") is True:
+            return True
+        return _caps_confirm(device.get("capabilities"))
+
+    if smart_lock_service is None:
+        return False
+    if getattr(smart_lock_service, "supports_door_sensor", False) is True:
+        return True
+    list_fn = getattr(smart_lock_service, "list_devices", None)
+    if callable(list_fn):
+        try:
+            devices = list_fn() or []
+            for dev in devices:
+                if isinstance(dev, dict) and (
+                    dev.get("supports_door_sensor") is True or _caps_confirm(dev.get("capabilities"))
+                ):
+                    return True
+        except Exception as exc:
+            logger.debug("lock door sensor probe skipped: %s", type(exc).__name__)
+    return False
+
+
+def build_lock_device_spec(
+    smart_lock_service: Any = None,
+    *,
+    device: dict[str, Any] | None = None,
+) -> DeviceSpec:
+    """Build strictly trigger/condition-only DeviceSpec for the Smart Lock (ZERO actions / ZERO schedules)."""
+    supports_door_sensor = lock_supports_door_sensor(smart_lock_service, device)
+    event_options = (
+        LOCK_BASE_EVENT_OPTIONS + (LOCK_DOOR_SENSOR_EVENT_OPTION,)
+        if supports_door_sensor
+        else LOCK_BASE_EVENT_OPTIONS
+    )
+
+    caps: list[CapabilitySpec] = [
+        CapabilitySpec(
+            device_type="lock",
+            capability="unlocked_outside",
+            display_name="门外开锁",
+            property="unlocked_outside",
+            data_type="string",
+            event="unlocked_outside",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+        CapabilitySpec(
+            device_type="lock",
+            capability="unlocked_inside",
+            display_name="门内开锁",
+            property="unlocked_inside",
+            data_type="string",
+            event="unlocked_inside",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+        CapabilitySpec(
+            device_type="lock",
+            capability="doorbell_ring",
+            display_name="有人按门铃",
+            property="doorbell_ring",
+            data_type="string",
+            event="doorbell_ring",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+        CapabilitySpec(
+            device_type="lock",
+            capability="human_wandering",
+            display_name="门口异常徘徊",
+            property="human_wandering",
+            data_type="string",
+            event="human_wandering",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            safety_level="caution",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+        CapabilitySpec(
+            device_type="lock",
+            capability="alarm",
+            display_name="门锁异常告警",
+            property="alarm",
+            data_type="string",
+            event="alarm",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            safety_level="high",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+        CapabilitySpec(
+            device_type="lock",
+            capability="low_battery",
+            display_name="门锁电量偏低",
+            property="low_battery",
+            data_type="string",
+            event="low_battery",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            safety_level="caution",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+        CapabilitySpec(
+            device_type="lock",
+            capability="offline",
+            display_name="门锁离线",
+            property="offline",
+            data_type="string",
+            event="offline",
+            readable=False,
+            writable=False,
+            trigger_supported=True,
+            condition_supported=False,
+            action_supported=False,
+            schedule_supported=False,
+            availability="read_only",
+            safety_level="caution",
+            unattended_safe=False,
+            constraints=("trigger_only_no_control",),
+        ),
+    ]
+    if supports_door_sensor:
+        caps.append(
+            CapabilitySpec(
+                device_type="lock",
+                capability="door_open_too_long",
+                display_name="入户门未关超时",
+                property="door_open_too_long",
+                data_type="string",
+                event="door_open_too_long",
+                readable=False,
+                writable=False,
+                trigger_supported=True,
+                condition_supported=False,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                safety_level="caution",
+                unattended_safe=False,
+                constraints=("trigger_only_no_control", "requires_door_sensor"),
+            )
+        )
+
+    # Read-only condition properties (NEVER writable / NEVER action / NEVER schedulable)
+    caps.extend(
+        [
+            CapabilitySpec(
+                device_type="lock",
+                capability="online",
+                display_name="在线状态",
+                property="online",
+                data_type="bool",
+                readable=True,
+                writable=False,
+                trigger_supported=False,
+                condition_supported=True,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                unattended_safe=False,
+            ),
+            CapabilitySpec(
+                device_type="lock",
+                capability="sleep_state",
+                display_name="通信/休眠状态",
+                property="sleep_state",
+                data_type="enum",
+                allowed_values=LOCK_SLEEP_STATE_OPTIONS,
+                readable=True,
+                writable=False,
+                trigger_supported=False,
+                condition_supported=True,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                unattended_safe=False,
+            ),
+            CapabilitySpec(
+                device_type="lock",
+                capability="battery_pct",
+                display_name="门锁电量(%)",
+                property="battery_pct",
+                data_type="number",
+                min_value=0,
+                max_value=100,
+                step=1,
+                unit="%",
+                readable=True,
+                writable=False,
+                trigger_supported=False,
+                condition_supported=True,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                unattended_safe=False,
+            ),
+            CapabilitySpec(
+                device_type="lock",
+                capability="last_event_type",
+                display_name="最近事件类型",
+                property="last_event_type",
+                data_type="enum",
+                allowed_values=event_options,
+                readable=True,
+                writable=False,
+                trigger_supported=False,
+                condition_supported=True,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                unattended_safe=False,
+            ),
+            CapabilitySpec(
+                device_type="lock",
+                capability="last_actor_name",
+                display_name="最近开锁成员",
+                property="last_actor_name",
+                data_type="string",
+                readable=True,
+                writable=False,
+                trigger_supported=False,
+                condition_supported=True,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                unattended_safe=False,
+            ),
+            CapabilitySpec(
+                device_type="lock",
+                capability="last_direction",
+                display_name="最近开锁方向",
+                property="last_direction",
+                data_type="enum",
+                allowed_values=LOCK_DIRECTION_OPTIONS,
+                readable=True,
+                writable=False,
+                trigger_supported=False,
+                condition_supported=True,
+                action_supported=False,
+                schedule_supported=False,
+                availability="read_only",
+                unattended_safe=False,
+            ),
+        ]
+    )
+
+    did = str((device or {}).get("device_id") or "lock")
+    name = str((device or {}).get("name") or "智能门锁")
+    room = str((device or {}).get("group_name") or "玄关")
+    return DeviceSpec(
+        device_id=did,
+        device_type="lock",
+        name=name,
+        room=room,
+        protocol="KiwiOT Cloud WS (只读触发)",
+        actions=(),
+        capabilities=tuple(caps),
+        schedule_supported=False,
+    )
+
+
 def build_capability_registry(main_module: Any) -> list[DeviceSpec]:
     """Return all registered device specs including dynamically discovered ACs and Ezviz cameras."""
     specs = list(STATIC_DEVICE_SPECS)
@@ -1332,6 +1680,17 @@ def build_capability_registry(main_module: Any) -> list[DeviceSpec]:
                 specs.append(build_ezviz_camera_spec(cam, cinfo))
     except Exception as fallback_error:
         logger.debug("camera capabilities: %s", type(fallback_error).__name__)
+    try:
+        smart_lock = getattr(main_module, "smart_lock", None)
+        if smart_lock is not None:
+            specs.append(build_lock_device_spec(smart_lock))
+            list_fn = getattr(smart_lock, "list_devices", None)
+            if callable(list_fn):
+                for dev in list_fn() or []:
+                    if isinstance(dev, dict) and dev.get("device_id") and dev["device_id"] != "lock":
+                        specs.append(build_lock_device_spec(smart_lock, device=dev))
+    except Exception as fallback_error:
+        logger.debug("smart lock capabilities: %s", type(fallback_error).__name__)
     return specs
 
 
@@ -1388,6 +1747,8 @@ def validate_action_against_registry(
     Conservatively returns ``(True, "")`` if a dynamic device isn't currently loaded
     in memory so existing test mocks continue to operate smoothly.
     """
+    if is_lock_device_id(device_id):
+        return False, "安全红线：智能门锁为只读触发设备，严禁通过自动化或定时执行控制或开锁动作"
     spec = spec or get_device_spec(device_id, main_module)
     if spec is None:
         return True, ""
@@ -1434,6 +1795,8 @@ def is_timer_action_allowed(
     spec: DeviceSpec | None = None,
 ) -> tuple[bool, str]:
     """Validate whether a device action is safe and supported for scheduled Timer execution."""
+    if is_lock_device_id(device_id):
+        return False, "安全红线：智能门锁不支持定时控制或远程开锁"
     if device_id in ("ezviz", "xiaomi-scale", "ais-light"):
         return False, f"设备 {device_id} 不支持定时控制（只读或未实机验证）"
     if device_id == "hotata" and (prop == "action" or action_type == "device_set_mode"):
@@ -1480,7 +1843,7 @@ def build_timer_catalog(main_module: Any) -> dict[str, Any]:
 
     devices_out: list[dict[str, Any]] = []
     for spec in specs:
-        if spec.device_id in ("ezviz", "xiaomi-scale", "ais-light"):
+        if is_lock_device_id(spec.device_id) or spec.device_id in ("ezviz", "xiaomi-scale", "ais-light"):
             continue
         timer_props: list[dict[str, Any]] = []
         for cap in spec.capabilities:

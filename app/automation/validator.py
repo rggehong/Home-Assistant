@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.automation.capabilities import is_lock_device_id, lock_supports_door_sensor
 from app.automation.device_hub import resource_key_for
 from app.automation.models import AutomationRuleCreate
 from app.automation.semantics import humanize_device_name, humanize_property_name
@@ -410,8 +411,114 @@ class _ControlPoint:
         return any(self.parallel.get(k, i) != i for k, i in restore.parallel.items())
 
 
+VALID_LOCK_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "unlocked_outside",
+        "unlocked_inside",
+        "doorbell_ring",
+        "human_wandering",
+        "alarm",
+        "low_battery",
+        "offline",
+        "door_open_too_long",
+        "locked",
+        "lock.unlocked",
+        "lock.locked",
+        "lock.doorbell_ring",
+        "lock.wandering",
+        "lock.alarm",
+        "lock.battery_low",
+        "lock.door_open_too_long",
+        "lock.offline",
+    }
+)
+
+
+def _has_lock_trigger(rule: dict[str, Any]) -> bool:
+    for trig in rule.get("triggers") or []:
+        if isinstance(trig, dict) and is_lock_device_id(trig.get("device_id")):
+            return True
+    exit_cfg = rule.get("exit_conditions") or {}
+    if isinstance(exit_cfg, dict):
+        for trig in exit_cfg.get("triggers") or []:
+            if isinstance(trig, dict) and is_lock_device_id(trig.get("device_id")):
+                return True
+    return False
+
+
+def _scan_forbidden_lock_actions(
+    actions: list[dict[str, Any]] | None,
+    errors: list[dict[str, str]],
+    path: str,
+    *,
+    has_lock_trigger: bool = False,
+) -> None:
+    for idx, act in enumerate(actions or []):
+        if not isinstance(act, dict):
+            continue
+        field = f"{path}[{idx}]"
+        did = str(act.get("device_id") or "").strip()
+        atype = str(act.get("type") or "").strip().lower()
+        prop = str(act.get("property") or "").strip().lower()
+        val = act.get("value")
+
+        if is_lock_device_id(did) or "unlock" in atype or (is_lock_device_id(did) and "unlock" in prop):
+            errors.append(
+                {
+                    "field": field,
+                    "message": "安全红线：自动化规则严禁对智能门锁执行任何控制或开锁动作",
+                }
+            )
+        if (
+            has_lock_trigger
+            and did.lower().startswith("ezviz")
+            and prop == "privacy_mask"
+            and (val is False or str(val).strip().lower() in ("false", "off", "0"))
+        ):
+            errors.append(
+                {
+                    "field": field,
+                    "message": "安全红线：禁止由门锁事件自动解除摄像头隐私遮蔽",
+                }
+            )
+        for nested_key in ("then_actions", "else_actions", "actions", "followup_actions"):
+            nested = act.get(nested_key)
+            if isinstance(nested, list):
+                _scan_forbidden_lock_actions(
+                    nested,
+                    errors,
+                    f"{field}.{nested_key}",
+                    has_lock_trigger=has_lock_trigger,
+                )
+
+
+def _contains_member_placeholder(filters: Any) -> bool:
+    if isinstance(filters, str):
+        return filters.strip() == "__SELECT_MEMBER__"
+    if isinstance(filters, list):
+        return any(_contains_member_placeholder(item) for item in filters)
+    if isinstance(filters, dict):
+        return any(_contains_member_placeholder(v) for v in filters.values())
+    return False
+
+
+def _resolve_door_sensor_support(supports_door_sensor: bool | None) -> bool:
+    if supports_door_sensor is not None:
+        return bool(supports_door_sensor)
+    try:
+        from app.core.container import container
+
+        return lock_supports_door_sensor(getattr(container, "smart_lock", None))
+    except Exception:
+        return False
+
+
 def _verifiable_exit(trigger: dict[str, Any]) -> bool:
     if not trigger.get("device_id"):
+        return False
+    if is_lock_device_id(trigger.get("device_id")):
+        return False
+    if trigger.get("type") == "device_event":
         return False
     if trigger.get("type") == "device_online":
         return True
@@ -520,8 +627,27 @@ def validate_rule_integrity(
     rule: dict[str, Any],
     *,
     existing_rules: list[dict[str, Any]] | None = None,
+    supports_door_sensor: bool | None = None,
 ) -> dict[str, Any]:
     """Check a single rule for missing fields, intra-rule window overlaps, contradictions & cross-rule relations."""
+    # Pre-check security red lines on raw dict before Pydantic strips/rejects unknown action types like "unlock".
+    pre_errors: list[dict[str, str]] = []
+    if isinstance(rule, dict):
+        raw_has_lock_trig = _has_lock_trigger(rule)
+        _scan_forbidden_lock_actions(rule.get("actions"), pre_errors, "actions", has_lock_trigger=raw_has_lock_trig)
+        _scan_forbidden_lock_actions(rule.get("exit_actions"), pre_errors, "exit_actions", has_lock_trigger=raw_has_lock_trig)
+        _scan_forbidden_lock_actions(rule.get("followup_actions"), pre_errors, "followup_actions", has_lock_trigger=raw_has_lock_trig)
+        raw_exit = rule.get("exit_conditions")
+        if isinstance(raw_exit, dict):
+            _scan_forbidden_lock_actions(
+                raw_exit.get("actions"),
+                pre_errors,
+                "exit_conditions.actions",
+                has_lock_trigger=raw_has_lock_trig,
+            )
+    if pre_errors:
+        return {"valid": False, "warnings": [], "errors": pre_errors}
+
     # Validate raw previews as strictly as FastAPI's typed save endpoints. Never
     # reflect rejected input values (possibly device metadata) in diagnostics.
     try:
@@ -535,6 +661,17 @@ def validate_rule_integrity(
     errors = ownership["errors"]
     warnings = ownership["warnings"]
 
+    has_lock_trig = _has_lock_trigger(rule)
+    _scan_forbidden_lock_actions(rule.get("actions"), errors, "actions", has_lock_trigger=has_lock_trig)
+    raw_exit_post = rule.get("exit_conditions") or {}
+    if isinstance(raw_exit_post, dict):
+        _scan_forbidden_lock_actions(
+            raw_exit_post.get("actions"),
+            errors,
+            "exit_conditions.actions",
+            has_lock_trigger=has_lock_trig,
+        )
+
     name = str(rule.get("name") or "").strip()
     if not name:
         errors.append({"field": "name", "message": "规则名称不能为空"})
@@ -543,6 +680,7 @@ def validate_rule_integrity(
     if not triggers:
         errors.append({"field": "triggers", "message": "至少需要配置一个触发条件"})
     else:
+        door_sensor_ok = _resolve_door_sensor_support(supports_door_sensor)
         for i, trig in enumerate(triggers):
             ttype = trig.get("type")
             if ttype in ("time", "schedule"):
@@ -550,6 +688,29 @@ def validate_rule_integrity(
                     errors.append({"field": f"triggers[{i}]", "message": "定时触发器必须指定执行时间 (HH:MM)"})
             elif not trig.get("device_id"):
                 errors.append({"field": f"triggers[{i}]", "message": "设备触发器必须选择目标设备"})
+            elif ttype == "device_event":
+                ev_type = str(trig.get("event_type") or "").strip()
+                if not ev_type:
+                    errors.append({"field": f"triggers[{i}].event_type", "message": "事件触发器必须指定具体事件类型"})
+                elif is_lock_device_id(trig.get("device_id")):
+                    if ev_type not in VALID_LOCK_EVENT_TYPES:
+                        errors.append({"field": f"triggers[{i}].event_type", "message": "不支持的门锁事件类型"})
+                    elif ev_type in ("door_open_too_long", "lock.door_open_too_long") and not door_sensor_ok:
+                        issue = {
+                            "field": f"triggers[{i}].event_type",
+                            "message": "当前门锁未确认具备真实门磁硬件能力（supports_door_sensor），暂不支持「入户门未关超时」触发条件",
+                        }
+                        if rule.get("enabled", True):
+                            errors.append(issue)
+                        else:
+                            warnings.append(issue)
+                    if rule.get("enabled", True) and _contains_member_placeholder(trig.get("event_filters")):
+                        errors.append(
+                            {
+                                "field": f"triggers[{i}].event_filters",
+                                "message": "启用前请先选择具体家庭成员",
+                            }
+                        )
 
     actions = rule.get("actions") or []
     if not actions:

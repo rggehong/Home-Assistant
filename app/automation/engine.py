@@ -4,10 +4,12 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections import OrderedDict
 from zoneinfo import ZoneInfo
 from datetime import datetime, timezone
 from typing import Any
 
+from app.automation.capabilities import is_lock_device_id
 from app.automation.device_hub import (
     execute_device_action,
     is_lan_device,
@@ -45,6 +47,14 @@ class AutomationEngine:
         self._running = False
         self._chain_depth: int = 0
         self._max_chain_depth: int = 3
+        self._seen_event_ids: OrderedDict[str, float] = OrderedDict()
+        self._domain_event_stats: dict[str, int] = {
+            "received": 0,
+            "dropped_backfill": 0,
+            "dropped_stale": 0,
+            "dropped_duplicate": 0,
+            "triggered": 0,
+        }
 
     def bind_main(self, main_module: Any) -> None:
         self._main = main_module
@@ -229,12 +239,286 @@ class AutomationEngine:
             now_mono=now_mono,
         )
 
+    MAX_DOMAIN_EVENT_AGE_SECONDS: float = 120.0
+    MAX_SEEN_EVENT_IDS: int = 512
+
+    @staticmethod
+    def _parse_event_utc(raw: Any) -> datetime | None:
+        if isinstance(raw, datetime):
+            return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        s = raw.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(s)
+        except ValueError:
+            return None
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    @staticmethod
+    def _resolve_discrete_event(event: Any) -> tuple[str, set[str]]:
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
+        etype = str(getattr(event, "event_type", "") or "").strip()
+        ntype = str(payload.get("normalized_type") or "").strip()
+        direction = str(payload.get("direction") or "").strip().lower()
+
+        if etype in ("lock.unlocked", "unlocked_outside", "unlocked_inside") or ntype == "lock_unlocked":
+            if etype == "unlocked_outside" or direction == "outside":
+                return "unlocked_outside", {"unlocked_outside", "lock.unlocked"}
+            if etype == "unlocked_inside" or direction == "inside":
+                return "unlocked_inside", {"unlocked_inside", "lock.unlocked"}
+            return "unlocked", {"unlocked", "lock.unlocked"}
+        if etype in ("lock.doorbell_ring", "doorbell_ring") or ntype == "doorbell_ring":
+            return "doorbell_ring", {"doorbell_ring", "lock.doorbell_ring"}
+        if etype in ("lock.wandering", "human_wandering") or ntype == "human_wandering":
+            return "human_wandering", {"human_wandering", "lock.wandering"}
+        if etype in ("lock.door_open_too_long", "door_open_too_long") or ntype == "door_open_too_long":
+            return "door_open_too_long", {"door_open_too_long", "lock.door_open_too_long"}
+        if etype in ("lock.battery_low", "low_battery") or ntype == "alarm_low_battery":
+            return "low_battery", {"low_battery", "lock.battery_low"}
+        if etype in ("lock.alarm", "alarm") or ntype.startswith("alarm_") or ntype == "door_ajar":
+            return "alarm", {"alarm", "lock.alarm"}
+        if etype in ("lock.offline", "offline", "device_offline") or ntype == "device_offline":
+            return "offline", {"offline", "lock.offline", "device_offline"}
+        if etype in ("lock.locked", "locked") or ntype in ("lock_locked", "lock_deadbolted"):
+            return "locked", {"locked", "lock.locked"}
+        aliases = {x for x in (etype, ntype) if x}
+        return etype or ntype or "unknown", aliases
+
+    @staticmethod
+    def _event_device_matches(trigger_device_id: str | None, event_device_id: str) -> bool:
+        trig_did = str(trigger_device_id or "").strip()
+        ev_did = str(event_device_id or "").strip()
+        if not trig_did or not ev_did:
+            return False
+        if trig_did == ev_did:
+            return True
+        if trig_did == "lock" and is_lock_device_id(ev_did):
+            return True
+        return False
+
+    @staticmethod
+    def _event_filters_match(filters: dict[str, Any] | None, payload: dict[str, Any]) -> bool:
+        if not isinstance(filters, dict) or not filters:
+            return True
+        for raw_key, expected in filters.items():
+            if expected is None or expected == "" or expected == []:
+                continue
+            if expected == "__SELECT_MEMBER__" or (
+                isinstance(expected, (list, tuple, set)) and "__SELECT_MEMBER__" in expected
+            ):
+                return False
+            key = str(raw_key).strip()
+            if key in ("actor_name", "member_name", "user_display_name"):
+                actual = (
+                    payload.get("actor_name")
+                    or payload.get("user_display_name")
+                    or payload.get("member_name")
+                )
+            elif key in ("member_id", "user_slot_id"):
+                actual = payload.get("member_id") or payload.get("user_slot_id")
+            elif key in ("auth_method", "method"):
+                actual = payload.get("auth_method") or payload.get("method")
+            elif key == "direction":
+                actual = payload.get("direction")
+            else:
+                actual = payload.get(key)
+
+            if actual is None:
+                return False
+
+            if isinstance(expected, (list, tuple, set)):
+                exp_norm = {str(x).strip().lower() for x in expected if str(x).strip()}
+                if str(actual).strip().lower() not in exp_norm:
+                    return False
+            else:
+                if str(actual).strip().lower() != str(expected).strip().lower():
+                    return False
+        return True
+
+    def _record_seen_event_id(self, event_id: str, now_mono: float) -> bool:
+        """Return True if duplicate; otherwise record in bounded FIFO/LRU cache."""
+        if not event_id:
+            return False
+        if event_id in self._seen_event_ids:
+            self._seen_event_ids.move_to_end(event_id)
+            return True
+        self._seen_event_ids[event_id] = now_mono
+        while len(self._seen_event_ids) > self.MAX_SEEN_EVENT_IDS:
+            self._seen_event_ids.popitem(last=False)
+        return False
+
+    async def on_domain_event(
+        self,
+        event: Any,
+        *,
+        now_utc: datetime | None = None,
+        now_local: datetime | None = None,
+        now_mono: float | None = None,
+    ) -> dict[str, Any]:
+        """Handle discrete DomainEvents (e.g. smart lock) with backfill, staleness, and dedup guards."""
+        self._domain_event_stats["received"] += 1
+        payload = dict(getattr(event, "payload", None) or {})
+        device_id = str(getattr(event, "device_id", "") or payload.get("device_id") or "").strip()
+        source = str(getattr(event, "source", "") or "event_bus").strip()
+        mono = time.monotonic() if now_mono is None else now_mono
+
+        # Guard 1: Strict backfill block (history sync / replay NEVER fires automations)
+        if payload.get("is_backfill") is True or source.lower() == "backfill":
+            self._domain_event_stats["dropped_backfill"] += 1
+            return {"status": "dropped", "reason": "backfill", "triggered": []}
+
+        # Guard 2: Strict stale-event guard (> 120s old events NEVER fire lights/cameras)
+        raw_ts = (
+            payload.get("occurred_at")
+            or payload.get("event_created_at")
+            or getattr(event, "occurred_at", None)
+            or getattr(event, "timestamp", None)
+        )
+        occurred_dt = self._parse_event_utc(raw_ts)
+        ref_utc = now_utc or datetime.now(timezone.utc)
+        if occurred_dt is None:
+            self._domain_event_stats["dropped_stale"] += 1
+            return {"status": "dropped", "reason": "stale_event", "triggered": []}
+        age_sec = (ref_utc - occurred_dt).total_seconds()
+        if age_sec > self.MAX_DOMAIN_EVENT_AGE_SECONDS:
+            self._domain_event_stats["dropped_stale"] += 1
+            return {
+                "status": "dropped",
+                "reason": "stale_event",
+                "age_seconds": round(age_sec, 1),
+                "triggered": [],
+            }
+
+        canonical_type, match_aliases = self._resolve_discrete_event(event)
+
+        # Guard 3: Bounded event_id dedup
+        event_id = str(
+            payload.get("event_id")
+            or getattr(event, "event_id", "")
+            or payload.get("dedup_key")
+            or payload.get("vendor_event_id")
+            or ""
+        ).strip()
+        if event_id and self._record_seen_event_id(event_id, mono):
+            self._domain_event_stats["dropped_duplicate"] += 1
+            return {"status": "dropped", "reason": "duplicate", "event_id": event_id, "triggered": []}
+
+        # Project non-sensitive latest state for condition evaluation
+        conn_state = str(payload.get("connection_state") or payload.get("sleep_state") or "online").strip().lower()
+        if canonical_type == "offline":
+            conn_state = "offline"
+        actor_name = str(
+            payload.get("actor_name")
+            or payload.get("user_display_name")
+            or payload.get("member_name")
+            or ""
+        ).strip()
+        projected: dict[str, Any] = {
+            **self._device_states.get(device_id, {}),
+            "online": conn_state != "offline",
+            "sleep_state": conn_state,
+            "connection_state": conn_state,
+            "last_event_type": canonical_type,
+            "last_actor_name": actor_name,
+            "last_direction": str(payload.get("direction") or "unknown").strip().lower(),
+            "last_auth_method": str(payload.get("auth_method") or payload.get("method") or "").strip(),
+            "last_event_at": occurred_dt.isoformat(),
+        }
+        if payload.get("battery_pct") is not None:
+            projected["battery_pct"] = payload["battery_pct"]
+        if payload.get("lock_state") is not None:
+            projected["lock_state"] = payload["lock_state"]
+        if payload.get("door_state") is not None:
+            projected["door_state"] = payload["door_state"]
+
+        if device_id:
+            self._device_states[device_id] = projected
+            if is_lock_device_id(device_id) and device_id != "lock":
+                self._device_states["lock"] = dict(projected)
+
+        local_dt = self._local_now(now_local)
+        event_ctx = {
+            "event_id": event_id,
+            "device_id": device_id,
+            "device_name": str(payload.get("device_name") or "智能门锁"),
+            "event_type": canonical_type,
+            "direction": projected["last_direction"],
+            "auth_method": projected["last_auth_method"],
+            "actor_name": actor_name,
+            "battery_pct": payload.get("battery_pct"),
+            "occurred_at": occurred_dt.isoformat(),
+            "occurred_time": local_dt.strftime("%H:%M:%S"),
+        }
+
+        rules = self.store.list_rules(enabled_only=True)
+        matched_rules: list[dict[str, Any]] = []
+        for rule in rules:
+            for trig in rule.get("triggers") or []:
+                if trig.get("type") != "device_event":
+                    continue
+                if not self._event_device_matches(trig.get("device_id"), device_id):
+                    continue
+                trig_ev = str(trig.get("event_type") or "").strip()
+                if trig_ev not in match_aliases:
+                    continue
+                if not self._event_filters_match(trig.get("event_filters"), payload):
+                    continue
+                matched_rules.append(rule)
+                break
+
+        if not matched_rules:
+            return {"status": "no_match", "event_type": canonical_type, "triggered": []}
+
+        from app.automation.semantics import humanize_lock_event
+
+        ev_label = humanize_lock_event(canonical_type)
+        tasks = [
+            self.trigger_rule(
+                rule,
+                trigger_device=device_id,
+                trigger_state=projected,
+                trigger_event=event_ctx,
+                trigger_prop=None,
+                trigger_reason=f"{event_ctx['device_name']} 触发「{ev_label}」({source})",
+                source=source,
+                now_local=local_dt,
+                now_mono=mono,
+            )
+            for rule in matched_rules
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        triggered_out: list[dict[str, Any]] = []
+        for rule, res in zip(matched_rules, results):
+            if isinstance(res, Exception):
+                self.store.add_log(
+                    automation_id=rule["automation_id"],
+                    automation_name=rule["name"],
+                    device_id=device_id,
+                    phase="error",
+                    status="failed",
+                    summary="事件触发处理失败：" + type(res).__name__,
+                    detail={"version": rule.get("version"), "source": source},
+                )
+            elif isinstance(res, dict):
+                triggered_out.append(res)
+                if res.get("status") not in ("skipped",):
+                    self._domain_event_stats["triggered"] += 1
+        return {
+            "status": "processed",
+            "event_type": canonical_type,
+            "triggered": triggered_out,
+        }
+
     async def trigger_rule(
         self,
         rule: dict[str, Any],
         *,
         trigger_device: str | None = None,
         trigger_state: dict[str, Any] | None = None,
+        trigger_event: dict[str, Any] | None = None,
         trigger_reason: str = "事件触发",
         source: str = "automation",
         trigger_prop: str | None = None,
@@ -342,6 +626,8 @@ class AutomationEngine:
                 "execution_version": exec_version,
                 "edge": edge, "generation": generation, "stamps": stamps, "trial": trigger_device == "manual",
                 "source": source,
+                "trigger_device": trigger_device,
+                "trigger_event": trigger_event or {},
                 "owned_resources": [],
                 "had_failure": False,
                 "had_delay": False,
@@ -827,20 +1113,59 @@ class AutomationEngine:
                     or (ev_filter == "on_partial" and cur_failed)
                 )
                 alert_mon = getattr(self._main, "alert_monitor", None) if self._main else None
-                if should_send and alert_mon and hasattr(alert_mon, "send_notice"):
+                if should_send and alert_mon:
+                    ev_ctx = ctx.get("trigger_event") if isinstance(ctx.get("trigger_event"), dict) else {}
                     title = str(act.get("title") or f"自动化通知 · {name}")
                     msg = str(act.get("message") or f"规则「{name}」已执行")
-                    lines = [f"**规则**：{name}", f"**说明**：{msg}"]
+                    is_lock_notify = bool(
+                        act.get("notify_category")
+                        or act.get("target_view") == "lock"
+                        or is_lock_device_id(ctx.get("trigger_device"))
+                    )
                     try:
-                        nres = await alert_mon.send_notice(title, lines, level="red" if cur_failed else "green")
-                        self.store.add_log(
-                            automation_id=aid,
-                            automation_name=name,
-                            execution_id=exec_id,
-                            phase="notify",
-                            status="ok" if nres.get("sent") else "skipped",
-                            summary="飞书通知已发送" if nres.get("sent") else str(nres.get("detail") or "未配置飞书通知"),
-                        )
+                        if is_lock_notify and hasattr(alert_mon, "dispatch_lock_notification"):
+                            nres = await alert_mon.dispatch_lock_notification(
+                                title=title,
+                                message=msg,
+                                category=str(act.get("notify_category") or ev_ctx.get("event_type") or "alarm"),
+                                severity=str(act.get("notify_severity") or ("error" if cur_failed else "info")),
+                                device_id=str(ev_ctx.get("device_id") or ctx.get("trigger_device") or "lock"),
+                                event_id=str(ev_ctx.get("event_id") or "") or None,
+                                channels=list(act.get("notify_channels") or ["message_center", "feishu"]),
+                                include_preview_link=bool(act.get("include_preview_link", False)),
+                                bypass_category_toggle=True,
+                                now_local=ctx.get("now_local"),
+                                now_mono=ctx.get("now_mono"),
+                            )
+                            ok_sent = bool(nres.get("sent") or nres.get("message_center_recorded"))
+                            summary_txt = (
+                                "站内消息与飞书通知已发送"
+                                if nres.get("feishu_sent")
+                                else (
+                                    f"已写入站内消息（飞书未推送：{nres.get('suppressed_reason') or nres.get('detail') or '未配置'}）"
+                                    if nres.get("message_center_recorded")
+                                    else str(nres.get("suppressed_reason") or nres.get("detail") or "通知已跳过")
+                                )
+                            )
+                            self.store.add_log(
+                                automation_id=aid,
+                                automation_name=name,
+                                execution_id=exec_id,
+                                phase="notify",
+                                status="ok" if ok_sent else "skipped",
+                                summary=summary_txt,
+                            )
+                        elif hasattr(alert_mon, "send_notice"):
+                            lines = [f"**规则**：{name}", f"**说明**：{msg}"]
+                            nres = await alert_mon.send_notice(title, lines, level="red" if cur_failed else "green")
+                            self.store.add_log(
+                                automation_id=aid,
+                                automation_name=name,
+                                execution_id=exec_id,
+                                phase="notify",
+                                status="ok" if nres.get("sent") else "skipped",
+                                summary="飞书通知已发送" if nres.get("sent") else str(nres.get("detail") or "未配置飞书通知"),
+                            )
                     except Exception as exc:
                         self.store.add_log(
                             automation_id=aid,
@@ -848,7 +1173,7 @@ class AutomationEngine:
                             execution_id=exec_id,
                             phase="notify",
                             status="failed",
-                            summary=f"飞书通知发送失败：{exc}",
+                            summary=f"通知发送失败：{type(exc).__name__}",
                         )
                 continue
 
@@ -1407,6 +1732,8 @@ class AutomationEngine:
                     if poll_cloud:
                         last_cloud_poll = now_m
                     for did in subscribed:
+                        if is_lock_device_id(did):
+                            continue
                         if not is_lan_device(did) and not poll_cloud:
                             continue
                         st = await read_device_state(did, main_module, force=False, timeout=5.0)
@@ -1483,6 +1810,19 @@ class AutomationEngine:
                 wd = t.get("weekdays")
                 ok = (at_t == now_hm) and (not wd or local_dt.isoweekday() in wd)
                 trigger_evals.append({"type": ttype, "matched": ok, "detail": f"计划时间 {at_t}，当前 {now_hm}"})
+                if ok:
+                    any_trig = True
+            elif ttype == "device_event":
+                did = str(t.get("device_id") or "")
+                ev_type = str(t.get("event_type") or "")
+                st = snapshots.get(did) or {"online": False}
+                ok = str(st.get("last_event_type") or "") == ev_type
+                trigger_evals.append({
+                    "type": ttype,
+                    "device_id": did,
+                    "matched": ok,
+                    "detail": f"{did} 离散事件 {ev_type}（最近事件={st.get('last_event_type') or '无'}）",
+                })
                 if ok:
                     any_trig = True
             else:

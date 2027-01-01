@@ -111,6 +111,8 @@ async def execute_device_action(
     source: str = "automation",
 ) -> dict[str, Any]:
     """Validate the rule once. Only DeviceExecutor may retry or dispatch it."""
+    if isinstance(device_id, str) and (device_id.strip().lower() == "lock" or device_id.strip().lower().startswith("lock:")):
+        raise PermissionError("安全红线：智能门锁严禁通过自动化或定时任务执行任何控制或开锁指令")
     from app.admin_policy import permit_action
     if not permit_action(device_id, action_type, prop, value):
         return _rejected("PERMISSION_REVOKED", "任务授权失效或设备已停用")

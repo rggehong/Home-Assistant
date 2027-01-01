@@ -50,6 +50,7 @@ DEVICE_FRIENDLY_NAMES: dict[str, str] = {
     "ezviz:cam-living": "客厅摄像头",
     "ezviz:cam-bedroom": "卧室摄像头",
     "xiaomi-scale": "小米电子秤",
+    "lock": "智能门锁",
 }
 
 OPERATOR_SEMANTICS: dict[str, dict[str, str]] = {
@@ -267,12 +268,86 @@ PROPERTY_SEMANTICS: dict[str, dict[str, str]] = {
         "on_action": "开启",
         "off_action": "关闭",
     },
+    "lock.online": {
+        "label": "在线状态",
+        "on_event": "门锁恢复在线",
+        "off_event": "门锁离线",
+        "on_state": "门锁当前在线",
+        "off_state": "门锁当前离线",
+    },
+    "lock.sleep_state": {
+        "label": "通信/休眠状态",
+        "hint": "低功耗门锁休眠属正常省电状态，不等于设备离线",
+    },
+    "lock.battery_pct": {
+        "label": "门锁电量",
+        "unit": "%",
+    },
+    "lock.last_event_type": {
+        "label": "最近门锁事件",
+    },
+    "lock.last_actor_name": {
+        "label": "最近开锁成员",
+    },
+    "lock.last_direction": {
+        "label": "开锁方向",
+    },
+    "lock.door_state": {
+        "label": "门磁状态",
+        "hint": "仅当实机确认具备真实门磁数据时有效",
+    },
+    "lock.lock_state": {
+        "label": "锁舌状态",
+    },
     "*.online": {
         "label": "在线状态",
         "on_event": "恢复在线",
         "off_event": "离线",
         "on_state": "当前在线",
         "off_state": "当前离线",
+    },
+}
+
+LOCK_EVENT_SEMANTICS: dict[str, dict[str, str]] = {
+    "unlocked_outside": {
+        "label": "门外开锁",
+        "event_phrase": "有人从门外开锁时",
+        "category": "回家",
+    },
+    "unlocked_inside": {
+        "label": "门内开锁",
+        "event_phrase": "有人从门内开锁时",
+        "category": "离家",
+    },
+    "doorbell_ring": {
+        "label": "有人按门铃",
+        "event_phrase": "门口有人按门铃时",
+        "category": "家庭安防",
+    },
+    "human_wandering": {
+        "label": "门口异常徘徊",
+        "event_phrase": "检测到门口有人异常徘徊时",
+        "category": "家庭安防",
+    },
+    "alarm": {
+        "label": "门锁异常告警",
+        "event_phrase": "门锁触发防撬或试错告警时",
+        "category": "家庭安防",
+    },
+    "low_battery": {
+        "label": "门锁电量偏低",
+        "event_phrase": "门锁电量低于安全阈值时",
+        "category": "设备维护",
+    },
+    "offline": {
+        "label": "门锁离线",
+        "event_phrase": "门锁通信离线时",
+        "category": "设备维护",
+    },
+    "door_open_too_long": {
+        "label": "入户门未关超时",
+        "event_phrase": "入户门长时间未关闭时（需真实门磁支持）",
+        "category": "家庭安防",
     },
 }
 
@@ -327,6 +402,39 @@ ERROR_SEMANTICS: list[dict[str, Any]] = [
         "suggestion": "建议在高级设置中适当增大冷却时间（如 10~30 秒）。",
     },
 ]
+
+LOCK_ERROR_SEMANTICS: list[dict[str, Any]] = [
+    {
+        "code": "LOCK_CONTROL_FORBIDDEN",
+        "keywords": ("lock_control_forbidden", "严禁对智能门锁", "严禁通过自动化", "不支持定时控制或远程开锁"),
+        "title": "禁止通过自动化控制门锁",
+        "reason": "出于家庭入户安全红线，智能门锁仅允许作为自动化触发与条件来源，严禁自动开锁或定时控制。",
+        "suggestion": "请移除指向智能门锁的执行动作；如需人工远程开锁，请前往门锁安全详情页完成身份核验。",
+    },
+    {
+        "code": "LOCK_DOOR_SENSOR_UNSUPPORTED",
+        "keywords": ("supports_door_sensor", "真实门磁", "door_open_too_long"),
+        "title": "门锁暂不支持真实门磁监测",
+        "reason": "当前门锁硬件尚未确认上报真实门磁数据，无法准确判断入户门是否未关。",
+        "suggestion": "请勿启用「入户门未关闭提醒」，或在更换具备真实门磁传感器的门锁后再开启。",
+    },
+    {
+        "code": "LOCK_MEMBER_REQUIRED",
+        "keywords": ("__select_member__", "选择具体家庭成员"),
+        "title": "尚未指定家庭成员",
+        "reason": "回家隐私保护规则启用前必须明确指定受信任的家庭成员，避免陌生访客触发隐私动作。",
+        "suggestion": "请在触发条件中选择具体的家庭成员别名后再启用该规则。",
+    },
+    {
+        "code": "LOCK_PRIVACY_UNMASK_FORBIDDEN",
+        "keywords": ("自动解除摄像头隐私遮蔽", "lock_privacy_unmask"),
+        "title": "禁止由门锁自动解除摄像头隐私",
+        "reason": "出于家庭隐私安全策略，门锁事件（门铃、开锁或离家）不得自动关闭摄像头的物理隐私遮蔽。",
+        "suggestion": "请移除解除摄像头隐私遮蔽的动作，或改为发送站内/飞书提醒由您手动确认。",
+    },
+]
+
+ERROR_SEMANTICS.extend(LOCK_ERROR_SEMANTICS)
 
 LIFE_SCENE_TEMPLATES: list[dict[str, Any]] = [
     {
@@ -456,6 +564,262 @@ LIFE_SCENE_TEMPLATES: list[dict[str, Any]] = [
             "actions": [{"type": "device_set_value", "device_id": "ezviz:cam-bedroom", "property": "indicator_light", "value": False}],
         },
     },
+    {
+        "id": "lock_night_home_light",
+        "category": "回家",
+        "name": "夜间回家自动开灯",
+        "summary": "18:00 至次日 06:00，门外开锁且客厅欧普照明处于关闭状态时，自动点亮客厅照明。",
+        "rule": {
+            "name": "夜间回家自动开灯",
+            "description": "夜间门外开锁回家时，若客厅灯光关闭，自动开启欧普客厅照明。",
+            "category": "回家",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "unlocked_outside",
+                }
+            ],
+            "conditions": {
+                "operator": "AND",
+                "children": [
+                    {
+                        "operator": "TIME_RANGE",
+                        "time_windows": [
+                            {
+                                "id": "tw_lock_night_home",
+                                "name": "夜间回家时段",
+                                "enabled": True,
+                                "start_time": "18:00",
+                                "end_time": "06:00",
+                                "weekdays": [1, 2, 3, 4, 5, 6, 7],
+                            }
+                        ],
+                    },
+                    {
+                        "operator": "EQ",
+                        "device_id": "opple",
+                        "property": "power",
+                        "value": False,
+                    },
+                ],
+            },
+            "actions": [
+                {
+                    "type": "device_on",
+                    "device_id": "opple",
+                    "skip_if_already_active": True,
+                }
+            ],
+            "execution_policy": {
+                "cooldown_seconds": 15,
+                "respect_manual_override": True,
+                "ownership_tracking": True,
+            },
+        },
+    },
+    {
+        "id": "lock_home_privacy_camera",
+        "category": "回家",
+        "name": "回家隐私保护（门锁联动摄像头）",
+        "summary": "指定家庭成员从门外开锁回家时，自动开启客厅摄像头物理隐私遮蔽；启用前必须先选择具体家庭成员，且绝不自动解除隐私遮蔽。",
+        "requires_member_selection": True,
+        "rule": {
+            "name": "回家隐私保护（门锁联动摄像头）",
+            "description": "指定家庭成员门外开锁时自动开启客厅摄像头隐私遮蔽，不包含任何自动解除遮蔽动作。",
+            "category": "回家",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "unlocked_outside",
+                    "event_filters": {"actor_name": "__SELECT_MEMBER__"},
+                }
+            ],
+            "actions": [
+                {
+                    "type": "device_set_value",
+                    "device_id": "ezviz:cam-living",
+                    "property": "privacy_mask",
+                    "value": True,
+                    "skip_if_already_active": True,
+                    "claim_ownership": True,
+                }
+            ],
+            "execution_policy": {
+                "cooldown_seconds": 15,
+                "respect_manual_override": True,
+                "ownership_tracking": True,
+            },
+        },
+    },
+    {
+        "id": "lock_doorbell_notify",
+        "category": "家庭安防",
+        "name": "访客门铃提醒",
+        "summary": "门口有人按门铃时，立即写入站内消息中心并推送脱敏飞书提醒（不外传访客照片，不含开锁链接）。",
+        "rule": {
+            "name": "访客门铃提醒",
+            "description": "收到访客按门铃事件时推送站内消息与脱敏飞书提醒。",
+            "category": "家庭安防",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "doorbell_ring",
+                }
+            ],
+            "actions": [
+                {
+                    "type": "notify",
+                    "title": "门口有人按门铃",
+                    "message": "智能门锁检测到访客按门铃，可在 SmartHome 门锁中心查看门口画面与记录。",
+                    "notify_channels": ["message_center", "feishu"],
+                    "notify_severity": "info",
+                    "notify_category": "doorbell_ring",
+                    "target_view": "lock",
+                    "include_preview_link": True,
+                }
+            ],
+            "execution_policy": {"cooldown_seconds": 20},
+        },
+    },
+    {
+        "id": "lock_wandering_alert",
+        "category": "家庭安防",
+        "name": "门口异常徘徊告警",
+        "summary": "检测到门口有人异常徘徊时，立即在消息中心与飞书发送告警提醒并留存事件记录。",
+        "rule": {
+            "name": "门口异常徘徊告警",
+            "description": "门口检测到异常徘徊时推送告警提醒。",
+            "category": "家庭安防",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "human_wandering",
+                }
+            ],
+            "actions": [
+                {
+                    "type": "notify",
+                    "title": "门口异常徘徊告警",
+                    "message": "智能门锁检测到门口存在人员异常徘徊，请及时在 SmartHome 门锁中心核查详情。",
+                    "notify_channels": ["message_center", "feishu"],
+                    "notify_severity": "warning",
+                    "notify_category": "human_wandering",
+                    "target_view": "lock",
+                    "include_preview_link": True,
+                }
+            ],
+            "execution_policy": {"cooldown_seconds": 180},
+        },
+    },
+    {
+        "id": "lock_low_battery_notify",
+        "category": "设备维护",
+        "name": "门锁低电量提醒",
+        "summary": "智能门锁电量低于提醒阈值时，发送去重站内告警与飞书通知，提醒及时充电或更换电池。",
+        "rule": {
+            "name": "门锁低电量提醒",
+            "description": "门锁电量偏低时发送去重提醒，避免电池耗尽影响回家。",
+            "category": "设备维护",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "low_battery",
+                }
+            ],
+            "actions": [
+                {
+                    "type": "notify",
+                    "title": "智能门锁电量偏低",
+                    "message": "智能门锁上报电量偏低，请尽快充电或更换电池。",
+                    "notify_channels": ["message_center", "feishu"],
+                    "notify_severity": "warning",
+                    "notify_category": "low_battery",
+                    "target_view": "lock",
+                }
+            ],
+            "execution_policy": {"cooldown_seconds": 3600},
+        },
+    },
+    {
+        "id": "lock_door_open_too_long",
+        "category": "家庭安防",
+        "name": "入户门未关闭提醒（需硬件门磁支持）",
+        "summary": "入户门持续未关闭超时时发送站内告警与飞书提醒；仅当实机确认具备真实门磁数据时允许启用。",
+        "requires_capability": "supports_door_sensor",
+        "rule": {
+            "name": "入户门未关闭提醒（需硬件门磁支持）",
+            "description": "检测到入户门未关超时时发送提醒（需硬件门磁支持）。",
+            "category": "家庭安防",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "door_open_too_long",
+                }
+            ],
+            "actions": [
+                {
+                    "type": "notify",
+                    "title": "入户门未关闭提醒",
+                    "message": "检测到入户门长时间未关闭，请及时确认关门上锁。",
+                    "notify_channels": ["message_center", "feishu"],
+                    "notify_severity": "warning",
+                    "notify_category": "door_open_too_long",
+                    "target_view": "lock",
+                }
+            ],
+            "execution_policy": {"cooldown_seconds": 300},
+        },
+    },
+    {
+        "id": "lock_leave_home_reminder",
+        "category": "离家",
+        "name": "离家提醒（仅通知，不自动断电）",
+        "summary": "检测到门内开锁准备外出时，仅发送离家检查提醒，绝不自动关闭全屋设备或解除摄像头隐私遮蔽。",
+        "rule": {
+            "name": "离家提醒（仅通知，不自动断电）",
+            "description": "门内开锁时仅推送离家确认提醒，不执行任何全屋断电或摄像头隐私变更操作。",
+            "category": "离家",
+            "enabled": False,
+            "trigger_type": "device_event",
+            "triggers": [
+                {
+                    "type": "device_event",
+                    "device_id": "lock",
+                    "event_type": "unlocked_inside",
+                }
+            ],
+            "actions": [
+                {
+                    "type": "notify",
+                    "title": "离家检查提醒",
+                    "message": "检测到门内开锁，如准备离家请手动确认家中照明、电器及安防状态。",
+                    "notify_channels": ["message_center", "feishu"],
+                    "notify_severity": "info",
+                    "notify_category": "unlocked_inside",
+                    "target_view": "lock",
+                }
+            ],
+            "execution_policy": {"cooldown_seconds": 60},
+        },
+    },
 ]
 
 
@@ -466,6 +830,8 @@ def humanize_device_name(device_id: str) -> str:
         return "格力空调"
     if device_id.startswith("ezviz:"):
         return f"摄像头({device_id.split(':', 1)[1]})"
+    if device_id == "lock" or device_id.startswith("lock:"):
+        return "智能门锁"
     return device_id or "设备"
 
 
@@ -473,9 +839,11 @@ def humanize_property_name(device_id: str, prop: str | None) -> str:
     p = str(prop or "power")
     dtype = "ac" if device_id.startswith("ac:") else (
         "camera" if device_id.startswith("ezviz") else (
-            "water_heater" if device_id == "water-heater" else (
-                "bath_heater" if device_id == "aupu" else (
-                    "light" if device_id == "opple" else device_id
+            "lock" if (device_id == "lock" or device_id.startswith("lock:")) else (
+                "water_heater" if device_id == "water-heater" else (
+                    "bath_heater" if device_id == "aupu" else (
+                        "light" if device_id == "opple" else device_id
+                    )
                 )
             )
         )
@@ -506,6 +874,15 @@ def humanize_error(raw_message: str | None, code: str | None = None) -> dict[str
     }
 
 
+def humanize_lock_event(event_type: str | None) -> str:
+    """Return plain Chinese display label for a canonical smart lock event type."""
+    key = str(event_type or "").strip()
+    meta = LOCK_EVENT_SEMANTICS.get(key)
+    if meta and meta.get("label"):
+        return meta["label"]
+    return key or "门锁事件"
+
+
 def get_semantic_catalog() -> dict[str, Any]:
     """Return full unified semantic catalog for frontend & API consumers."""
     return {
@@ -513,6 +890,7 @@ def get_semantic_catalog() -> dict[str, Any]:
         "legacy_category_map": LEGACY_CATEGORY_MAP,
         "operators": OPERATOR_SEMANTICS,
         "properties": PROPERTY_SEMANTICS,
+        "lock_events": LOCK_EVENT_SEMANTICS,
         "errors": ERROR_SEMANTICS,
         "templates": LIFE_SCENE_TEMPLATES,
     }

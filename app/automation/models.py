@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 TriggerType = Literal[
     "time",
     "device_state",
+    "device_event",
     "device_online",
     "device_offline",
     "sensor_value",
@@ -65,6 +66,9 @@ class TriggerSpec(BaseModel):
     at_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     weekdays: list[int] | None = None  # 1=Mon .. 7=Sun
     duration_seconds: int | None = Field(default=None, ge=1, le=86400)
+    # Discrete domain event triggers (e.g. smart lock events)
+    event_type: str = ""
+    event_filters: dict[str, Any] = Field(default_factory=dict)
 
 
 class TimeWindowSpec(BaseModel):
@@ -130,6 +134,11 @@ class ActionSpec(BaseModel, extra="forbid"):
     title: str | None = Field(default=None, max_length=80)
     message: str | None = Field(default=None, max_length=300)
     notify_event: Literal["always", "on_success", "on_failure", "on_partial"] = "always"
+    notify_channels: list[str] = Field(default_factory=list)
+    notify_severity: Literal["info", "warning", "error"] = "info"
+    notify_category: str = ""
+    target_view: str = ""
+    include_preview_link: bool = False
 
 
 ActionSpec.model_rebuild()

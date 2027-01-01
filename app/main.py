@@ -444,12 +444,33 @@ async def lifespan(_: FastAPI):
     xiaomi_scale_task = asyncio.create_task(xiaomi_scale.run_collector())
     alert_task = asyncio.create_task(alert_monitor.run_monitor(container))
     wh_mqtt_task = asyncio.create_task(water_heater.start_mqtt_if_authorized())
+    LOCK_EVENT_BUS_TOPICS = (
+        "lock.unlocked",
+        "lock.locked",
+        "lock.doorbell_ring",
+        "lock.wandering",
+        "lock.alarm",
+        "lock.battery_low",
+        "lock.active_monitor",
+        "lock.door_open_too_long",
+        "lock.offline",
+        "lock.event",
+        "device_offline",
+        "device_online",
+    )
+    automation_engine.bind_main(container)
+    for _lock_topic in LOCK_EVENT_BUS_TOPICS:
+        container.event_bus.subscribe(_lock_topic, automation_engine.on_domain_event)
+        container.event_bus.subscribe(_lock_topic, alert_monitor.on_lock_event)
     auto_engine_task = asyncio.create_task(automation_engine.run_loop(container))
     try:
         await ezviz.start()
         await smart_lock_service.start()
         yield
     finally:
+        for _lock_topic in LOCK_EVENT_BUS_TOPICS:
+            container.event_bus.unsubscribe(_lock_topic, automation_engine.on_domain_event)
+            container.event_bus.unsubscribe(_lock_topic, alert_monitor.on_lock_event)
         await telemetry.stop(collector)
         await schedule_coordinator.stop()
         water_heater.cancel_auto_off()
