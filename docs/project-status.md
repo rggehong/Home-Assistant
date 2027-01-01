@@ -1,5 +1,7 @@
 # SmartHome Platform 当前版本与项目状态 (`docs/project-status.md`)
 
+2027-01-01 · **Project LOCK（智能门锁、可视猫眼及访客管理 P0–P7）**：洁净室接入星月神 / 优智云家门锁（第 13 类适配器 `kiwiot_smart_lock`），完成 `.mjif` 关键帧解密与媒体代理（P4）、三重门控授权远程开锁与 Face ID WebAuthn + 哈希链审计（P5）、EventBus 离散事件联动与 5 层零开锁红线（P6）及 [完整技术与运维文档](smart-lock/README.md)。全仓库 Python 回归 623/623 通过、20/20 安全故障矩阵通过、隔离 Chrome H5/PC E2E 通过；远程开锁三重门控默认全部关闭，物理门锁远程开锁与真机 iPhone Face ID 按 [P7 验收清单](smart-lock/operations-and-acceptance.md) 受控核验。
+
 2026-12-30 · [SCENE-01 发布交接](scene-ownership.md)：发布基线 main `362f3a5`，已授权备份 v11 并仅修改两项入口保护，目标 v12，以上线回读为准。断网 Linux Python 530、Node 110、9 个隔离浏览器入口通过；无真实设备操作。
 
 PC-15 全平台实时同步（2026-12-30） · 基线 `a542cfc`，工作区分支 `codex/pc-15-realtime`。开发及隔离回归完成，已获准合并、推送与上线；发布结果以生产 `main`、GitHub 及发布验收记录为准。[刷新矩阵、协议、验证与回滚](pc/15-realtime.md)。Linux Python 466、Node 104 通过，隔离 Chrome 已覆盖双页面、100 次切页和重启恢复；上述测试不含生产反代、真实设备操作及媒体播放。

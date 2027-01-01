@@ -17,6 +17,7 @@
 | **好太太晾衣机** | 好太太云端登录会话 | `app/hotata.py` / `HotataDryerAdapter` | 上升/下降/停止、照明、消毒、模拟高度 | 严禁高频 `force=True` 轮询以免顶掉官方 App 登录态 | 云端低频缓存轮询 | ✅ / ✅ | **只读已验证**（在线） |
 | **萤石摄像头**（客厅 + 卧室共 2 台） | 本地 RTSP/ONVIF + 萤石开放平台 `appKey/appSecret` | `app/ezviz.py` + `app/ezviz_cloud.py` / `EzvizCameraAdapter` | 本地 2.5K/子码流 MJPEG + 低延迟 MP3 音频、横屏 90° 全屏、云台（3s watchdog）、预置点、抓拍、隐私遮蔽、布撤防、指示灯、告警事件同步 | 隐私遮蔽开启时后端强制拒流；iPhone Safari 音视频与横屏全屏需真机复核 | 本地 RTSP + 云端状态同步 | ✅ / ✅ | **隐私联动已实机验证**；iPhone 音视频/全屏 **待真机验证** |
 | **小米体脂秤** | 主机本地 BLE 被动扫描（`bluetoothctl`） | `app/xiaomi_scale.py` / `XiaomiScaleAdapter` | 后台定时采集体重、历史导出（CSV/JSON）、统计趋势、单位偏好 | **只读传感器**（拦截一切写指令）；P9-Fix 已优化 `/api/xiaomi-scale` 默认毫秒级返回缓存 | 后台定时 BLE 扫描 + JSONL 持久化 | 仅触发/只读 | **接口已验证**（2ms 返回） |
+| **星月神智能门锁**（优智云家 / KiwiOT 可视猫眼门锁） | KiwiOT 云端 REST + WebSocket 长连接（加密本地凭据库） | `app/smart_lock/`（`SmartLockAdapter` / `kiwiot_smart_lock` 第 13 类适配器） | 门锁状态与事件监听、成员本地备注、抓拍与 `.mjif` 关键帧代理、跨端门铃浮窗、三重门控授权远程开锁（WebAuthn Face ID + 密码）、哈希链审计、7 套自动化模板、脱敏飞书通知 | 不支持第三方实时视频流与双向语音对讲（引导原厂 App）；电量/门磁按实机能力诚实留空；**5 层硬禁止自动化/定时开锁** | WS 实时推送 + 增量同步；远程开锁仅限门铃窗口内显式授权单次触发 | 仅触发/条件（严禁动作与定时） | **P1 只读与 WS 已实机验证**；远程开锁物理执行与 iPhone Face ID **待 P7 受控实机核验** |
 | **天猫精灵蓝牙灯**（ais-light） | 主机 BLE GATT | `app/ais_light.py`（未注册适配器） | 基础代码框架存在 | 设备未配对/不可达，**未开放自动化与定时控制** | BLE | ❌ / ❌ | **无法验证**（设备未绑定） |
 
 ## 新增设备或扩展功能时需要修改的位置
