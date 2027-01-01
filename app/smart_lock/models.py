@@ -352,10 +352,228 @@ def extract_battery_info(device_info: dict[str, Any]) -> tuple[int | None, bool 
     return battery_pct, low_battery
 
 
+LKSET_BITS: dict[int, str] = {
+    0: "child_lock",
+    1: "volume",
+    2: "door_light",
+    3: "disable_user",
+    4: "two_factor",
+    5: "human_detect_time",
+    7: "human_detect_interval",
+    8: "delay_auto_lock",
+    9: "timed_lock",
+    10: "tamper_alarm",
+    12: "no_face",
+    13: "wandering_alert",
+    14: "door_unclosed_alert",
+    15: "smart_mute",
+    16: "indicator_mode",
+    20: "away_guard",
+    21: "language",
+}
+
+
+def decode_lkset_features(lkset_mask: int | None) -> list[str]:
+    """Decode KiwiOT LKSET (4618) capability bitmask into sorted feature keys."""
+    if lkset_mask is None or isinstance(lkset_mask, bool):
+        return []
+    try:
+        mask = int(lkset_mask)
+    except (TypeError, ValueError):
+        return []
+    if mask < 0:
+        return []
+    return [name for bit, name in LKSET_BITS.items() if (mask >> bit) & 1]
+
+
+def compute_control_mode(policy: dict[str, Any] | None) -> tuple[str, bool]:
+    """Return ``(control_mode, read_only)`` truthfully from live remote-unlock policy."""
+    if not isinstance(policy, dict):
+        return "monitor_only", True
+    enabled = bool(policy.get("remote_unlock_enabled"))
+    verified = bool(policy.get("hardware_verified"))
+    if enabled and verified:
+        return "remote_unlock_ready", False
+    if enabled or verified:
+        return "gates_pending", True
+    return "monitor_only", True
+
+
+def _coerce_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return int(round(val))
+    text = str(val).strip()
+    if not text:
+        return None
+    try:
+        return int(float(text))
+    except (TypeError, ValueError):
+        return None
+
+
+def _clamp_pct(val: Any) -> int | None:
+    num = _coerce_int(val)
+    if num is None:
+        return None
+    return max(0, min(100, num))
+
+
+def _unwrap_ability_value(entry: Any) -> Any:
+    if isinstance(entry, dict):
+        for key in ("status", "value", "val", "data"):
+            if key in entry:
+                return entry[key]
+    return entry
+
+
+def _extract_device_ability_map(raw_payload: Any, did: str) -> dict[str, Any]:
+    """Extract ``{code_str: raw_val}`` for ``did`` across known KiwiOT response shapes."""
+    if not raw_payload:
+        return {}
+
+    target = str(did or "").strip()
+    node: Any = raw_payload
+
+    if isinstance(node, dict):
+        for wrapper in ("abilities", "devices", "data", "result", "items"):
+            inner = node.get(wrapper)
+            if isinstance(inner, (dict, list)):
+                node = inner
+                break
+
+    if isinstance(node, list):
+        matched: Any = None
+        for item in node:
+            if not isinstance(item, dict):
+                continue
+            item_did = str(item.get("did") or item.get("device_id") or "").strip()
+            if item_did and item_did == target:
+                matched = item
+                break
+        if matched is None and len(node) == 1 and isinstance(node[0], dict):
+            # Single-item list without did match or list of {id/code, value}
+            first = node[0]
+            if any(k in first for k in ("id", "code", "cmd")):
+                matched = node
+            elif not first.get("did"):
+                matched = first
+        elif matched is None and all(isinstance(i, dict) and any(k in i for k in ("id", "code", "cmd")) for i in node):
+            matched = node
+        node = matched
+
+    if isinstance(node, dict) and target and target in node and isinstance(node[target], (dict, list)):
+        node = node[target]
+
+    if isinstance(node, dict):
+        for sub_key in ("ability", "abilities", "attrs", "properties", "status_map"):
+            sub = node.get(sub_key)
+            if isinstance(sub, (dict, list)):
+                node = sub
+                break
+
+    out: dict[str, Any] = {}
+    if isinstance(node, dict):
+        for k, v in node.items():
+            out[str(k).strip()] = _unwrap_ability_value(v)
+    elif isinstance(node, list):
+        for item in node:
+            if not isinstance(item, dict):
+                continue
+            code = item.get("id")
+            if code is None:
+                code = item.get("code")
+            if code is None:
+                code = item.get("cmd")
+            if code is None:
+                continue
+            out[str(code).strip()] = _unwrap_ability_value(item)
+    return out
+
+
+def parse_device_abilities(
+    raw_payload: dict[str, Any] | list[Any],
+    did: str,
+    *,
+    extra_secrets: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Parse KiwiOT ``GetDevicesAbility`` payload into battery, RSSI, LKSET, and ULKWAY fields."""
+    amap = _extract_device_ability_map(raw_payload, did)
+    sanitized: dict[str, Any] = {}
+    for code, val in amap.items():
+        if not code:
+            continue
+        sanitized[code] = sanitize_vendor_payload(val, key_hint=code, extra_secrets=extra_secrets)
+
+    battery_pct = _clamp_pct(amap.get("4102"))
+    battery_peephole_pct = _clamp_pct(amap.get("4106"))
+    wifi_rssi = _coerce_int(amap.get("4103"))
+    lkset_mask = _coerce_int(amap.get("4618"))
+    ulkway_mask = _coerce_int(amap.get("4361"))
+
+    lkset_features = decode_lkset_features(lkset_mask)
+    has_door_sensor_key = any(k.upper() == "DOOR_SENSOR" for k in amap)
+    supports_door_sensor = bool(
+        (lkset_mask is not None and lkset_mask >= 0 and ((lkset_mask >> 14) & 1)) or has_door_sensor_key
+    )
+
+    return {
+        "battery_pct": battery_pct,
+        "battery_peephole_pct": battery_peephole_pct,
+        "wifi_rssi": wifi_rssi,
+        "lkset_mask": lkset_mask,
+        "ulkway_mask": ulkway_mask,
+        "supports_door_sensor": supports_door_sensor,
+        "lkset_features": lkset_features,
+        "sanitized_abilities": sanitized,
+    }
+
+
+def parse_device_info(
+    raw_payload: dict[str, Any],
+    *,
+    extra_secrets: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Parse KiwiOT ``GetDeviceInfo`` payload into firmware version, model, and safe metadata."""
+    if not isinstance(raw_payload, dict) or not raw_payload:
+        return {"firmware_version": "", "model": "", "sanitized_info": {}}
+
+    src: dict[str, Any] = raw_payload
+    for wrapper in ("device", "info", "data", "result"):
+        if isinstance(src.get(wrapper), dict):
+            src = src[wrapper]
+            break
+
+    firmware_version = ""
+    for key in ("fw_version", "firmware_version", "firmware", "version", "sw_version"):
+        val = str(src.get(key) or "").strip()
+        if val:
+            firmware_version = val[:64]
+            break
+
+    model = ""
+    for key in ("model", "product_model", "device_model", "product_name"):
+        val = str(src.get(key) or "").strip()
+        if val:
+            model = val[:64]
+            break
+
+    sanitized_info = sanitize_vendor_payload(src, extra_secrets=extra_secrets)
+    if not isinstance(sanitized_info, dict):
+        sanitized_info = {}
+    return {
+        "firmware_version": firmware_version,
+        "model": model,
+        "sanitized_info": sanitized_info,
+    }
+
+
 def extract_safe_capabilities(device_info: dict[str, Any], *, extra_secrets: Iterable[str] = ()) -> dict[str, Any]:
     caps: dict[str, Any] = {
-        "read_only": True,
-        "remote_unlock_enabled": False,
+        "executor_read_only": True,
     }
     for key in (
         "type",

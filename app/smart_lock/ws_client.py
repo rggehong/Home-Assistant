@@ -1,4 +1,4 @@
-"""Clean-room read-only KiwiOT WebSocket client (Ping heartbeat + bounded backoff, zero Ctrl frames)."""
+"""Clean-room KiwiOT WebSocket client (Ping heartbeat, bounded backoff, read-only RPC, and guarded Ctrl)."""
 from __future__ import annotations
 
 import asyncio
@@ -55,9 +55,10 @@ def parse_ws_json_object(raw_text: Any) -> dict[str, Any] | None:
 
 
 class KiwiotWebSocketClient:
-    """Persistent read-only WebSocket listener for KiwiOT EventNotify pushes.
+    """Persistent WebSocket client for KiwiOT EventNotify pushes, read-only RPC, and guarded Ctrl.
 
-    SAFETY: Only ever sends `Iot.Application/Ping` heartbeats. Never sends `Iot.Device/Ctrl`.
+    SAFETY: Read-only queries use ``send_rpc_once``; remote unlock ``send_ctrl_once`` requires
+    an exact active ``ws_epoch_id`` and executes with zero queuing and zero automatic retries.
     """
 
     HEARTBEAT_INTERVAL_SEC = 30.0
@@ -84,6 +85,7 @@ class KiwiotWebSocketClient:
         self._ws_epoch_id: str = ""
         self._active_ws: aiohttp.ClientWebSocketResponse | None = None
         self._pending_ctrl: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._pending_rpc: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
         # Runtime diagnostics
         self.connected: bool = False
@@ -147,11 +149,21 @@ class KiwiotWebSocketClient:
             if not fut.done():
                 fut.set_exception(SmartLockError(message, code=code, status_code=502))
 
+    def _fail_pending_rpc(self) -> None:
+        if not self._pending_rpc:
+            return
+        pending = list(self._pending_rpc.items())
+        self._pending_rpc.clear()
+        for _msg_id, fut in pending:
+            if not fut.done():
+                fut.set_result({"ok": False, "type": "WSDisconnected", "payload": {}})
+
     def _set_connected(self, state: bool) -> None:
         if not state:
             self._ws_epoch_id = ""
             self._active_ws = None
             self._fail_pending_ctrl("门锁实时通道已断开，禁止重放开锁指令", code="WS_DISCONNECTED")
+            self._fail_pending_rpc()
         if self.connected != state:
             self.connected = state
             if self._on_connection_change is not None:
@@ -227,6 +239,7 @@ class KiwiotWebSocketClient:
                             self._ws_epoch_id = ""
                             self._active_ws = None
                             self._fail_pending_ctrl("门锁实时通道已关闭，禁止重放开锁指令", code="WS_DISCONNECTED")
+                            self._fail_pending_rpc()
                             with contextlib.suppress(Exception):
                                 await ws_ctx.__aexit__(None, None, None)
 
@@ -322,6 +335,79 @@ class KiwiotWebSocketClient:
                 if exc is not None:
                     raise exc
                 return
+
+    async def send_rpc_once(
+        self,
+        *,
+        namespace: str,
+        name: str,
+        payload: dict[str, Any],
+        timeout_s: float = 6.0,
+    ) -> dict[str, Any]:
+        """Send one read-only WS RPC frame correlated by ``header.messageId`` (zero retries).
+
+        Returns the response ``payload`` dict, or ``{}`` cleanly on disconnect/timeout/error.
+        """
+        ws = self._active_ws
+        if not self.connected or ws is None or getattr(ws, "closed", False):
+            return {}
+
+        message_id = str(uuid.uuid4())
+        frame = {
+            "header": {
+                "namespace": namespace,
+                "name": name,
+                "messageId": message_id,
+                "payloadVersion": 1,
+            },
+            "payload": payload,
+        }
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending_rpc[message_id] = fut
+        try:
+            if self._active_ws is not ws or getattr(ws, "closed", False):
+                return {}
+            try:
+                await ws.send_json(frame)
+            except Exception as exc:
+                logger.debug("smart_lock ws send_rpc_once write failed name=%s err=%s", name, type(exc).__name__)
+                return {}
+            try:
+                res = await asyncio.wait_for(fut, timeout=max(1.0, float(timeout_s)))
+            except asyncio.TimeoutError:
+                logger.debug("smart_lock ws rpc timeout name=%s", name)
+                return {}
+            if isinstance(res, dict) and res.get("ok") is True and isinstance(res.get("payload"), dict):
+                return res["payload"]
+            return {}
+        finally:
+            self._pending_rpc.pop(message_id, None)
+
+    async def get_device_info(self, did: str, *, timeout_s: float = 6.0) -> dict[str, Any]:
+        """Read-only WS RPC ``Iot.Device/GetDeviceInfo`` for firmware/model metadata."""
+        clean_did = str(did or "").strip()
+        if not clean_did:
+            return {}
+        return await self.send_rpc_once(
+            namespace="Iot.Device",
+            name="GetDeviceInfo",
+            payload={"did": clean_did},
+            timeout_s=timeout_s,
+        )
+
+    async def get_devices_ability(self, dids: list[str], *, timeout_s: float = 6.0) -> dict[str, Any]:
+        """Read-only WS RPC ``Iot.Device/GetDevicesAbility`` for battery, RSSI, and LKSET/ULKWAY masks."""
+        clean_dids = [str(d or "").strip() for d in dids if str(d or "").strip()]
+        if not clean_dids:
+            return {}
+        return await self.send_rpc_once(
+            namespace="Iot.Device",
+            name="GetDevicesAbility",
+            payload={"dids": clean_dids},
+            timeout_s=timeout_s,
+        )
 
     async def send_ctrl_once(
         self,
@@ -440,6 +526,8 @@ class KiwiotWebSocketClient:
             payload = frame.get("payload") if isinstance(frame.get("payload"), dict) else {}
             err_code = str(payload.get("errorCode") or "VENDOR_ERROR").strip()
             fut = self._pending_ctrl.pop(msg_id, None) if msg_id else None
+            if fut is None and msg_id:
+                fut = self._pending_rpc.pop(msg_id, None)
             if fut is None and not msg_id and len(self._pending_ctrl) == 1:
                 only_id = next(iter(self._pending_ctrl))
                 fut = self._pending_ctrl.pop(only_id, None)
@@ -454,6 +542,21 @@ class KiwiotWebSocketClient:
                     }
                 )
             return "error_response"
+
+        if name.endswith("Response"):
+            msg_id = str(header.get("messageId") or "").strip()
+            fut = self._pending_rpc.pop(msg_id, None) if msg_id else None
+            if fut is not None and not fut.done():
+                payload = frame.get("payload") if isinstance(frame.get("payload"), dict) else {}
+                fut.set_result(
+                    {
+                        "ok": True,
+                        "type": name,
+                        "message_id": msg_id,
+                        "payload": payload,
+                    }
+                )
+                return "rpc_response"
 
         self.other_frames += 1
         return "other"

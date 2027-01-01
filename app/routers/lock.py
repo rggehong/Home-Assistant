@@ -32,10 +32,11 @@ def _handle(exc: Exception) -> None:
 
 
 def require_interactive_lock_session(request: Request) -> dict[str, Any]:
-    """Strict interactive browser session guard for high-risk lock endpoints (LOCK-P5).
+    """Strict interactive browser session guard for high-risk lock endpoints (LOCK-P5 / V2-P2).
 
     - Explicitly rejects X-Api-Token / Authorization: Bearer static tokens.
-    - Requires a real interactive cookie session principal (never legacy static principal).
+    - Requires a real HttpOnly browser session cookie and a valid non-empty principal id
+      (including single-password admin ``legacy`` sessions authenticated via browser cookie).
     - Enforces strict same-origin / Sec-Fetch-Site CSRF verification even on GET/POST/PUT/DELETE.
     """
     if request.headers.get("x-api-token") or request.headers.get("authorization"):
@@ -45,7 +46,7 @@ def require_interactive_lock_session(request: Request) -> dict[str, Any]:
         )
     cookie_val = request.cookies.get(auth.SESSION_COOKIE)
     principal = getattr(request.state, "principal", None)
-    if not cookie_val or not isinstance(principal, dict) or str(principal.get("id") or "") in {"", "legacy"}:
+    if not cookie_val or not isinstance(principal, dict) or not str(principal.get("id") or "").strip():
         raise HTTPException(
             status_code=403,
             detail="门锁高危操作需要有效的交互式登录会话",
@@ -428,6 +429,23 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
                     "granted_at": g.get("granted_at"),
                     "note": str(g.get("note") or ""),
                 }
+            )
+        if (str(principal.get("id") or "").strip() == "legacy" or not users) and "legacy" not in seen:
+            seen.add("legacy")
+            g = raw_grants.get("legacy") or {}
+            merged.insert(
+                0,
+                {
+                    "principal_id": "legacy",
+                    "username": "admin",
+                    "display_name": "家庭管理员（单密码会话）",
+                    "role": "super",
+                    "active": True,
+                    "granted": bool(g.get("granted", False)),
+                    "granted_by": str(g.get("granted_by") or ""),
+                    "granted_at": g.get("granted_at"),
+                    "note": str(g.get("note") or ""),
+                },
             )
         for uid, g in raw_grants.items():
             if uid in seen:

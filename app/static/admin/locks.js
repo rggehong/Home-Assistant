@@ -80,8 +80,62 @@
   ];
 
   const VISITOR_EVENT_TYPES = new Set(["doorbell_ring", "human_wandering", "active_monitor"]);
+  const VISITOR_MEDIA_FILTERS = [
+    ["", "全部"],
+    ["doorbell_ring", "门铃呼叫"],
+    ["active_monitor", "主动猫眼"],
+    ["human_wandering", "门口徘徊"],
+    ["alarm", "异常告警"],
+  ];
   const ROTATION_OPTIONS = [0, 90, 180, 270];
-  const RETENTION_OPTIONS = [7, 14, 30];
+  const RETENTION_OPTIONS = [0, 7, 15, 30];
+  const RETENTION_LABELS = {
+    0: "关闭本地保存（仅按需）",
+    7: "7 天（默认）",
+    14: "14 天（旧配置）",
+    15: "15 天",
+    30: "30 天",
+  };
+  const LKSET_FEATURE_LABELS = {
+    fingerprint: "指纹识别",
+    face: "3D 人脸",
+    palm_vein: "掌静脉",
+    password: "密码开锁",
+    temp_password: "临时密码",
+    card: "门禁卡 / NFC",
+    nfc: "NFC",
+    peephole: "电子猫眼",
+    cat_eye: "电子猫眼",
+    video: "猫眼视频",
+    intercom: "语音对讲",
+    doorbell: "门铃呼叫",
+    remote_unlock: "门铃远程开锁",
+    wandering: "门口徘徊检测",
+    human_detect: "人形侦测",
+    pir: "人体红外",
+    anti_lock: "电子反锁",
+    deadbolt: "电子反锁",
+    door_sensor: "门磁检测",
+    indoor_screen: "室内彩屏",
+    wifi: "Wi-Fi 联网",
+    ble: "蓝牙连接",
+    bluetooth: "蓝牙连接",
+    tamper_alarm: "防撬告警",
+    duress_alarm: "防挟持告警",
+  };
+  const FETCH_STATUS_MAP = {
+    ready: ["已就绪", "green"],
+    ok: ["已就绪", "green"],
+    cached: ["已缓存", "green"],
+    pending: ["拉取中", "amber"],
+    fetching: ["拉取中", "amber"],
+    on_demand: ["按需加载", "blue"],
+    ephemeral: ["临时预览", "blue"],
+    failed: ["拉取失败", "red"],
+    error: ["拉取失败", "red"],
+    expired: ["已过期", "gray"],
+    deleted: ["已清理", "gray"],
+  };
 
   const AUTH_METHOD_LABELS = {
     FINGERPRINT: "指纹",
@@ -251,17 +305,92 @@
   }
 
   function batteryDisplay(dev) {
-    if (!dev) return { text: "设备未上报", tone: "gray", sub: "暂无设备电量信息" };
+    if (!dev) return { text: "设备未上报", tone: "gray", sub: "暂无锁体电量信息" };
     if (dev.battery_pct !== null && dev.battery_pct !== undefined && !Number.isNaN(Number(dev.battery_pct))) {
       const pct = Number(dev.battery_pct);
       const tone = pct <= 10 ? "red" : (pct <= 20 || dev.low_battery ? "amber" : "green");
-      const sub = pct <= 20 || dev.low_battery ? "电量偏低，请及时更换或充电" : "电量状态正常";
+      const sub = pct <= 20 || dev.low_battery ? "电量偏低，请及时更换或充电" : "锁体电量正常";
       return { text: `${pct}%`, tone, sub };
     }
     if (dev.low_battery === true) {
       return { text: "电量偏低", tone: "amber", sub: "设备触发低电量提醒（未上报精确百分比）" };
     }
     return { text: "设备未上报", tone: "gray", sub: "云端接口未返回电量百分比，不臆测数值" };
+  }
+
+  function peepholeBatteryDisplay(dev) {
+    const val = dev?.battery_peephole_pct;
+    if (val === null || val === undefined || val === "" || Number.isNaN(Number(val))) return null;
+    const pct = Number(val);
+    const tone = pct <= 10 ? "red" : (pct <= 20 ? "amber" : "green");
+    const sub = pct <= 20 ? "猫眼电量偏低，建议尽快充电" : "猫眼电池状态正常";
+    return { text: `${pct}%`, tone, sub };
+  }
+
+  function wifiRssiDisplay(dev) {
+    const val = dev?.wifi_rssi;
+    if (val === null || val === undefined || val === "" || Number.isNaN(Number(val))) return null;
+    const rssi = Math.round(Number(val));
+    if (rssi >= -60) return { text: `${rssi} dBm`, label: "信号强", tone: "green" };
+    if (rssi >= -75) return { text: `${rssi} dBm`, label: "信号良", tone: "blue" };
+    return { text: `${rssi} dBm`, label: "信号偏弱", tone: "amber" };
+  }
+
+  function extractFeatureLabels(rawFeatures) {
+    const out = [];
+    const seen = new Set();
+    const pushItem = (rawKey, customLabel = "") => {
+      const k = String(rawKey || "").trim();
+      const lower = k.toLowerCase();
+      const label = String(customLabel || "").trim() || (Object.hasOwn(LKSET_FEATURE_LABELS, lower) ? LKSET_FEATURE_LABELS[lower] : k);
+      if (!label || seen.has(label)) return;
+      seen.add(label);
+      out.push(label);
+    };
+    if (Array.isArray(rawFeatures)) {
+      for (const item of rawFeatures) {
+        if (typeof item === "string") pushItem(item);
+        else if (item && typeof item === "object") {
+          if (item.enabled === false || item.supported === false) continue;
+          pushItem(item.key || item.code || item.name || item.id, item.label || item.title || "");
+        }
+      }
+    } else if (rawFeatures && typeof rawFeatures === "object") {
+      if (Array.isArray(rawFeatures.features)) return extractFeatureLabels(rawFeatures.features);
+      if (Array.isArray(rawFeatures.flags)) return extractFeatureLabels(rawFeatures.flags);
+      for (const [k, v] of Object.entries(rawFeatures)) {
+        if (k === "raw" || k === "hex" || k === "bitmap" || k === "updated_at") continue;
+        if (v === true || v === 1) pushItem(k);
+        else if (v && typeof v === "object" && v.enabled !== false && v.supported !== false) {
+          pushItem(k, v.label || v.title || "");
+        }
+      }
+    }
+    return out;
+  }
+
+  function fetchStatusMeta(rawStatus) {
+    const k = String(rawStatus || "ready").trim().toLowerCase();
+    return Object.hasOwn(FETCH_STATUS_MAP, k) ? FETCH_STATUS_MAP[k] : [rawStatus || "未知", "gray"];
+  }
+
+  function controlModeMeta(status, policy, grantedCount) {
+    const explicit = String(status?.control_mode || "").trim().toLowerCase();
+    if (explicit === "remote_unlock_ready" || explicit === "doorbell_unlock_ready") return ["门铃授权开锁就绪", "green"];
+    if (explicit === "gates_pending") return ["门控待开启", "amber"];
+    if (explicit) return ["状态监控中", "blue"];
+
+    const pol = status?.unlock_policy || status?.policy || policy || null;
+    if (pol) {
+      const enabled = Boolean(pol.remote_unlock_enabled);
+      const verified = Boolean(pol.hardware_verified);
+      if (enabled && verified) {
+        if (grantedCount === 0) return ["门控待开启", "amber"];
+        return ["门铃授权开锁就绪", "green"];
+      }
+      if (enabled || verified) return ["门控待开启", "amber"];
+    }
+    return ["状态监控中", "blue"];
   }
 
   function wsDisplay(ws, authorized) {
@@ -282,18 +411,22 @@
     const mediaId = String(raw.media_id ?? raw.id ?? "").trim();
     if (!mediaId) return null;
     const url = safeMediaUrl(raw.url || raw.image_url || `/api/lock/media/${encodeURIComponent(mediaId)}`);
+    const thumbUrl = safeMediaUrl(raw.thumb_url || url);
     const downloadUrl = safeMediaUrl(raw.download_url || url);
     const eventType = String(raw.normalized_type || raw.event_type || "").trim();
     const [fallbackTitle] = eventType ? eventTypeMeta(eventType) : ["访客抓拍"];
     const eventTitle = String(raw.event_title || raw.title || fallbackTitle || "访客抓拍").trim();
     const sourceRaw = String(raw.source_type || raw.source || raw.media_source || raw.kind || "").trim();
     const [sourceLabel, sourceTone] = mediaSourceMeta(sourceRaw);
-    const capturedAt = raw.captured_at || raw.event_created_at || raw.created_at || raw.timestamp || "";
+    const capturedAt = raw.event_occurred_at || raw.captured_at || raw.event_created_at || raw.created_at || raw.timestamp || "";
     const rotVal = Number(raw.rotation ?? raw.rotation_deg ?? 0);
+    const fetchStatus = String(raw.fetch_status || "ready").trim();
+    const [fetchStatusLabel, fetchStatusTone] = fetchStatusMeta(fetchStatus);
     return {
       raw,
       mediaId,
       url,
+      thumbUrl,
       downloadUrl,
       eventType,
       eventTitle,
@@ -310,7 +443,11 @@
       deviceName: String(raw.device_name || fallbackDevName || "智能门锁"),
       eventId: raw.event_id != null && raw.event_id !== "" ? String(raw.event_id) : "",
       direction: String(raw.direction || ""),
-      userDisplayName: String(raw.user_display_name || ""),
+      actorName: String(raw.actor_name || raw.user_display_name || "").trim(),
+      fetchStatus,
+      fetchStatusLabel,
+      fetchStatusTone,
+      userDisplayName: String(raw.user_display_name || raw.actor_name || ""),
       mimeType: String(raw.mime_type || raw.content_type || ""),
     };
   }
@@ -333,8 +470,9 @@
     }
     const rawRot = Number(obj[rotationKey]);
     const rotation = ROTATION_OPTIONS.includes(rawRot) ? rawRot : 0;
-    const rawRet = Number(obj[retentionKey]);
-    const retention = RETENTION_OPTIONS.includes(rawRet) ? rawRet : 14;
+    const rawRetVal = obj[retentionKey];
+    const rawRet = rawRetVal === null || rawRetVal === undefined || rawRetVal === "" ? NaN : Number(rawRetVal);
+    const retention = RETENTION_OPTIONS.includes(rawRet) || rawRet === 14 ? rawRet : 7;
     return { rotation, retention, rotationKey, retentionKey };
   }
 
@@ -543,10 +681,15 @@
       eventsLoading: false,
       eventsError: "",
       mediaItems: [],
+      mediaTotal: 0,
+      mediaFilterType: "",
+      mediaDateFrom: "",
+      mediaDateTo: "",
+      mediaViewMode: "grid",
       visitorEvents: [],
       visitorsLoading: false,
       visitorsError: "",
-      mediaSettings: { rotation: 0, retention: 14 },
+      mediaSettings: { rotation: 0, retention: 7 },
       mediaSettingsKeys: { rotationKey: "rotation", retentionKey: "retention_days" },
       mediaSettingsSaving: false,
       users: [],
@@ -558,6 +701,7 @@
       policyError: "",
       policySaving: false,
       grants: [],
+      grantsLoaded: false,
       grantsLoading: false,
       grantsError: "",
       togglingGrantId: "",
@@ -688,6 +832,15 @@
         if (!ctx.current()) return false;
         state.status = status;
         state.loadError = "";
+        if (status?.unlock_policy && typeof status.unlock_policy === "object") {
+          const pol = normalizePolicy(status.unlock_policy);
+          state.policy = pol;
+          if (!state.policySaving) state.policyDraft = { ...pol };
+        } else if (status?.policy && typeof status.policy === "object") {
+          const pol = normalizePolicy(status.policy);
+          state.policy = pol;
+          if (!state.policySaving) state.policyDraft = { ...pol };
+        }
         if (status?.media_settings && typeof status.media_settings === "object") {
           const parsedCfg = parseMediaSettings(status.media_settings);
           state.mediaSettings = { rotation: parsedCfg.rotation, retention: parsedCfg.retention };
@@ -725,22 +878,37 @@
 
     async function loadOverviewData(background = false, signal = null) {
       const dev = currentDevice();
+      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
       if (!dev) {
         state.deviceDetail = null;
         state.totalStoredEventsLabel = "0 条";
         return;
       }
       const did = encodeURIComponent(dev.device_id);
-      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
-      const [detailRes, countRes] = await Promise.all([
+      const needPolicy = !(state.status?.unlock_policy || state.status?.policy);
+      const [detailRes, countRes, policyRes, grantsRes] = await Promise.all([
         readFn(`/api/lock/devices/${did}`).catch(() => null),
         readFn(`/api/lock/devices/${did}/events?limit=200&offset=0&include_backfill=true`).catch(() => null),
+        needPolicy ? readFn("/api/lock/policy").catch(() => null) : Promise.resolve(null),
+        canManage ? readFn("/api/lock/grants").catch(() => null) : Promise.resolve(null),
       ]);
       if (!ctx.current()) return;
       if (detailRes?.device) state.deviceDetail = detailRes.device;
       if (detailRes?.active_call) {
         state.activeCall = detailRes.active_call;
         state.activeCallFetchedAt = Date.now();
+      }
+      if (policyRes) {
+        const pol = normalizePolicy(policyRes);
+        state.policy = pol;
+        if (!state.policySaving) state.policyDraft = { ...pol };
+      }
+      if (grantsRes) {
+        const rawGrants = Array.isArray(grantsRes.items)
+          ? grantsRes.items
+          : (Array.isArray(grantsRes.grants) ? grantsRes.grants : (Array.isArray(grantsRes.users) ? grantsRes.users : []));
+        state.grants = rawGrants.map(normalizeGrantRow).filter(Boolean);
+        state.grantsLoaded = true;
       }
       if (countRes && Array.isArray(countRes.items)) {
         const n = countRes.items.length;
@@ -808,12 +976,18 @@
       }
       const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
       try {
+        const mediaQs = new URLSearchParams();
+        if (state.mediaFilterType) mediaQs.set("event_type", state.mediaFilterType);
+        if (state.mediaDateFrom) mediaQs.set("date_from", state.mediaDateFrom);
+        if (state.mediaDateTo) mediaQs.set("date_to", state.mediaDateTo);
+        mediaQs.set("limit", "48");
+
         const eventsReq = dev
           ? readFn(`/api/lock/devices/${encodeURIComponent(dev.device_id)}/events?limit=60&offset=0&include_backfill=true`).catch(() => ({ items: [] }))
           : Promise.resolve({ items: [] });
 
         const [mediaRes, eventsRes] = await Promise.all([
-          readFn("/api/lock/media?limit=48"),
+          readFn(`/api/lock/media?${mediaQs}`),
           eventsReq,
         ]);
         if (!ctx.current()) return;
@@ -825,6 +999,8 @@
         state.mediaItems = rawList
           .map((item) => normalizeMediaItem(item, fallbackDevName))
           .filter(Boolean);
+        const totalNum = Number(mediaRes?.total);
+        state.mediaTotal = Number.isFinite(totalNum) ? totalNum : state.mediaItems.length;
 
         const hasInlineSettings =
           mediaRes &&
@@ -930,6 +1106,7 @@
             ? gRes.items
             : (Array.isArray(gRes.grants) ? gRes.grants : (Array.isArray(gRes.users) ? gRes.users : []));
           state.grants = rawGrants.map(normalizeGrantRow).filter(Boolean);
+          state.grantsLoaded = true;
           state.grantsError = "";
         } else if (grantsOutcome.status === "rejected" && !background) {
           state.grantsError = grantsOutcome.reason?.message || "加载显式授权列表失败";
@@ -1099,18 +1276,31 @@
         .join("");
     }
 
+    function resolvedGrantedCount() {
+      const explicit = state.status?.granted_count ?? state.status?.explicit_grants_count ?? state.status?.unlock_grants_count;
+      if (explicit !== null && explicit !== undefined && Number.isFinite(Number(explicit))) {
+        return Number(explicit);
+      }
+      if (state.grantsLoaded) {
+        return state.grants.filter((g) => g.granted).length;
+      }
+      return null;
+    }
+
     function renderTopBar() {
       const status = state.status;
       const devices = status?.devices || [];
       const dev = currentDevice();
+      const [modeLabel, modeTone] = controlModeMeta(status, state.policy, resolvedGrantedCount());
+      const statusBadge = badge(modeLabel, modeTone);
       const deviceControl =
         devices.length > 1
           ? `<label class="lock-device-pill"><span>当前门锁</span><select data-lock-device aria-label="选择智能门锁">
               ${devices.map((d) => `<option value="${esc(d.device_id)}"${d.device_id === dev?.device_id ? " selected" : ""}>${esc(d.name || d.device_id)}</option>`).join("")}
-            </select></label>`
+            </select>${statusBadge}</label>`
           : dev
-            ? `<span class="lock-device-pill"><strong>${esc(dev.name || "智能门锁")}</strong>${badge("只读监控", "blue")}</span>`
-            : `<span class="lock-device-pill">${badge("只读监控", "gray")}</span>`;
+            ? `<span class="lock-device-pill"><strong>${esc(dev.name || "智能门锁")}</strong>${statusBadge}</span>`
+            : `<span class="lock-device-pill">${statusBadge}</span>`;
 
       return `<section class="pc-box">
         <div class="lock-head-bar">
@@ -1133,7 +1323,7 @@
           <h2>尚未绑定智能门锁账号</h2>
           ${badge("未授权", "gray")}
         </div>
-        <p class="pc-muted">请先前往「账号授权与连接」绑定优智云家（KiwiOT）只读账号（强烈推荐使用独立的家庭共享子账号）。绑定成功后将自动同步门锁台账、历史开锁记录与实时 WebSocket 事件推送。</p>
+        <p class="pc-muted">请先前往「账号授权与连接」绑定优智云家（KiwiOT）家庭共享子账号。绑定成功后将自动同步门锁台账、历史开锁记录、访客抓拍与实时 WebSocket 事件推送。</p>
         <div>
           <button type="button" class="pc-btn primary" data-lock-tab="auth">前往账号授权</button>
         </div>
@@ -1161,10 +1351,29 @@
       const [connLabel, connTone, connHint] = CONNECTION_MAP[dev.connection_state] || CONNECTION_MAP.unknown;
       const [doorLabel, doorTone] = DOOR_STATE_MAP[dev.door_state] || DOOR_STATE_MAP.unknown;
       const batt = batteryDisplay(dev);
+      const peepBatt = peepholeBatteryDisplay(dev);
+      const wifiInfo = wifiRssiDisplay(dev);
+      const featureLabels = extractFeatureLabels(dev.lkset_features);
       const [wsLabel, wsTone, wsSub] = wsDisplay(status?.ws, status?.authorized);
       const recentEvents = state.deviceDetail?.recent_events || [];
       const userCount = state.deviceDetail?.user_count ?? (state.deviceDetail?.users?.length ?? 0);
       const alerts = status?.alerts || [];
+
+      const pol = status?.unlock_policy || status?.policy || state.policy || defaultPolicy();
+      const grantedCount = resolvedGrantedCount();
+      const [modeLabel, modeTone] = controlModeMeta(status, pol, grantedCount);
+      const grantBadgeHtml =
+        grantedCount === null
+          ? badge("需管理员核验", "gray")
+          : grantedCount > 0
+            ? badge(`${grantedCount} 人已授权`, "green")
+            : badge("0 人已授权", "amber");
+      const grantSubText =
+        grantedCount === null
+          ? "查看显式授权列表需具备全局「管理智能门锁」权限"
+          : grantedCount > 0
+            ? "已配置显式授权家庭成员，呼叫窗口内经强验证可开锁"
+            : "尚未向任何成员显式授权（含超级管理员亦需显式授予）";
 
       const alertBox = alerts.length
         ? `<section class="pc-box pc-stack">
@@ -1194,7 +1403,7 @@
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
             <h2>实时状态总览</h2>
-            <span class="pc-muted">以下状态基于云端只读同步与实时推送事件聚合</span>
+            <span class="pc-muted">以下状态基于云端台账同步与实时 WebSocket 推送聚合</span>
           </div>
           <div class="pc-facts">
             <div class="lock-kpi-card">
@@ -1208,10 +1417,20 @@
               <span class="lock-kpi-sub">${esc(connHint)}</span>
             </div>
             <div class="lock-kpi-card">
-              <span class="lock-kpi-label">电池电量</span>
+              <span class="lock-kpi-label">锁体电量</span>
               <div class="lock-kpi-value">${badge(batt.text, batt.tone)}</div>
               <span class="lock-kpi-sub">${esc(batt.sub)}</span>
             </div>
+            ${peepBatt ? `<div class="lock-kpi-card">
+              <span class="lock-kpi-label">猫眼电量</span>
+              <div class="lock-kpi-value">${badge(peepBatt.text, peepBatt.tone)}</div>
+              <span class="lock-kpi-sub">${esc(peepBatt.sub)}</span>
+            </div>` : ""}
+            ${wifiInfo ? `<div class="lock-kpi-card">
+              <span class="lock-kpi-label">Wi-Fi 信号</span>
+              <div class="lock-kpi-value">${badge(wifiInfo.text, wifiInfo.tone)}</div>
+              <span class="lock-kpi-sub">无线链路：${esc(wifiInfo.label)}</span>
+            </div>` : ""}
             <div class="lock-kpi-card">
               <span class="lock-kpi-label">WebSocket 长连状态</span>
               <div class="lock-kpi-value">${badge(wsLabel, wsTone)}</div>
@@ -1228,6 +1447,37 @@
         ${alertBox}
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
+            <h2>远程开锁就绪检查清单</h2>
+            ${badge(modeLabel, modeTone)}
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-tab="security">前往安全策略与授权</button>
+          </div>
+          <div class="lock-checklist">
+            <div class="lock-checklist-item">
+              <div class="lock-checklist-head">
+                <span>1. 全局总开关</span>
+                ${pol.remote_unlock_enabled ? badge("已开启", "green") : badge("未开启", "amber")}
+              </div>
+              <span class="lock-checklist-sub">${pol.remote_unlock_enabled ? "已允许经授权成员在真实门铃呼叫窗口内发起开锁" : "默认关闭，仅用于状态监控与访客抓拍"}</span>
+            </div>
+            <div class="lock-checklist-item">
+              <div class="lock-checklist-head">
+                <span>2. 实机核验状态</span>
+                ${pol.hardware_verified ? badge("已实机核验", "green") : badge("未核验", "amber")}
+              </div>
+              <span class="lock-checklist-sub">${pol.hardware_verified ? "已完成真实门铃呼叫与协议链路实机核验" : "未完成实机核验前服务端一律拦截开锁指令"}</span>
+            </div>
+            <div class="lock-checklist-item">
+              <div class="lock-checklist-head">
+                <span>3. 显式成员授权人数</span>
+                ${grantBadgeHtml}
+              </div>
+              <span class="lock-checklist-sub">${esc(grantSubText)}</span>
+            </div>
+          </div>
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
             <h2>设备台账详情</h2>
             <span class="pc-push"></span>
             ${canManage && status?.authorized ? `<button type="button" class="pc-btn" data-lock-act="sync"${state.syncing ? " disabled" : ""}>${state.syncing ? "同步中…" : "手动同步台账"}</button>` : ""}
@@ -1237,11 +1487,22 @@
             <div><dt>设备型号 / 产品 ID</dt><dd>${esc(dev.model || dev.product_id || "—")}</dd></div>
             <div><dt>产品标识（pk）</dt><dd class="lock-mono">${esc(dev.product_key || "—")}</dd></div>
             <div><dt>固件版本</dt><dd>${esc(dev.firmware_version || "未上报")}</dd></div>
+            <div><dt>锁体电量</dt><dd>${badge(batt.text, batt.tone)}</dd></div>
+            ${peepBatt ? `<div><dt>猫眼电量</dt><dd>${badge(peepBatt.text, peepBatt.tone)}</dd></div>` : ""}
+            ${wifiInfo ? `<div><dt>Wi-Fi 信号</dt><dd>${badge(`${wifiInfo.text} · ${wifiInfo.label}`, wifiInfo.tone)}</dd></div>` : ""}
             <div><dt>所属家庭分组</dt><dd>${esc(dev.group_name || "—")}</dd></div>
             <div><dt>门磁状态</dt><dd>${badge(doorLabel, doorTone)}</dd></div>
             <div><dt>最近同步时间</dt><dd>${esc(fmtTime(status?.last_sync_at || dev.updated_at))}</dd></div>
             <div><dt>最近事件时间</dt><dd>${esc(fmtTime(dev.last_event_at))}</dd></div>
           </dl>
+          <div class="pc-toolbar">
+            <span class="pc-muted">硬件能力位图摘要</span>
+            <div class="lock-feature-chips">
+              ${featureLabels.length
+                ? featureLabels.map((lbl) => badge(lbl, "blue")).join("")
+                : badge("待 WS 能力回读", "gray")}
+            </div>
+          </div>
         </section>
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
@@ -1339,6 +1600,36 @@
         return renderUnboundPrompt();
       }
 
+      const retentionValues = state.mediaSettings.retention === 14
+        ? [0, 7, 14, 15, 30]
+        : RETENTION_OPTIONS;
+
+      const filterBar = `<div class="lock-media-filters">
+        <label class="pc-field">
+          <span>事件类型</span>
+          <select data-lock-media-filter="event_type" aria-label="按访客事件类型筛选">
+            ${VISITOR_MEDIA_FILTERS.map(([val, label]) =>
+              `<option value="${esc(val)}"${state.mediaFilterType === val ? " selected" : ""}>${esc(label)}</option>`
+            ).join("")}
+          </select>
+        </label>
+        <label class="pc-field">
+          <span>开始日期</span>
+          <input type="date" data-lock-media-filter="date_from" value="${esc(state.mediaDateFrom)}" aria-label="开始日期">
+        </label>
+        <label class="pc-field">
+          <span>结束日期</span>
+          <input type="date" data-lock-media-filter="date_to" value="${esc(state.mediaDateTo)}" aria-label="结束日期">
+        </label>
+        <button type="button" class="pc-btn primary" data-lock-act="apply-media-filters"${state.visitorsLoading ? " disabled" : ""}>筛选</button>
+        <button type="button" class="pc-btn" data-lock-act="reset-media-filters"${state.visitorsLoading ? " disabled" : ""}>重置</button>
+        <span class="pc-push"></span>
+        <div class="pc-tabs lock-media-view-toggle" role="group" aria-label="抓拍视图模式">
+          <button type="button" aria-pressed="${state.mediaViewMode === "grid" ? "true" : "false"}" data-lock-media-view="grid">缩略图模式</button>
+          <button type="button" aria-pressed="${state.mediaViewMode === "list" ? "true" : "false"}" data-lock-media-view="list">列表模式</button>
+        </div>
+      </div>`;
+
       const settingsBar = canManage
         ? `<div class="lock-media-toolbar">
             <label class="lock-media-control">
@@ -1352,8 +1643,8 @@
             <label class="lock-media-control">
               <span>本地抓拍保留周期</span>
               <select data-lock-media-setting="retention" aria-label="本地抓拍保留周期"${state.mediaSettingsSaving ? " disabled" : ""}>
-                ${RETENTION_OPTIONS.map((days) =>
-                  `<option value="${esc(String(days))}"${state.mediaSettings.retention === days ? " selected" : ""}>${esc(String(days))}天</option>`
+                ${retentionValues.map((days) =>
+                  `<option value="${esc(String(days))}"${state.mediaSettings.retention === days ? " selected" : ""}>${esc(RETENTION_LABELS[days] || `${days} 天`)}</option>`
                 ).join("")}
               </select>
             </label>
@@ -1363,38 +1654,88 @@
           </div>`
         : "";
 
+      const renderMediaGrid = () => `<div class="lock-media-grid">
+        ${state.mediaItems.map((item) => {
+          const thumbSrc = item.thumbUrl || item.url;
+          const thumbHtml = thumbSrc
+            ? `<img src="${esc(thumbSrc)}" alt="${esc(item.eventTitle)}" loading="lazy">`
+            : `<div class="lock-media-thumb-empty">抓拍预览不可用</div>`;
+          const sizeText = formatBytes(item.sizeBytes);
+          const dimText = formatDimensions(item.width, item.height, item.dimensions);
+          const specText = sizeText !== "—" && dimText !== "—"
+            ? `${sizeText} · ${dimText}`
+            : (sizeText !== "—" ? sizeText : dimText);
+          const showFetchBadge = item.fetchStatus && item.fetchStatus.toLowerCase() !== "ready";
+          return `<button type="button" class="lock-media-card" data-lock-media-id="${esc(item.mediaId)}">
+            <div class="lock-media-thumb">${thumbHtml}</div>
+            <div class="lock-media-body">
+              <div class="lock-media-top">
+                <span class="lock-media-title">${esc(item.eventTitle)}</span>
+                ${badge(item.sourceLabel, item.sourceTone)}
+              </div>
+              <span class="lock-media-time">${esc(fmtTime(item.capturedAt))}</span>
+              ${(item.actorName || showFetchBadge)
+                ? `<div class="lock-media-actor">
+                    <span>${item.actorName ? `成员 / 访客：${esc(item.actorName)}` : ""}</span>
+                    ${badge(item.fetchStatusLabel, item.fetchStatusTone)}
+                  </div>`
+                : ""}
+              <div class="lock-media-meta">
+                <span>${esc(specText)}</span>
+                <span>点击查看原图</span>
+              </div>
+            </div>
+          </button>`;
+        }).join("")}
+      </div>`;
+
+      const renderMediaList = () => `<div class="pc-scroll lock-table-wrap">
+        <table class="pc-table">
+          <thead>
+            <tr>
+              <th>缩略图</th>
+              <th>发生时间</th>
+              <th>事件标题</th>
+              <th>来源</th>
+              <th>成员 / 访客</th>
+              <th>获取状态</th>
+              <th>规格</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.mediaItems.map((item) => {
+              const thumbSrc = item.thumbUrl || item.url;
+              const thumbCell = thumbSrc
+                ? `<img class="lock-media-list-thumb" src="${esc(thumbSrc)}" alt="${esc(item.eventTitle)}" loading="lazy">`
+                : `<span class="lock-media-list-thumb-empty">无图</span>`;
+              const sizeText = formatBytes(item.sizeBytes);
+              const dimText = formatDimensions(item.width, item.height, item.dimensions);
+              const specText = sizeText !== "—" && dimText !== "—"
+                ? `${sizeText} · ${dimText}`
+                : (sizeText !== "—" ? sizeText : dimText);
+              return `<tr>
+                <td>${thumbCell}</td>
+                <td>${esc(fmtTime(item.capturedAt))}</td>
+                <td class="lock-wrap-cell"><strong>${esc(item.eventTitle)}</strong></td>
+                <td>${badge(item.sourceLabel, item.sourceTone)}</td>
+                <td>${esc(item.actorName || "—")}</td>
+                <td>${badge(item.fetchStatusLabel, item.fetchStatusTone)}</td>
+                <td>${esc(specText)}</td>
+                <td><button type="button" class="pc-btn" data-lock-media-id="${esc(item.mediaId)}">查看原图</button></td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>`;
+
       const mediaBody = state.visitorsLoading
         ? `<div class="pc-empty">正在读取本地访客抓拍…</div>`
         : state.visitorsError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.visitorsError)}</span></div>`
           : state.mediaItems.length
-            ? `<div class="lock-media-grid">
-                ${state.mediaItems.map((item) => {
-                  const thumbHtml = item.url
-                    ? `<img src="${esc(item.url)}" alt="${esc(item.eventTitle)}" loading="lazy">`
-                    : `<div class="lock-media-thumb-empty">抓拍预览不可用</div>`;
-                  const sizeText = formatBytes(item.sizeBytes);
-                  const dimText = formatDimensions(item.width, item.height, item.dimensions);
-                  const specText = sizeText !== "—" && dimText !== "—"
-                    ? `${sizeText} · ${dimText}`
-                    : (sizeText !== "—" ? sizeText : dimText);
-                  return `<button type="button" class="lock-media-card" data-lock-media-id="${esc(item.mediaId)}">
-                    <div class="lock-media-thumb">${thumbHtml}</div>
-                    <div class="lock-media-body">
-                      <div class="lock-media-top">
-                        <span class="lock-media-title">${esc(item.eventTitle)}</span>
-                        ${badge(item.sourceLabel, item.sourceTone)}
-                      </div>
-                      <span class="lock-media-time">${esc(fmtTime(item.capturedAt))}</span>
-                      <div class="lock-media-meta">
-                        <span>${esc(specText)}</span>
-                        <span>点击查看详情</span>
-                      </div>
-                    </div>
-                  </button>`;
-                }).join("")}
-              </div>`
-            : `<div class="pc-empty">暂无本地访客抓拍。当门锁触发按门铃、门口徘徊或猫眼关键帧事件时，系统会自动脱敏拉取并保存静态抓拍。</div>`;
+            ? (state.mediaViewMode === "list" ? renderMediaList() : renderMediaGrid())
+            : `<div class="pc-empty">当前筛选条件下暂无本地访客抓拍。当门锁触发按门铃、门口徘徊或猫眼关键帧事件时，系统会自动脱敏拉取并保存静态抓拍。</div>`;
 
       const mediaByEventId = new Map();
       for (const m of state.mediaItems) {
@@ -1437,17 +1778,22 @@
           </div>`
         : `<div class="pc-empty">暂无门铃、门口徘徊或猫眼访客记录</div>`;
 
+      const countBadgeText = state.mediaTotal > state.mediaItems.length
+        ? `${state.mediaItems.length} / ${state.mediaTotal} 张`
+        : `${state.mediaItems.length} 张`;
+
       return `
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
             <h2>访客抓拍相册</h2>
-            ${badge(`${state.mediaItems.length} 张`, state.mediaItems.length ? "blue" : "gray")}
+            ${badge(countBadgeText, state.mediaItems.length ? "blue" : "gray")}
             <span class="pc-push"></span>
             <button type="button" class="pc-btn" data-lock-act="reload-visitors">刷新抓拍</button>
           </div>
           <div class="lock-notice lock-notice-info">
             <span><strong>诚实媒体说明：</strong>此处仅展示事件触发时本地缓存的静态图片（${badge("事件抓拍", "blue")} / ${badge("猫眼关键帧", "purple")}），不提供也不伪造实时直播视频或双向语音对讲；如需实时查看猫眼画面或对讲，请前往原厂「优智云家」App。</span>
           </div>
+          ${filterBar}
           ${settingsBar}
           ${mediaBody}
         </section>
@@ -1483,6 +1829,8 @@
           <div><dt>精确抓拍时间（北京时间）</dt><dd>${esc(fmtTime(item.capturedAt))}</dd></div>
           <div><dt>抓拍来源</dt><dd>${badge(item.sourceLabel, item.sourceTone)}</dd></div>
           <div><dt>关联事件</dt><dd>${esc(item.eventTitle)}${item.eventType ? ` <span class="pc-muted lock-mono">(${esc(item.eventType)})</span>` : ""}</dd></div>
+          <div><dt>成员 / 访客</dt><dd>${esc(item.actorName || "—")}</dd></div>
+          <div><dt>获取状态</dt><dd>${badge(item.fetchStatusLabel, item.fetchStatusTone)}</dd></div>
           <div><dt>设备名称</dt><dd>${esc(item.deviceName || "智能门锁")}</dd></div>
           <div><dt>画面尺寸</dt><dd>${esc(formatDimensions(item.width, item.height, item.dimensions))}</dd></div>
           <div><dt>文件大小</dt><dd>${esc(formatBytes(item.sizeBytes))}</dd></div>
@@ -1609,7 +1957,7 @@
               <input type="password" name="password" maxlength="128" required autocomplete="new-password" placeholder="请输入子账号登录密码">
             </label>
             <div class="lock-auth-actions">
-              <button type="submit" class="pc-btn primary"${state.authBusy ? " disabled" : ""}>${state.authBusy ? "授权同步中…" : (authorized ? "重新授权并同步" : "只读授权并同步")}</button>
+              <button type="submit" class="pc-btn primary"${state.authBusy ? " disabled" : ""}>${state.authBusy ? "绑定同步中…" : (authorized ? "重新绑定并同步" : "绑定并同步")}</button>
               ${authorized ? `<button type="button" class="pc-btn danger" data-lock-act="logout"${state.authBusy ? " disabled" : ""}>登出解绑</button>` : ""}
             </div>
           </form>`
@@ -1650,21 +1998,23 @@
               </div>`
             : `<div class="pc-empty">暂无 WebSocket 重连与心跳健康日志</div>`;
 
+      const [modeLabel, modeTone] = controlModeMeta(status, state.policy, resolvedGrantedCount());
+
       return `
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
             <h2>优智云家账号授权</h2>
-            ${authorized ? badge("已授权绑定", "green") : badge("未绑定", "gray")}
-            ${badge("受控只读模式", "blue")}
+            ${authorized ? badge("已授权云端同步与门铃受控联动", "green") : badge("未绑定", "gray")}
+            ${badge(modeLabel, modeTone)}
           </div>
           <dl class="lock-meta-grid">
             <div><dt>当前绑定手机号</dt><dd class="lock-mono">${esc(maskedPhone)}</dd></div>
-            <div><dt>接入权限范围</dt><dd>仅只读查询台账、同步历史记录与订阅实时推送</dd></div>
+            <div><dt>接入权限范围</dt><dd>已授权云端台账/事件同步、访客抓拍拉取与门铃受控联动（远程开锁受三重安全门控与强身份核验约束）</dd></div>
             <div><dt>凭据保护方式</dt><dd>服务端本地 0600 权限 Fernet 加密存储，不入库、不打印</dd></div>
             <div><dt>最近同步时间</dt><dd>${esc(fmtTime(status.last_sync_at))}</dd></div>
           </dl>
           <div class="lock-notice">
-            <span><strong>安全建议：</strong>推荐使用独立的「优智云家」家庭共享子账号进行只读接入，避免与主账号在手机 App 端发生会话互踢，同时便于随时在原厂 App 中单独撤销共享权限。提交后页面将立即清空输入框内容。</span>
+            <span><strong>安全建议：</strong>推荐使用独立的「优智云家」家庭共享子账号进行接入，避免与主账号在手机 App 端发生会话互踢，同时便于随时在原厂 App 中单独撤销共享权限。提交后页面将立即清空输入框内容。</span>
           </div>
           ${authFormHtml}
         </section>
@@ -2087,9 +2437,14 @@
       const retSel = root.querySelector('[data-lock-media-setting="retention"]');
       const rotation = Number(rotSel ? rotSel.value : state.mediaSettings.rotation);
       const retention = Number(retSel ? retSel.value : state.mediaSettings.retention);
+      const validRetention = RETENTION_OPTIONS.includes(retention) || retention === 14 ? retention : 7;
+      if (validRetention === 0 && state.mediaSettings.retention !== 0) {
+        const ok = await confirm("确认切换为「关闭本地保存（仅按需）」？开启后将清理当前已缓存的本地访客抓拍文件，后续仅在需要时临时预览。");
+        if (!ok || !ctx.current()) return;
+      }
       const payload = {
         [state.mediaSettingsKeys.rotationKey]: ROTATION_OPTIONS.includes(rotation) ? rotation : 0,
-        [state.mediaSettingsKeys.retentionKey]: RETENTION_OPTIONS.includes(retention) ? retention : 14,
+        [state.mediaSettingsKeys.retentionKey]: validRetention,
       };
       state.mediaSettingsSaving = true;
       render();
@@ -2393,7 +2748,7 @@
       try {
         await send("/api/lock/auth/login", { phone, password }, "POST");
         if (!ctx.current()) return;
-        toast("优智云家只读授权成功，已完成首次同步");
+        toast("优智云家账号绑定成功，已完成首次同步");
         await reloadAll(false);
       } catch (err) {
         if (ctx.current()) toast(err?.message || "授权登录失败，请核对手机号与密码", true);
@@ -2422,6 +2777,16 @@
         return;
       }
 
+      const mediaViewBtn = ev.target.closest("[data-lock-media-view]");
+      if (mediaViewBtn) {
+        const nextMode = mediaViewBtn.dataset.lockMediaView === "list" ? "list" : "grid";
+        if (state.mediaViewMode !== nextMode) {
+          state.mediaViewMode = nextMode;
+          render();
+        }
+        return;
+      }
+
       const mediaBtn = ev.target.closest("[data-lock-media-id]");
       if (mediaBtn) {
         openMediaDrawer(mediaBtn.dataset.lockMediaId);
@@ -2446,6 +2811,27 @@
           await handleDismissCall();
         } else if (act === "save-media-settings") {
           await handleSaveMediaSettings();
+        } else if (act === "apply-media-filters") {
+          const typeEl = root.querySelector('[data-lock-media-filter="event_type"]');
+          const fromEl = root.querySelector('[data-lock-media-filter="date_from"]');
+          const toEl = root.querySelector('[data-lock-media-filter="date_to"]');
+          const nextFrom = (fromEl ? fromEl.value : state.mediaDateFrom).trim();
+          const nextTo = (toEl ? toEl.value : state.mediaDateTo).trim();
+          if (nextFrom && nextTo && nextFrom > nextTo) {
+            toast("结束日期不能早于开始日期", true);
+            return;
+          }
+          state.mediaFilterType = typeEl ? typeEl.value : state.mediaFilterType;
+          state.mediaDateFrom = nextFrom;
+          state.mediaDateTo = nextTo;
+          await loadVisitorsData(false);
+          render();
+        } else if (act === "reset-media-filters") {
+          state.mediaFilterType = "";
+          state.mediaDateFrom = "";
+          state.mediaDateTo = "";
+          await loadVisitorsData(false);
+          render();
         } else if (act === "reload-visitors") {
           await loadVisitorsData(false);
           render();
@@ -2542,6 +2928,18 @@
         render();
         return;
       }
+      if (target.matches('[data-lock-media-filter="event_type"]')) {
+        state.mediaFilterType = target.value;
+        return;
+      }
+      if (target.matches('[data-lock-media-filter="date_from"]')) {
+        state.mediaDateFrom = target.value.trim();
+        return;
+      }
+      if (target.matches('[data-lock-media-filter="date_to"]')) {
+        state.mediaDateTo = target.value.trim();
+        return;
+      }
       if (target.matches('[data-lock-media-setting="rotation"]')) {
         const deg = Number(target.value);
         if (ROTATION_OPTIONS.includes(deg)) state.mediaSettings.rotation = deg;
@@ -2549,7 +2947,7 @@
       }
       if (target.matches('[data-lock-media-setting="retention"]')) {
         const days = Number(target.value);
-        if (RETENTION_OPTIONS.includes(days)) state.mediaSettings.retention = days;
+        if (RETENTION_OPTIONS.includes(days) || days === 14) state.mediaSettings.retention = days;
         return;
       }
       if (target.matches("[data-lock-policy-field]")) {
@@ -2609,4 +3007,5 @@
     });
   };
 })();
+
 

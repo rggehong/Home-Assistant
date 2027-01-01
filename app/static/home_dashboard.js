@@ -25,29 +25,39 @@ function joinSummaryParts(parts, maxItems = 3) {
 
 function extractLockPayload(data) {
   if (!data || typeof data !== "object") {
-    return { authorized: null, device: null, alerts: [], ws: null };
+    return { authorized: null, device: null, alerts: [], ws: null, activeCall: null };
   }
+  const topActive = data.active_call && typeof data.active_call === "object"
+    ? (data.active_call.call && typeof data.active_call.call === "object" ? data.active_call.call : (data.active_call.active === false ? null : data.active_call))
+    : null;
   if (Array.isArray(data.devices)) {
     return {
       authorized: data.authorized !== false,
       device: data.devices[0] || null,
       alerts: Array.isArray(data.alerts) ? data.alerts : [],
       ws: data.ws || null,
+      activeCall: topActive,
     };
   }
   if (data.authorized === false && !data.device_id) {
-    return { authorized: false, device: null, alerts: Array.isArray(data.alerts) ? data.alerts : [], ws: data.ws || null };
+    return { authorized: false, device: null, alerts: Array.isArray(data.alerts) ? data.alerts : [], ws: data.ws || null, activeCall: topActive };
   }
   return {
     authorized: true,
     device: data,
     alerts: Array.isArray(data.alerts) ? data.alerts : [],
     ws: data.ws || null,
+    activeCall: topActive,
   };
 }
 
-function isLockDoorbellRinging(dev, alerts) {
-  if (dev && (dev.ringing === true || (dev.active_call && dev.active_call.status === "ringing"))) {
+function isLockDoorbellRinging(dev, alerts, activeCall) {
+  const callObj = activeCall || (dev && dev.active_call);
+  if (callObj && typeof callObj === "object") {
+    const callState = String(callObj.state || callObj.status || "").toLowerCase();
+    if (callState === "ringing") return true;
+  }
+  if (dev && dev.ringing === true) {
     return true;
   }
   if (Array.isArray(alerts) && alerts.some((a) => String(a?.id || "").startsWith("lock_doorbell:"))) {
@@ -249,7 +259,7 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
     }
     case "lock": {
       if (!data) return { text: "未连接", alert: false };
-      const { authorized, device: dev, alerts } = extractLockPayload(data);
+      const { authorized, device: dev, alerts, activeCall } = extractLockPayload(data);
       if (authorized === false) return { text: "未授权", alert: false };
       if (!dev) return { text: "未连接", alert: false };
 
@@ -260,10 +270,15 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
       const batt = typeof dev.battery_pct === "number" && Number.isFinite(dev.battery_pct)
         ? Math.round(dev.battery_pct)
         : null;
-      const lowBatt = dev.low_battery === true || (batt !== null && batt <= 20);
-      const battText = batt !== null ? (lowBatt ? `低电量${batt}%` : `电量${batt}%`) : (lowBatt ? "低电量" : "");
+      const peepBatt = typeof dev.battery_peephole_pct === "number" && Number.isFinite(dev.battery_peephole_pct)
+        ? Math.round(dev.battery_peephole_pct)
+        : null;
+      const lowBatt = dev.low_battery === true || (batt !== null && batt <= 20) || (peepBatt !== null && peepBatt <= 20);
+      const battText = batt !== null
+        ? (lowBatt ? `低电量${batt}%` : `电量${batt}%`)
+        : (peepBatt !== null ? (lowBatt ? `猫眼低电量${peepBatt}%` : `猫眼${peepBatt}%`) : (lowBatt ? "低电量" : ""));
       const recentUnlock = formatLockRecentUnlock(dev);
-      const ringing = isLockDoorbellRinging(dev, alerts);
+      const ringing = isLockDoorbellRinging(dev, alerts, activeCall);
 
       if (ringing) {
         return { text: joinSummaryParts(["门铃呼叫中", battText || connText], 2), alert: true };
@@ -708,17 +723,21 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     const lockBatt = lockDev && typeof lockDev.battery_pct === "number" && Number.isFinite(lockDev.battery_pct)
       ? Math.round(lockDev.battery_pct)
       : null;
-    const lockLowBatt = Boolean(lockDev && (lockDev.low_battery === true || (lockBatt !== null && lockBatt <= 20)));
-    const lockRinging = isLockDoorbellRinging(lockDev, lockInfo.alerts);
+    const lockPeepBatt = lockDev && typeof lockDev.battery_peephole_pct === "number" && Number.isFinite(lockDev.battery_peephole_pct)
+      ? Math.round(lockDev.battery_peephole_pct)
+      : null;
+    const lockLowBatt = Boolean(lockDev && (lockDev.low_battery === true || (lockBatt !== null && lockBatt <= 20) || (lockPeepBatt !== null && lockPeepBatt <= 20)));
+    const lockRinging = isLockDoorbellRinging(lockDev, lockInfo.alerts, lockInfo.activeCall);
     const lockSum = buildDeviceTelemetrySummary("lock", lockRaw);
     const lockRecentUnlock = formatLockRecentUnlock(lockDev);
     let lockBadge = null;
     if (lockRinging) {
       lockBadge = { text: "门铃呼叫", tone: "ringing" };
     } else if (lockLowBatt) {
+      const minBatt = lockBatt !== null ? lockBatt : lockPeepBatt;
       lockBadge = {
-        text: lockBatt !== null ? `低电量 ${lockBatt}%` : "低电量",
-        tone: (lockBatt !== null && lockBatt <= 10) ? "danger" : "warn",
+        text: minBatt !== null ? `低电量 ${minBatt}%` : "低电量",
+        tone: (minBatt !== null && minBatt <= 10) ? "danger" : "warn",
       };
     }
     const lockTileName = (lockDev && lockDev.name && lockDev.name !== "智能门锁")

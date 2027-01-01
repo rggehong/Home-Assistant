@@ -1,4 +1,4 @@
-"""Unified BaseDeviceAdapter wrapper for KiwiOT Smart Locks (P2 strictly read-only)."""
+"""Unified BaseDeviceAdapter wrapper for KiwiOT Smart Locks (generic executor permanently READ_ONLY)."""
 from __future__ import annotations
 
 from typing import Any
@@ -11,7 +11,7 @@ from app.domain.models import (
     StateSource,
     UnifiedDevice,
 )
-from app.smart_lock.models import ConnectionState
+from app.smart_lock.models import ConnectionState, compute_control_mode
 from app.smart_lock.service import SmartLockService
 
 LOCK_DOMAIN_EVENTS: tuple[str, ...] = (
@@ -47,7 +47,12 @@ class SmartLockAdapter(BaseDeviceAdapter):
         return self.service.store.get_device(device_id, include_vendor_did=False)
 
     @staticmethod
-    def _to_snapshot(dev: dict[str, Any] | None, *, ws_connected: bool) -> DeviceStateSnapshot:
+    def _to_snapshot(
+        dev: dict[str, Any] | None,
+        *,
+        ws_connected: bool,
+        policy: dict[str, Any] | None = None,
+    ) -> DeviceStateSnapshot:
         if dev is None:
             return DeviceStateSnapshot(online=None, source=StateSource.UNKNOWN, error="smart_lock_unconfigured")
 
@@ -60,6 +65,7 @@ class SmartLockAdapter(BaseDeviceAdapter):
         else:
             online = True if ws_connected else None
 
+        control_mode, read_only = compute_control_mode(policy)
         payload: dict[str, Any] = {
             "device_id": dev["device_id"],
             "name": dev["name"],
@@ -68,13 +74,21 @@ class SmartLockAdapter(BaseDeviceAdapter):
             "lock_state_source": dev.get("lock_state_source", "event_inferred"),
             "door_state": dev.get("door_state", "unknown"),
             "battery_pct": dev.get("battery_pct"),
+            "battery_peephole_pct": dev.get("battery_peephole_pct"),
             "low_battery": dev.get("low_battery"),
+            "wifi_rssi": dev.get("wifi_rssi"),
+            "lkset_mask": dev.get("lkset_mask"),
+            "ulkway_mask": dev.get("ulkway_mask"),
+            "lkset_features": dev.get("lkset_features") or [],
+            "supports_door_sensor": bool(dev.get("supports_door_sensor")),
             "last_event_at": dev.get("last_event_at"),
             "last_event_type": dev.get("last_event_type"),
             "last_auth_method": dev.get("last_auth_method"),
             "last_direction": dev.get("last_direction"),
             "ws_connected": ws_connected,
-            "read_only": True,
+            "read_only": read_only,
+            "control_mode": control_mode,
+            "executor_read_only": True,
         }
         has_live = bool(ws_connected and dev.get("last_live_event_at"))
         src = StateSource.REPORTED if has_live else StateSource.CACHED
@@ -88,9 +102,11 @@ class SmartLockAdapter(BaseDeviceAdapter):
 
     async def list_devices(self) -> list[UnifiedDevice]:
         ws_connected = self.service.ws_client.connected
+        policy = self.service.store.get_unlock_policy()
+        control_mode, read_only = compute_control_mode(policy)
         result: list[UnifiedDevice] = []
         for dev in self.service.list_devices():
-            snap = self._to_snapshot(dev, ws_connected=ws_connected)
+            snap = self._to_snapshot(dev, ws_connected=ws_connected, policy=policy)
             result.append(
                 UnifiedDevice(
                     device_id=dev["device_id"],
@@ -101,7 +117,13 @@ class SmartLockAdapter(BaseDeviceAdapter):
                     room=dev.get("group_name") or "",
                     vendor_device_id="",  # Never expose raw vendor DID in unified listing
                     protocol=self.protocol,
-                    capabilities={**(dev.get("capabilities") or {}), "read_only": True, "remote_unlock_enabled": False},
+                    capabilities={
+                        **(dev.get("capabilities") or {}),
+                        "read_only": read_only,
+                        "control_mode": control_mode,
+                        "remote_unlock_enabled": not read_only,
+                        "executor_read_only": True,
+                    },
                     actions=(),
                     events=LOCK_DOMAIN_EVENTS,
                     state=snap,
@@ -113,7 +135,8 @@ class SmartLockAdapter(BaseDeviceAdapter):
         if force and self.service.is_authorized():
             await self.service.sync(source="adapter_read", bypass_cooldown=False)
         dev = self._resolve_device_dict(device_id)
-        return self._to_snapshot(dev, ws_connected=self.service.ws_client.connected)
+        policy = self.service.store.get_unlock_policy()
+        return self._to_snapshot(dev, ws_connected=self.service.ws_client.connected, policy=policy)
 
     def automation_state(self, device_id: str, snapshot: DeviceStateSnapshot) -> dict[str, Any]:
         raw = super().automation_state(device_id, snapshot)

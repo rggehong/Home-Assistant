@@ -23,6 +23,8 @@ from app.smart_lock.models import (
     DoorState,
     LockState,
     NormalizedLockEvent,
+    compute_control_mode,
+    decode_lkset_features,
     iso_utc,
     parse_iso_dt,
     utc_now,
@@ -414,6 +416,22 @@ class SmartLockStore:
                 "CREATE INDEX IF NOT EXISTS idx_lock_media_type_time ON lock_media(event_type, captured_at DESC)"
             )
 
+            # Idempotent LOCK-V2-P2 column migrations on lock_devices
+            existing_dev_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(lock_devices)").fetchall()
+            }
+            for col_name, col_type in (
+                ("wifi_rssi", "INTEGER"),
+                ("battery_peephole_pct", "INTEGER"),
+                ("lkset_mask", "INTEGER"),
+                ("ulkway_mask", "INTEGER"),
+                ("abilities_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("device_info_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ):
+                if col_name not in existing_dev_cols:
+                    conn.execute(f"ALTER TABLE lock_devices ADD COLUMN {col_name} {col_type}")
+
             # Ensure default kill-switch policy row exists (ALL OFF by default)
             conn.execute(
                 """
@@ -430,14 +448,62 @@ class SmartLockStore:
             _chmod_0600(Path(f"{self.db_path}{suffix}"))
 
     @staticmethod
-    def _device_row_to_dict(row: sqlite3.Row, *, include_vendor_did: bool = False) -> dict[str, Any]:
-        caps = {}
+    def _read_policy_on_conn(conn: sqlite3.Connection) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM lock_unlock_policy WHERE id = 1").fetchone()
+        if row is None:
+            return {"remote_unlock_enabled": False, "hardware_verified": False}
+        return {
+            "remote_unlock_enabled": bool(row["remote_unlock_enabled"]),
+            "hardware_verified": bool(row["hardware_verified"]),
+        }
+
+    @staticmethod
+    def _device_row_to_dict(
+        row: sqlite3.Row,
+        *,
+        include_vendor_did: bool = False,
+        policy: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        keys = set(row.keys())
+        caps: dict[str, Any] = {}
         raw_caps = row["capabilities_json"]
         if raw_caps:
             with contextlib.suppress(ValueError, TypeError):
                 parsed = json.loads(raw_caps)
                 if isinstance(parsed, dict):
                     caps = parsed
+
+        abilities: dict[str, Any] = {}
+        if "abilities_json" in keys and row["abilities_json"]:
+            with contextlib.suppress(ValueError, TypeError):
+                parsed_ab = json.loads(row["abilities_json"])
+                if isinstance(parsed_ab, dict):
+                    abilities = parsed_ab
+
+        device_info_meta: dict[str, Any] = {}
+        if "device_info_json" in keys and row["device_info_json"]:
+            with contextlib.suppress(ValueError, TypeError):
+                parsed_di = json.loads(row["device_info_json"])
+                if isinstance(parsed_di, dict):
+                    device_info_meta = parsed_di
+
+        lkset_mask = row["lkset_mask"] if "lkset_mask" in keys else None
+        ulkway_mask = row["ulkway_mask"] if "ulkway_mask" in keys else None
+        lkset_features = decode_lkset_features(lkset_mask)
+        supports_door_sensor = bool(
+            (lkset_mask is not None and lkset_mask >= 0 and ((int(lkset_mask) >> 14) & 1))
+            or any(str(k).upper() == "DOOR_SENSOR" for k in abilities)
+        )
+        control_mode, read_only = compute_control_mode(policy)
+        caps = {
+            **caps,
+            "executor_read_only": True,
+            "read_only": read_only,
+            "remote_unlock_enabled": not read_only,
+            "control_mode": control_mode,
+            "supports_door_sensor": supports_door_sensor,
+        }
+
         out: dict[str, Any] = {
             "device_id": row["device_id"],
             "group_name": row["group_name"],
@@ -453,7 +519,15 @@ class SmartLockStore:
             "lock_state_source": row["lock_state_source"],
             "door_state": row["door_state"],
             "battery_pct": row["battery_pct"],
+            "battery_peephole_pct": row["battery_peephole_pct"] if "battery_peephole_pct" in keys else None,
             "low_battery": None if row["low_battery"] is None else bool(row["low_battery"]),
+            "wifi_rssi": row["wifi_rssi"] if "wifi_rssi" in keys else None,
+            "lkset_mask": lkset_mask,
+            "ulkway_mask": ulkway_mask,
+            "lkset_features": lkset_features,
+            "supports_door_sensor": supports_door_sensor,
+            "abilities": abilities,
+            "device_info": device_info_meta,
             "capabilities": caps,
             "last_event_at": row["last_event_at"],
             "last_event_type": row["last_event_type"],
@@ -461,7 +535,9 @@ class SmartLockStore:
             "last_direction": row["last_direction"],
             "last_live_event_at": row["last_live_event_at"],
             "ws_connected": bool(row["ws_connected"]),
-            "read_only": True,
+            "read_only": read_only,
+            "control_mode": control_mode,
+            "executor_read_only": True,
             "updated_at": row["updated_at"],
         }
         if include_vendor_did:
@@ -593,7 +669,7 @@ class SmartLockStore:
         capabilities: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         now = iso_utc()
-        caps_json = json.dumps(capabilities or {"read_only": True}, ensure_ascii=False)
+        caps_json = json.dumps(capabilities or {"executor_read_only": True}, ensure_ascii=False)
         vf = None if verify_flag is None else int(bool(verify_flag))
         lb = None if low_battery is None else int(bool(low_battery))
         with self._lock, self._connect() as conn:
@@ -647,8 +723,65 @@ class SmartLockStore:
                 ),
             )
             conn.commit()
+            policy = self._read_policy_on_conn(conn)
             row = conn.execute("SELECT * FROM lock_devices WHERE device_id = ?", (device_id,)).fetchone()
-            return self._device_row_to_dict(row)
+            return self._device_row_to_dict(row, policy=policy)
+
+    def update_device_abilities(
+        self,
+        device_id: str,
+        *,
+        battery_pct: int | None = None,
+        low_battery: bool | None = None,
+        battery_peephole_pct: int | None = None,
+        wifi_rssi: int | None = None,
+        firmware_version: str = "",
+        model: str = "",
+        lkset_mask: int | None = None,
+        ulkway_mask: int | None = None,
+        abilities: dict[str, Any] | None = None,
+        device_info: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Persist read-only WS RPC ability/info fields cleanly without fabricating absent metrics."""
+        updates: list[str] = ["updated_at = ?"]
+        params: list[Any] = [iso_utc()]
+        if battery_pct is not None:
+            updates.append("battery_pct = ?")
+            params.append(int(battery_pct))
+        if low_battery is not None:
+            updates.append("low_battery = ?")
+            params.append(int(bool(low_battery)))
+        if battery_peephole_pct is not None:
+            updates.append("battery_peephole_pct = ?")
+            params.append(int(battery_peephole_pct))
+        if wifi_rssi is not None:
+            updates.append("wifi_rssi = ?")
+            params.append(int(wifi_rssi))
+        if firmware_version:
+            updates.append("firmware_version = ?")
+            params.append(str(firmware_version)[:64])
+        if model:
+            updates.append("model = ?")
+            params.append(str(model)[:64])
+        if lkset_mask is not None:
+            updates.append("lkset_mask = ?")
+            params.append(int(lkset_mask))
+        if ulkway_mask is not None:
+            updates.append("ulkway_mask = ?")
+            params.append(int(ulkway_mask))
+        if abilities:
+            updates.append("abilities_json = ?")
+            params.append(json.dumps(abilities, ensure_ascii=False))
+        if device_info:
+            updates.append("device_info_json = ?")
+            params.append(json.dumps(device_info, ensure_ascii=False))
+        params.append(device_id)
+        with self._lock, self._connect() as conn:
+            conn.execute(f"UPDATE lock_devices SET {', '.join(updates)} WHERE device_id = ?", params)
+            conn.commit()
+            policy = self._read_policy_on_conn(conn)
+            row = conn.execute("SELECT * FROM lock_devices WHERE device_id = ?", (device_id,)).fetchone()
+            return self._device_row_to_dict(row, policy=policy) if row is not None else None
 
     def update_device_state(
         self,
@@ -691,8 +824,9 @@ class SmartLockStore:
         with self._lock, self._connect() as conn:
             conn.execute(f"UPDATE lock_devices SET {', '.join(updates)} WHERE device_id = ?", params)
             conn.commit()
+            policy = self._read_policy_on_conn(conn)
             row = conn.execute("SELECT * FROM lock_devices WHERE device_id = ?", (device_id,)).fetchone()
-            return self._device_row_to_dict(row) if row is not None else None
+            return self._device_row_to_dict(row, policy=policy) if row is not None else None
 
     def set_all_ws_connected(self, connected: bool) -> None:
         with self._lock, self._connect() as conn:
@@ -704,18 +838,21 @@ class SmartLockStore:
 
     def list_devices(self, *, include_vendor_did: bool = False) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
+            policy = self._read_policy_on_conn(conn)
             rows = conn.execute("SELECT * FROM lock_devices ORDER BY name ASC, device_id ASC").fetchall()
-            return [self._device_row_to_dict(r, include_vendor_did=include_vendor_did) for r in rows]
+            return [self._device_row_to_dict(r, include_vendor_did=include_vendor_did, policy=policy) for r in rows]
 
     def get_device(self, device_id: str, *, include_vendor_did: bool = False) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
+            policy = self._read_policy_on_conn(conn)
             row = conn.execute("SELECT * FROM lock_devices WHERE device_id = ?", (device_id,)).fetchone()
-            return self._device_row_to_dict(row, include_vendor_did=include_vendor_did) if row is not None else None
+            return self._device_row_to_dict(row, include_vendor_did=include_vendor_did, policy=policy) if row is not None else None
 
     def get_device_by_vendor_did(self, vendor_did: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
+            policy = self._read_policy_on_conn(conn)
             row = conn.execute("SELECT * FROM lock_devices WHERE vendor_did = ?", (vendor_did,)).fetchone()
-            return self._device_row_to_dict(row, include_vendor_did=True) if row is not None else None
+            return self._device_row_to_dict(row, include_vendor_did=True, policy=policy) if row is not None else None
 
     def upsert_users(self, device_id: str, users: list[dict[str, Any]]) -> int:
         """Upsert lock users while preserving user-defined `local_nickname`."""

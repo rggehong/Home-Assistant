@@ -39,12 +39,15 @@ from app.smart_lock.models import (
     SmartLockNotFoundError,
     SmartLockRateLimitError,
     USER_TYPE_MAP,
+    compute_control_mode,
     extract_battery_info,
     extract_safe_capabilities,
     infer_connection_state,
     iso_utc,
     mask_phone,
     normalize_vendor_event,
+    parse_device_abilities,
+    parse_device_info,
     parse_iso_dt,
     scrub_text,
     stable_device_id,
@@ -223,6 +226,7 @@ class SmartLockService:
         self._latest_live_dt: dict[str, datetime] = {}
         self._latest_backfill_dt: dict[tuple[str, str], datetime] = {}
         self._startup_task: asyncio.Task[None] | None = None
+        self._ability_refresh_task: asyncio.Task[None] | None = None
         self._confirm_tasks: dict[str, asyncio.Task[None]] = {}
         self._media_retry_tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -291,6 +295,119 @@ class SmartLockService:
             emit("lock.ws", resource_id="lock", status="connected" if connected else "disconnected")
         except Exception as exc:
             logger.debug("realtime ws emit skipped: %s", type(exc).__name__)
+        if connected:
+            self._schedule_ability_refresh()
+
+    def _schedule_ability_refresh(self) -> None:
+        """Fire-and-forget bounded read-only WS RPC ability refresh upon WS connect."""
+        if self._ability_refresh_task is not None and not self._ability_refresh_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        async def _runner() -> None:
+            try:
+                await self.refresh_device_abilities()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("smart_lock ability refresh skipped: %s", type(exc).__name__)
+
+        self._ability_refresh_task = loop.create_task(_runner(), name="smart-lock-ability-refresh")
+
+    async def refresh_device_abilities(self, device_id: str | None = None) -> dict[str, Any]:
+        """Query read-only WS RPCs (GetDevicesAbility + GetDeviceInfo) and persist battery/RSSI/LKSET."""
+        if not self.ws_client.connected:
+            return {"ok": False, "skipped": True, "reason": "ws_disconnected", "updated": 0}
+
+        if device_id is not None:
+            one = self.store.get_device(device_id, include_vendor_did=True)
+            targets = [one] if one is not None else []
+        else:
+            targets = self.store.list_devices(include_vendor_did=True)
+
+        targets = [d for d in targets if str(d.get("vendor_did") or "").strip()]
+        if not targets:
+            return {"ok": True, "updated": 0}
+
+        vendor_dids = [str(d["vendor_did"]).strip() for d in targets]
+        secrets_tuple = self._vault_secrets()
+        raw_abilities = await self.ws_client.get_devices_ability(vendor_dids, timeout_s=6.0)
+
+        updated_count = 0
+        for dev in targets:
+            did_plat = str(dev["device_id"])
+            vdid = str(dev["vendor_did"]).strip()
+            row_secrets = (*secrets_tuple, vdid)
+
+            parsed_ab = parse_device_abilities(raw_abilities, vdid, extra_secrets=row_secrets) if raw_abilities else {}
+            raw_info = await self.ws_client.get_device_info(vdid, timeout_s=6.0)
+            parsed_info = parse_device_info(raw_info, extra_secrets=row_secrets) if raw_info else {}
+
+            battery_pct = parsed_ab.get("battery_pct")
+            low_battery = (battery_pct <= 20) if battery_pct is not None else None
+            battery_peephole_pct = parsed_ab.get("battery_peephole_pct")
+            wifi_rssi = parsed_ab.get("wifi_rssi")
+            lkset_mask = parsed_ab.get("lkset_mask")
+            ulkway_mask = parsed_ab.get("ulkway_mask")
+            sanitized_ab = parsed_ab.get("sanitized_abilities") or {}
+            firmware_version = str(parsed_info.get("firmware_version") or "")
+            model = str(parsed_info.get("model") or "")
+            sanitized_info = parsed_info.get("sanitized_info") or {}
+
+            if not any(
+                x is not None and x != "" and x != {}
+                for x in (
+                    battery_pct,
+                    battery_peephole_pct,
+                    wifi_rssi,
+                    lkset_mask,
+                    ulkway_mask,
+                    sanitized_ab,
+                    firmware_version,
+                    model,
+                    sanitized_info,
+                )
+            ):
+                continue
+
+            prev_low_battery = dev.get("low_battery") is True
+            updated_dev = self.store.update_device_abilities(
+                did_plat,
+                battery_pct=battery_pct,
+                low_battery=low_battery,
+                battery_peephole_pct=battery_peephole_pct,
+                wifi_rssi=wifi_rssi,
+                firmware_version=firmware_version,
+                model=model,
+                lkset_mask=lkset_mask,
+                ulkway_mask=ulkway_mask,
+                abilities=sanitized_ab if sanitized_ab else None,
+                device_info=sanitized_info if sanitized_info else None,
+            )
+            if updated_dev is not None:
+                updated_count += 1
+                if battery_pct is not None and battery_pct <= 20 and not prev_low_battery:
+                    await self.bus.publish(
+                        DomainEvent(
+                            event_type="lock.battery_low",
+                            device_id=did_plat,
+                            payload={
+                                "device_id": did_plat,
+                                "device_name": updated_dev.get("name") or "智能门锁",
+                                "normalized_type": "alarm_low_battery",
+                                "battery_pct": battery_pct,
+                                "battery_peephole_pct": battery_peephole_pct,
+                                "is_backfill": False,
+                            },
+                            source="smart_lock_ws",
+                            occurred_at=iso_utc(),
+                        )
+                    )
+
+        return {"ok": True, "updated": updated_count}
 
     async def start(self) -> None:
         """Invalidate pre-restart calls, then start background sync + persistent WS listener."""
@@ -332,6 +449,11 @@ class SmartLockService:
                 with contextlib.suppress(asyncio.CancelledError):
                     await ctask
         self._confirm_tasks.clear()
+        if self._ability_refresh_task is not None and not self._ability_refresh_task.done():
+            self._ability_refresh_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._ability_refresh_task
+        self._ability_refresh_task = None
         if self._startup_task is not None and not self._startup_task.done():
             self._startup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -851,6 +973,12 @@ class SmartLockService:
                                         ev_obj.normalized_type,
                                         code,
                                     )
+
+            if source == "manual" and self.ws_client.connected:
+                try:
+                    await self.refresh_device_abilities()
+                except Exception as exc:
+                    logger.debug("manual sync ability refresh skipped: %s", type(exc).__name__)
 
             self._last_sync_at = iso_utc()
             self._last_sync_error = ""
@@ -2228,9 +2356,12 @@ class SmartLockService:
         saved = self._vault.load()
         devices = self.list_devices()
         policy = self.store.get_unlock_policy()
+        control_mode, read_only = compute_control_mode(policy)
         return {
             "ok": True,
-            "read_only": not (policy["remote_unlock_enabled"] and policy["hardware_verified"]),
+            "read_only": read_only,
+            "control_mode": control_mode,
+            "executor_read_only": True,
             "authorized": self.is_authorized(),
             "masked_phone": mask_phone(saved.get("identifier")) if saved else "",
             "device_count": len(devices),

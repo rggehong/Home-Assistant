@@ -324,6 +324,8 @@
     }
 
     var snapUrl = String(obj.snapshot_url || obj.image_url || "").trim();
+    var thumbUrl = String(obj.thumb_url || "").trim();
+    var fetchStatus = String(obj.snapshot_fetch_status || obj.media_fetch_status || "").trim().toLowerCase();
     var rawState = String(obj.state || obj.status || "ringing").toLowerCase();
     var stepupMethods = Array.isArray(obj.stepup_methods)
       ? obj.stepup_methods.map(function (m) { return String(m).toLowerCase(); })
@@ -333,6 +335,7 @@
     var reason = String(obj.remote_unlock_reason || raw.remote_unlock_reason || "请在优智云家 App 中接听并远程开锁").trim();
     var requiresPin = obj.requires_vendor_pin === true || raw.requires_vendor_pin === true;
     var unlockNonce = String(obj.unlock_nonce || raw.unlock_nonce || "").trim();
+    var snapReady = Boolean(snapUrl) && fetchStatus !== "pending" && fetchStatus !== "failed";
 
     return {
       call_id: callId,
@@ -344,8 +347,10 @@
       started_at: obj.started_at || obj.triggered_at || obj.created_at || null,
       expires_at: obj.expires_at || new Date(expiresAtMs).toISOString(),
       expires_at_ms: expiresAtMs,
-      has_snapshot: Boolean(obj.has_snapshot || snapUrl),
-      snapshot_url: snapUrl,
+      has_snapshot: snapReady,
+      snapshot_url: snapReady ? snapUrl : "",
+      thumb_url: snapReady ? (thumbUrl || snapUrl) : "",
+      snapshot_fetch_status: fetchStatus || (snapReady ? "ready" : "pending"),
       snapshot_captured_at: obj.snapshot_captured_at || obj.captured_at || obj.triggered_at || obj.started_at || null,
       snapshot_source: obj.snapshot_source || obj.media_source || obj.source_type || "",
       snapshot_source_label: obj.snapshot_source_label || "",
@@ -1167,12 +1172,26 @@
               "</button>"
             : "") +
         "</div>";
+    } else if (call.snapshot_fetch_status === "failed") {
+      stageHtml =
+        '<div class="lk-call-stage">' +
+          '<div class="lk-call-placeholder">' +
+            '<span class="lk-call-placeholder-ico">' + svg("warn", 24) + "</span>" +
+            "<p>暂时无法获取本次访客抓拍，请前往优智云家 App 查看</p>" +
+            (!resolved
+              ? '<button type="button" class="lk-call-refresh-btn" data-lk-call-act="refresh-snapshot"' +
+                  (state.busyRefreshSnap ? " disabled" : "") + ">" +
+                  svg("refresh", 14) + "<span>" + (state.busyRefreshSnap ? "正在获取…" : "刷新抓拍") + "</span>" +
+                "</button>"
+              : "") +
+          "</div>" +
+        "</div>";
     } else {
       stageHtml =
         '<div class="lk-call-stage">' +
           '<div class="lk-call-placeholder">' +
             '<span class="lk-call-placeholder-ico">' + svg("peephole", 24) + "</span>" +
-            "<p>正在获取猫眼抓拍（如需实时视频/对讲请打开优智云家 App）</p>" +
+            "<p>正在获取访客抓拍画面，请稍候...</p>" +
             (!resolved
               ? '<button type="button" class="lk-call-refresh-btn" data-lk-call-act="refresh-snapshot"' +
                   (state.busyRefreshSnap ? " disabled" : "") + ">" +
@@ -1418,6 +1437,9 @@
     if (!portal) return false;
 
     renderPortal();
+    if (state.unlockModalEl && state.unlockPhase === "confirming") {
+      renderUnlockModal();
+    }
     setBodyLock(true);
     if (isNewOpen) {
       syncBackStack(BACKSTACK_CALL_KEY, true, function () {
@@ -1537,7 +1559,8 @@
     }
 
     if (etype === "lock.media_ready" || etype === "lock.snapshot_ready") {
-      if (state.activeCall && !state.resolvedNotice) {
+      var mediaCallId = String(payload.call_id || "").trim();
+      if (state.activeCall && !state.resolvedNotice && (!mediaCallId || mediaCallId === state.activeCall.call_id)) {
         refreshActiveCall({ forceShow: false, bustImage: true });
       }
     }

@@ -201,6 +201,11 @@
       eventTitle = isKeyframe ? "猫眼关键帧" : "门前访客抓拍";
     }
 
+    var actorRaw = String(raw.actor_name || raw.user_display_name || "").trim();
+    var actorName = (actorRaw && actorRaw.toLowerCase() !== "doorbell" && actorRaw.toLowerCase() !== "system")
+      ? sanitizeDisplayName(actorRaw, raw.auth_method, raw.user_slot_id)
+      : "";
+
     return {
       media_id: mediaId,
       device_id: String(raw.device_id || "").trim(),
@@ -208,28 +213,68 @@
       thumb_url: String(raw.thumb_url || url).trim(),
       captured_at: raw.captured_at || raw.event_created_at || raw.created_at || null,
       event_title: eventTitle,
+      actor_name: actorName,
       source_badge: sourceBadge,
       is_keyframe: isKeyframe,
       rotation: raw.rotation != null ? normalizeRotation(raw.rotation) : (raw.rotation_deg != null ? normalizeRotation(raw.rotation_deg) : null),
     };
   }
 
-  function renderMediaCardHtml(item, idx, globalRotation) {
+  function formatLocalYmd(dateObj) {
+    var pad = function (n) { return String(n).padStart(2, "0"); };
+    return dateObj.getFullYear() + "-" + pad(dateObj.getMonth() + 1) + "-" + pad(dateObj.getDate());
+  }
+
+  function computeDateRange(preset) {
+    if (!preset || preset === "all") return { date_from: "", date_to: "" };
+    var now = new Date();
+    var toStr = formatLocalYmd(now);
+    if (preset === "today") return { date_from: toStr, date_to: toStr };
+    var from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (preset === "7d") from.setDate(from.getDate() - 6);
+    else if (preset === "30d") from.setDate(from.getDate() - 29);
+    else return { date_from: "", date_to: "" };
+    return { date_from: formatLocalYmd(from), date_to: toStr };
+  }
+
+  function renderMediaCardHtml(item, idx, globalRotation, scopeAttr) {
     var rot = item.rotation != null ? item.rotation : normalizeRotation(globalRotation);
     var rotCls = rot ? (" is-rot-" + rot) : "";
     var badgeCls = "lk-media-src-badge" + (item.is_keyframe ? " is-keyframe" : "");
+    var attr = scopeAttr || "data-lk-media-idx";
     return (
-      '<button type="button" class="lk-media-card" data-lk-media-idx="' + idx + '" aria-label="查看抓拍：' + esc(item.event_title) + '">' +
+      '<button type="button" class="lk-media-card" ' + attr + '="' + idx + '" aria-label="查看抓拍：' + esc(item.event_title) + '">' +
         '<div class="lk-media-thumb">' +
           '<img class="' + rotCls.trim() + '" src="' + esc(item.thumb_url || item.url) + '" loading="lazy" alt="' + esc(item.event_title) + '">' +
           '<span class="' + badgeCls + '">' + esc(item.source_badge) + "</span>" +
         "</div>" +
         '<div class="lk-media-meta">' +
           '<span class="lk-media-title">' + esc(item.event_title) + "</span>" +
+          (item.actor_name ? '<span class="lk-media-actor">' + esc(item.actor_name) + "</span>" : "") +
           '<span class="lk-media-time">' + esc(formatCaptureStamp(item.captured_at)) + "</span>" +
         "</div>" +
       "</button>"
     );
+  }
+
+  function describeControlMode(statusObj, policyObj) {
+    var mode = statusObj && typeof statusObj.control_mode === "string"
+      ? statusObj.control_mode.trim().toLowerCase()
+      : "";
+    var pol = policyObj || (statusObj && statusObj.unlock_policy ? normalizePolicySummary(statusObj.unlock_policy) : null);
+    var ready = Boolean(
+      mode === "doorbell_unlock_ready" ||
+      mode === "remote_unlock_ready" ||
+      (pol && pol.masterEnabled && pol.hwVerified) ||
+      (statusObj && statusObj.read_only === false)
+    );
+    return {
+      ready: ready,
+      summary: ready
+        ? "门铃授权开锁已就绪（需二次验证）"
+        : "当前为状态监控模式（可在 PC 后台开启门铃远程开锁）",
+      shortLabel: ready ? "门铃授权开锁 · 抓拍代理" : "状态监控 · 抓拍代理",
+    };
   }
 
   function isActiveCallUsable(call) {
@@ -428,7 +473,7 @@
       media: [],
       mediaSettings: {
         rotation: 0,
-        retention_days: 14,
+        retention_days: 7,
         rotationKey: "rotation",
       },
       policy: null,
@@ -439,6 +484,8 @@
       meLoaded: typeof o.canManage === "boolean",
       loadSeq: 0,
       snapshotsSheetHandle: null,
+      snapshotsSheetReload: null,
+      lbList: null,
       lbIndex: -1,
       lbScale: 1,
       lbTx: 0,
@@ -635,6 +682,9 @@
         state.loading = false;
         syncManageFlagFromStatus(st);
         applyMediaSettingsFromObj(st);
+        if (st && st.unlock_policy && !state.policy) {
+          state.policy = normalizePolicySummary(st.unlock_policy);
+        }
         state.activeCall = extractActiveCallFromRes(st);
         notifyStatus();
 
@@ -691,14 +741,15 @@
       }
     }
 
-    // --- Bottom Sheet: Controlled Read-Only Account Authorization ---
+    // --- Bottom Sheet: Controlled Account Authorization ---
     function openAuthSheet() {
       var busy = false;
+      var modeInfo = describeControlMode(state.status, state.policy);
       var bodyHtml =
         '<form class="lk-sheet-form" data-lk-auth-form="1">' +
           '<p class="lk-sheet-hint">' +
             "建议使用原厂「优智云家」App 分享出来的<strong>独立家庭共享子账号</strong>进行授权，" +
-            "避免影响主手机登录态。当前接入为 <strong>100% 只读模式</strong>（无远程开锁写接口），" +
+            "避免影响主手机登录态。" + esc(modeInfo.summary) + "，" +
             "凭据通过本机 0600 权限 Fernet 加密保存。" +
           "</p>" +
           '<label class="lk-field">' +
@@ -709,13 +760,13 @@
             "<span>登录密码</span>" +
             '<input id="lkPwdInput" name="password" type="password" maxlength="128" placeholder="请输入共享子账号密码" autocomplete="current-password" required>' +
           "</label>" +
-          '<button type="submit" class="lk-btn-primary" data-lk-auth-submit="1">确认只读绑定并同步</button>' +
+          '<button type="submit" class="lk-btn-primary" data-lk-auth-submit="1">确认绑定并同步</button>' +
         "</form>";
 
       openSheet({
         id: "lock-auth",
         title: "绑定优智云家账号",
-        subtitle: "仅读取状态与事件 · 本地 0600 加密",
+        subtitle: "状态监控与安全授权 · 本地 0600 加密",
         content: bodyHtml,
         onMount: function (sheetEl, sh) {
           var form = sheetEl.querySelector("[data-lk-auth-form]");
@@ -750,7 +801,7 @@
               busy = false;
               if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.textContent = "确认只读绑定并同步";
+                submitBtn.textContent = "确认绑定并同步";
               }
             }
           });
@@ -936,11 +987,16 @@
     }
 
     // --- Top-Layer Immersive Snapshot Lightbox (#lkLightboxPortal on document.body) ---
+    function activeLightboxList() {
+      return Array.isArray(state.lbList) ? state.lbList : state.media;
+    }
+
     function closeLightbox() {
       closeConfirmModal();
       var bs = backStack();
       if (bs) bs.remove("lk:lightbox");
       state.lbIndex = -1;
+      state.lbList = null;
       state.lbScale = 1;
       state.lbTx = 0;
       state.lbTy = 0;
@@ -961,7 +1017,8 @@
       if (!state.lbPortalEl) return;
       var img = state.lbPortalEl.querySelector(".lk-lb-img");
       if (!img) return;
-      var item = state.media[state.lbIndex];
+      var list = activeLightboxList();
+      var item = list[state.lbIndex];
       var rot = item && item.rotation != null ? item.rotation : state.mediaSettings.rotation;
       img.style.transform =
         "translate3d(" + state.lbTx.toFixed(1) + "px, " + state.lbTy.toFixed(1) + "px, 0) " +
@@ -1000,12 +1057,13 @@
 
     function renderLightbox() {
       if (!hasDom()) return;
-      if (!state.media.length || state.lbIndex < 0 || state.lbIndex >= state.media.length) {
+      var list = activeLightboxList();
+      if (!list.length || state.lbIndex < 0 || state.lbIndex >= list.length) {
         closeLightbox();
         return;
       }
-      var item = state.media[state.lbIndex];
-      var total = state.media.length;
+      var item = list[state.lbIndex];
+      var total = list.length;
       var canPrev = state.lbIndex > 0;
       var canNext = state.lbIndex < total - 1;
 
@@ -1027,6 +1085,10 @@
       state.lbTx = 0;
       state.lbTy = 0;
 
+      var subLine = item.actor_name
+        ? (item.actor_name + " · " + formatFullDateTime(item.captured_at))
+        : formatFullDateTime(item.captured_at);
+
       state.lbPortalEl.innerHTML =
         '<header class="lk-lb-topbar">' +
           '<button type="button" class="lk-lb-back" data-lk-lb-act="close" aria-label="返回">' +
@@ -1034,7 +1096,7 @@
           "</button>" +
           '<div class="lk-lb-meta">' +
             "<strong>" + esc(item.event_title) + "</strong>" +
-            "<small>" + esc(formatFullDateTime(item.captured_at)) + "</small>" +
+            "<small>" + esc(subLine) + "</small>" +
           "</div>" +
           '<span class="lk-lb-badge">' + esc(item.source_badge) + "</span>" +
         "</header>" +
@@ -1065,13 +1127,14 @@
       var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-lb-act]") : null;
       if (!btn || btn.disabled) return;
       var act = btn.dataset.lkLbAct;
-      var item = state.media[state.lbIndex];
+      var list = activeLightboxList();
+      var item = list[state.lbIndex];
       if (act === "close") {
         closeLightbox();
       } else if (act === "prev" && state.lbIndex > 0) {
         state.lbIndex -= 1;
         renderLightbox();
-      } else if (act === "next" && state.lbIndex < state.media.length - 1) {
+      } else if (act === "next" && state.lbIndex < list.length - 1) {
         state.lbIndex += 1;
         renderLightbox();
       } else if (act === "save" && item) {
@@ -1088,17 +1151,19 @@
                 headers: headers(true),
               });
               state.media = state.media.filter(function (m) { return m.media_id !== item.media_id; });
+              if (Array.isArray(state.lbList)) {
+                state.lbList = state.lbList.filter(function (m) { return m.media_id !== item.media_id; });
+              }
               showToast("已删除抓拍");
-              if (!state.media.length) {
+              var nextList = activeLightboxList();
+              if (!nextList.length) {
                 closeLightbox();
               } else {
-                state.lbIndex = Math.min(state.lbIndex, state.media.length - 1);
+                state.lbIndex = Math.min(state.lbIndex, nextList.length - 1);
                 renderLightbox();
               }
               render();
-              if (state.snapshotsSheetHandle) {
-                refreshSnapshotsSheetBody();
-              }
+              refreshSnapshotsSheetBody();
             } catch (err) {
               showToast(errText(err, "删除抓拍失败"));
             }
@@ -1216,8 +1281,9 @@
           if (isDragging) {
             isDragging = false;
             if (state.lbScale <= 1.05 && ev.changedTouches && ev.changedTouches.length === 1) {
+              var list = activeLightboxList();
               var deltaX = ev.changedTouches[0].clientX - swipeStartX;
-              if (deltaX <= -54 && state.lbIndex < state.media.length - 1) {
+              if (deltaX <= -54 && state.lbIndex < list.length - 1) {
                 state.lbIndex += 1;
                 renderLightbox();
               } else if (deltaX >= 54 && state.lbIndex > 0) {
@@ -1230,22 +1296,25 @@
       }
     }
 
-    function openLightbox(index) {
-      if (!hasDom() || !state.media.length) return;
-      state.lbIndex = Math.max(0, Math.min(Number(index) || 0, state.media.length - 1));
+    function openLightbox(index, customList) {
+      var list = Array.isArray(customList) ? customList : state.media;
+      if (!hasDom() || !list.length) return;
+      state.lbList = Array.isArray(customList) ? customList : null;
+      state.lbIndex = Math.max(0, Math.min(Number(index) || 0, list.length - 1));
       var bs = backStack();
       if (bs) bs.push("lk:lightbox", function () { closeLightbox(); });
       document.body.classList.add("lk-lb-open");
       if (!state.lbKeyHandler) {
         state.lbKeyHandler = function (ev) {
           if (state.confirmEl) return;
+          var curList = activeLightboxList();
           if (ev.key === "Escape") {
             ev.preventDefault();
             closeLightbox();
           } else if (ev.key === "ArrowLeft" && state.lbIndex > 0) {
             state.lbIndex -= 1;
             renderLightbox();
-          } else if (ev.key === "ArrowRight" && state.lbIndex < state.media.length - 1) {
+          } else if (ev.key === "ArrowRight" && state.lbIndex < curList.length - 1) {
             state.lbIndex += 1;
             renderLightbox();
           }
@@ -1255,69 +1324,143 @@
       renderLightbox();
     }
 
-    // --- Bottom Sheet: Visitor Snapshots Gallery (LOCK-P4 Real Media) ---
-    function buildSnapshotsSheetBody(loadingList) {
-      var note =
-        '<div class="lk-native-tip">' +
-          svg("phone", 15) +
-          "<span>每张抓拍均标注实际拍摄时间与来源；如需实时视频或双向语音对讲，请在「优智云家」App 中查看。</span>" +
-        "</div>";
-      if (!state.media.length) {
-        return note + '<div class="lk-empty">' + (loadingList ? "正在加载访客抓拍…" : "暂无可展示的门锁访客抓拍") + "</div>";
-      }
-      var cards = state.media.map(function (item, idx) {
-        return renderMediaCardHtml(item, idx, state.mediaSettings.rotation);
-      }).join("");
-      return note + '<div class="lk-media-grid">' + cards + "</div>";
-    }
-
+    // --- Bottom Sheet: Visitor Snapshots Gallery (LOCK-V2 Filterable Media) ---
     function refreshSnapshotsSheetBody() {
-      if (state.snapshotsSheetHandle) {
-        state.snapshotsSheetHandle.setContent(buildSnapshotsSheetBody(false));
+      if (typeof state.snapshotsSheetReload === "function") {
+        state.snapshotsSheetReload();
       }
     }
 
     function openSnapshotsSheet() {
       var dev = currentDevice();
       if (!dev) return;
-      var loadingList = state.media.length === 0;
+
+      var eventType = "";
+      var datePreset = "all";
+      var sheetItems = state.media.slice();
+      var loadingList = true;
+      var reqSeq = 0;
+
+      var eventFilters = [
+        { id: "", label: "全部" },
+        { id: "doorbell_ring", label: "门铃呼叫" },
+        { id: "active_monitor", label: "主动猫眼" },
+        { id: "human_wandering", label: "门口徘徊" },
+        { id: "alarm", label: "异常告警" },
+      ];
+      var dateFilters = [
+        { id: "all", label: "全部" },
+        { id: "today", label: "今天" },
+        { id: "7d", label: "近7天" },
+        { id: "30d", label: "近30天" },
+      ];
+
+      function renderBody() {
+        var note =
+          '<div class="lk-native-tip">' +
+            svg("phone", 15) +
+            "<span>每张抓拍均标注实际拍摄时间与来源；如需实时视频或双向语音对讲，请在「优智云家」App 中查看。</span>" +
+          "</div>";
+
+        var evChips = eventFilters.map(function (f) {
+          return (
+            '<button type="button" class="lk-chip' + (eventType === f.id ? " is-active" : "") +
+            '" data-lk-snap-ev="' + esc(f.id) + '">' + esc(f.label) + "</button>"
+          );
+        }).join("");
+
+        var dtChips = dateFilters.map(function (d) {
+          return (
+            '<button type="button" class="lk-chip' + (datePreset === d.id ? " is-active" : "") +
+            '" data-lk-snap-dt="' + esc(d.id) + '">' + esc(d.label) + "</button>"
+          );
+        }).join("");
+
+        var filterControls =
+          '<div class="lk-snap-filters">' +
+            '<div class="lk-filter-bar" role="tablist" aria-label="按事件类型筛选抓拍">' + evChips + "</div>" +
+            '<div class="lk-filter-bar" role="tablist" aria-label="按日期范围筛选抓拍">' + dtChips + "</div>" +
+          "</div>";
+
+        if (!sheetItems.length) {
+          return (
+            note +
+            filterControls +
+            '<div class="lk-empty">' + (loadingList ? "正在加载访客抓拍…" : "当前筛选条件下暂无访客抓拍") + "</div>"
+          );
+        }
+        var cards = sheetItems.map(function (item, idx) {
+          return renderMediaCardHtml(item, idx, state.mediaSettings.rotation, "data-lk-sheet-media-idx");
+        }).join("");
+        return note + filterControls + '<div class="lk-media-grid">' + cards + "</div>";
+      }
+
+      function fetchFiltered() {
+        var mySeq = ++reqSeq;
+        loadingList = true;
+        if (state.snapshotsSheetHandle === sh) sh.setContent(renderBody());
+
+        var params = ["limit=48", "device_id=" + encodeURIComponent(dev.device_id)];
+        if (eventType) params.push("event_type=" + encodeURIComponent(eventType));
+        var range = computeDateRange(datePreset);
+        if (range.date_from) params.push("date_from=" + encodeURIComponent(range.date_from));
+        if (range.date_to) params.push("date_to=" + encodeURIComponent(range.date_to));
+
+        api("/api/lock/media?" + params.join("&"), { headers: headers() })
+          .then(function (res) {
+            if (mySeq !== reqSeq) return;
+            if (res && typeof res === "object") {
+              var rawItems = Array.isArray(res.items) ? res.items : (Array.isArray(res.media) ? res.media : []);
+              sheetItems = rawItems.map(normalizeMediaItem).filter(Boolean);
+              applyMediaSettingsFromObj(res);
+              if (!eventType && datePreset === "all") {
+                state.media = sheetItems.slice();
+                render();
+              }
+            }
+            loadingList = false;
+            if (state.snapshotsSheetHandle === sh) sh.setContent(renderBody());
+          })
+          .catch(function () {
+            if (mySeq !== reqSeq) return;
+            loadingList = false;
+            if (state.snapshotsSheetHandle === sh) sh.setContent(renderBody());
+          });
+      }
 
       var sh = openSheet({
         id: "lock-snapshots",
         title: "访客抓拍",
         subtitle: "点击图片可全屏缩放查看、保存或管理",
-        content: buildSnapshotsSheetBody(loadingList),
+        content: renderBody(),
         onMount: function (sheetEl) {
           sheetEl.addEventListener("click", function (ev) {
-            var card = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-media-idx]") : null;
+            var evBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-snap-ev]") : null;
+            if (evBtn) {
+              eventType = evBtn.dataset.lkSnapEv || "";
+              fetchFiltered();
+              return;
+            }
+            var dtBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-snap-dt]") : null;
+            if (dtBtn) {
+              datePreset = dtBtn.dataset.lkSnapDt || "all";
+              fetchFiltered();
+              return;
+            }
+            var card = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-sheet-media-idx]") : null;
             if (!card) return;
-            openLightbox(Number(card.dataset.lkMediaIdx));
+            openLightbox(Number(card.dataset.lkSheetMediaIdx), sheetItems);
           });
         },
         onClose: function () {
           state.snapshotsSheetHandle = null;
+          state.snapshotsSheetReload = null;
         },
       });
       if (!sh) return;
       state.snapshotsSheetHandle = sh;
-
-      api("/api/lock/media?limit=24&device_id=" + encodeURIComponent(dev.device_id), {
-        headers: headers(),
-      }).then(function (res) {
-        if (res && typeof res === "object") {
-          var rawItems = Array.isArray(res.items) ? res.items : (Array.isArray(res.media) ? res.media : []);
-          state.media = rawItems.map(normalizeMediaItem).filter(Boolean);
-          applyMediaSettingsFromObj(res);
-          render();
-        }
-        if (state.snapshotsSheetHandle === sh) {
-          sh.setContent(buildSnapshotsSheetBody(false));
-        }
-      }).catch(function () {
-        if (state.snapshotsSheetHandle === sh) {
-          sh.setContent(buildSnapshotsSheetBody(false));
-        }
-      });
+      state.snapshotsSheetReload = fetchFiltered;
+      fetchFiltered();
     }
 
     // --- Bottom Sheet: Household Members & Inline Local Nickname Editor ---
@@ -1532,11 +1675,18 @@
         { val: 180, label: "180°" },
         { val: 270, label: "270°" },
       ];
-      var retentions = [
-        { val: 7, label: "7 天" },
-        { val: 14, label: "14 天" },
-        { val: 30, label: "30 天" },
-      ];
+      function buildRetentionOptions() {
+        var optsList = [
+          { val: 0, label: "关闭本地保存（仅按需）" },
+          { val: 7, label: "7 天（默认）" },
+          { val: 15, label: "15 天" },
+          { val: 30, label: "30 天" },
+        ];
+        if (state.mediaSettings.retention_days === 14) {
+          optsList.splice(2, 0, { val: 14, label: "14 天" });
+        }
+        return optsList;
+      }
 
       function canRegisterPasskey() {
         if (global.LockWebAuthnHelper && typeof global.LockWebAuthnHelper.isSupported === "function") {
@@ -1633,8 +1783,8 @@
             "</div>" +
             '<div class="lk-seg-group">' +
               '<span class="lk-seg-label">抓拍保留时长</span>' +
-              '<div class="lk-seg-row is-3" role="group" aria-label="抓拍保留时长">' +
-                retentions.map(function (rt) {
+              '<div class="lk-seg-row is-2" role="group" aria-label="抓拍保留时长">' +
+                buildRetentionOptions().map(function (rt) {
                   var active = state.mediaSettings.retention_days === rt.val;
                   return (
                     '<button type="button" class="lk-seg-btn' + (active ? " is-active" : "") +
@@ -1649,13 +1799,18 @@
               : "") +
           "</div>";
 
+        var modeInfo = describeControlMode(st, pol);
+        var hasWifi = dev && typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi);
+        var hasPeepBatt = dev && typeof dev.battery_peephole_pct === "number" && Number.isFinite(dev.battery_peephole_pct);
         var metaRows = dev
           ? '<div class="lk-kv-list">' +
               '<div class="lk-kv-row"><span>绑定账号</span><strong>' + esc(st.masked_phone || "已绑定") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>接入模式</span><strong>' + (pol && pol.effectiveAllowed ? "门铃授权开锁 · 抓拍代理" : "只读状态 · 事件抓拍代理") + "</strong></div>" +
+              '<div class="lk-kv-row"><span>运行模式</span><strong>' + esc(modeInfo.shortLabel) + "</strong></div>" +
               '<div class="lk-kv-row"><span>设备型号</span><strong>' + esc(dev.model || "星月神智能门锁") + "</strong></div>" +
               '<div class="lk-kv-row"><span>产品标识 (PK)</span><strong>' + esc(dev.product_key || dev.pk || "—") + "</strong></div>" +
               '<div class="lk-kv-row"><span>固件版本</span><strong>' + esc(dev.firmware_version || "未上报") + "</strong></div>" +
+              (hasWifi ? '<div class="lk-kv-row"><span>Wi-Fi 信号</span><strong>' + esc("Wi-Fi " + Math.round(dev.wifi_rssi) + " dBm") + "</strong></div>" : "") +
+              (hasPeepBatt ? '<div class="lk-kv-row"><span>猫眼电量</span><strong>' + esc(Math.round(dev.battery_peephole_pct) + "%") + "</strong></div>" : "") +
             "</div>"
           : "";
 
@@ -1853,15 +2008,16 @@
 
     // --- Main View Render ---
     function renderOnboarding() {
+      var modeInfo = describeControlMode(state.status, state.policy);
       return (
         '<div class="lk-root">' +
           '<section class="lk-card lk-onboard-card" aria-label="绑定智能门锁">' +
             '<div class="lk-onboard-emblem">' + svg("shield", 30) + "</div>" +
             '<h3 class="lk-onboard-title">接入入户门智能门锁</h3>' +
-            '<p class="lk-onboard-desc">实时查看开关锁动态、家庭成员归家记录、门铃呼叫与猫眼事件摘要。</p>' +
+            '<p class="lk-onboard-desc">实时查看开关锁动态、家庭成员归家记录、访客抓拍与门铃呼叫提醒。</p>' +
             '<div class="lk-onboard-points">' +
               '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>推荐使用独立共享子账号：</strong>在原厂「优智云家」App 共享家庭成员账号登录，互不挤占主手机会话。</span></div>' +
-              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>100% 只读接入：</strong>本阶段仅读取状态与实时事件，不触发任何远程开锁或门锁配置写入。</span></div>' +
+              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>安全可控接入：</strong>' + esc(modeInfo.summary) + "。</span></div>" +
               '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>本机 0600 加密保管：</strong>账号凭据仅以 Fernet 加密存储于本机受限文件，随时可一键撤销。</span></div>' +
             "</div>" +
             '<button type="button" class="lk-btn-primary" data-lk-act="open-auth">绑定优智云家账号</button>' +
@@ -1928,15 +2084,33 @@
       else if (doorKey === "open") doorLabel = "未关闭";
       else if (caps.support_door_sensor === true || caps.door_sensor === true) doorLabel = "未知";
 
-      // Honest battery telemetry
+      // Honest battery telemetry (lock body + optional peephole battery, never fabricated)
       var hasBatt = typeof dev.battery_pct === "number" && Number.isFinite(dev.battery_pct);
       var battVal = hasBatt ? Math.round(dev.battery_pct) : null;
-      var lowBatt = dev.low_battery === true || (battVal !== null && battVal <= 20);
-      var critBatt = battVal !== null && battVal <= 10;
-      var battLabel = hasBatt ? (battVal + "%") : (dev.low_battery === true ? "电量偏低" : "未上报");
+      var hasPeepBatt = typeof dev.battery_peephole_pct === "number" && Number.isFinite(dev.battery_peephole_pct);
+      var peepBattVal = hasPeepBatt ? Math.round(dev.battery_peephole_pct) : null;
+      var lowBatt = dev.low_battery === true || (battVal !== null && battVal <= 20) || (peepBattVal !== null && peepBattVal <= 20);
+      var critBatt = (battVal !== null && battVal <= 10) || (peepBattVal !== null && peepBattVal <= 10);
+      var battLabel = "未上报";
+      if (battVal !== null && peepBattVal !== null) {
+        battLabel = "锁体 " + battVal + "% · 猫眼 " + peepBattVal + "%";
+      } else if (battVal !== null) {
+        battLabel = battVal + "%";
+      } else if (peepBattVal !== null) {
+        battLabel = "猫眼 " + peepBattVal + "%";
+      } else if (dev.low_battery === true) {
+        battLabel = "电量偏低";
+      }
       var battCellCls = "lk-meta-cell" + (critBatt ? " is-danger" : (lowBatt ? " is-warn" : ""));
 
+      // Real Wi-Fi RSSI (only shown when non-null)
+      var hasWifiRssi = typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi);
+      var wifiRssiPill = hasWifiRssi
+        ? '<span class="lk-pill">Wi-Fi ' + esc(Math.round(dev.wifi_rssi)) + " dBm</span>"
+        : "";
+
       var syncStamp = formatShortClock(st.last_sync_at || dev.updated_at);
+      var modeInfo = describeControlMode(st, state.policy);
 
       // Multi-lock switcher (only when >1 device)
       var switcherHtml = devices.length > 1
@@ -2025,6 +2199,7 @@
               '<div class="lk-head-pills">' +
                 '<span class="lk-pill ' + connMeta.cls + '"><i class="lk-pill-dot" aria-hidden="true"></i>' + esc(connMeta.label) + "</span>" +
                 '<span class="lk-pill ' + (wsConnected ? "is-brand" : "") + '">' + (wsConnected ? "实时监听中" : "通道重连中") + "</span>" +
+                wifiRssiPill +
               "</div>" +
               '<button type="button" class="lk-more-btn" data-lk-act="open-more" aria-label="更多设置">' +
                 svg("more", 16) + "<span>设置</span>" +
@@ -2094,13 +2269,11 @@
               : '<span class="lk-readonly-banner">' + esc(
                   state.policy
                     ? (state.policy.effectiveAllowed
-                        ? "远程开锁已就绪 · 仅在访客按门铃时可二次验证开锁"
-                        : (!state.policy.masterEnabled
-                            ? "远程开锁总开关已关闭（请在 PC 管理后台配置）"
-                            : (!state.policy.hwVerified
-                                ? "远程开锁待实机核验（请在 PC 管理后台查看）"
-                                : "当前账号未获远程开锁授权")))
-                    : "当前为只读模式 · 远程开锁策略请在 PC 管理后台配置"
+                        ? "门铃授权开锁已就绪（需二次验证）"
+                        : (state.policy.masterEnabled && state.policy.hwVerified
+                            ? "门铃授权开锁已就绪 · 当前账号未获授权"
+                            : "当前为状态监控模式（可在 PC 后台开启门铃远程开锁）"))
+                    : modeInfo.summary
                 ) + "</span>") +
           "</section>" +
 
@@ -2220,6 +2393,8 @@
       describeEvent: describeEvent,
       sanitizeDisplayName: sanitizeDisplayName,
       normalizeMediaItem: normalizeMediaItem,
+      describeControlMode: describeControlMode,
+      computeDateRange: computeDateRange,
     };
   }
 })(typeof window !== "undefined" ? window : globalThis);
