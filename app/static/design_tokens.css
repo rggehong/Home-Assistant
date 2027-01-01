@@ -518,6 +518,7 @@ html[data-custom-bg="true"][data-custom-tone="dark"] {
   --z-overlay: 9500;
   --z-portal-fs: 2147483000;
   --z-portal-lb: 2147483100;
+  --z-portal-call: 2147483150;
   --z-portal-confirm: 2147483200;
   --ds-header-height: 52px;
 }

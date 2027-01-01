@@ -9,10 +9,11 @@
     "data.read":"查看数据","data.export":"导出数据","health.read":"健康数据","system.manage":"系统运维",
     "user.manage":"用户与会话","role.manage":"角色配置","audit.read":"审计查询",
     "video.live":"实时画面","video.playback":"录像回放","video.privacy":"隐私控制","video.ptz":"云台控制",
-    "video.audio":"音频访问","video.capture":"抓拍与相册","video.events":"监控事件","video.settings":"摄像头设置"
+    "video.audio":"音频访问","video.capture":"抓拍与相册","video.events":"监控事件","video.settings":"摄像头设置",
+    "lock.view":"查看智能门锁","lock.manage":"管理智能门锁","lock.remote_unlock":"远程授权开锁"
   };
   const categories={login:"登录与退出",account:"账户与权限",device:"设备操作入口",command:"设备指令",automation:"自动化",schedule:"定时任务",
-    scene:"智能场景",camera:"摄像头",security:"安全事件",export:"数据导出",admin:"平台管理",purifier:"净水机审计"};
+    scene:"智能场景",camera:"摄像头",lock:"智能门锁",security:"安全事件",export:"数据导出",admin:"平台管理",purifier:"净水机审计"};
   const sources={desktop:"PC 手动",mobile:"手机手动",api:"API 调用",automation:"自动化",automation_exit:"自动化退出",timer:"定时任务",
     scene:"场景",followup:"后续动作",workflow_resume:"工作流恢复",system:"系统",unknown:"未知来源"};
   const results={confirmed:["已确认","green"],accepted:["已受理","blue"],unknown:["未知","gray"],failed:["失败","red"],

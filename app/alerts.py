@@ -1732,6 +1732,18 @@ class AlertMonitor:
             passive=True,
         )
 
+    @staticmethod
+    def _smart_lock_snapshot(main_module: Any) -> dict[str, Any] | None:
+        svc = getattr(main_module, "smart_lock", None)
+        if svc is None or not hasattr(svc, "status_snapshot"):
+            return None
+        try:
+            snap = svc.status_snapshot()
+            return snap if isinstance(snap, dict) else None
+        except Exception as exc:
+            logger.debug("smart_lock snapshot skipped: %s", type(exc).__name__)
+            return None
+
     @classmethod
     def _items_from_smart_lock_cached(cls, main_module: Any) -> list[dict[str, Any]]:
         svc = getattr(main_module, "smart_lock", None)
@@ -1936,6 +1948,7 @@ class AlertMonitor:
                 "purifier": states["purifier"],
                 "dreame": states["dreame"],
                 "ezviz": states["ezviz"],
+                "lock": self._smart_lock_snapshot(main_module),
             }
         return result
 

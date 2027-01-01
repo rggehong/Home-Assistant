@@ -25,6 +25,7 @@
     server:"M3 4h18v6H3z M3 14h18v6H3z M6 7h1M6 17h1",
     users:"M15 21v-2a6 6 0 0 0-12 0v2 M9 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8 M17 4a4 4 0 0 1 0 7 M18 14q4 2 3 7",
     shield:"M12 2 3 6v5q0 7 9 11 9-4 9-11V6z M8 12l3 3 5-6",
+    lock:"M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2",
   };
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
   document.querySelectorAll("[data-icon]").forEach(node => node.innerHTML = icon(node.dataset.icon));
@@ -33,7 +34,7 @@
     ["工作台",[["","系统概览","grid"]]],
     ["设备中心",[["devices","全部设备","device"],["ledger","设备台账","server"],["brands","品牌管理","grid"],["onboarding","接入管理","signal"],["categories","设备分类","grid"],["rooms","房间管理","home"],["capabilities","设备能力","switch"]]],
     ["自动化中心",[["scenes","智能场景","scene"],["rules","自动化规则","flow"],["schedules","定时任务","clock"],["workflows","工作流管理","flow"],["plans","专属计划","clock"],["executions","执行记录","pulse"]]],
-    ["视频监控",[["video","实时监控","camera"],["playback","录像回放","clock"],["gallery","抓拍相册","grid"],["events","监控事件","bell"]]],
+    ["智能安防",[["locks","智能门锁","lock"],["video","实时监控","camera"],["playback","录像回放","clock"],["gallery","抓拍相册","grid"],["events","监控事件","bell"]]],
     ["数据中心",[["realtime","实时数据","pulse"],["history","历史数据","clock"],["energy","能耗分析","grid"],["performance","运行统计","server"]]],
     ["告警中心",[["alerts","当前告警","alert"],["notifications","通知设置","bell"]]],
     ["系统运维",[["system","系统状态","server"],["diagnostics","设备诊断","pulse"],["operations","操作记录","clock"],["analysis","执行分析","grid"],["audit","操作审计","shield"]]],
@@ -44,7 +45,7 @@
     ledger:["resource.manage"],brands:["resource.manage"],onboarding:["resource.manage"],rooms:["resource.manage"],categories:["resource.manage"],
     scenes:["scene.run"],rules:["automation.manage"],schedules:["timer.manage"],workflows:["timer.manage"],plans:["timer.manage"],
     executions:["automation.manage","timer.manage"],analysis:["automation.manage","timer.manage"],
-    video:["device.view","video.live"],playback:["device.view","video.playback","video.audio"],gallery:["device.view","video.capture"],events:["device.view","video.events"],
+    locks:["device.view","lock.view"],video:["device.view","video.live"],playback:["device.view","video.playback","video.audio"],gallery:["device.view","video.capture"],events:["device.view","video.events"],
     realtime:["data.read"],history:["data.read"],energy:["data.read"],performance:["data.read"],alerts:["system.manage"],
     notifications:["system.manage"],system:["system.manage"],diagnostics:["system.manage"],operations:["system.manage"],
     users:["user.manage"],roles:["role.manage"],audit:["audit.read"]
@@ -54,7 +55,7 @@
   const globalOnly=new Set(["resource.manage","automation.manage","timer.manage","system.manage","user.manage","role.manage","audit.read"]);
   const can=permission=>rights.has(permission)&&(!globalOnly.has(permission)||principal?.all_devices===true);
   const permitted=key=>Object.hasOwn(permissions,key)&&permissions[key].every(can);
-  const deviceAllowed=id=>(principal?.all_devices===true||visible.has(id))&&(id!=="xiaomi-scale"||can("health.read"));
+  const deviceAllowed=id=>(principal?.all_devices===true||visible.has(id))&&(id!=="xiaomi-scale"||can("health.read"))&&(id!=="lock"||can("lock.view"))&&(!String(id).startsWith("lock:")||can("lock.view"));
   const names=new Map(groups.flatMap(([group,links])=>links.map(([key,title])=>[key,{title,group}])));
   const read=k=>{try{return localStorage.getItem("pc."+k)==="true"}catch{return false}};
   const save=(k,v)=>{try{localStorage.setItem("pc."+k,String(v))}catch{}};

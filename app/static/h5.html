@@ -10,9 +10,9 @@
     <title>智能家居</title>
     <script src="/static/admin/entry.js?v=1"></script>
     <link rel="icon" href="/favicon.ico?v=1" sizes="any">
-    <link rel="stylesheet" href="/static/design_tokens.css?v=3">
+    <link rel="stylesheet" href="/static/design_tokens.css?v=4">
     <link rel="stylesheet" href="/static/h5_layout.css?v=3">
-    <link rel="stylesheet" href="/static/h5.css?v=72">
+    <link rel="stylesheet" href="/static/h5.css?v=73">
     <link rel="stylesheet" href="/static/scenes_alerts.css?v=3">
     <link rel="stylesheet" href="/static/automations.css?v=8">
     <link rel="stylesheet" href="/static/purifier.css?v=6">
@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="/static/h5_theme_v21.css?v=16">
     <link rel="stylesheet" href="/static/timers_v2.css?v=3">
     <link rel="stylesheet" href="/static/ezviz_center.css?v=11">
+    <link rel="stylesheet" href="/static/lock_center.css?v=1">
     <script>
       (function () {
         try {
@@ -435,6 +436,10 @@
 
       <section class="energy-view" id="energyView">
         <div id="energyPanelMount"></div>
+      </section>
+
+      <section class="lock-view" id="lockView" aria-label="入户门智能门锁">
+        <div id="lockPanelMount"></div>
       </section>
 
       <section class="xiaomi-scale-view" id="xiaomiScaleView">
@@ -1164,7 +1169,7 @@
     <dialog class="tc-dialog" id="timerEditorDialog" aria-label="编辑定时任务"></dialog>
 
     <div class="toast" id="toast" role="status"></div>
-    <script src="/static/ui_utils.js?v=3" defer></script>
+    <script src="/static/ui_utils.js?v=4" defer></script>
     <script src="/static/request.js?v=3" defer></script>
     <script src="/static/purifier.js?v=6" defer></script>
     <script src="/static/purifier_schedules.js?v=3" defer></script>
@@ -1175,11 +1180,12 @@
     <script src="/static/automations.js?v=8" defer></script>
     <script src="/static/kitchen_panels.js?v=9" defer></script>
     <script src="/static/energy.js?v=4" defer></script>
-    <script src="/static/home_dashboard.js?v=18" defer></script>
+    <script src="/static/lock_center.js?v=1" defer></script>
+    <script src="/static/home_dashboard.js?v=19" defer></script>
     <script src="/static/theme_manager.js?v=3" defer></script>
-    <script src="/static/app_nav.js?v=7" defer></script>
+    <script src="/static/app_nav.js?v=8" defer></script>
     <script src="/static/timers_v2.js?v=4" defer></script>
     <script src="/static/ezviz_center.js?v=14" defer></script>
-    <script src="/static/h5.js?v=89" defer></script>
+    <script src="/static/h5.js?v=90" defer></script>
   </body>
 </html>

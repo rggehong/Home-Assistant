@@ -81,6 +81,7 @@ let h5ScenesSubTab = "scenes";
 let waterHeaterPanel;
 let energyPanel;
 let alertCenter;
+let lockPanel;
 const waterHeaterAuthDialog = el("#waterHeaterAuthDialog");
 const dreameSetupDialog = el("#dreameSetupDialog");
 const hotataSetupDialog = el("#hotataSetupDialog");
@@ -111,6 +112,7 @@ const realtimeRefreshIntervals = {
   scenes: 0,
   automations: 0,
   energy: 0,
+  lock: 15_000,
 };
 
 const modeToApi = { Auto: "auto", Cool: "cool", Dry: "dry", Fan: "fan", Heat: "heat" };
@@ -418,6 +420,21 @@ async function loadViewData(view, force = false, { silent = false, realtime = fa
           });
         }
         if (energyPanel) await energyPanel.load();
+      } else if (view === "lock") {
+        if (!lockPanel && typeof window.createLockCenterPanel === "function") {
+          lockPanel = window.createLockCenterPanel({
+            container: el("#lockPanelMount"),
+            api,
+            headers: requestHeaders,
+            showToast,
+            onNavigate: (v, targetId) => switchView(v, targetId || null, { source: "push" }),
+            onStatusChange: (st) => {
+              model.lock = st;
+              homeDashboard?.syncLock?.(st);
+            },
+          });
+        }
+        if (lockPanel) await lockPanel.load(Boolean(force && !realtime));
       } else if (view === "water-heater") {
         const whUrl = (force && !realtime) ? "/api/water-heater?refresh=1" : "/api/water-heater";
         model.waterHeater = await api(whUrl, { headers: requestHeaders() });
@@ -2415,6 +2432,7 @@ const SUBPAGE_TITLES = {
   purifier: "史密斯净水机",
   "water-heater": "燃气热水器",
   energy: "家庭用电",
+  lock: "入户门智能门锁",
   hood: "史密斯油烟机",
   oven: "史密斯蒸烤箱",
 };
@@ -2665,6 +2683,14 @@ el("#syncButton").addEventListener("click", async () => {
       await energyPanel.syncNow();
     } else {
       await loadViewData("energy", true);
+    }
+    return;
+  }
+  if (curView === "lock") {
+    if (lockPanel && typeof lockPanel.syncNow === "function") {
+      await lockPanel.syncNow();
+    } else {
+      await loadViewData("lock", true);
     }
     return;
   }

@@ -31,6 +31,7 @@ function createAppNavigation({ onViewActivate }) {
     hotata: { title: "好太太晾衣机", isRoot: false, showStatus: false },
     dreame: { title: "追觅扫地机", isRoot: false, showStatus: false },
     ezviz: { title: "萤石摄像头", isRoot: false, showStatus: false },
+    lock: { title: "入户门智能门锁", isRoot: false, showStatus: false },
     "xiaomi-scale": { title: "小米电子秤", isRoot: false, showStatus: false },
     "smart-device": { title: "天猫精灵", isRoot: false, showStatus: false },
   };

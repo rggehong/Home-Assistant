@@ -88,6 +88,7 @@ async def home_overview(include_snapshots: bool = False, refresh: bool = False) 
                 "oven": "oven",
                 "purifier": "purifier",
                 "dreame": "dreame",
+                "lock": "lock",
             }
             for s_key, dev_key in key_map.items():
                 if dev_key not in scope:
@@ -100,6 +101,8 @@ async def home_overview(include_snapshots: bool = False, refresh: bool = False) 
                 else:
                     cams = [c for c in ez["cameras"] if f"ezviz:{c.get('id')}" in scope]
                     snaps["ezviz"] = {**ez, "cameras": cams}
+        if snaps.get("lock") is not None and not (actor and has(actor, "lock.view")):
+            snaps["lock"] = None
         data = {**data, "snapshots": snaps, "scenes": await list_scenes()}
     return data
 

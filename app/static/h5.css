@@ -1159,6 +1159,10 @@ body[data-view="energy"] #controlView { display: none; }
 body[data-view="energy"] .room-tabs { display: none; }
 body[data-view="energy"] .status-line { display: none; }
 body[data-view="energy"] #energyView { display: block; }
+body[data-view="lock"] #controlView { display: none; }
+body[data-view="lock"] .room-tabs { display: none; }
+body[data-view="lock"] .status-line { display: none; }
+body[data-view="lock"] #lockView { display: block; }
 .opple-view.is-busy { opacity: .68; }
 .opple-card {
   display: grid;

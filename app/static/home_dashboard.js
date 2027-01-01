@@ -3,13 +3,89 @@
 
 // Unified Device Card Telemetry Summary (Priority: fault > offline > state > core telemetry > secondary)
 const HOME_AC_MODE_CN = { auto: "自动", cool: "制冷", dry: "除湿", fan: "送风", heat: "制热" };
+const HOME_LOCK_METHOD_CN = {
+  FACE: "人脸",
+  FINGERPRINT: "指纹",
+  PASSWORD: "密码",
+  TEMP_PASSWORD: "临时密码",
+  CARD: "门卡",
+  PALM_VEIN: "掌静脉",
+  MECHANICAL_KEY: "机械钥匙",
+  KEY: "机械钥匙",
+  INDOOR_BUTTON: "门内按键",
+  INDOOR_LEVER: "门内把手",
+  INDOOR: "门内",
+  REMOTE: "远程",
+  PHONE: "手机",
+};
 
 function joinSummaryParts(parts, maxItems = 3) {
   return parts.filter((p) => p !== null && p !== undefined && String(p).trim() !== "").slice(0, maxItems).join(" · ");
 }
 
+function extractLockPayload(data) {
+  if (!data || typeof data !== "object") {
+    return { authorized: null, device: null, alerts: [], ws: null };
+  }
+  if (Array.isArray(data.devices)) {
+    return {
+      authorized: data.authorized !== false,
+      device: data.devices[0] || null,
+      alerts: Array.isArray(data.alerts) ? data.alerts : [],
+      ws: data.ws || null,
+    };
+  }
+  if (data.authorized === false && !data.device_id) {
+    return { authorized: false, device: null, alerts: Array.isArray(data.alerts) ? data.alerts : [], ws: data.ws || null };
+  }
+  return {
+    authorized: true,
+    device: data,
+    alerts: Array.isArray(data.alerts) ? data.alerts : [],
+    ws: data.ws || null,
+  };
+}
+
+function isLockDoorbellRinging(dev, alerts) {
+  if (dev && (dev.ringing === true || (dev.active_call && dev.active_call.status === "ringing"))) {
+    return true;
+  }
+  if (Array.isArray(alerts) && alerts.some((a) => String(a?.id || "").startsWith("lock_doorbell:"))) {
+    return true;
+  }
+  if (dev && dev.last_event_type === "doorbell_ring") {
+    const ts = Date.parse(dev.last_live_event_at || dev.last_event_at || "");
+    if (Number.isFinite(ts) && Date.now() - ts <= 180_000) return true;
+  }
+  return false;
+}
+
+function formatLockShortTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+}
+
+function formatLockRecentUnlock(dev) {
+  if (!dev || dev.last_event_type !== "lock_unlocked") return "";
+  const methodKey = String(dev.last_auth_method || "").trim().toUpperCase();
+  const methodCn = HOME_LOCK_METHOD_CN[methodKey] || "";
+  const stamp = formatLockShortTime(dev.last_event_at);
+  if (!stamp && !methodCn) return "";
+  const action = methodCn ? `${methodCn}开锁` : "开锁";
+  return stamp ? `${stamp} ${action}` : action;
+}
+
 function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
-  if (!data && kind !== "hotata" && kind !== "xiaomi-scale" && kind !== "smart-device" && kind !== "tv" && kind !== "ezviz") {
+  if (!data && kind !== "hotata" && kind !== "xiaomi-scale" && kind !== "smart-device" && kind !== "tv" && kind !== "ezviz" && kind !== "lock") {
     return { text: "读取中…", alert: false };
   }
   switch (kind) {
@@ -171,6 +247,38 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
       if (armedCnt > 0) parts.push(armedCnt === total ? "全部布防" : `${armedCnt}路布防`);
       return { text: joinSummaryParts(parts, 3), alert: onlineCnt < total };
     }
+    case "lock": {
+      if (!data) return { text: "未连接", alert: false };
+      const { authorized, device: dev, alerts } = extractLockPayload(data);
+      if (authorized === false) return { text: "未授权", alert: false };
+      if (!dev) return { text: "未连接", alert: false };
+
+      const conn = String(dev.connection_state || "unknown").toLowerCase();
+      const connText = { online: "在线", sleeping: "休眠", offline: "离线", unknown: "未连接" }[conn] || "未连接";
+      const lockSt = String(dev.lock_state || "unknown").toLowerCase();
+      const lockText = { locked: "已上锁", deadbolted: "已反锁", unlocked: "最近开锁", unknown: "未知" }[lockSt] || "未知";
+      const batt = typeof dev.battery_pct === "number" && Number.isFinite(dev.battery_pct)
+        ? Math.round(dev.battery_pct)
+        : null;
+      const lowBatt = dev.low_battery === true || (batt !== null && batt <= 20);
+      const battText = batt !== null ? (lowBatt ? `低电量${batt}%` : `电量${batt}%`) : (lowBatt ? "低电量" : "");
+      const recentUnlock = formatLockRecentUnlock(dev);
+      const ringing = isLockDoorbellRinging(dev, alerts);
+
+      if (ringing) {
+        return { text: joinSummaryParts(["门铃呼叫中", battText || connText], 2), alert: true };
+      }
+      if (conn === "offline") {
+        return { text: joinSummaryParts(["离线", battText], 2), alert: true };
+      }
+      if (lowBatt) {
+        return { text: joinSummaryParts([lockText, battText, connText], 3), alert: true };
+      }
+      return {
+        text: joinSummaryParts([lockText, connText, battText || recentUnlock], 3),
+        alert: false,
+      };
+    }
     case "xiaomi-scale": {
       if (data && data.history_count != null && Number(data.history_count) > 0) {
         return { text: `体脂趋势 · ${data.history_count}条记录`, alert: false };
@@ -185,7 +293,7 @@ function buildDeviceTelemetrySummary(kind, data, ctx = {}) {
 function createHomeDashboard({ model, api, headers, showToast, purifierPanel, switchView, selectAcRoom, onWaterHeaterUpdate, onOpenAlerts, onOverviewUpdate }) {
   const container = document.querySelector("#homeView");
   if (!container || typeof container.querySelectorAll !== "function") {
-    return { load: async () => {}, render: () => {}, updateHeader: () => {}, syncWaterHeater: () => {}, syncAlertState: () => {} };
+    return { load: async () => {}, render: () => {}, updateHeader: () => {}, syncWaterHeater: () => {}, syncLock: () => {}, syncAlertState: () => {} };
   }
 
   const ICONS = {
@@ -202,6 +310,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     vacuum: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v2.5"/>',
     rack: '<path d="M4 7h16"/><path d="M12 4v3"/><path d="M7 7v4"/><path d="M17 7v4"/><path d="M5.5 14.5h13a1.5 1.5 0 0 1 0 3h-13a1.5 1.5 0 0 1 0-3Z"/>',
     camera: '<rect x="3" y="7" width="13" height="10" rx="2.2"/><path d="M16 10.5l5-2.5v8l-5-2.5"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1"/>',
     scale: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 9.5a4.5 4.5 0 0 1 7 0"/><path d="M12 10.5l1.5-2"/>',
     speaker: '<rect x="6" y="3.5" width="12" height="17" rx="3"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
     power: '<path d="M12 3.5v7"/><path d="M7.2 6.5a7 7 0 1 0 9.6 0"/>',
@@ -237,6 +346,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     oven: null,
     dreame: null,
     ezviz: null,
+    lock: null,
     tmall: null,
   };
   let busyKeys = new Set();
@@ -590,6 +700,48 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
       actionView: "ezviz",
     });
 
+    // 10b. Smart Lock (ZERO one-tap unlock on Home; sleeping is healthy standby, NEVER offline)
+    const lockRaw = snapshot.lock || model.lock;
+    const lockInfo = extractLockPayload(lockRaw);
+    const lockDev = lockInfo.device;
+    const lockConn = lockDev ? String(lockDev.connection_state || "unknown").toLowerCase() : "unknown";
+    const lockBatt = lockDev && typeof lockDev.battery_pct === "number" && Number.isFinite(lockDev.battery_pct)
+      ? Math.round(lockDev.battery_pct)
+      : null;
+    const lockLowBatt = Boolean(lockDev && (lockDev.low_battery === true || (lockBatt !== null && lockBatt <= 20)));
+    const lockRinging = isLockDoorbellRinging(lockDev, lockInfo.alerts);
+    const lockSum = buildDeviceTelemetrySummary("lock", lockRaw);
+    const lockRecentUnlock = formatLockRecentUnlock(lockDev);
+    let lockBadge = null;
+    if (lockRinging) {
+      lockBadge = { text: "门铃呼叫", tone: "ringing" };
+    } else if (lockLowBatt) {
+      lockBadge = {
+        text: lockBatt !== null ? `低电量 ${lockBatt}%` : "低电量",
+        tone: (lockBatt !== null && lockBatt <= 10) ? "danger" : "warn",
+      };
+    }
+    const lockTileName = (lockDev && lockDev.name && lockDev.name !== "智能门锁")
+      ? lockDev.name
+      : "入户门智能门锁";
+    tiles.push({
+      key: "lock",
+      name: lockTileName,
+      roomLabel: "入户",
+      roomGroup: "utility",
+      icon: "lock",
+      tone: lockConn === "online" ? "sage" : "neutral",
+      online: lockConn !== "offline",
+      on: lockConn === "online" || lockRinging,
+      ringing: lockRinging,
+      lockBadge,
+      subMeta: (lockBatt !== null && lockRecentUnlock) ? lockRecentUnlock : "",
+      stateText: lockSum.text,
+      alert: lockSum.alert,
+      canQuickToggle: false,
+      actionView: "lock",
+    });
+
     // 11. Xiaomi Scale
     const scaleSum = buildDeviceTelemetrySummary("xiaomi-scale", model.xiaomiScale);
     tiles.push({
@@ -842,15 +994,19 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
             "hd-tile",
             t.on ? "is-on" : "is-off",
             !t.online ? "is-offline" : "",
+            t.ringing ? "is-ringing" : "",
             isBusy ? "is-busy" : "",
             `tone-${t.tone}`,
           ].filter(Boolean).join(" ");
           const qOn = typeof t.quickOn === "boolean" ? t.quickOn : t.on;
+          const badgeHtml = t.lockBadge
+            ? `<span class="lk-tile-badge is-${esc(t.lockBadge.tone)}">${esc(t.lockBadge.text)}</span>`
+            : "";
           const rightControl = t.canQuickToggle
             ? (t.quickLabel
                 ? `<button type="button" class="hd-tile-power is-labeled${qOn ? " is-on" : ""}" data-hd-toggle="${esc(t.key)}" aria-label="${qOn ? "关闭" : "开启"}${esc(t.name)}${esc(t.quickLabel)}" ${isBusy ? "disabled" : ""}>${svg("power", 13)}<span>${esc(t.quickLabel)}</span></button>`
                 : `<button type="button" class="hd-tile-power${qOn ? " is-on" : ""}" data-hd-toggle="${esc(t.key)}" aria-label="${qOn ? "关闭" : "开启"}${esc(t.name)}" ${isBusy ? "disabled" : ""}>${svg("power", 16)}</button>`)
-            : `<span class="hd-tile-arrow" aria-hidden="true">${svg("chevron", 15)}</span>`;
+            : `<span class="hd-tile-trail">${badgeHtml}<span class="hd-tile-arrow" aria-hidden="true">${svg("chevron", 15)}</span></span>`;
           return `
             <article class="${classes}" data-hd-open="${esc(t.key)}" tabindex="0" role="button" aria-label="打开${esc(t.name)}">
               <div class="hd-tile-top">
@@ -863,6 +1019,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
                   <i class="hd-dot${t.alert ? " is-alert" : (t.online ? (t.on ? " is-on" : " is-idle") : " is-off")}"></i>
                   <span>${esc(isBusy ? "执行中…" : t.stateText)}</span>
                 </span>
+                ${t.subMeta ? `<span class="hd-tile-sub">${esc(t.subMeta)}</span>` : ""}
               </div>
               ${t.aupuQuickPills ? `
                 <div class="hd-aupu-pills" role="group" aria-label="浴霸快捷场景">
@@ -1035,6 +1192,13 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     render();
   }
 
+  function syncLock(updated) {
+    if (!updated || typeof updated !== "object") return;
+    snapshot.lock = updated;
+    model.lock = updated;
+    render();
+  }
+
   function syncAlertState(nextUnread, nextActive) {
     const unread = Math.max(0, Number(nextUnread) || 0);
     if (!overview) {
@@ -1080,13 +1244,14 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
       if (s.purifier) model.purifier = s.purifier;
       if (s.dreame) { snapshot.dreame = s.dreame; model.dreame = s.dreame; }
       if (s.ezviz) { snapshot.ezviz = s.ezviz; model.ezviz = s.ezviz; }
+      if (s.lock) { snapshot.lock = s.lock; model.lock = s.lock; }
       if (typeof onOverviewUpdate === "function") onOverviewUpdate(overview);
       render();
       return;
     }
 
     // Graceful fallback if an older server/mock does not return snapshots
-    const [scenesData, oppleData, plugData, aupuData, tvData, whData, hoodData, ovenData, dreameData, ezvizData] = await Promise.all([
+    const [scenesData, oppleData, plugData, aupuData, tvData, whData, hoodData, ovenData, dreameData, ezvizData, lockData] = await Promise.all([
       safeGet("/api/scenes"),
       safeGet("/api/opple"),
       safeGet("/api/plug"),
@@ -1097,6 +1262,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
       safeGet("/api/oven"),
       safeGet("/api/dreame"),
       safeGet("/api/ezviz"),
+      safeGet("/api/lock/status"),
       purifierPanel?.refresh(),
     ]);
     loading = false;
@@ -1113,6 +1279,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     if (ovenData) snapshot.oven = ovenData;
     if (dreameData) { snapshot.dreame = dreameData; model.dreame = dreameData; }
     if (ezvizData) { snapshot.ezviz = ezvizData; model.ezviz = ezvizData; }
+    if (lockData) { snapshot.lock = lockData; model.lock = lockData; }
     if (bundled) {
       overview = bundled;
       if (typeof onOverviewUpdate === "function") onOverviewUpdate(overview);
@@ -1120,7 +1287,7 @@ function createHomeDashboard({ model, api, headers, showToast, purifierPanel, sw
     render();
   }
 
-  return { load, render, updateHeader, syncWaterHeater, syncAlertState };
+  return { load, render, updateHeader, syncWaterHeater, syncLock, syncAlertState };
 }
 
 if (typeof module !== "undefined" && module.exports) {

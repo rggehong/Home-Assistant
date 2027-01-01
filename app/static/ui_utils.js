@@ -83,6 +83,8 @@
     scale: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 9.5a4.5 4.5 0 0 1 7 0"/><path d="M12 10.5l1.5-2"/>',
     speaker: '<rect x="6" y="3.5" width="12" height="17" rx="3"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
     energy: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/><circle cx="12" cy="16" r="1"/>',
+    lock_open: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 7.6-1.7"/><circle cx="12" cy="16" r="1"/>',
     alert: '<path d="M6.5 15.5h11l-1.3-2.2V10a4.2 4.2 0 1 0-8.4 0v3.3l-1.3 2.2Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/>',
     default: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10A1.5 1.5 0 0 0 18.5 19V9.5"/>',
   };
@@ -101,6 +103,10 @@
     xiaomi_scale: "scale",
     "smart-device": "speaker",
     smart_device: "speaker",
+    lock: "lock",
+    smart_lock: "lock",
+    "smart-lock": "lock",
+    "lock-open": "lock_open",
     bell: "alert",
     home: "default",
   };
