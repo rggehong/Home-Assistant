@@ -16,6 +16,7 @@ logger = get_logger("smart_lock.mjif")
 
 FFMPEG_BIN: Final[str] = "/usr/bin/ffmpeg"
 MAX_MEDIA_BYTES: Final[int] = 15 * 1024 * 1024
+THUMBNAIL_MAX_WIDTH: Final[int] = 360
 ALLOWED_ROTATIONS: Final[frozenset[int]] = frozenset({0, 90, 180, 270})
 
 _HEX32_RE = re.compile(r"^[0-9a-fA-F]{32}$")
@@ -340,3 +341,75 @@ async def normalize_jpeg_with_ffmpeg(
         w, h = parse_jpeg_dimensions(payload)
         return payload, w, h
     raise MjifDecodeError("图像转码或旋转处理失败", code="JPEG_NORMALIZE_FAILED", status_code=502)
+
+
+async def generate_thumbnail_with_ffmpeg(
+    jpeg_bytes: bytes,
+    max_width: int = THUMBNAIL_MAX_WIDTH,
+    timeout_s: float = 6.0,
+) -> bytes:
+    """Generate a compact JPEG thumbnail scaled to ``<= max_width`` px using `/usr/bin/ffmpeg`.
+
+    Falls back to validated input JPEG bytes if FFmpeg is unavailable or fails so
+    thumbnail generation never blocks visitor photo ingestion.
+    """
+    if not isinstance(jpeg_bytes, (bytes, bytearray)) or len(jpeg_bytes) < 4:
+        raise MjifDecodeError("缩略图输入数据为空", code="INVALID_JPEG")
+    payload = bytes(jpeg_bytes)
+    if not payload.startswith(b"\xff\xd8"):
+        raise MjifDecodeError("无效的 JPEG 文件头", code="INVALID_JPEG")
+
+    safe_width = max(64, min(1280, int(max_width)))
+    cmd = [
+        FFMPEG_BIN,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "-i",
+        "pipe:0",
+        "-vf",
+        f"scale='min({safe_width},iw)':-2",
+        "-frames:v",
+        "1",
+        "-vcodec",
+        "mjpeg",
+        "-q:v",
+        "6",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]
+
+    async with _FFMPEG_SEMAPHORE:
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _stderr = await asyncio.wait_for(
+                proc.communicate(input=payload),
+                timeout=max(1.0, float(timeout_s)),
+            )
+            if proc.returncode == 0 and stdout and stdout.startswith(b"\xff\xd8"):
+                return stdout if stdout.endswith(b"\xff\xd9") else (stdout + b"\xff\xd9")
+            logger.debug("ffmpeg thumbnail non-zero exit=%s; using full jpeg fallback", proc.returncode)
+        except (FileNotFoundError, OSError, asyncio.TimeoutError) as exc:
+            logger.debug("ffmpeg thumbnail skipped err=%s; using full jpeg fallback", type(exc).__name__)
+            if proc is not None:
+                await _terminate_and_reap(proc)
+        except asyncio.CancelledError:
+            if proc is not None:
+                await _terminate_and_reap(proc)
+            raise
+        finally:
+            if proc is not None and proc.returncode is None:
+                await _terminate_and_reap(proc)
+
+    return payload if payload.endswith(b"\xff\xd9") else (payload + b"\xff\xd9")

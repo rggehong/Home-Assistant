@@ -257,11 +257,21 @@ async def lock_update_user_local_nickname(
 @router.get("/media", dependencies=[Depends(auth.require_token)])
 async def lock_media_list(
     device_id: str | None = Query(default=None, max_length=128),
+    event_type: str | None = Query(default=None, max_length=64),
+    date_from: str | None = Query(default=None, max_length=16),
+    date_to: str | None = Query(default=None, max_length=16),
     limit: int = Query(default=30, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=5000),
 ) -> dict[str, Any]:
     try:
-        data = _svc().list_visitor_media(device_id=device_id, limit=limit, offset=offset)
+        data = _svc().list_visitor_media(
+            device_id=device_id,
+            event_type=event_type,
+            date_from=date_from,
+            date_to=date_to,
+            limit=limit,
+            offset=offset,
+        )
         return {"ok": True, **data}
     except Exception as exc:
         _handle(exc)
@@ -288,9 +298,12 @@ async def lock_media_settings_update(body: LockMediaSettingsUpdateRequest) -> di
 
 
 @router.get("/media/{media_id}", dependencies=[Depends(auth.require_token)])
-async def lock_media_get(media_id: str) -> Response:
+async def lock_media_get(
+    media_id: str,
+    thumb: bool = Query(default=False),
+) -> Response:
     try:
-        result = _svc().get_media_file(media_id)
+        result = _svc().get_media_file(media_id, thumb=thumb)
         if result is None:
             raise HTTPException(status_code=404, detail="抓拍图片不存在或已过期")
         raw, mime = result

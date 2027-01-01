@@ -6,17 +6,19 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.smart_lock.models import (
+    CST,
     ConnectionState,
     DoorState,
     LockState,
@@ -27,6 +29,8 @@ from app.smart_lock.models import (
 )
 
 logger = get_logger("smart_lock.store")
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _AUDIT_GENESIS_HASH = "0" * 64
 _FORBIDDEN_AUDIT_KEYS = frozenset(
@@ -267,7 +271,7 @@ class SmartLockStore:
                 CREATE TABLE IF NOT EXISTS lock_media_settings (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     rotation INTEGER NOT NULL DEFAULT 0,
-                    retention_days INTEGER NOT NULL DEFAULT 14,
+                    retention_days INTEGER NOT NULL DEFAULT 7,
                     updated_at TEXT NOT NULL
                 );
 
@@ -377,7 +381,7 @@ class SmartLockStore:
                     ON lock_audit_log(call_id);
                 """
             )
-            # Idempotent LOCK-P5 column migrations on lock_doorbell_calls
+            # Idempotent LOCK-P5 / LOCK-V2 column migrations on lock_doorbell_calls
             existing_cols = {
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(lock_doorbell_calls)").fetchall()
@@ -388,9 +392,27 @@ class SmartLockStore:
                 ("unlock_failure_code", "TEXT"),
                 ("accepted_at", "TEXT"),
                 ("confirmed_at", "TEXT"),
+                ("media_fetch_status", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE lock_doorbell_calls ADD COLUMN {col_name} {col_type}")
+
+            # Idempotent LOCK-V2 column migrations on lock_media
+            existing_media_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(lock_media)").fetchall()
+            }
+            for col_name, col_type in (
+                ("thumb_relpath", "TEXT NOT NULL DEFAULT ''"),
+                ("actor_name", "TEXT NOT NULL DEFAULT ''"),
+                ("fetch_status", "TEXT NOT NULL DEFAULT 'ready'"),
+                ("event_occurred_at", "TEXT"),
+            ):
+                if col_name not in existing_media_cols:
+                    conn.execute(f"ALTER TABLE lock_media ADD COLUMN {col_name} {col_type}")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_lock_media_type_time ON lock_media(event_type, captured_at DESC)"
+            )
 
             # Ensure default kill-switch policy row exists (ALL OFF by default)
             conn.execute(
@@ -497,6 +519,13 @@ class SmartLockStore:
 
     @staticmethod
     def _media_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
+        actor = str(row["actor_name"] or "") if "actor_name" in keys else ""
+        if not actor and "ev_actor_name" in keys and row["ev_actor_name"]:
+            actor = str(row["ev_actor_name"])
+        occ = row["event_occurred_at"] if ("event_occurred_at" in keys and row["event_occurred_at"]) else None
+        if not occ and "ev_created_at" in keys and row["ev_created_at"]:
+            occ = row["ev_created_at"]
         return {
             "media_id": row["media_id"],
             "device_id": row["device_id"],
@@ -504,6 +533,7 @@ class SmartLockStore:
             "event_type": row["event_type"] or "",
             "source_type": row["source_type"],
             "captured_at": row["captured_at"],
+            "event_occurred_at": occ or row["captured_at"],
             "created_at": row["created_at"],
             "mime_type": row["mime_type"] or "image/jpeg",
             "size_bytes": int(row["size_bytes"] or 0),
@@ -511,7 +541,10 @@ class SmartLockStore:
             "height": row["height"],
             "rotation": int(row["rotation"] or 0),
             "file_relpath": row["file_relpath"],
+            "thumb_relpath": str(row["thumb_relpath"] or "") if "thumb_relpath" in keys else "",
             "event_title": row["event_title"] or "",
+            "actor_name": actor,
+            "fetch_status": str(row["fetch_status"] or "ready") if "fetch_status" in keys else "ready",
             "upstream_hash": row["upstream_hash"],
         }
 
@@ -531,6 +564,7 @@ class SmartLockStore:
             "handled_by": row["handled_by"],
             "media_id": row["media_id"],
             "snapshot_captured_at": row["snapshot_captured_at"],
+            "media_fetch_status": str(row["media_fetch_status"] or "") if "media_fetch_status" in keys else "",
             "ws_epoch_id": row["ws_epoch_id"],
             "unlock_nonce": row["unlock_nonce"] if "unlock_nonce" in keys else None,
             "unlock_attempt_by": row["unlock_attempt_by"] if "unlock_attempt_by" in keys else None,
@@ -781,9 +815,67 @@ class SmartLockStore:
                     return str(row["vendor_alias"])
         return fallback_alias
 
-    def insert_event(self, ev: NormalizedLockEvent) -> tuple[bool, int | None]:
-        """Insert normalized event with DB-level UNIQUE(device_id, dedup_key) deduplication."""
+    def _find_matching_event_id_locked(self, conn: sqlite3.Connection, ev: NormalizedLockEvent) -> int | None:
+        row = conn.execute(
+            "SELECT id FROM lock_events WHERE device_id = ? AND dedup_key = ?",
+            (ev.device_id, ev.dedup_key),
+        ).fetchone()
+        if row is not None:
+            return int(row["id"])
+        if ev.vendor_event_id:
+            row = conn.execute(
+                "SELECT id FROM lock_events WHERE device_id = ? AND vendor_event_id = ? LIMIT 1",
+                (ev.device_id, ev.vendor_event_id),
+            ).fetchone()
+            if row is not None:
+                return int(row["id"])
+        if ev.event_created_at:
+            if ev.stream_id:
+                row = conn.execute(
+                    """
+                    SELECT id FROM lock_events
+                    WHERE device_id = ? AND vendor_event_name = ? AND stream_id = ?
+                    ORDER BY id ASC LIMIT 1
+                    """,
+                    (ev.device_id, ev.vendor_event_name, ev.stream_id),
+                ).fetchone()
+                if row is not None:
+                    return int(row["id"])
+            # Match legacy pre-V2 rows (vid:/ts:) representing the same physical event
+            auth_candidates = [ev.auth_method]
+            if ev.auth_method in ("INDOOR", "DEFAULT") and ev.user_slot_id in ("", "0"):
+                auth_candidates = ["INDOOR", "DEFAULT"]
+            placeholders = ",".join("?" for _ in auth_candidates)
+            row = conn.execute(
+                f"""
+                SELECT id FROM lock_events
+                WHERE device_id = ?
+                  AND vendor_event_name = ?
+                  AND event_created_at = ?
+                  AND user_slot_id = ?
+                  AND auth_method IN ({placeholders})
+                  AND stream_id = ?
+                ORDER BY id ASC LIMIT 1
+                """,
+                [ev.device_id, ev.vendor_event_name, ev.event_created_at, ev.user_slot_id, *auth_candidates, ev.stream_id],
+            ).fetchone()
+            if row is not None:
+                return int(row["id"])
+        return None
+
+    def find_event_id(self, ev: NormalizedLockEvent) -> int | None:
         with self._lock, self._connect() as conn:
+            return self._find_matching_event_id_locked(conn, ev)
+
+    def insert_event(self, ev: NormalizedLockEvent) -> tuple[bool, int | None]:
+        """Insert normalized event with DB-level UNIQUE(device_id, dedup_key) & legacy WS/REST dedup.
+
+        Always returns ``(False, existing_row_id)`` when duplicate so media backfill can still link ``event_id``.
+        """
+        with self._lock, self._connect() as conn:
+            existing_id = self._find_matching_event_id_locked(conn, ev)
+            if existing_id is not None:
+                return False, existing_id
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO lock_events (
@@ -819,7 +911,7 @@ class SmartLockStore:
             )
             conn.commit()
             if cur.rowcount == 0:
-                return False, None
+                return False, self._find_matching_event_id_locked(conn, ev)
             return True, cur.lastrowid
 
     def list_events(
@@ -928,7 +1020,7 @@ class SmartLockStore:
             conn.commit()
             return (cur1.rowcount or 0) + (cur2.rowcount or 0)
 
-    # --- LOCK-P4: Visitor Media CRUD ---
+    # --- LOCK-P4 / V2: Visitor Media CRUD ---
 
     def insert_media(
         self,
@@ -939,6 +1031,7 @@ class SmartLockStore:
         event_type: str = "",
         source_type: str = "image",
         captured_at: str | None = None,
+        event_occurred_at: str | None = None,
         created_at: str | None = None,
         mime_type: str = "image/jpeg",
         size_bytes: int = 0,
@@ -946,19 +1039,24 @@ class SmartLockStore:
         height: int | None = None,
         rotation: int = 0,
         file_relpath: str = "",
+        thumb_relpath: str = "",
         event_title: str = "",
+        actor_name: str = "",
+        fetch_status: str = "ready",
         upstream_hash: str | None = None,
     ) -> dict[str, Any]:
         now = created_at or iso_utc()
         clean_hash = str(upstream_hash).strip() if upstream_hash else None
+        occ = event_occurred_at or captured_at or now
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO lock_media (
                     media_id, device_id, event_id, event_type, source_type,
-                    captured_at, created_at, mime_type, size_bytes,
-                    width, height, rotation, file_relpath, event_title, upstream_hash
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    captured_at, event_occurred_at, created_at, mime_type, size_bytes,
+                    width, height, rotation, file_relpath, thumb_relpath,
+                    event_title, actor_name, fetch_status, upstream_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     media_id,
@@ -967,6 +1065,7 @@ class SmartLockStore:
                     event_type,
                     source_type,
                     captured_at or now,
+                    occ,
                     now,
                     mime_type,
                     int(size_bytes),
@@ -974,7 +1073,10 @@ class SmartLockStore:
                     height,
                     int(rotation),
                     file_relpath,
+                    thumb_relpath,
                     event_title,
+                    actor_name,
+                    fetch_status,
                     clean_hash,
                 ),
             )
@@ -985,13 +1087,60 @@ class SmartLockStore:
                     (device_id, clean_hash),
                 ).fetchone()
                 if existing is not None:
+                    if (event_id and not existing["event_id"]) or (actor_name and not existing["actor_name"]):
+                        conn.execute(
+                            """
+                            UPDATE lock_media
+                            SET event_id = COALESCE(NULLIF(event_id, ''), ?),
+                                actor_name = COALESCE(NULLIF(actor_name, ''), ?),
+                                event_occurred_at = COALESCE(NULLIF(event_occurred_at, ''), ?)
+                            WHERE media_id = ?
+                            """,
+                            (event_id, actor_name, occ, existing["media_id"]),
+                        )
+                        conn.commit()
+                        existing = conn.execute(
+                            "SELECT * FROM lock_media WHERE media_id = ?",
+                            (existing["media_id"],),
+                        ).fetchone()
                     return self._media_row_to_dict(existing)
             row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
             return self._media_row_to_dict(row)
 
+    def update_media_event_link(
+        self,
+        media_id: str,
+        *,
+        event_id: str | None = None,
+        actor_name: str = "",
+        event_occurred_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE lock_media
+                SET event_id = COALESCE(NULLIF(event_id, ''), ?),
+                    actor_name = COALESCE(NULLIF(actor_name, ''), ?),
+                    event_occurred_at = COALESCE(NULLIF(event_occurred_at, ''), ?)
+                WHERE media_id = ?
+                """,
+                (event_id, actor_name, event_occurred_at, media_id),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
+            return self._media_row_to_dict(row) if row is not None else None
+
     def get_media(self, media_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
+            row = conn.execute(
+                """
+                SELECT m.*, e.user_display_name AS ev_actor_name, e.event_created_at AS ev_created_at
+                FROM lock_media m
+                LEFT JOIN lock_events e ON CAST(e.id AS TEXT) = m.event_id
+                WHERE m.media_id = ?
+                """,
+                (media_id,),
+            ).fetchone()
             return self._media_row_to_dict(row) if row is not None else None
 
     def get_media_by_upstream_hash(self, device_id: str, upstream_hash: str) -> dict[str, Any] | None:
@@ -1025,28 +1174,72 @@ class SmartLockStore:
                     out[eid] = self._media_row_to_dict(r)
             return out
 
+    @staticmethod
+    def _parse_local_date_bounds(date_from: str | None, date_to: str | None) -> tuple[str | None, str | None]:
+        start_utc: str | None = None
+        end_utc: str | None = None
+        if date_from:
+            raw_from = str(date_from).strip()
+            if not _ISO_DATE_RE.fullmatch(raw_from):
+                raise ValueError("date_from 格式须为 YYYY-MM-DD")
+            dt_from = datetime.strptime(raw_from, "%Y-%m-%d").replace(tzinfo=CST)
+            start_utc = iso_utc(dt_from)
+        if date_to:
+            raw_to = str(date_to).strip()
+            if not _ISO_DATE_RE.fullmatch(raw_to):
+                raise ValueError("date_to 格式须为 YYYY-MM-DD")
+            dt_to_end = datetime.strptime(raw_to, "%Y-%m-%d").replace(tzinfo=CST) + timedelta(days=1)
+            end_utc = iso_utc(dt_to_end)
+        return start_utc, end_utc
+
     def list_media(
         self,
         *,
         device_id: str | None = None,
+        event_type: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
         limit: int = 30,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
         safe_limit = max(1, min(200, int(limit)))
         safe_offset = max(0, int(offset))
-        where_sql = "WHERE device_id = ?" if device_id else ""
-        base_params: list[Any] = [device_id] if device_id else []
+        start_utc, end_utc = self._parse_local_date_bounds(date_from, date_to)
+
+        clauses: list[str] = []
+        base_params: list[Any] = []
+        if device_id:
+            clauses.append("m.device_id = ?")
+            base_params.append(device_id)
+        if event_type:
+            et = str(event_type).strip()
+            if et == "alarm":
+                clauses.append("(m.event_type LIKE 'alarm_%' OR m.event_type = 'door_ajar')")
+            elif et:
+                clauses.append("m.event_type = ?")
+                base_params.append(et)
+        ts_expr = "COALESCE(m.event_occurred_at, m.captured_at, m.created_at)"
+        if start_utc is not None:
+            clauses.append(f"{ts_expr} >= ?")
+            base_params.append(start_utc)
+        if end_utc is not None:
+            clauses.append(f"{ts_expr} < ?")
+            base_params.append(end_utc)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock, self._connect() as conn:
             total_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM lock_media {where_sql}",
+                f"SELECT COUNT(*) AS cnt FROM lock_media m {where_sql}",
                 base_params,
             ).fetchone()
             total = int(total_row["cnt"]) if total_row is not None else 0
             rows = conn.execute(
                 f"""
-                SELECT * FROM lock_media
+                SELECT m.*, e.user_display_name AS ev_actor_name, e.event_created_at AS ev_created_at
+                FROM lock_media m
+                LEFT JOIN lock_events e ON CAST(e.id AS TEXT) = m.event_id
                 {where_sql}
-                ORDER BY COALESCE(captured_at, created_at) DESC, created_at DESC, media_id DESC
+                ORDER BY {ts_expr} DESC, m.created_at DESC, m.media_id DESC
                 LIMIT ? OFFSET ?
                 """,
                 [*base_params, safe_limit, safe_offset],
@@ -1068,16 +1261,27 @@ class SmartLockStore:
         size_bytes: int,
         width: int | None,
         height: int | None,
+        thumb_relpath: str | None = None,
     ) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                """
-                UPDATE lock_media
-                SET rotation = ?, size_bytes = ?, width = ?, height = ?
-                WHERE media_id = ?
-                """,
-                (int(rotation), int(size_bytes), width, height, media_id),
-            )
+            if thumb_relpath is not None:
+                cur = conn.execute(
+                    """
+                    UPDATE lock_media
+                    SET rotation = ?, size_bytes = ?, width = ?, height = ?, thumb_relpath = ?
+                    WHERE media_id = ?
+                    """,
+                    (int(rotation), int(size_bytes), width, height, thumb_relpath, media_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE lock_media
+                    SET rotation = ?, size_bytes = ?, width = ?, height = ?
+                    WHERE media_id = ?
+                    """,
+                    (int(rotation), int(size_bytes), width, height, media_id),
+                )
             conn.commit()
             if cur.rowcount == 0:
                 return None
@@ -1103,7 +1307,7 @@ class SmartLockStore:
             conn.commit()
             return cur.rowcount or 0
 
-    # --- LOCK-P4: Media Settings CRUD ---
+    # --- LOCK-P4 / V2: Media Settings CRUD ---
 
     def get_media_settings(self) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
@@ -1111,7 +1315,7 @@ class SmartLockStore:
             if row is None:
                 return {
                     "rotation": 0,
-                    "retention_days": 14,
+                    "retention_days": 7,
                     "updated_at": None,
                 }
             return {
@@ -1503,10 +1707,25 @@ class SmartLockStore:
             cur = conn.execute(
                 """
                 UPDATE lock_doorbell_calls
-                SET media_id = ?, snapshot_captured_at = COALESCE(?, snapshot_captured_at)
+                SET media_id = ?,
+                    snapshot_captured_at = COALESCE(?, snapshot_captured_at),
+                    media_fetch_status = 'ready'
                 WHERE call_id = ?
                 """,
                 (media_id, captured_at, call_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
+    def set_call_media_fetch_status(self, call_id: str, fetch_status: str) -> dict[str, Any] | None:
+        clean = str(fetch_status or "").strip()[:24]
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE lock_doorbell_calls SET media_fetch_status = ? WHERE call_id = ?",
+                (clean, call_id),
             )
             conn.commit()
             if cur.rowcount == 0:

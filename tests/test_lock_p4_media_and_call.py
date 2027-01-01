@@ -244,8 +244,10 @@ class LockMediaManagerSecurityTests(unittest.IsolatedAsyncioTestCase):
         self._td.cleanup()
 
     def test_https_ssrf_allowlist_and_zero_url_leak_in_errors(self) -> None:
-        # Allowed official/CDN HTTPS hosts
+        # Allowed official/CDN HTTPS hosts (including real KiwiOT CDN ims/mms.kwicdn.com)
         for ok_url in (
+            "https://ims.kwicdn.com/snap/001.jpg?Signature=SECRET_K",
+            "https://mms.kwicdn.com/clip/002.mjif?Signature=SECRET_M",
             "https://cdn.kiwik.cn/snap/1.jpg?Signature=SECRET_A",
             "https://oss.kiwiot.com/clip/2.mjif",
             "https://bucket.oss-cn-shanghai.aliyuncs.com/a.jpg",
@@ -480,10 +482,11 @@ class LockP4MediaAndCallAsgiTests(RouteCase):
         await self.request("GET", "/api/lock/media/bad_traversal_id", headers=member_lock, status=404)
         await self.request("GET", "/api/lock/media/..%2Fsmart_lock.db", headers=member_lock, status=404)
 
-        # GET/PUT /api/lock/media/settings RBAC
+        # GET/PUT /api/lock/media/settings RBAC (V2 default retention_days=7)
         st_get = await self.api("GET", "/api/lock/media/settings", headers=member_lock)
         self.assertEqual(st_get["rotation"], 0)
-        self.assertEqual(st_get["retention_days"], 14)
+        self.assertEqual(st_get["retention_days"], 7)
+        self.assertEqual(st_get["allowed_retention_days"], [0, 7, 15, 30])
         await self.request("PUT", "/api/lock/media/settings", payload={"rotation": 90}, headers=member_lock, status=403)
         st_put = await self.api(
             "PUT",
@@ -494,6 +497,12 @@ class LockP4MediaAndCallAsgiTests(RouteCase):
         )
         self.assertEqual(st_put["rotation"], 90)
         self.assertEqual(st_put["retention_days"], 30)
+
+        # GET /api/lock/media/{id}?thumb=1 serves compact 0600 thumbnail
+        th_hdrs, th_raw = await self.request("GET", f"/api/lock/media/{mid}?thumb=1", headers=member_lock, status=200)
+        self.assertEqual(th_hdrs.get("cache-control"), "private, no-store")
+        self.assertEqual(th_hdrs.get("x-content-type-options"), "nosniff")
+        self.assertTrue(th_raw.startswith(b"\xff\xd8") and th_raw.endswith(b"\xff\xd9"))
 
         # DELETE /api/lock/media/{id} RBAC: lock.view -> 403, lock.manage -> 200
         await self.request("DELETE", f"/api/lock/media/{mid}", headers=member_lock, status=403)
@@ -551,6 +560,332 @@ class LockP4MediaAndCallAsgiTests(RouteCase):
         # Active call is now inactive
         active_after = await self.api("GET", "/api/lock/calls/active", headers=member_lock)
         self.assertFalse(active_after["active"])
+
+
+class LockV2MediaBackhaulAndDedupTests(RouteCase):
+    """LOCK-V2-P1 & V2-P2: kwicdn backhaul, WS/REST dedup, thumbnails, retries, filters, retention {0,7,15,30}."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        admin_db.migrate(admin_db.database())
+        self.secret = secrets.token_hex(12) + "V2!"
+        self.lock_service = SmartLockService(data_dir=self.root, bus=container.event_bus)
+        self.lock_service.MEDIA_RETRY_DELAYS = (0.05, 0.05)
+        self._orig_lock = container.smart_lock
+        container.smart_lock = self.lock_service
+        self.vendor_did = "DID_LOCK_V2_REAL_01"
+        self.device_id = stable_device_id(self.vendor_did)
+        self.lock_service.store.upsert_device(
+            device_id=self.device_id,
+            vendor_did=self.vendor_did,
+            group_id="g-v2",
+            group_name="我的家",
+            name="德川",
+            connection_state="sleeping",
+        )
+        self.lock_service.store.upsert_users(
+            self.device_id,
+            [{"auth_method": "FACE", "user_slot_id": "2", "vendor_alias": "爸爸-爸爸", "role": "admin"}],
+        )
+        self.jpeg_lg = _make_real_jpeg(640, 480, color="green")
+        self.jpeg_sm = _make_real_jpeg(160, 120, color="red")
+
+    def tearDown(self) -> None:
+        container.smart_lock = self._orig_lock
+        super().tearDown()
+
+    async def _create_manager_headers(self, username: str = "v2mgr") -> dict[str, str]:
+        await self.api(
+            "POST",
+            "/api/admin/users",
+            {
+                "username": username,
+                "name": "管理员",
+                "role": "manager",
+                "devices": [],
+                "scenes": [],
+                "rooms": [],
+                "password": self.secret,
+            },
+        )
+        _, cookie, _ = admin_identity.login(username, self.secret, 900)
+        return {"Cookie": f"{auth.SESSION_COOKIE}={cookie}", "Sec-Fetch-Site": "same-origin"}
+
+    async def test_ws_rest_canonical_dedup_for_all_real_event_pairs(self) -> None:
+        now = utc_now().replace(microsecond=0)
+        t_bell = iso_utc(now - timedelta(seconds=10))
+        t_indoor = iso_utc(now - timedelta(seconds=30))
+        t_face = iso_utc(now - timedelta(seconds=60))
+
+        # 1) Doorbell: WS has id + data.image_uri + wss live media; REST has no id + data.image.uri
+        ws_bell = {
+            "id": "b390b341-05c5-11f2-a785-00163e0afb7a",
+            "did": self.vendor_did,
+            "name": "REMOTE_UNLOCK",
+            "level": "CRITICAL",
+            "created_at": t_bell,
+            "data": {
+                "image_uri": "https://ims.kwicdn.com/snap/bell_01.jpg?Signature=SIG_WS",
+                "media": {"live": True, "uri": "wss://relay.kwicdn.com/live/1", "secret": "deadbeef"},
+                "stream_id": "b3891c73-05c5-11f2-86a3-00163e09d9d0",
+            },
+        }
+        rest_bell = {
+            "device_id": self.vendor_did,
+            "name": "REMOTE_UNLOCK",
+            "level": "CRITICAL",
+            "created_at": t_bell,
+            "data": {
+                "image": {"uri": "https://ims.kwicdn.com/snap/bell_01.jpg?Signature=SIG_REST"},
+                "stream_id": "b3891c73-05c5-11f2-86a3-00163e09d9d0",
+            },
+        }
+
+        # 2) Indoor/Default unlock: WS has id + type=0,id=0; REST has no id + type="DEFAULT",id=0
+        ws_indoor = {
+            "id": "a49c1846-05c5-11f2-a785-00163e0afb7a",
+            "did": self.vendor_did,
+            "name": "UNLOCKED",
+            "level": "INFO",
+            "created_at": t_indoor,
+            "data": {"lock_user": {"type": 0, "id": 0}},
+        }
+        rest_indoor = {
+            "device_id": self.vendor_did,
+            "name": "UNLOCKED",
+            "level": "INFO",
+            "created_at": t_indoor,
+            "data": {"lock_user": {"id": 0, "type": "DEFAULT"}},
+        }
+
+        # 3) Face unlock: WS has id + type=6,id=2; REST has no id + type="FACE",id=2
+        ws_face = {
+            "id": "ea52f69e-05c4-11f2-a781-00163e0afb7a",
+            "did": self.vendor_did,
+            "name": "UNLOCKED",
+            "level": "INFO",
+            "created_at": t_face,
+            "data": {"lock_user": {"type": 6, "id": 2, "alias": "爸爸-爸爸"}},
+        }
+        rest_face = {
+            "device_id": self.vendor_did,
+            "name": "UNLOCKED",
+            "level": "INFO",
+            "created_at": t_face,
+            "data": {"lock_user": {"id": 2, "type": "FACE", "alias": "爸爸-爸爸"}},
+        }
+
+        async def fake_dl(url: str, **kwargs):
+            validate_media_url(url)
+            return self.jpeg_lg, "image/jpeg"
+
+        with patch.object(self.lock_service.client, "download_media_bytes", side_effect=fake_dl):
+            r_b1 = await self.lock_service.ingest_event(device_id=self.device_id, raw_event=ws_bell, is_backfill=False, received_at=now)
+            r_b2 = await self.lock_service.ingest_event(device_id=self.device_id, raw_event=rest_bell, is_backfill=True, received_at=now)
+            r_i1 = await self.lock_service.ingest_event(device_id=self.device_id, raw_event=ws_indoor, is_backfill=False, received_at=now)
+            r_i2 = await self.lock_service.ingest_event(device_id=self.device_id, raw_event=rest_indoor, is_backfill=True, received_at=now)
+            r_f1 = await self.lock_service.ingest_event(device_id=self.device_id, raw_event=ws_face, is_backfill=False, received_at=now)
+            r_f2 = await self.lock_service.ingest_event(device_id=self.device_id, raw_event=rest_face, is_backfill=True, received_at=now)
+
+        self.assertTrue(r_b1["inserted"])
+        self.assertTrue(r_b2["duplicate"])
+        self.assertEqual(r_b2["row_id"], r_b1["row_id"])
+        self.assertTrue(r_i1["inserted"])
+        self.assertTrue(r_i2["duplicate"])
+        self.assertTrue(r_f1["inserted"])
+        self.assertTrue(r_f2["duplicate"])
+
+        events = self.lock_service.list_device_events(self.device_id, limit=50)
+        self.assertEqual(len(events), 3, "WS + REST pairs must deduplicate to exactly 3 events")
+        bell_ev = next(e for e in events if e["normalized_type"] == "doorbell_ring")
+        self.assertIsNotNone(bell_ev["media_id"])
+        self.assertEqual(bell_ev["thumb_url"], f"/api/lock/media/{bell_ev['media_id']}?thumb=1")
+        self.assertEqual(bell_ev["fetch_status"], "ready")
+        await self.lock_service.stop()
+
+    async def test_doorbell_bounded_retry_never_attaches_stale_photo_and_emits_media_ready(self) -> None:
+        # Seed an older visitor snapshot first (must NEVER be attached to the new doorbell call!)
+        old_item = await self.lock_service.media.ingest_jpeg(
+            device_id=self.device_id,
+            raw_jpeg=self.jpeg_sm,
+            event_id="999",
+            event_type="active_monitor",
+            event_title="旧访客抓拍",
+        )
+        attempts = {"count": 0}
+
+        async def flaky_download(url: str, **kwargs):
+            validate_media_url(url)
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise SmartLockError("CDN 暂未就绪", code="MEDIA_HTTP_ERROR", status_code=502)
+            return self.jpeg_lg, "image/jpeg"
+
+        now = utc_now()
+        rev_before = realtime.since(None)[0]
+        with patch.object(self.lock_service.client, "download_media_bytes", side_effect=flaky_download):
+            res = await self.lock_service.ingest_event(
+                device_id=self.device_id,
+                raw_event={
+                    "id": "v2-bell-retry-1",
+                    "did": self.vendor_did,
+                    "name": "REMOTE_UNLOCK",
+                    "level": "CRITICAL",
+                    "created_at": iso_utc(now - timedelta(seconds=1)),
+                    "data": {
+                        "image_uri": "https://ims.kwicdn.com/snap/retry_bell.jpg?Signature=AAA",
+                        "stream_id": "strm-retry-1",
+                    },
+                },
+                is_backfill=False,
+                received_at=now,
+            )
+            self.assertIsNotNone(res["call"])
+            call_id = res["call"]["call_id"]
+            # Immediately after initial failure: status=pending, media_id=None (NEVER old_item!)
+            self.assertIsNone(res["call"]["media_id"])
+            self.assertNotEqual(res["call"]["media_id"], old_item["media_id"])
+            self.assertEqual(res["call"]["snapshot_fetch_status"], "pending")
+
+            # Wait briefly for bounded retry worker to succeed
+            for _ in range(30):
+                cur = self.lock_service.store.get_doorbell_call(call_id)
+                if cur and cur.get("media_id"):
+                    break
+                await asyncio.sleep(0.05)
+
+        updated_call = self.lock_service.store.get_doorbell_call(call_id)
+        self.assertIsNotNone(updated_call["media_id"])
+        self.assertNotEqual(updated_call["media_id"], old_item["media_id"])
+        self.assertEqual(updated_call["media_fetch_status"], "ready")
+        self.assertEqual(attempts["count"], 2)
+
+        _, emitted = realtime.since(rev_before)
+        ready_events = [e for e in emitted if e["event_type"] == "lock.media_ready"]
+        self.assertEqual(len(ready_events), 1)
+        self.assertEqual(ready_events[0]["payload"]["media_id"], updated_call["media_id"])
+        self.assertEqual(ready_events[0]["payload"]["call_id"], call_id)
+        await self.lock_service.stop()
+
+    async def test_thumbnails_filtering_and_retention_zero_mode(self) -> None:
+        admin_hdr = await self._create_manager_headers("v2admin")
+
+        # Ingest 3 items across 2 dates and 3 event types (including large 640x480 to verify 360px thumb scaling)
+        m1 = await self.lock_service.media.ingest_jpeg(
+            device_id=self.device_id,
+            raw_jpeg=self.jpeg_lg,
+            event_id="10",
+            event_type="doorbell_ring",
+            captured_at="2027-01-01T02:00:00.000+00:00",  # 2027-01-01 10:00 CST
+            event_occurred_at="2027-01-01T02:00:00.000+00:00",
+            event_title="门铃呼叫",
+            actor_name="访客",
+        )
+        m2 = await self.lock_service.media.ingest_jpeg(
+            device_id=self.device_id,
+            raw_jpeg=self.jpeg_sm,
+            event_id="11",
+            event_type="alarm_tamper_alarm",
+            captured_at="2027-01-02T03:00:00.000+00:00",  # 2027-01-02 11:00 CST
+            event_occurred_at="2027-01-02T03:00:00.000+00:00",
+            event_title="门锁安全告警",
+            actor_name="",
+        )
+        m3 = await self.lock_service.media.ingest_jpeg(
+            device_id=self.device_id,
+            raw_jpeg=self.jpeg_sm,
+            event_id="12",
+            event_type="lock_unlocked",
+            captured_at="2027-01-02T06:00:00.000+00:00",  # 2027-01-02 14:00 CST
+            event_occurred_at="2027-01-02T06:00:00.000+00:00",
+            event_title="爸爸 开锁抓拍",
+            actor_name="爸爸",
+        )
+
+        # Verify 0600 thumbnail exists and was scaled to <= 360px wide
+        row1 = self.lock_service.store.get_media(m1["media_id"])
+        thumb_path = self.lock_service.media._resolve_safe_path(row1["thumb_relpath"])
+        self.assertTrue(thumb_path.is_file())
+        self.assertEqual(stat.S_IMODE(os.stat(thumb_path).st_mode), 0o600)
+        _, thumb_bytes = await self.request("GET", f"/api/lock/media/{m1['media_id']}?thumb=1", headers=admin_hdr, status=200)
+        tw, _th = parse_jpeg_dimensions(thumb_bytes)
+        self.assertIsNotNone(tw)
+        self.assertLessEqual(tw, 360)
+
+        # Filter by event_type=alarm (matches alarm_tamper_alarm)
+        res_alarm = await self.api("GET", "/api/lock/media?event_type=alarm", headers=admin_hdr)
+        self.assertEqual(res_alarm["total"], 1)
+        self.assertEqual(res_alarm["items"][0]["media_id"], m2["media_id"])
+        self.assertEqual(res_alarm["items"][0]["fetch_status"], "ready")
+        self.assertTrue(res_alarm["items"][0]["thumb_url"].endswith("?thumb=1"))
+
+        # Filter by date_from & date_to (CST date)
+        res_day1 = await self.api("GET", "/api/lock/media?date_from=2027-01-01&date_to=2027-01-01", headers=admin_hdr)
+        self.assertEqual(res_day1["total"], 1)
+        self.assertEqual(res_day1["items"][0]["media_id"], m1["media_id"])
+        self.assertEqual(res_day1["items"][0]["actor_name"], "访客")
+
+        res_unlock = await self.api("GET", "/api/lock/media?event_type=lock_unlocked&date_from=2027-01-02", headers=admin_hdr)
+        self.assertEqual(res_unlock["total"], 1)
+        self.assertEqual(res_unlock["items"][0]["media_id"], m3["media_id"])
+        self.assertEqual(res_unlock["items"][0]["actor_name"], "爸爸")
+
+        # Invalid date format -> 400
+        await self.request("GET", "/api/lock/media?date_from=not-a-date", headers=admin_hdr, status=400)
+
+        # Retention settings support {0, 7, 15, 30}; setting 0 immediately purges stored media + thumbs
+        r_15 = await self.api("PUT", "/api/lock/media/settings", payload={"retention_days": 15}, headers=admin_hdr, status=200)
+        self.assertEqual(r_15["retention_days"], 15)
+        r_zero = await self.api("PUT", "/api/lock/media/settings", payload={"retention_days": 0}, headers=admin_hdr, status=200)
+        self.assertEqual(r_zero["retention_days"], 0)
+        self.assertEqual(r_zero["purged_count"], 3)
+        self.assertFalse(thumb_path.exists())
+        after_zero = await self.api("GET", "/api/lock/media", headers=admin_hdr)
+        self.assertEqual(after_zero["total"], 0)
+
+        # Verify stream_id -> mms.kwicdn.com .mjif fallback when direct image.uri fails
+        mjif_secret = "0123456789abcdef0123456789abcdef"
+        mjif_blob = _wrap_mjif_packet(self.jpeg_sm, secret_hex=mjif_secret, frame_type=1, crypt=1)
+        await self.api("PUT", "/api/lock/media/settings", payload={"retention_days": 7}, headers=admin_hdr, status=200)
+
+        async def fake_stream(did, sid, **kwargs):
+            return {
+                "id": sid,
+                "media": {"uri": "https://mms.kwicdn.com/clip/fallback.mjif?Signature=M1", "secret": mjif_secret},
+            }
+
+        async def fake_dl_fallback(url: str, **kwargs):
+            validate_media_url(url)
+            if url.endswith(".jpg") or ".jpg?" in url:
+                raise SmartLockError("jpg expired", code="MEDIA_HTTP_ERROR", status_code=502)
+            return mjif_blob, "application/octet-stream"
+
+        now = utc_now()
+        with (
+            patch.object(self.lock_service, "is_authorized", return_value=True),
+            patch.object(self.lock_service, "ensure_access_token", return_value="TOK_TEST"),
+            patch.object(self.lock_service.client, "get_event_stream", side_effect=fake_stream),
+            patch.object(self.lock_service.client, "download_media_bytes", side_effect=fake_dl_fallback),
+        ):
+            ing_fb = await self.lock_service.ingest_event(
+                device_id=self.device_id,
+                raw_event={
+                    "id": "v2-mjif-fb-1",
+                    "did": self.vendor_did,
+                    "name": "ACTIVE_MONITOR",
+                    "level": "INFO",
+                    "created_at": iso_utc(now - timedelta(seconds=2)),
+                    "data": {
+                        "image": {"uri": "https://ims.kwicdn.com/expired.jpg?Signature=OLD"},
+                        "stream_id": "strm-mjif-fallback-01",
+                    },
+                },
+                is_backfill=False,
+                received_at=now,
+            )
+        self.assertIsNotNone(ing_fb["media"])
+        self.assertEqual(ing_fb["media"]["source_type"], "mjif_keyframe")
+        await self.lock_service.stop()
 
 
 if __name__ == "__main__":

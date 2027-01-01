@@ -420,21 +420,52 @@ def normalize_auth_method_and_direction(
     return auth_method, EventDirection.UNKNOWN
 
 
-def build_dedup_key(raw_event: dict[str, Any]) -> tuple[str, str]:
-    """Build deterministic dedup key (vendor_event_id if present, else ts+type+slot)."""
-    vendor_id = raw_event.get("id") or raw_event.get("event_id") or raw_event.get("eventId")
-    if vendor_id is not None and str(vendor_id).strip():
-        vid = str(vendor_id).strip()
-        return f"vid:{vid}", vid
+def _canonical_dedup_user_type(raw_type: Any, uid: str) -> str:
+    """Normalize WS numeric user types and REST string user types to a single canonical bucket."""
+    if raw_type is None:
+        return ""
+    if isinstance(raw_type, str):
+        upper = raw_type.strip().upper()
+        norm = USER_TYPE_MAP.get(upper, upper)
+    else:
+        norm = USER_TYPE_MAP.get(raw_type, str(raw_type).strip().upper())
+    # Empirical KiwiOT finding: WS sends {"type": 0, "id": 0} ("INDOOR") while REST sends
+    # {"type": "DEFAULT", "id": 0} ("DEFAULT") for the exact same physical unlock event.
+    if norm in ("INDOOR", "DEFAULT") and uid in ("", "0"):
+        return "DEFAULT_OR_INDOOR"
+    return norm
 
-    created = str(raw_event.get("created_at") or raw_event.get("timestamp") or "").strip()
+
+def build_dedup_key(raw_event: dict[str, Any]) -> tuple[str, str]:
+    """Build deterministic semantic dedup key consistent across WS EventNotify and REST events.
+
+    KiwiOT WS frames include a transport UUID ``id`` that REST ``/api/devices/{did}/events``
+    omits, and WS encodes ``lock_user.type`` as an int while REST encodes it as a string.
+    Using canonical UTC-second timestamp + event name + normalized user bucket + stream_id
+    ensures a single physical lock event produces the exact same dedup_key on both paths.
+    """
+    vendor_id = raw_event.get("id") or raw_event.get("event_id") or raw_event.get("eventId")
+    vid = str(vendor_id).strip() if vendor_id is not None and str(vendor_id).strip() else ""
+
+    created_raw = raw_event.get("created_at") or raw_event.get("timestamp")
+    created_dt = parse_iso_dt(created_raw)
     name = str(raw_event.get("name") or raw_event.get("event") or "UNKNOWN").strip().upper()
     data = raw_event.get("data") if isinstance(raw_event.get("data"), dict) else {}
     lock_user = data.get("lock_user") if isinstance(data.get("lock_user"), dict) else {}
-    uid = str(lock_user.get("id") if lock_user.get("id") is not None else "")
-    utype = str(lock_user.get("type") if lock_user.get("type") is not None else "").strip().upper()
+    raw_uid = lock_user.get("id")
+    uid = "" if raw_uid in (None, "", "unknown", "UNKNOWN") else str(raw_uid).strip()
+    utype = _canonical_dedup_user_type(lock_user.get("type"), uid)
     stream_id = str(data.get("stream_id") or "").strip()
-    return f"ts:{created}|type:{name}|lu:{utype}:{uid}|s:{stream_id}", ""
+
+    if created_dt is not None:
+        ts_canon = created_dt.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return f"ev:{ts_canon}|type:{name}|lu:{utype}:{uid}|s:{stream_id}", vid
+
+    if vid:
+        return f"vid:{vid}", vid
+
+    created_txt = str(created_raw or "").strip()
+    return f"ts:{created_txt}|type:{name}|lu:{utype}:{uid}|s:{stream_id}", ""
 
 
 @dataclass

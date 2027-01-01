@@ -17,7 +17,9 @@ from app.core.logging import get_logger
 from app.smart_lock.mjif import (
     ALLOWED_ROTATIONS,
     MAX_MEDIA_BYTES,
+    THUMBNAIL_MAX_WIDTH,
     extract_first_keyframe,
+    generate_thumbnail_with_ffmpeg,
     normalize_jpeg_with_ffmpeg,
 )
 from app.smart_lock.models import SmartLockError, iso_utc, parse_iso_dt, utc_now
@@ -26,6 +28,7 @@ from app.smart_lock.store import SmartLockStore
 logger = get_logger("smart_lock.media")
 
 ALLOWED_MEDIA_HOST_SUFFIXES: Final[tuple[str, ...]] = (
+    "kwicdn.com",
     "kiwik.cn",
     "kiwiot.com",
     "aliyuncs.com",
@@ -33,8 +36,11 @@ ALLOWED_MEDIA_HOST_SUFFIXES: Final[tuple[str, ...]] = (
     "qcloud.com",
     "bcebos.com",
 )
-ALLOWED_RETENTION_DAYS: Final[tuple[int, ...]] = (7, 14, 30)
-DEFAULT_RETENTION_DAYS: Final[int] = 14
+# Support V2 {0, 7, 15, 30} plus legacy 14 for backward compatibility with existing DB rows.
+ALLOWED_RETENTION_DAYS: Final[tuple[int, ...]] = (0, 7, 14, 15, 30)
+UI_RETENTION_DAYS: Final[tuple[int, ...]] = (0, 7, 15, 30)
+DEFAULT_RETENTION_DAYS: Final[int] = 7
+EPHEMERAL_ZERO_GRACE_SECONDS: Final[int] = 300
 DEFAULT_MAX_FILES: Final[int] = 200
 DEFAULT_MAX_BYTES: Final[int] = 100 * 1024 * 1024
 
@@ -121,13 +127,15 @@ def compute_upstream_hash(device_id: str, upstream_key: str) -> str:
 
 def format_media_item(row: dict[str, Any]) -> dict[str, Any]:
     media_id = str(row["media_id"])
+    captured_at = row.get("captured_at")
     return {
         "media_id": media_id,
         "device_id": row["device_id"],
         "event_id": row.get("event_id"),
         "event_type": row.get("event_type") or "",
         "source_type": row["source_type"],
-        "captured_at": row.get("captured_at"),
+        "captured_at": captured_at,
+        "event_occurred_at": row.get("event_occurred_at") or captured_at,
         "created_at": row["created_at"],
         "mime_type": row.get("mime_type") or "image/jpeg",
         "size_bytes": int(row.get("size_bytes") or 0),
@@ -135,7 +143,10 @@ def format_media_item(row: dict[str, Any]) -> dict[str, Any]:
         "height": row.get("height"),
         "rotation": int(row.get("rotation") or 0),
         "url": f"/api/lock/media/{media_id}",
+        "thumb_url": f"/api/lock/media/{media_id}?thumb=1",
         "event_title": row.get("event_title") or "",
+        "actor_name": row.get("actor_name") or "",
+        "fetch_status": row.get("fetch_status") or "ready",
     }
 
 
@@ -179,27 +190,45 @@ class LockMediaManager:
         event_id: str | None = None,
         event_type: str = "",
         captured_at: str | None = None,
+        event_occurred_at: str | None = None,
         event_title: str = "",
+        actor_name: str = "",
+        fetch_status: str = "ready",
         upstream_hash: str = "",
         rotation: int | None = None,
+        ephemeral: bool = False,
     ) -> dict[str, Any]:
         clean_hash = str(upstream_hash or "").strip() or None
         if clean_hash:
             existing = self.store.get_media_by_upstream_hash(device_id, clean_hash)
             if existing is not None:
+                if (event_id and not existing.get("event_id")) or (actor_name and not existing.get("actor_name")):
+                    updated_existing = self.store.update_media_event_link(
+                        str(existing["media_id"]),
+                        event_id=str(event_id) if event_id is not None else None,
+                        actor_name=str(actor_name or "").strip()[:64],
+                        event_occurred_at=event_occurred_at or captured_at,
+                    )
+                    if updated_existing is not None:
+                        existing = updated_existing
                 return format_media_item(existing)
 
         rot = self._resolve_rotation(rotation)
         out_bytes, width, height = await normalize_jpeg_with_ffmpeg(raw_jpeg, rotation=rot)
+        thumb_bytes = await generate_thumbnail_with_ffmpeg(out_bytes, max_width=THUMBNAIL_MAX_WIDTH)
 
         media_id = secrets.token_hex(16)
         safe_dev = _safe_device_segment(device_id)
         relpath = f"{safe_dev}/{media_id}.jpg"
+        thumb_relpath = f"{safe_dev}/{media_id}_thumb.jpg"
         target_path = self._resolve_safe_path(relpath)
+        thumb_path = self._resolve_safe_path(thumb_relpath)
 
         await asyncio.to_thread(_write_atomic_0600, target_path, out_bytes)
+        await asyncio.to_thread(_write_atomic_0600, thumb_path, thumb_bytes)
 
         created_at = iso_utc()
+        occ = event_occurred_at or captured_at or created_at
         row = self.store.insert_media(
             media_id=media_id,
             device_id=device_id,
@@ -207,6 +236,7 @@ class LockMediaManager:
             event_type=str(event_type or "").strip()[:64],
             source_type=source_type,
             captured_at=captured_at or created_at,
+            event_occurred_at=occ,
             created_at=created_at,
             mime_type="image/jpeg",
             size_bytes=len(out_bytes),
@@ -214,14 +244,18 @@ class LockMediaManager:
             height=height,
             rotation=rot,
             file_relpath=relpath,
+            thumb_relpath=thumb_relpath,
             event_title=str(event_title or "").strip()[:120],
+            actor_name=str(actor_name or "").strip()[:64],
+            fetch_status=str(fetch_status or "ready").strip()[:24],
             upstream_hash=clean_hash,
         )
 
-        # If a race caused UNIQUE(device_id, upstream_hash) hit, remove the newly written duplicate file.
+        # If a race caused UNIQUE(device_id, upstream_hash) hit, remove the newly written duplicate files.
         if row["media_id"] != media_id:
             self.delete_media_file(relpath)
-        else:
+            self.delete_media_file(thumb_relpath)
+        elif not ephemeral:
             self.enforce_retention()
 
         return format_media_item(row)
@@ -234,11 +268,15 @@ class LockMediaManager:
         event_id: str | None = None,
         event_type: str = "",
         captured_at: str | None = None,
+        event_occurred_at: str | None = None,
         event_title: str = "",
+        actor_name: str = "",
+        fetch_status: str = "ready",
         upstream_hash: str = "",
         rotation: int | None = None,
+        ephemeral: bool = False,
     ) -> dict[str, Any]:
-        """Validate, normalize/rotate, cache (0600), and index a direct JPEG snapshot."""
+        """Validate, normalize/rotate, thumbnail, cache (0600), and index a direct JPEG snapshot."""
         return await self._persist_normalized_jpeg(
             device_id=device_id,
             raw_jpeg=raw_jpeg,
@@ -246,9 +284,13 @@ class LockMediaManager:
             event_id=event_id,
             event_type=event_type,
             captured_at=captured_at,
+            event_occurred_at=event_occurred_at,
             event_title=event_title,
+            actor_name=actor_name,
+            fetch_status=fetch_status,
             upstream_hash=upstream_hash,
             rotation=rotation,
+            ephemeral=ephemeral,
         )
 
     async def ingest_mjif(
@@ -260,15 +302,28 @@ class LockMediaManager:
         event_id: str | None = None,
         event_type: str = "",
         captured_at: str | None = None,
+        event_occurred_at: str | None = None,
         event_title: str = "",
+        actor_name: str = "",
+        fetch_status: str = "ready",
         upstream_hash: str = "",
         rotation: int | None = None,
+        ephemeral: bool = False,
     ) -> dict[str, Any]:
-        """Decrypt the first I-frame from a .mjif clip, normalize/rotate, cache (0600), and index."""
+        """Decrypt the first I-frame from a .mjif clip, normalize/rotate, thumbnail, cache (0600), and index."""
         clean_hash = str(upstream_hash or "").strip() or None
         if clean_hash:
             existing = self.store.get_media_by_upstream_hash(device_id, clean_hash)
             if existing is not None:
+                if (event_id and not existing.get("event_id")) or (actor_name and not existing.get("actor_name")):
+                    updated_existing = self.store.update_media_event_link(
+                        str(existing["media_id"]),
+                        event_id=str(event_id) if event_id is not None else None,
+                        actor_name=str(actor_name or "").strip()[:64],
+                        event_occurred_at=event_occurred_at or captured_at,
+                    )
+                    if updated_existing is not None:
+                        existing = updated_existing
                 return format_media_item(existing)
 
         keyframe_jpeg = await asyncio.to_thread(extract_first_keyframe, raw_mjif, secret)
@@ -279,19 +334,33 @@ class LockMediaManager:
             event_id=event_id,
             event_type=event_type,
             captured_at=captured_at,
+            event_occurred_at=event_occurred_at,
             event_title=event_title,
+            actor_name=actor_name,
+            fetch_status=fetch_status,
             upstream_hash=clean_hash or "",
             rotation=rotation,
+            ephemeral=ephemeral,
         )
 
-    def read_media_bytes(self, media_id: str) -> tuple[bytes, str] | None:
-        """Read locally cached media bytes by strict media_id; returns ``(bytes, mime_type)`` or ``None``."""
+    def read_media_bytes(self, media_id: str, *, thumb: bool = False) -> tuple[bytes, str] | None:
+        """Read locally cached media (or thumbnail) bytes by strict media_id."""
         clean = str(media_id or "").strip().lower()
         if not MEDIA_ID_RE.fullmatch(clean):
             return None
         row = self.store.get_media(clean)
         if row is None:
             return None
+
+        mime = str(row.get("mime_type") or "image/jpeg")
+        if thumb:
+            thumb_rel = str(row.get("thumb_relpath") or "").strip()
+            if thumb_rel:
+                with contextlib.suppress(SmartLockError, OSError):
+                    tpath = self._resolve_safe_path(thumb_rel)
+                    if tpath.exists() and tpath.is_file():
+                        return tpath.read_bytes(), mime
+
         try:
             path = self._resolve_safe_path(row["file_relpath"])
         except SmartLockError:
@@ -299,7 +368,7 @@ class LockMediaManager:
         if not path.exists() or not path.is_file():
             return None
         try:
-            return path.read_bytes(), str(row.get("mime_type") or "image/jpeg")
+            return path.read_bytes(), mime
         except OSError as exc:
             logger.warning("lock media read failed: %s", type(exc).__name__)
             return None
@@ -322,7 +391,7 @@ class LockMediaManager:
             return False
 
     def delete_media(self, media_id: str) -> bool:
-        """Delete a media record from SQLite and remove its local file."""
+        """Delete a media record from SQLite and remove its local full + thumbnail files."""
         clean = str(media_id or "").strip().lower()
         if not MEDIA_ID_RE.fullmatch(clean):
             return False
@@ -330,10 +399,11 @@ class LockMediaManager:
         if deleted_row is None:
             return False
         self.delete_media_file(str(deleted_row.get("file_relpath") or ""))
+        self.delete_media_file(str(deleted_row.get("thumb_relpath") or ""))
         return True
 
     async def rotate_cached_media(self, media_id: str, rotation: int) -> dict[str, Any] | None:
-        """Apply clockwise rotation (0/90/180/270) to an already cached JPEG in place."""
+        """Apply clockwise rotation (0/90/180/270) to an already cached JPEG and regenerate thumbnail."""
         clean = self.validate_media_id(media_id)
         rot = self._resolve_rotation(rotation)
         row = self.store.get_media(clean)
@@ -345,7 +415,14 @@ class LockMediaManager:
 
         current_bytes = await asyncio.to_thread(path.read_bytes)
         out_bytes, width, height = await normalize_jpeg_with_ffmpeg(current_bytes, rotation=rot)
+        thumb_bytes = await generate_thumbnail_with_ffmpeg(out_bytes, max_width=THUMBNAIL_MAX_WIDTH)
         await asyncio.to_thread(_write_atomic_0600, path, out_bytes)
+
+        thumb_rel = str(row.get("thumb_relpath") or "").strip()
+        if not thumb_rel:
+            thumb_rel = f"{_safe_device_segment(row['device_id'])}/{clean}_thumb.jpg"
+        thumb_path = self._resolve_safe_path(thumb_rel)
+        await asyncio.to_thread(_write_atomic_0600, thumb_path, thumb_bytes)
 
         new_total_rot = (int(row.get("rotation") or 0) + rot) % 360
         updated = self.store.update_media_transform(
@@ -354,6 +431,7 @@ class LockMediaManager:
             size_bytes=len(out_bytes),
             width=width,
             height=height,
+            thumb_relpath=thumb_rel,
         )
         return format_media_item(updated) if updated is not None else None
 
@@ -363,16 +441,26 @@ class LockMediaManager:
         *,
         max_files: int = DEFAULT_MAX_FILES,
         max_bytes: int = DEFAULT_MAX_BYTES,
+        purge_all_on_zero: bool = False,
     ) -> int:
-        """Purge expired media older than retention_days, then enforce LRU file/byte caps."""
+        """Purge expired media older than retention_days, then enforce LRU file/byte caps.
+
+        When ``retention_days == 0`` (long-term local persistence disabled), ``purge_all_on_zero=True``
+        purges all stored files immediately, while background calls purge anything older than
+        ``EPHEMERAL_ZERO_GRACE_SECONDS`` so active live doorbell previews remain viewable.
+        """
         if retention_days is None:
             days = int(self.store.get_media_settings().get("retention_days", DEFAULT_RETENTION_DAYS))
         else:
             days = int(retention_days)
         if days not in ALLOWED_RETENTION_DAYS:
-            raise ValueError("retention_days 必须为 7、14 或 30")
+            raise ValueError("retention_days 必须为 0、7、15 或 30")
 
-        cutoff_dt = utc_now() - timedelta(days=days)
+        now_dt = utc_now()
+        if days == 0:
+            cutoff_dt = now_dt if purge_all_on_zero else (now_dt - timedelta(seconds=EPHEMERAL_ZERO_GRACE_SECONDS))
+        else:
+            cutoff_dt = now_dt - timedelta(days=days)
         all_rows = self.store.list_all_media_for_retention()
 
         to_purge: list[dict[str, Any]] = []
@@ -381,7 +469,7 @@ class LockMediaManager:
 
         for row in all_rows:
             created_dt = parse_iso_dt(row.get("created_at"))
-            expired = created_dt is not None and created_dt < cutoff_dt
+            expired = (days == 0 and purge_all_on_zero) or (created_dt is not None and created_dt < cutoff_dt)
             size_b = max(0, int(row.get("size_bytes") or 0))
             if expired:
                 to_purge.append(row)
@@ -399,5 +487,6 @@ class LockMediaManager:
         self.store.delete_media_batch(purge_ids)
         for row in to_purge:
             self.delete_media_file(str(row.get("file_relpath") or ""))
+            self.delete_media_file(str(row.get("thumb_relpath") or ""))
 
         return len(to_purge)
