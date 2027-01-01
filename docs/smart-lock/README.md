@@ -59,3 +59,15 @@ app/static/
 - 安全架构、18 条红线与远程开锁机制：[security-and-unlock.md](security-and-unlock.md)
 - 自动化联动、7 套模板与脱敏通知规范：[automation-and-notifications.md](automation-and-notifications.md)
 - 运维排障、备份恢复与 LOCK-P7 实机验收清单：[operations-and-acceptance.md](operations-and-acceptance.md)
+
+---
+
+## 5. LOCK-V2 双向控制与全功能升级（`feat/lock-v2`）
+
+- **V2-P0 / P1（已验证）**：完成全量 30 项原厂功能对照与 `owner` 权限核验；补齐 `kwicdn.com`（`ims.kwicdn.com` / `mms.kwicdn.com`）媒体白名单、WS-REST 事件去重、360px 缩略图、日期/事件类型筛选与 `0/7/15/30` 天保留策略。
+- **V2-P2 / P3（已验证）**：接入只读 WS RPC `GetDevicesAbility` / `GetDeviceInfo`（实机回读 `德川` `sVer=16 / hVer=49`、`RSSI=58`、`CMRFUNC=1` 与 15 项真实能力码）；修复单密码交互 Cookie（`legacy`）会话 403 问题，动态化 H5/PC 状态徽章。
+- **V2-P4（门锁参数配置）**：`app/smart_lock/settings_codec.py` 按设备实报能力码门控 13 项参数读写，降低安全等级项强制二次确认 + 密码核验 + 哈希链审计。
+- **V2-P5（临时密码）**：`app/smart_lock/passcodes.py` 支持一次性 / 限时 / 周期密码创建与撤销，数据库与日志严格零明文（仅存掩码与有效期，创建响应一次性展示）。
+- **V2-P6（主动猫眼抓拍）**：`POST /api/lock/devices/{id}/snapshot` 支持 30 秒省电冷却的单次 `CMD_SELFVIEW` 抓拍；连续实时流与双向语音因厂商闭源 WASM 协议诚实保留在原厂「优智云家 App」。
+- **V2-P7（联邦家庭成员）**：同步 `/api/locks/{did}/federal_users` 与 `/restapi/groups/{gid}/memberships`，支持按人员归并多类凭证及管理员可选云端别名同步。
+- **V2-P8（飞书模式二图文通知）**：`app/feishu_media.py` 通过 `0600` Fernet 加密存储飞书自建应用凭据，默认关闭，开启后上传本地校准 JPEG 并附带卡片图片（5s 超时自动降级纯文本，严禁包含任何免验证开锁链接），并开放全部 10 类门锁通知开关与消息中心缩略图。

@@ -10,6 +10,7 @@
     ["events", "开锁与事件记录"],
     ["visitors", "访客记录与抓拍"],
     ["members", "家庭成员映射"],
+    ["settings", "门锁配置与临时密码"],
     ["security", "安全策略与授权"],
     ["audit", "门锁审计日志"],
     ["auth", "账号授权与连接"],
@@ -136,6 +137,131 @@
     expired: ["已过期", "gray"],
     deleted: ["已清理", "gray"],
   };
+
+  const SETTING_CATEGORY_LABELS = {
+    audio: "语音与静音",
+    security: "安全防护",
+    alert: "异常告警",
+    peephole: "猫眼与侦测",
+  };
+
+  const PASSCODE_TYPE_LABELS = {
+    one_time: "一次性",
+    timed: "限时",
+    periodic: "周期",
+  };
+
+  const PASSCODE_STATUS_MAP = {
+    active: ["有效", "green"],
+    pending_sync: ["待同步", "amber"],
+    used: ["已使用", "gray"],
+    revoked: ["已撤销", "gray"],
+    expired: ["已过期", "gray"],
+    failed: ["下发失败", "red"],
+  };
+
+  const LOCK_NOTIFY_CATEGORIES = [
+    ["doorbell_ring", "访客按门铃"],
+    ["member_home", "家庭成员回家"],
+    ["unlocked_outside", "门外开锁"],
+    ["remote_unlock", "远程授权开锁"],
+    ["human_wandering", "门口徘徊"],
+    ["auth_failed", "多次验证失败"],
+    ["tamper_alarm", "防撬异常"],
+    ["low_battery", "门锁低电量"],
+    ["door_open_too_long", "门未关闭"],
+    ["offline", "门锁离线"],
+  ];
+
+  const GROUP_ROLE_LABELS = {
+    owner: ["家庭拥有者", "purple"],
+    manager: ["家庭管理员", "blue"],
+    admin: ["家庭管理员", "blue"],
+    member: ["家庭成员", "green"],
+    guest: ["访客", "gray"],
+  };
+
+  const WEEKDAY_LABELS = [
+    [1, "周一"],
+    [2, "周二"],
+    [4, "周三"],
+    [8, "周四"],
+    [16, "周五"],
+    [32, "周六"],
+    [64, "周日"],
+  ];
+
+  function supportsPeepholeSnapshot(dev) {
+    if (!dev || typeof dev !== "object") return false;
+    if (dev.supports_peephole_snapshot === true) return true;
+    if (dev.capabilities && dev.capabilities.supports_peephole_snapshot === true) return true;
+    const mask = Number(dev.cmrfunc_mask);
+    if (Number.isFinite(mask) && mask > 0) return true;
+    const ab4364 = Number(dev.abilities && dev.abilities["4364"]);
+    if (Number.isFinite(ab4364) && ab4364 > 0) return true;
+    return false;
+  }
+
+  function settingOptionLabel(key, opt) {
+    if (key === "volume") {
+      return ({ 0: "静音", 1: "低音量", 2: "中音量", 3: "高音量" }[Number(opt)] || String(opt));
+    }
+    if (key === "video_resolution") {
+      return ({ 1: "标清", 2: "高清", 3: "超清" }[Number(opt)] || String(opt));
+    }
+    if (key === "human_detect_distance") {
+      const n = Number(opt);
+      return n === 0 ? "关闭" : `${(n / 10).toFixed(1)} 米`;
+    }
+    if (
+      key === "delay_auto_lock" ||
+      key === "door_unclosed_alert" ||
+      key === "wandering_alert" ||
+      key === "human_detect_time" ||
+      key === "human_detect_interval"
+    ) {
+      const n = Number(opt);
+      return n === 0 ? "关闭" : `${n} 秒`;
+    }
+    return String(opt);
+  }
+
+  function isSettingSecurityDowngrade(item, value) {
+    if (!item || !item.security_sensitive) return false;
+    const k = String(item.key || "");
+    if (item.value_type === "bool") return !Boolean(value);
+    if (k === "door_unclosed_alert") {
+      const n = Number(value);
+      return !Number.isFinite(n) || n === 0 || n === 65535;
+    }
+    if (k === "delay_auto_lock") {
+      const n = Number(value);
+      return !Number.isFinite(n) || n === 0;
+    }
+    return false;
+  }
+
+  function minutesToHHMM(mins) {
+    const n = Number(mins);
+    if (!Number.isFinite(n) || n < 0 || n >= 1440) return "22:00";
+    const h = String(Math.floor(n / 60)).padStart(2, "0");
+    const m = String(Math.floor(n % 60)).padStart(2, "0");
+    return `${h}:${m}`;
+  }
+
+  function hhmmToMinutes(str, fallback = 0) {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(str || "").trim());
+    if (!m) return fallback;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  function localDatetimeToIso(str) {
+    const clean = String(str || "").trim();
+    if (!clean) return null;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(clean)) return `${clean}:00+08:00`;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(clean)) return `${clean}+08:00`;
+    return clean;
+  }
 
   const AUTH_METHOD_LABELS = {
     FINGERPRINT: "指纹",
@@ -660,8 +786,9 @@
   pages.locks = async (ctx) => {
     const { root, get, send, toast, confirm, on, panel, close, cleanup, principal, can } = ctx;
     const canManage = can("lock.manage") && principal?.all_devices === true;
-    const canAuth = can("system.manage") && canManage;
-    const canPolicyEdit = can("system.manage") && canManage;
+    const canSystem = can("system.manage") && principal?.all_devices === true;
+    const canAuth = canSystem && canManage;
+    const canPolicyEdit = canSystem && canManage;
     const canRemote = can("lock.remote_unlock");
 
     const state = {
@@ -695,6 +822,26 @@
       users: [],
       usersLoading: false,
       usersError: "",
+      membersData: null,
+      syncingAliasKey: "",
+      deviceSettings: [],
+      settingsLoading: false,
+      settingsError: "",
+      savingSettingKey: "",
+      ringtones: [],
+      ringtonesCount: 0,
+      tempPasswords: [],
+      tempPasswordsSupported: false,
+      tempPasswordsReason: "",
+      tempPasswordsLoading: false,
+      tempPasswordsError: "",
+      revokingPasscodeId: "",
+      alertsConfig: null,
+      alertsConfigDraft: null,
+      alertsLoading: false,
+      alertsError: "",
+      alertsSaving: false,
+      snapshotting: false,
       policy: defaultPolicy(),
       policyDraft: defaultPolicy(),
       policyLoading: false,
@@ -1030,6 +1177,7 @@
       const dev = currentDevice();
       if (!dev) {
         state.users = [];
+        state.membersData = null;
         return;
       }
       if (!background) {
@@ -1040,9 +1188,13 @@
       const did = encodeURIComponent(dev.device_id);
       const readFn = (p) => (background && ctx.live ? ctx.live.read(p) : get(p));
       try {
-        const res = await readFn(`/api/lock/devices/${did}/users`);
+        const [usersRes, membersRes] = await Promise.all([
+          readFn(`/api/lock/devices/${did}/users`),
+          readFn(`/api/lock/devices/${did}/members`).catch(() => null),
+        ]);
         if (!ctx.current()) return;
-        state.users = res?.items || [];
+        state.users = usersRes?.items || [];
+        state.membersData = membersRes && typeof membersRes === "object" ? membersRes : null;
         state.usersError = "";
       } catch (err) {
         if (!ctx.current()) return;
@@ -1050,6 +1202,81 @@
       } finally {
         if (ctx.current()) state.usersLoading = false;
       }
+    }
+
+    async function loadSettingsTabData(background = false, signal = null) {
+      const dev = currentDevice();
+      if (!background) {
+        state.settingsLoading = Boolean(dev);
+        state.tempPasswordsLoading = Boolean(dev);
+        state.alertsLoading = canSystem;
+        state.settingsError = "";
+        state.tempPasswordsError = "";
+        state.alertsError = "";
+        render();
+      }
+      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
+      const did = dev ? encodeURIComponent(dev.device_id) : "";
+
+      const [settingsOut, ringtonesOut, passcodesOut, alertsOut] = await Promise.allSettled([
+        dev ? readFn(`/api/lock/devices/${did}/settings`) : Promise.resolve(null),
+        dev ? readFn(`/api/lock/devices/${did}/ringtones`) : Promise.resolve(null),
+        dev ? readFn(`/api/lock/devices/${did}/temp-passwords`) : Promise.resolve(null),
+        canSystem ? readFn("/api/alerts/config") : Promise.resolve(null),
+      ]);
+      if (!ctx.current()) return;
+
+      if (dev) {
+        if (settingsOut.status === "fulfilled" && settingsOut.value) {
+          state.deviceSettings = Array.isArray(settingsOut.value.items) ? settingsOut.value.items : [];
+          state.settingsError = "";
+        } else if (settingsOut.status === "rejected" && !background) {
+          state.settingsError = settingsOut.reason?.message || "加载门锁硬件参数失败";
+        }
+
+        if (ringtonesOut.status === "fulfilled" && ringtonesOut.value) {
+          const rItems = Array.isArray(ringtonesOut.value.items) ? ringtonesOut.value.items : [];
+          state.ringtones = rItems;
+          state.ringtonesCount = Number.isFinite(Number(ringtonesOut.value.count)) ? Number(ringtonesOut.value.count) : rItems.length;
+        }
+
+        if (passcodesOut.status === "fulfilled" && passcodesOut.value) {
+          const pr = passcodesOut.value;
+          state.tempPasswordsSupported = Boolean(pr.supported);
+          state.tempPasswordsReason = String(pr.unsupported_reason || "");
+          state.tempPasswords = Array.isArray(pr.items) ? pr.items : [];
+          state.tempPasswordsError = "";
+        } else if (passcodesOut.status === "rejected" && !background) {
+          state.tempPasswordsError = passcodesOut.reason?.message || "加载临时密码列表失败";
+        }
+      } else {
+        state.deviceSettings = [];
+        state.ringtones = [];
+        state.ringtonesCount = 0;
+        state.tempPasswords = [];
+        state.tempPasswordsSupported = false;
+        state.tempPasswordsReason = "";
+      }
+
+      if (canSystem) {
+        if (alertsOut.status === "fulfilled" && alertsOut.value) {
+          const cfg = alertsOut.value;
+          state.alertsConfig = cfg;
+          if (!state.alertsSaving) {
+            state.alertsConfigDraft = {
+              upload_visitor_photo_to_feishu: Boolean(cfg.upload_visitor_photo_to_feishu),
+              lock_notify_categories: { ...(cfg.lock_notify_categories || {}) },
+            };
+          }
+          state.alertsError = "";
+        } else if (alertsOut.status === "rejected" && !background) {
+          state.alertsError = alertsOut.reason?.message || "加载通知与飞书配置失败";
+        }
+      }
+
+      state.settingsLoading = false;
+      state.tempPasswordsLoading = false;
+      state.alertsLoading = false;
     }
 
     async function loadWsHealthData(background = false) {
@@ -1208,6 +1435,8 @@
         await loadVisitorsData(background, signal);
       } else if (state.tab === "members") {
         await loadUsersData(background);
+      } else if (state.tab === "settings") {
+        await loadSettingsTabData(background, signal);
       } else if (state.tab === "security") {
         await loadSecurityData(background, signal);
       } else if (state.tab === "audit") {
@@ -1302,6 +1531,8 @@
             ? `<span class="lock-device-pill"><strong>${esc(dev.name || "智能门锁")}</strong>${statusBadge}</span>`
             : `<span class="lock-device-pill">${statusBadge}</span>`;
 
+      const canSnap = Boolean(canManage && status?.authorized && dev && supportsPeepholeSnapshot(dev));
+
       return `<section class="pc-box">
         <div class="lock-head-bar">
           <div class="pc-tabs lock-tabs" role="tablist" aria-label="智能门锁功能视图">
@@ -1311,6 +1542,7 @@
           </div>
           <span class="pc-push"></span>
           ${deviceControl}
+          ${canSnap ? `<button type="button" class="pc-btn" data-lock-act="active-snapshot"${state.snapshotting ? " disabled" : ""}>${state.snapshotting ? "抓拍中…" : "主动猫眼抓拍"}</button>` : ""}
           ${canManage && status?.authorized ? `<button type="button" class="pc-btn primary" data-lock-act="sync"${state.syncing ? " disabled" : ""}>${state.syncing ? "同步中…" : "手动同步"}</button>` : ""}
           <button type="button" class="pc-btn" data-lock-act="reload">刷新</button>
         </div>
@@ -1782,12 +2014,15 @@
         ? `${state.mediaItems.length} / ${state.mediaTotal} 张`
         : `${state.mediaItems.length} 张`;
 
+      const canSnap = Boolean(canManage && state.status?.authorized && dev && supportsPeepholeSnapshot(dev));
+
       return `
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
             <h2>访客抓拍相册</h2>
             ${badge(countBadgeText, state.mediaItems.length ? "blue" : "gray")}
             <span class="pc-push"></span>
+            ${canSnap ? `<button type="button" class="pc-btn primary" data-lock-act="active-snapshot"${state.snapshotting ? " disabled" : ""}>${state.snapshotting ? "抓拍中…" : "主动猫眼抓拍"}</button>` : ""}
             <button type="button" class="pc-btn" data-lock-act="reload-visitors">刷新抓拍</button>
           </div>
           <div class="lock-notice lock-notice-info">
@@ -1885,6 +2120,83 @@
         return `<section class="pc-box"><div class="pc-empty">当前暂无可用门锁设备</div></section>`;
       }
 
+      const mData = state.membersData || {};
+      const federalUsers = Array.isArray(mData.federal_users) ? mData.federal_users : [];
+      const ungroupedUsers = Array.isArray(mData.ungrouped_users) ? mData.ungrouped_users : [];
+      const groupMemberships = Array.isArray(mData.group_memberships) ? mData.group_memberships : [];
+      const totalCreds = Number.isFinite(Number(mData.total_credentials)) ? Number(mData.total_credentials) : state.users.length;
+
+      const federalSection = `<section class="pc-box pc-stack">
+        <div class="pc-toolbar">
+          <h2>联邦家庭成员归并视图</h2>
+          ${badge(`${federalUsers.length} 位归并成员`, federalUsers.length ? "blue" : "gray")}
+          ${badge(`共 ${totalCreds} 个凭证槽位`, "gray")}
+          ${ungroupedUsers.length ? badge(`未归并 ${ungroupedUsers.length} 个`, "amber") : ""}
+          <span class="pc-push"></span>
+          <button type="button" class="pc-btn" data-lock-act="reload-users">刷新列表</button>
+        </div>
+        ${state.usersLoading
+          ? `<div class="pc-empty">正在读取联邦成员与家庭分组…</div>`
+          : federalUsers.length
+            ? `<div class="lock-member-cards">
+                ${federalUsers.map((fu) => {
+                  const creds = Array.isArray(fu.credentials) ? fu.credentials : [];
+                  const primaryName =
+                    creds.find((c) => c.local_nickname)?.local_nickname ||
+                    fu.alias ||
+                    fu.federal_user_id ||
+                    "家庭成员";
+                  return `<article class="lock-member-card">
+                    <div class="lock-member-card-head">
+                      <strong>${esc(primaryName)}</strong>
+                      ${badge(`${creds.length} 项凭证`, "blue")}
+                    </div>
+                    ${fu.alias && fu.alias !== primaryName ? `<span class="pc-muted">云端别名：${esc(fu.alias)}</span>` : ""}
+                    <div class="lock-cred-chips">
+                      ${creds.length
+                        ? creds.map((c) => badge(`${authMethodLabel(c.auth_method)} #${c.user_slot_id}`, "gray")).join("")
+                        : `<span class="pc-muted">暂无关联凭证槽位</span>`}
+                    </div>
+                    ${fu.updated_at ? `<span class="pc-muted">更新于 ${esc(fmtTime(fu.updated_at))}</span>` : ""}
+                  </article>`;
+                }).join("")}
+              </div>`
+            : `<div class="pc-empty">云端暂未返回联邦成员归并记录，下方按独立凭证槽位展示。</div>`}
+      </section>`;
+
+      const groupSection = groupMemberships.length
+        ? `<section class="pc-box pc-stack">
+            <div class="pc-toolbar">
+              <h2>云端家庭共享成员</h2>
+              ${badge(`${groupMemberships.length} 人`, "blue")}
+            </div>
+            <div class="pc-scroll lock-table-wrap">
+              <table class="pc-table">
+                <thead>
+                  <tr>
+                    <th>成员名称 / 备注</th>
+                    <th>家庭角色</th>
+                    <th>状态 / 说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${groupMemberships.map((gm) => {
+                    const roleRaw = String(gm.role || gm.member_role || gm.identity || "member").toLowerCase();
+                    const [rLabel, rTone] = GROUP_ROLE_LABELS[roleRaw] || [gm.role || "家庭成员", "gray"];
+                    const name = gm.nickname || gm.alias || gm.name || gm.username || gm.masked_phone || "家庭共享账号";
+                    const extra = gm.status || gm.permission || (gm.is_owner ? "家庭创建者" : "—");
+                    return `<tr>
+                      <td><strong>${esc(name)}</strong></td>
+                      <td>${badge(rLabel, rTone)}</td>
+                      <td class="lock-wrap-cell">${esc(String(extra))}</td>
+                    </tr>`;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>
+          </section>`
+        : "";
+
       const body = state.usersLoading
         ? `<div class="pc-empty">正在读取门锁凭证槽位…</div>`
         : state.usersError
@@ -1899,24 +2211,30 @@
                       <th>云端原别名</th>
                       <th>本地家庭成员备注</th>
                       <th>更新时间</th>
+                      ${canManage ? "<th>云端同步</th>" : ""}
                     </tr>
                   </thead>
                   <tbody>
                     ${state.users.map((u) => {
                       const key = `${u.auth_method}:${u.user_slot_id}`;
                       const saving = state.savingUserKey === key;
+                      const syncingAlias = state.syncingAliasKey === key;
                       const editCell = canManage
                         ? `<div class="lock-inline-edit">
                             <input type="text" maxlength="40" value="${esc(u.local_nickname || "")}" placeholder="如：爸爸、妈妈、阿姨" data-lock-nick-input="${esc(key)}" aria-label="本地家庭成员备注">
                             <button type="button" class="pc-btn primary" data-lock-save-user="${esc(key)}" data-auth-method="${esc(u.auth_method)}" data-slot-id="${esc(u.user_slot_id)}"${saving ? " disabled" : ""}>${saving ? "保存中…" : "保存"}</button>
                           </div>`
                         : esc(u.local_nickname || "未设置");
+                      const syncCell = canManage
+                        ? `<td><button type="button" class="pc-btn" data-lock-sync-alias="${esc(key)}" data-auth-method="${esc(u.auth_method)}" data-slot-id="${esc(u.user_slot_id)}"${syncingAlias ? " disabled" : ""}>${syncingAlias ? "同步中…" : "同步别名到云端"}</button></td>`
+                        : "";
                       return `<tr>
                         <td>${esc(authMethodLabel(u.auth_method))}</td>
                         <td class="lock-mono">#${esc(u.user_slot_id)}</td>
                         <td class="lock-wrap-cell">${esc(u.vendor_alias || "—")}</td>
                         <td>${editCell}</td>
                         <td>${esc(fmtTime(u.updated_at))}</td>
+                        ${syncCell}
                       </tr>`;
                     }).join("")}
                   </tbody>
@@ -1924,18 +2242,266 @@
               </div>`
             : `<div class="pc-empty">暂未同步到门锁凭证槽位，请在「门锁总览」执行一次手动同步。</div>`;
 
-      return `<section class="pc-box pc-stack">
-        <div class="pc-toolbar">
-          <h2>家庭成员映射</h2>
-          <span class="pc-push"></span>
-          <button type="button" class="pc-btn" data-lock-act="reload-users">刷新列表</button>
-        </div>
-        <div class="lock-notice">
-          <span><strong>本地映射说明：</strong>成员备注仅保存于 SmartHome 本地数据库，不修改门锁云端配置。设置后，后续开锁记录与提醒将优先展示此本地备注名。</span>
-          ${canManage ? badge("可编辑", "green") : badge("只读", "gray")}
-        </div>
-        ${body}
-      </section>`;
+      return `
+        ${federalSection}
+        ${groupSection}
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>门锁凭证槽位与本地备注</h2>
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-act="reload-users">刷新列表</button>
+          </div>
+          <div class="lock-notice">
+            <span><strong>本地映射与可选云端同步说明：</strong>点击「保存」仅将成员备注写入 SmartHome 本地数据库，不会自动改写云端配置；如需同步回优智云家 App，可按需点击「同步别名到云端」并二次确认。</span>
+            ${canManage ? badge("可编辑", "green") : badge("只读", "gray")}
+          </div>
+          ${body}
+        </section>
+      `;
+    }
+
+    function renderSettingsTab() {
+      const dev = currentDevice();
+      const status = state.status;
+
+      // Card 1: Hardware settings + ringtones summary
+      let hwBody = "";
+      if (!status?.authorized && !dev) {
+        hwBody = `<div class="pc-empty">请先在「账号授权与连接」绑定门锁账号后再管理硬件参数。</div>`;
+      } else if (!dev) {
+        hwBody = `<div class="pc-empty">当前暂无可用门锁设备</div>`;
+      } else if (state.settingsLoading) {
+        hwBody = `<div class="pc-empty">正在读取门锁硬件参数配置…</div>`;
+      } else if (state.settingsError) {
+        hwBody = `<div class="lock-notice lock-notice-warn"><span>${esc(state.settingsError)}</span></div>`;
+      } else if (!state.deviceSettings.length) {
+        hwBody = `<div class="pc-empty">暂未获取到门锁硬件参数目录</div>`;
+      } else {
+        const rowsHtml = state.deviceSettings
+          .map((item) => {
+            const key = String(item.key || "");
+            const supported = Boolean(item.supported);
+            const saving = state.savingSettingKey === key;
+            const catLabel = SETTING_CATEGORY_LABELS[item.category] || item.category || "通用";
+            const editable = supported && canManage && !saving;
+            const disabledAttr = editable ? "" : " disabled";
+            let ctrlHtml = "";
+
+            if (item.value_type === "bool") {
+              const checked = Boolean(item.current_value);
+              ctrlHtml = `<label class="lock-gate-toggle">
+                  <input type="checkbox" data-lock-setting-input="${esc(key)}" data-setting-type="bool"${checked ? " checked" : ""}${disabledAttr}>
+                  <span>${checked ? "开启" : "关闭"}</span>
+                </label>`;
+            } else if (item.value_type === "smart_mute") {
+              const cur = item.current_value && typeof item.current_value === "object" ? item.current_value : {};
+              const en = Boolean(cur.enabled);
+              const startStr = minutesToHHMM(cur.start_minute ?? 1380);
+              const endStr = minutesToHHMM(cur.end_minute ?? 420);
+              ctrlHtml = `<div class="lock-mute-inputs">
+                  <label class="lock-check"><input type="checkbox" data-lock-setting-mute-enabled="${esc(key)}"${en ? " checked" : ""}${disabledAttr}><span>启用</span></label>
+                  <input type="time" value="${esc(startStr)}" data-lock-setting-mute-start="${esc(key)}" aria-label="静音开始时间"${disabledAttr}>
+                  <span class="pc-muted">至</span>
+                  <input type="time" value="${esc(endStr)}" data-lock-setting-mute-end="${esc(key)}" aria-label="静音结束时间"${disabledAttr}>
+                </div>`;
+            } else {
+              const opts = Array.isArray(item.options) ? item.options : [];
+              const curStr = item.current_value != null ? String(item.current_value) : "";
+              ctrlHtml = `<select data-lock-setting-input="${esc(key)}" data-setting-type="enum" aria-label="${esc(item.label || key)}"${disabledAttr}>
+                  ${!opts.some((o) => String(o) === curStr) ? `<option value="" selected>未上报</option>` : ""}
+                  ${opts.map((opt) =>
+                    `<option value="${esc(String(opt))}"${String(opt) === curStr ? " selected" : ""}>${esc(settingOptionLabel(key, opt))}</option>`
+                  ).join("")}
+                </select>`;
+            }
+
+            const applyBtn = supported && canManage
+              ? `<button type="button" class="pc-btn primary" data-lock-apply-setting="${esc(key)}"${saving ? " disabled" : ""}>${saving ? "下发中…" : "应用"}</button>`
+              : "";
+
+            return `<div class="lock-setting-row${supported ? "" : " is-unsupported"}">
+              <div class="lock-setting-copy">
+                <div class="lock-setting-title">
+                  <span>${esc(item.label || key)}</span>
+                  ${badge(catLabel, "gray")}
+                  ${item.security_sensitive ? badge("安全敏感", "amber") : ""}
+                  ${supported ? badge("硬件支持", "green") : badge("当前不支持", "gray")}
+                </div>
+                <span class="lock-setting-sub">${supported
+                  ? (item.security_sensitive ? "关闭此项属于安全降级操作，需要确认并核验 SmartHome 账户密码。" : "支持通过云端受控指令写入门锁（休眠门锁将在唤醒后生效）。")
+                  : esc(item.unsupported_reason || "当前门锁固件未上报该参数能力位")}</span>
+              </div>
+              <div class="lock-setting-ctrl">
+                ${ctrlHtml}
+                ${applyBtn}
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        const ringtoneNames = state.ringtones
+          .map((r) => String(r.name || r.title || r.label || r.ringtone_name || r.id || "").trim())
+          .filter(Boolean)
+          .slice(0, 8);
+        const ringtoneSummary = `<div class="lock-notice lock-notice-info">
+          <span><strong>门铃铃声摘要：</strong>${state.ringtonesCount > 0
+            ? `云端已读取 ${esc(String(state.ringtonesCount))} 个铃声${ringtoneNames.length ? `（${esc(ringtoneNames.join("、"))}）` : ""}`
+            : "云端暂未返回自定义铃声列表（请在优智云家 App 内管理铃声音频）"}</span>
+        </div>`;
+
+        hwBody = `<div class="lock-setting-list">${rowsHtml}</div>${ringtoneSummary}`;
+      }
+
+      // Card 2: Temporary passwords
+      let passcodeBody = "";
+      if (!status?.authorized && !dev) {
+        passcodeBody = `<div class="pc-empty">请先绑定门锁账号后再管理临时密码。</div>`;
+      } else if (!dev) {
+        passcodeBody = `<div class="pc-empty">当前暂无可用门锁设备</div>`;
+      } else if (state.tempPasswordsLoading) {
+        passcodeBody = `<div class="pc-empty">正在读取临时密码列表…</div>`;
+      } else if (state.tempPasswordsError) {
+        passcodeBody = `<div class="lock-notice lock-notice-warn"><span>${esc(state.tempPasswordsError)}</span></div>`;
+      } else if (!state.tempPasswordsSupported) {
+        passcodeBody = `<div class="lock-notice lock-notice-info">
+          <span>${esc(state.tempPasswordsReason || "当前门锁固件未上报临时密码能力位，请先同步门锁能力或在优智云家 App 中管理。")}</span>
+        </div>`;
+      } else {
+        passcodeBody = state.tempPasswords.length
+          ? `<div class="pc-scroll lock-table-wrap">
+              <table class="pc-table">
+                <thead>
+                  <tr>
+                    <th>备注</th>
+                    <th>类型</th>
+                    <th>脱敏密码</th>
+                    <th>有效期</th>
+                    <th>创建人</th>
+                    <th>状态</th>
+                    ${canManage ? "<th>操作</th>" : ""}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${state.tempPasswords.map((p) => {
+                    const pid = String(p.passcode_id || "");
+                    const [stLabel, stTone] = PASSCODE_STATUS_MAP[p.status] || [p.status || "未知", "gray"];
+                    const canRevoke = canManage && (p.status === "active" || p.status === "pending_sync");
+                    const revoking = state.revokingPasscodeId === pid;
+                    const rangeText = `${fmtTime(p.valid_from)} ~ ${fmtTime(p.valid_until)}`;
+                    return `<tr>
+                      <td><strong>${esc(p.label || "未命名临时密码")}</strong></td>
+                      <td>${badge(PASSCODE_TYPE_LABELS[p.passcode_type] || p.passcode_type || "临时", "blue")}</td>
+                      <td class="lock-mono">${esc(p.masked_pin || "****")}</td>
+                      <td>${esc(rangeText)}</td>
+                      <td>${esc(p.created_by || "—")}</td>
+                      <td>${badge(stLabel, stTone)}</td>
+                      ${canManage
+                        ? `<td>${canRevoke ? `<button type="button" class="pc-btn danger" data-lock-revoke-passcode="${esc(pid)}" data-passcode-label="${esc(p.label || p.masked_pin || pid)}"${revoking ? " disabled" : ""}>${revoking ? "撤销中…" : "撤销"}</button>` : `<span class="pc-muted">—</span>`}</td>`
+                        : ""}
+                    </tr>`;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>`
+          : `<div class="pc-empty">暂无临时密码记录，点击「创建临时密码」可下发一次性、限时或周期密码（服务端不落盘明文 PIN）。</div>`;
+      }
+
+      // Card 3: 10-category lock notifications & Feishu Mode-2 photo upload
+      let alertsBody = "";
+      if (!canSystem) {
+        alertsBody = `<div class="lock-notice lock-notice-info">
+          <span>门锁事件通知分类与飞书图文推送配置需要「系统运维（system.manage）」权限。</span>
+        </div>`;
+      } else if (state.alertsLoading) {
+        alertsBody = `<div class="pc-empty">正在读取门锁通知与飞书推送配置…</div>`;
+      } else if (state.alertsError) {
+        alertsBody = `<div class="lock-notice lock-notice-warn"><span>${esc(state.alertsError)}</span></div>`;
+      } else {
+        const cfg = state.alertsConfig || {};
+        const draft = state.alertsConfigDraft || {
+          upload_visitor_photo_to_feishu: Boolean(cfg.upload_visitor_photo_to_feishu),
+          lock_notify_categories: { ...(cfg.lock_notify_categories || {}) },
+        };
+        const feishuConfigured = Boolean(cfg.feishu_app_configured);
+        const feishuMasked = String(cfg.feishu_app_id_masked || "");
+        const disabledAttr = state.alertsSaving ? " disabled" : "";
+
+        alertsBody = `<form class="pc-stack" data-lock-alerts-form autocomplete="off">
+          <div>
+            <p class="pc-muted">门锁事件分类推送开关（勾选后将按对应冷却策略推送至消息中心与已配置的飞书通道）：</p>
+          </div>
+          <div class="lock-notify-grid">
+            ${LOCK_NOTIFY_CATEGORIES.map(([catKey, catLabel]) => {
+              const checked = Boolean(draft.lock_notify_categories?.[catKey]);
+              return `<label class="lock-notify-item">
+                <input type="checkbox" data-lock-notify-cat="${esc(catKey)}"${checked ? " checked" : ""}${disabledAttr}>
+                <span>${esc(catLabel)}</span>
+              </label>`;
+            }).join("")}
+          </div>
+          <div class="lock-gate-row${draft.upload_visitor_photo_to_feishu ? " is-armed" : ""}">
+            <div class="lock-gate-copy">
+              <div class="lock-gate-title">
+                <span>飞书图文通知（模式二：上传访客抓拍至飞书卡片）</span>
+                ${draft.upload_visitor_photo_to_feishu ? badge("已开启", "amber") : badge("默认关闭", "green")}
+              </div>
+              <span class="lock-gate-desc">隐私与安全提示：开启后，按门铃或门口徘徊静态抓拍将经您自建的飞书企业应用上传以展示图文卡片；关闭时仅发送纯文字提醒。<strong>飞书通知卡片严禁且永不包含任何直接开锁链接。</strong></span>
+            </div>
+            <label class="lock-gate-toggle">
+              <input type="checkbox" data-lock-alerts-photo${draft.upload_visitor_photo_to_feishu ? " checked" : ""}${disabledAttr}>
+              <span>${draft.upload_visitor_photo_to_feishu ? "已开启" : "已关闭"}</span>
+            </label>
+          </div>
+          <div class="pc-toolbar">
+            <span>飞书自建应用凭据状态：${feishuConfigured
+              ? badge(`已配置 (${feishuMasked || "***"})`, "green")
+              : badge("未配置", "gray")}</span>
+            <span class="pc-push"></span>
+            ${feishuConfigured ? `<button type="button" class="pc-btn danger" data-lock-act="clear-feishu-creds"${state.alertsSaving ? " disabled" : ""}>清除凭据</button>` : ""}
+          </div>
+          <div class="lock-feishu-form">
+            <label class="pc-field">
+              <span>飞书 App ID（仅更新时填写）</span>
+              <input type="text" name="feishu_app_id" maxlength="128" autocomplete="off" placeholder="例如 cli_a1b2c3..."${disabledAttr}>
+            </label>
+            <label class="pc-field">
+              <span>飞书 App Secret（只写不回显，本地 0600 加密存储）</span>
+              <input type="password" name="feishu_app_secret" maxlength="256" autocomplete="new-password" placeholder="留空表示保持现有凭据不变"${disabledAttr}>
+            </label>
+            <div class="lock-auth-actions">
+              <button type="submit" class="pc-btn primary"${state.alertsSaving ? " disabled" : ""}>${state.alertsSaving ? "保存中…" : "保存通知与飞书设置"}</button>
+            </div>
+          </div>
+        </form>`;
+      }
+
+      return `
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>门锁硬件参数配置</h2>
+            <span class="pc-muted">按门锁实际能力位图门控，不支持项明确标注原因</span>
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-act="reload-settings">刷新</button>
+          </div>
+          ${hwBody}
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>临时密码管理</h2>
+            ${state.tempPasswordsSupported ? badge(`${state.tempPasswords.length} 条记录`, "blue") : badge("能力门控", "gray")}
+            <span class="pc-push"></span>
+            ${canManage && state.tempPasswordsSupported ? `<button type="button" class="pc-btn primary" data-lock-act="create-temp-password">创建临时密码</button>` : ""}
+          </div>
+          ${passcodeBody}
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>门锁通知与飞书图文推送</h2>
+            ${badge("严禁飞书直接开锁链接", "green")}
+          </div>
+          ${alertsBody}
+        </section>
+      `;
     }
 
     function renderAuthTab() {
@@ -2369,6 +2935,7 @@
       else if (state.tab === "events") tabContent = renderEventsTab();
       else if (state.tab === "visitors") tabContent = renderVisitorsTab();
       else if (state.tab === "members") tabContent = renderMembersTab();
+      else if (state.tab === "settings") tabContent = renderSettingsTab();
       else if (state.tab === "security") tabContent = renderSecurityTab();
       else if (state.tab === "audit") tabContent = renderAuditTab();
       else tabContent = renderAuthTab();
@@ -2380,6 +2947,487 @@
       </div>`;
 
       syncCallTimer();
+    }
+
+    async function handleActiveSnapshot() {
+      const dev = currentDevice();
+      if (!canManage || !dev || state.snapshotting) return;
+      state.snapshotting = true;
+      render();
+      try {
+        const res = await send(`/api/lock/devices/${encodeURIComponent(dev.device_id)}/snapshot`, {}, "POST");
+        if (!ctx.current()) return;
+        const st = String(res?.status || "").toLowerCase();
+        const msg = String(res?.message || "").trim();
+        if (st === "ready") {
+          toast(msg || "主动猫眼抓拍成功");
+          if (state.tab === "visitors") {
+            await loadVisitorsData(false);
+          } else {
+            await reloadAll(false);
+          }
+        } else if (st === "pending") {
+          toast(msg || "门锁可能处于休眠中，唤醒后将回传抓拍画面");
+        } else if (st === "timeout") {
+          toast(msg || "已下发主动抓拍指令，暂未收到回传，请稍后刷新抓拍相册");
+        } else {
+          toast(msg || "主动抓拍请求已提交");
+        }
+      } catch (err) {
+        if (ctx.current()) {
+          const isRateLimit = err?.status === 429;
+          toast(err?.message || (isRateLimit ? "主动抓拍冷却中，请稍后再试" : "主动猫眼抓拍失败"), true);
+        }
+      } finally {
+        if (ctx.current()) {
+          state.snapshotting = false;
+          render();
+        }
+      }
+    }
+
+    async function handleSyncAlias(btn) {
+      if (!canManage || state.syncingAliasKey) return;
+      const dev = currentDevice();
+      if (!dev) return;
+      const key = btn.dataset.lockSyncAlias || "";
+      const authMethod = btn.dataset.authMethod || "";
+      const slotId = btn.dataset.slotId || "";
+      const rowEl = btn.closest("tr");
+      const inputEl = rowEl ? rowEl.querySelector("[data-lock-nick-input]") : null;
+      const alias = (inputEl?.value || "").trim();
+      const targetUser = state.users.find((u) => `${u.auth_method}:${u.user_slot_id}` === key);
+      const effectiveAlias = alias || String(targetUser?.local_nickname || "").trim();
+      if (!effectiveAlias) {
+        toast("请先填写本地家庭成员备注后再同步到云端", true);
+        return;
+      }
+      const ok = await confirm(`确认将备注「${effectiveAlias}」同步写入优智云家门锁云端别名（${authMethodLabel(authMethod)} #${slotId}）？`);
+      if (!ok || !ctx.current()) return;
+
+      state.syncingAliasKey = key;
+      render();
+      try {
+        const path = `/api/lock/devices/${encodeURIComponent(dev.device_id)}/users/${encodeURIComponent(authMethod)}/${encodeURIComponent(slotId)}/sync-alias`;
+        await send(path, { alias: effectiveAlias }, "POST");
+        if (!ctx.current()) return;
+        toast(`已同步别名「${effectiveAlias}」到优智云家云端`);
+        await loadUsersData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "同步别名到云端失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.syncingAliasKey = "";
+          render();
+        }
+      }
+    }
+
+    async function submitDeviceSetting(key, value, extra = {}) {
+      const dev = currentDevice();
+      if (!canManage || !dev) return false;
+      state.savingSettingKey = key;
+      render();
+      try {
+        const res = await send(
+          `/api/lock/devices/${encodeURIComponent(dev.device_id)}/settings`,
+          { key, value, ...extra },
+          "PUT"
+        );
+        if (!ctx.current()) return false;
+        if (Array.isArray(res?.items)) state.deviceSettings = res.items;
+        toast("门锁硬件参数已更新");
+        return true;
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "更新门锁硬件参数失败", true);
+        return false;
+      } finally {
+        if (ctx.current()) {
+          state.savingSettingKey = "";
+          render();
+        }
+      }
+    }
+
+    function openSecurityDowngradePanel(item, value) {
+      const box = panel(
+        "安全降级确认",
+        `<form class="lock-passkey-form" data-lock-downgrade-form autocomplete="off">
+          <div class="lock-notice lock-notice-warn">
+            <span><strong>安全警示：</strong>您正在关闭或降级门锁物理安全项「${esc(item.label || item.key)}」。请确认此变更符合家庭安防要求，并输入当前 SmartHome 账户登录密码完成强核验。</span>
+          </div>
+          <label class="lock-check">
+            <input type="checkbox" name="confirm_downgrade" required>
+            <span>我已知晓关闭该项防护会降低门锁安全等级并确认继续</span>
+          </label>
+          <label class="pc-field">
+            <span>SmartHome 账户密码</span>
+            <input type="password" name="account_password" maxlength="128" required autocomplete="current-password" placeholder="请输入当前账户登录密码">
+          </label>
+          <div class="lock-drawer-actions">
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-downgrade-cancel>取消</button>
+            <button type="submit" class="pc-btn danger">确认降级并应用</button>
+          </div>
+        </form>`
+      );
+
+      on(box, "click", (ev) => {
+        if (ev.target.closest("[data-lock-downgrade-cancel]")) close();
+      });
+
+      on(box, "submit", async (ev) => {
+        const form = ev.target.closest("[data-lock-downgrade-form]");
+        if (!form) return;
+        ev.preventDefault();
+        const chk = form.querySelector('input[name="confirm_downgrade"]');
+        const pwdInput = form.querySelector('input[name="account_password"]');
+        const account_password = pwdInput?.value || "";
+        if (!chk?.checked) {
+          toast("请先勾选安全降级风险确认框", true);
+          return;
+        }
+        if (!account_password) {
+          toast("请输入 SmartHome 账户密码", true);
+          return;
+        }
+        if (pwdInput) pwdInput.value = "";
+        const submitBtn = form.querySelector('[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        const ok = await submitDeviceSetting(item.key, value, {
+          confirm_security_downgrade: true,
+          account_password,
+        });
+        if (!ctx.current()) return;
+        if (ok) {
+          close();
+        } else if (submitBtn) {
+          submitBtn.disabled = false;
+        }
+      });
+    }
+
+    async function handleApplySetting(btn) {
+      if (!canManage || state.savingSettingKey) return;
+      const key = btn.dataset.lockApplySetting || "";
+      const item = state.deviceSettings.find((s) => s.key === key);
+      if (!item || !item.supported) return;
+      const rowEl = btn.closest(".lock-setting-row");
+      let value;
+      if (item.value_type === "bool") {
+        const input = rowEl?.querySelector("[data-lock-setting-input]");
+        value = Boolean(input?.checked);
+      } else if (item.value_type === "smart_mute") {
+        const en = Boolean(rowEl?.querySelector("[data-lock-setting-mute-enabled]")?.checked);
+        const startStr = rowEl?.querySelector("[data-lock-setting-mute-start]")?.value || "23:00";
+        const endStr = rowEl?.querySelector("[data-lock-setting-mute-end]")?.value || "07:00";
+        value = {
+          enabled: en,
+          start_minute: hhmmToMinutes(startStr, 1380),
+          end_minute: hhmmToMinutes(endStr, 420),
+        };
+      } else {
+        const sel = rowEl?.querySelector("[data-lock-setting-input]");
+        const raw = sel ? sel.value : "";
+        if (raw === "") {
+          toast("请先选择有效的参数值", true);
+          return;
+        }
+        const num = Number(raw);
+        value = Number.isNaN(num) ? raw : num;
+      }
+
+      if (isSettingSecurityDowngrade(item, value)) {
+        openSecurityDowngradePanel(item, value);
+        return;
+      }
+      await submitDeviceSetting(key, value);
+    }
+
+    function openOneTimePinPanel(pinPreview, item) {
+      const box = panel(
+        "临时密码已生成（仅展示一次）",
+        `<div class="pc-stack">
+          <div class="lock-pin-preview">
+            <span class="pc-muted">明文临时密码（关闭弹窗后将无法再次查看，请立即复制并发送给访客）</span>
+            <div class="lock-pin-code">${esc(pinPreview)}</div>
+            <div class="pc-toolbar">
+              <button type="button" class="pc-btn primary" data-lock-copy-pin>复制密码</button>
+              <span class="pc-muted">${esc(item?.label || "")} · ${esc(PASSCODE_TYPE_LABELS[item?.passcode_type] || "")}</span>
+            </div>
+          </div>
+          <dl class="lock-meta-grid">
+            <div><dt>脱敏编号</dt><dd class="lock-mono">${esc(item?.masked_pin || "****")}</dd></div>
+            <div><dt>生效时间</dt><dd>${esc(fmtTime(item?.valid_from))}</dd></div>
+            <div><dt>失效时间</dt><dd>${esc(fmtTime(item?.valid_until))}</dd></div>
+          </dl>
+          <div class="lock-drawer-actions">
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-pin-done>我已妥善记录，关闭</button>
+          </div>
+        </div>`
+      );
+
+      on(box, "click", async (ev) => {
+        if (ev.target.closest("[data-lock-copy-pin]")) {
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+              await navigator.clipboard.writeText(pinPreview);
+              toast("临时密码已复制到剪贴板");
+            } else {
+              toast("当前浏览器不支持自动复制，请手动选中复制", true);
+            }
+          } catch {
+            toast("复制失败，请手动选中密码复制", true);
+          }
+          return;
+        }
+        if (ev.target.closest("[data-lock-pin-done]")) close();
+      });
+    }
+
+    function openCreateTempPasswordPanel() {
+      const dev = currentDevice();
+      if (!canManage || !dev || !state.tempPasswordsSupported) return;
+      const box = panel(
+        "创建临时密码",
+        `<form class="lock-passkey-form" data-lock-passcode-form autocomplete="off">
+          <div class="lock-notice lock-notice-info">
+            <span>临时密码明文仅在创建成功当次展示一次，SmartHome 服务端与浏览器本地存储均不保存明文 PIN。</span>
+          </div>
+          <label class="pc-field">
+            <span>密码类型</span>
+            <select name="passcode_type" data-lock-passcode-type>
+              <option value="one_time" selected>一次性密码</option>
+              <option value="timed">限时密码</option>
+              <option value="periodic">周期密码</option>
+            </select>
+          </label>
+          <label class="pc-field">
+            <span>备注名称</span>
+            <input type="text" name="label" maxlength="64" required placeholder="例如：快递员、保洁阿姨、亲友来访">
+          </label>
+          <label class="pc-field">
+            <span>自定义密码（可选，6–10 位数字，留空自动随机生成）</span>
+            <input type="text" name="pin" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="留空则由服务端安全随机生成 6 位密码">
+          </label>
+          <div class="pc-split" data-lock-passcode-range hidden>
+            <label class="pc-field">
+              <span>生效时间</span>
+              <input type="datetime-local" name="valid_from">
+            </label>
+            <label class="pc-field">
+              <span>失效时间</span>
+              <input type="datetime-local" name="valid_until">
+            </label>
+          </div>
+          <div class="pc-stack" data-lock-passcode-periodic hidden>
+            <div class="pc-field">
+              <span>生效星期</span>
+              <div class="lock-weekdays">
+                ${WEEKDAY_LABELS.map(([bit, lbl]) =>
+                  `<label class="lock-weekday-chip"><input type="checkbox" name="weekday_bit" value="${esc(String(bit))}" checked><span>${esc(lbl)}</span></label>`
+                ).join("")}
+              </div>
+            </div>
+            <div class="pc-split">
+              <label class="pc-field">
+                <span>每日开始小时（0–23）</span>
+                <input type="number" name="start_hour" min="0" max="23" value="8">
+              </label>
+              <label class="pc-field">
+                <span>每日结束小时（0–23）</span>
+                <input type="number" name="end_hour" min="0" max="23" value="20">
+              </label>
+            </div>
+          </div>
+          <div class="lock-drawer-actions">
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-passcode-cancel>取消</button>
+            <button type="submit" class="pc-btn primary">生成并下发</button>
+          </div>
+        </form>`,
+        { drawer: true }
+      );
+
+      const syncTypeFields = () => {
+        const typeVal = box.querySelector("[data-lock-passcode-type]")?.value || "one_time";
+        const rangeBox = box.querySelector("[data-lock-passcode-range]");
+        const perBox = box.querySelector("[data-lock-passcode-periodic]");
+        if (rangeBox) rangeBox.hidden = typeVal === "one_time";
+        if (perBox) perBox.hidden = typeVal !== "periodic";
+      };
+
+      on(box, "change", (ev) => {
+        if (ev.target.matches("[data-lock-passcode-type]")) syncTypeFields();
+      });
+
+      on(box, "click", (ev) => {
+        if (ev.target.closest("[data-lock-passcode-cancel]")) close();
+      });
+
+      on(box, "submit", async (ev) => {
+        const form = ev.target.closest("[data-lock-passcode-form]");
+        if (!form) return;
+        ev.preventDefault();
+        const passcode_type = form.querySelector('[name="passcode_type"]')?.value || "one_time";
+        const label = (form.querySelector('[name="label"]')?.value || "").trim();
+        const pinInput = form.querySelector('[name="pin"]');
+        const pin = (pinInput?.value || "").trim();
+        if (!label) {
+          toast("请填写临时密码备注名称", true);
+          return;
+        }
+        if (pin && !/^\d{6,10}$/.test(pin)) {
+          toast("自定义临时密码必须为 6–10 位纯数字", true);
+          return;
+        }
+
+        const payload = { passcode_type, label };
+        if (pin) payload.pin = pin;
+        if (passcode_type !== "one_time") {
+          const vf = localDatetimeToIso(form.querySelector('[name="valid_from"]')?.value);
+          const vu = localDatetimeToIso(form.querySelector('[name="valid_until"]')?.value);
+          if (vf) payload.valid_from = vf;
+          if (vu) payload.valid_until = vu;
+        }
+        if (passcode_type === "periodic") {
+          let mask = 0;
+          form.querySelectorAll('input[name="weekday_bit"]:checked').forEach((cb) => {
+            mask |= Number(cb.value) || 0;
+          });
+          payload.weekdays_mask = mask > 0 ? mask : 127;
+          payload.start_hour = Math.max(0, Math.min(23, Number(form.querySelector('[name="start_hour"]')?.value ?? 8)));
+          payload.end_hour = Math.max(0, Math.min(23, Number(form.querySelector('[name="end_hour"]')?.value ?? 20)));
+        }
+
+        if (pinInput) pinInput.value = "";
+        const submitBtn = form.querySelector('[type="submit"]');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "下发中…";
+        }
+        try {
+          const res = await send(`/api/lock/devices/${encodeURIComponent(dev.device_id)}/temp-passwords`, payload, "POST");
+          if (!ctx.current()) return;
+          close();
+          await loadSettingsTabData(false);
+          render();
+          if (res?.one_time_pin_preview) {
+            openOneTimePinPanel(String(res.one_time_pin_preview), res.item || {});
+          } else {
+            toast("临时密码已创建");
+          }
+        } catch (err) {
+          if (!ctx.current()) return;
+          toast(err?.message || "创建临时密码失败", true);
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "生成并下发";
+          }
+        }
+      });
+    }
+
+    async function handleRevokeTempPassword(btn) {
+      const dev = currentDevice();
+      const pid = btn.dataset.lockRevokePasscode || "";
+      const lbl = btn.dataset.passcodeLabel || pid;
+      if (!canManage || !dev || !pid || state.revokingPasscodeId) return;
+      const ok = await confirm(`确认撤销临时密码「${lbl}」？撤销后将向门锁下发失效指令。`);
+      if (!ok || !ctx.current()) return;
+      state.revokingPasscodeId = pid;
+      render();
+      try {
+        await send(`/api/lock/devices/${encodeURIComponent(dev.device_id)}/temp-passwords/${encodeURIComponent(pid)}`, null, "DELETE");
+        if (!ctx.current()) return;
+        toast("临时密码已撤销");
+        await loadSettingsTabData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "撤销临时密码失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.revokingPasscodeId = "";
+          render();
+        }
+      }
+    }
+
+    async function handleSaveAlertsConfig(formEl) {
+      if (!canSystem || state.alertsSaving) return;
+      const appIdInput = formEl.querySelector('input[name="feishu_app_id"]');
+      const appSecretInput = formEl.querySelector('input[name="feishu_app_secret"]');
+      const feishu_app_id = (appIdInput?.value || "").trim();
+      const feishu_app_secret = (appSecretInput?.value || "").trim();
+      if ((feishu_app_id && !feishu_app_secret) || (!feishu_app_id && feishu_app_secret)) {
+        toast("更新飞书应用凭据时，App ID 与 App Secret 必须同时填写", true);
+        return;
+      }
+      const draft = state.alertsConfigDraft || {
+        upload_visitor_photo_to_feishu: Boolean(state.alertsConfig?.upload_visitor_photo_to_feishu),
+        lock_notify_categories: { ...(state.alertsConfig?.lock_notify_categories || {}) },
+      };
+      const payload = {
+        upload_visitor_photo_to_feishu: Boolean(draft.upload_visitor_photo_to_feishu),
+        lock_notify_categories: { ...(draft.lock_notify_categories || {}) },
+      };
+      if (feishu_app_id && feishu_app_secret) {
+        payload.feishu_app_id = feishu_app_id;
+        payload.feishu_app_secret = feishu_app_secret;
+      }
+      if (appIdInput) appIdInput.value = "";
+      if (appSecretInput) appSecretInput.value = "";
+
+      state.alertsSaving = true;
+      render();
+      try {
+        const res = await send("/api/alerts/config", payload, "PUT");
+        if (!ctx.current()) return;
+        if (res && typeof res === "object") {
+          state.alertsConfig = res;
+          state.alertsConfigDraft = {
+            upload_visitor_photo_to_feishu: Boolean(res.upload_visitor_photo_to_feishu),
+            lock_notify_categories: { ...(res.lock_notify_categories || {}) },
+          };
+        }
+        toast("门锁通知与飞书推送设置已保存");
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "保存通知与飞书配置失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.alertsSaving = false;
+          render();
+        }
+      }
+    }
+
+    async function handleClearFeishuCredentials() {
+      if (!canSystem || state.alertsSaving) return;
+      const ok = await confirm("确认清除已加密存储的飞书应用凭据？清除后将无法上传访客图文卡片（文本提醒不受影响）。");
+      if (!ok || !ctx.current()) return;
+      state.alertsSaving = true;
+      render();
+      try {
+        const res = await send("/api/alerts/config", { clear_feishu_app_credentials: true }, "PUT");
+        if (!ctx.current()) return;
+        if (res && typeof res === "object") {
+          state.alertsConfig = res;
+          state.alertsConfigDraft = {
+            upload_visitor_photo_to_feishu: Boolean(res.upload_visitor_photo_to_feishu),
+            lock_notify_categories: { ...(res.lock_notify_categories || {}) },
+          };
+        }
+        toast("已清除飞书应用凭据");
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "清除飞书凭据失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.alertsSaving = false;
+          render();
+        }
+      }
     }
 
     async function handleSync() {
@@ -2800,6 +3848,15 @@
           await reloadAll(false);
         } else if (act === "sync") {
           await handleSync();
+        } else if (act === "active-snapshot") {
+          await handleActiveSnapshot();
+        } else if (act === "reload-settings") {
+          await loadSettingsTabData(false);
+          render();
+        } else if (act === "create-temp-password") {
+          openCreateTempPasswordPanel();
+        } else if (act === "clear-feishu-creds") {
+          await handleClearFeishuCredentials();
         } else if (act === "show-call") {
           const activeCall = getActiveCall();
           if (activeCall && window.LockCallOverlay && typeof window.LockCallOverlay.showCall === "function") {
@@ -2903,6 +3960,24 @@
       const saveUserBtn = ev.target.closest("[data-lock-save-user]");
       if (saveUserBtn && !saveUserBtn.disabled) {
         await handleSaveUser(saveUserBtn);
+        return;
+      }
+
+      const syncAliasBtn = ev.target.closest("[data-lock-sync-alias]");
+      if (syncAliasBtn && !syncAliasBtn.disabled) {
+        await handleSyncAlias(syncAliasBtn);
+        return;
+      }
+
+      const applySettingBtn = ev.target.closest("[data-lock-apply-setting]");
+      if (applySettingBtn && !applySettingBtn.disabled) {
+        await handleApplySetting(applySettingBtn);
+        return;
+      }
+
+      const revokeBtn = ev.target.closest("[data-lock-revoke-passcode]");
+      if (revokeBtn && !revokeBtn.disabled) {
+        await handleRevokeTempPassword(revokeBtn);
       }
     });
 
@@ -2960,6 +4035,28 @@
         }
         return;
       }
+      if (target.matches('[data-lock-notify-cat]')) {
+        const catKey = target.dataset.lockNotifyCat;
+        if (!state.alertsConfigDraft) {
+          state.alertsConfigDraft = {
+            upload_visitor_photo_to_feishu: Boolean(state.alertsConfig?.upload_visitor_photo_to_feishu),
+            lock_notify_categories: { ...(state.alertsConfig?.lock_notify_categories || {}) },
+          };
+        }
+        state.alertsConfigDraft.lock_notify_categories[catKey] = Boolean(target.checked);
+        return;
+      }
+      if (target.matches("[data-lock-alerts-photo]")) {
+        if (!state.alertsConfigDraft) {
+          state.alertsConfigDraft = {
+            upload_visitor_photo_to_feishu: false,
+            lock_notify_categories: { ...(state.alertsConfig?.lock_notify_categories || {}) },
+          };
+        }
+        state.alertsConfigDraft.upload_visitor_photo_to_feishu = Boolean(target.checked);
+        render();
+        return;
+      }
       if (target.matches('[data-lock-audit-filter="outcome"]')) {
         state.auditOutcomeFilter = target.value;
         state.auditOffset = 0;
@@ -2969,10 +4066,17 @@
     });
 
     on(root, "submit", async (ev) => {
-      const formEl = ev.target.closest("[data-lock-login-form]");
-      if (!formEl) return;
-      ev.preventDefault();
-      await handleLoginSubmit(formEl);
+      const loginForm = ev.target.closest("[data-lock-login-form]");
+      if (loginForm) {
+        ev.preventDefault();
+        await handleLoginSubmit(loginForm);
+        return;
+      }
+      const alertsForm = ev.target.closest("[data-lock-alerts-form]");
+      if (alertsForm) {
+        ev.preventDefault();
+        await handleSaveAlertsConfig(alertsForm);
+      }
     });
 
     on(root, "keydown", async (ev) => {
@@ -3000,8 +4104,8 @@
       seconds: 60,
       run: async ({ initial, events, manual, signal }) => {
         if (initial && !events.length && !manual) return;
-        if (isEditingInput() || state.syncing || state.authBusy || state.savingUserKey || state.mediaSettingsSaving || state.policySaving || state.registeringPasskey) return;
-        if (state.tab === "auth" || state.tab === "members" || state.tab === "security") return;
+        if (isEditingInput() || state.syncing || state.authBusy || state.savingUserKey || state.mediaSettingsSaving || state.policySaving || state.registeringPasskey || state.savingSettingKey || state.alertsSaving || state.snapshotting) return;
+        if (state.tab === "auth" || state.tab === "members" || state.tab === "security" || state.tab === "settings") return;
         await reloadAll(true, signal);
       },
     });

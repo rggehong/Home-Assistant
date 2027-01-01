@@ -673,6 +673,178 @@
   font-size: 11px;
 }
 
+/* LOCK-V2-P4..P8: Device settings, temp passwords, Feishu notifications & federal members */
+.pc .lock-setting-list {
+  display: grid;
+  gap: 10px;
+}
+
+.pc .lock-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--pc-line);
+  border-radius: 9px;
+  background: var(--pc-bg);
+}
+
+.pc .lock-setting-row.is-unsupported {
+  opacity: 0.68;
+  background: var(--pc-card);
+}
+
+.pc .lock-setting-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.pc .lock-setting-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--pc-ink);
+}
+
+.pc .lock-setting-sub {
+  font-size: 12px;
+  color: var(--pc-muted);
+  line-height: 1.5;
+}
+
+.pc .lock-setting-ctrl {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pc .lock-mute-inputs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pc .lock-pin-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid #f0b45b;
+  border-radius: 10px;
+  background: #fffaf0;
+}
+
+.pc .lock-pin-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--pc-ink);
+}
+
+.pc .lock-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pc .lock-weekday-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--pc-line);
+  border-radius: 7px;
+  background: var(--pc-card);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pc .lock-weekday-chip input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.pc .lock-notify-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 8px 10px;
+}
+
+.pc .lock-notify-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 11px;
+  border: 1px solid var(--pc-line);
+  border-radius: 8px;
+  background: var(--pc-bg);
+  font-size: 13px;
+  color: var(--pc-ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pc .lock-notify-item input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+}
+
+.pc .lock-feishu-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.pc .lock-feishu-form .pc-field input {
+  width: 100%;
+}
+
+.pc .lock-member-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.pc .lock-member-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid var(--pc-line);
+  border-radius: 9px;
+  background: var(--pc-bg);
+}
+
+.pc .lock-member-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pc .lock-cred-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 @media (max-width: 1280px) {
   .pc .lock-media-grid {
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));

@@ -629,13 +629,20 @@ body[data-view="lock"] #lockView {
   line-height: 1.35;
 }
 
-/* Section 4: 6-Entry Quick Grid (3x2, >= 44x44px) */
+/* Section 4: 8-Entry Quick Grid (4x2 on >= 360px, 2x4 on narrow screens, >= 44x44px) */
 .lk-quick-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
   width: 100%;
   min-width: 0;
+}
+
+@media (max-width: 359px) {
+  .lk-quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
 }
 
 .lk-quick-item {
@@ -1685,6 +1692,352 @@ body.lk-lb-open {
   font-family: inherit;
   font-size: 16px;
   box-sizing: border-box;
+}
+
+/* LOCK-V2-P4~P8: Active Snapshot, Temp Passwords, Ability-Gated Settings,
+   Federal Member Groups & Message Center Alert Thumbnail */
+.sh-msg-thumb {
+  width: 48px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-inset);
+  display: block;
+}
+
+.lk-snap-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-brand-border);
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lk-snap-trigger-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.lk-snap-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--ds-brand-border);
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.lk-snap-feedback.is-ready {
+  border-color: var(--ds-state-running-border);
+  background: var(--ds-state-running-soft);
+  color: var(--ds-state-running-text);
+}
+
+.lk-snap-feedback.is-warn {
+  border-color: var(--ds-state-warning-border);
+  background: var(--ds-state-warning-soft);
+  color: var(--ds-state-warning-text);
+}
+
+.lk-snap-open-btn {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: var(--ds-surface-card);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Temp Passwords One-Time PIN Preview & Cards */
+.lk-pin-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 13px;
+  border: 1px solid var(--ds-state-running-border);
+  background: var(--ds-state-running-soft);
+  color: var(--ds-state-running-text);
+}
+
+.lk-pin-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lk-pin-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--ds-text-primary);
+}
+
+.lk-pin-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ds-state-running-text);
+}
+
+.lk-inline-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lk-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+.lk-pwd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-inset);
+}
+
+.lk-pwd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lk-pwd-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lk-pwd-title strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-pwd-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+}
+
+/* Ability-Gated Device Settings Sheet */
+.lk-cat-heading {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ds-text-muted);
+  letter-spacing: 0.02em;
+}
+
+.lk-setting-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-inset);
+}
+
+.lk-setting-card.is-unsupported {
+  opacity: 0.62;
+}
+
+.lk-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lk-setting-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lk-setting-copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+  line-height: 1.35;
+}
+
+.lk-setting-copy small {
+  font-size: 11.5px;
+  color: var(--ds-text-muted);
+  line-height: 1.4;
+}
+
+.lk-setting-ctrl {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lk-toggle-btn {
+  min-height: 36px;
+  min-width: 68px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lk-toggle-btn.is-on {
+  border-color: var(--ds-brand-border);
+  background: var(--ds-brand-fill);
+  color: #ffffff;
+}
+
+.lk-toggle-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lk-setting-select {
+  min-height: 38px;
+  max-width: 150px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+.lk-setting-select:disabled {
+  opacity: 0.55;
+}
+
+.lk-smart-mute-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.lk-smart-mute-row input[type="time"] {
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+/* Federal Family Member Grouping */
+.lk-fed-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-card);
+}
+
+.lk-fed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lk-fed-head strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ds-text-primary);
+}
+
+.lk-member-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lk-member-sync {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ds-brand-border);
+  background: var(--ds-brand-soft);
+  color: var(--ds-brand-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lk-member-sync:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 @media (prefers-reduced-motion: reduce) {

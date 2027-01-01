@@ -34,6 +34,17 @@
     return null;
   }
 
+  function safeThumbUrl(item) {
+    if (!item || typeof item !== "object") return "";
+    var raw = item.thumb_url || (item.meta && item.meta.thumb_url) || "";
+    var url = String(raw || "").trim();
+    if (!url) return "";
+    if (url.indexOf("/api/") === 0 || url.indexOf("/static/") === 0) {
+      return url;
+    }
+    return "";
+  }
+
   function formatTimestamp(iso) {
     if (!iso) return "";
     var d = new Date(iso);
@@ -215,6 +226,11 @@
         '<button type="button" class="sh-msg-act-btn is-link" data-msg-open="' + idAttr + '">查看 ›</button>'
       );
 
+      var thumbUrl = safeThumbUrl(item);
+      var thumbHtml = thumbUrl
+        ? '<img class="sh-msg-thumb" src="' + esc(thumbUrl) + '" width="48" height="36" loading="lazy" alt="抓拍预览">'
+        : "";
+
       return (
         '<article class="' + rowCls + '" data-msg-id="' + idAttr + '">' +
           '<div class="sh-msg-item-top" data-msg-open="' + idAttr + '" role="button" tabindex="0">' +
@@ -230,6 +246,7 @@
               (item.detail ? '<p class="sh-msg-detail">' + esc(item.detail) + "</p>" : "") +
               (metaText ? '<span class="sh-msg-meta">' + esc(metaText) + "</span>" : "") +
             "</div>" +
+            thumbHtml +
           "</div>" +
           '<div class="sh-msg-actions">' + actionBtns.join("") + "</div>" +
         "</article>"

@@ -48,6 +48,10 @@
     trash: '<path d="M4.5 7h15"/><path d="M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2"/><path d="M7 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h5a1.5 1.5 0 0 0 1.5-1.5L17 7"/>',
     phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/>',
     faceId: '<path d="M7 4H5a1 1 0 0 0-1 1v2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M17 20h2a1 1 0 0 0 1-1v-2"/><path d="M9 9.5v1.5"/><path d="M15 9.5v1.5"/><path d="M12 9.5v3.5h-1"/><path d="M9.5 15.5a3.5 3.5 0 0 0 5 0"/>',
+    keypad: '<rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><circle cx="9" cy="8.5" r="0.9" fill="currentColor"/><circle cx="12" cy="8.5" r="0.9" fill="currentColor"/><circle cx="15" cy="8.5" r="0.9" fill="currentColor"/><circle cx="9" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="12" r="0.9" fill="currentColor"/><circle cx="15" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="15.5" r="0.9" fill="currentColor"/>',
+    sliders: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/>',
+    shutter: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v4"/><path d="M12 16.5v4"/>',
+    copy: '<rect x="9" y="9" width="10" height="10" rx="2"/><path d="M6 15H5.5A1.5 1.5 0 0 1 4 13.5v-8A1.5 1.5 0 0 1 5.5 4h8A1.5 1.5 0 0 1 15 5.5V6"/>',
   };
 
   function svg(name, size) {
@@ -277,6 +281,90 @@
     };
   }
 
+  function supportsPeepholeSnapshot(dev) {
+    if (!dev || typeof dev !== "object") return false;
+    if (dev.supports_peephole_snapshot === true) return true;
+    if (typeof dev.cmrfunc_mask === "number" && dev.cmrfunc_mask > 0 && (dev.cmrfunc_mask & 1)) return true;
+    var ab = dev.abilities && typeof dev.abilities === "object" ? dev.abilities : {};
+    var cmr = Number(ab["4364"]);
+    if (Number.isFinite(cmr) && cmr > 0 && (cmr & 1)) return true;
+    var caps = dev.capabilities && typeof dev.capabilities === "object" ? dev.capabilities : {};
+    return Boolean(caps.support_video || caps.support_cat_eye);
+  }
+
+  var SETTING_CAT_CN = {
+    audio: "音频设置",
+    security: "安全防护",
+    alert: "异常告警",
+    peephole: "猫眼与侦测",
+  };
+
+  function formatSettingOptionLabel(key, opt) {
+    var n = Number(opt);
+    if (key === "volume") {
+      return ({ 0: "静音", 1: "低音量", 2: "中音量", 3: "高音量" })[n] || String(opt);
+    }
+    if (key === "video_resolution") {
+      return ({ 1: "标清", 2: "高清", 3: "超清" })[n] || String(opt);
+    }
+    if (key === "human_detect_distance") {
+      return n === 0 ? "关闭" : ((n / 10).toFixed(1) + " 米");
+    }
+    if (key === "delay_auto_lock" || key === "door_unclosed_alert" || key === "wandering_alert" || key === "human_detect_time" || key === "human_detect_interval") {
+      return n === 0 ? "关闭" : (n + " 秒");
+    }
+    return String(opt);
+  }
+
+  function isSecurityDowngradeChange(item, nextValue) {
+    if (!item || !item.security_sensitive) return false;
+    if (item.value_type === "bool") {
+      return nextValue === false;
+    }
+    var n = Number(nextValue);
+    var cur = item.current_value != null ? Number(item.current_value) : null;
+    if (item.key === "delay_auto_lock" || item.key === "door_unclosed_alert") {
+      if (n === 0) return true;
+      if (cur !== null && Number.isFinite(cur) && cur > 0 && n > cur) return true;
+    }
+    return false;
+  }
+
+  function minutesToHHMM(min) {
+    var m = Math.max(0, Math.min(1439, Number(min) || 0));
+    var hh = String(Math.floor(m / 60)).padStart(2, "0");
+    var mm = String(m % 60).padStart(2, "0");
+    return hh + ":" + mm;
+  }
+
+  function hhmmToMinutes(str) {
+    var parts = String(str || "00:00").split(":");
+    var h = Math.max(0, Math.min(23, Number(parts[0]) || 0));
+    var m = Math.max(0, Math.min(59, Number(parts[1]) || 0));
+    return h * 60 + m;
+  }
+
+  function passcodeTypeLabel(t) {
+    var key = String(t || "").toLowerCase();
+    return ({ one_time: "一次性", timed: "限时", periodic: "周期" })[key] || "临时";
+  }
+
+  function passcodeStatusMeta(st) {
+    var key = String(st || "").toLowerCase();
+    if (key === "active") return { label: "生效中", cls: "is-online" };
+    if (key === "used") return { label: "已使用", cls: "" };
+    if (key === "revoked") return { label: "已撤销", cls: "is-offline" };
+    if (key === "expired") return { label: "已过期", cls: "is-sleeping" };
+    return { label: "待同步", cls: "is-warning" };
+  }
+
+  function copyPlainText(text) {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return false; });
+    }
+    return Promise.resolve(false);
+  }
+
   function isActiveCallUsable(call) {
     if (!call || typeof call !== "object") return false;
     var callId = String(call.call_id || call.id || "").trim();
@@ -482,6 +570,8 @@
       canManage: typeof o.canManage === "boolean" ? o.canManage : false,
       canRemoteUnlock: typeof o.canRemoteUnlock === "boolean" ? o.canRemoteUnlock : false,
       meLoaded: typeof o.canManage === "boolean",
+      snapshotBusy: false,
+      snapshotFeedback: null, // { status: "ready"|"pending"|"timeout", text, mediaId }
       loadSeq: 0,
       snapshotsSheetHandle: null,
       snapshotsSheetReload: null,
@@ -986,6 +1076,118 @@
       state.confirmEl = backdrop;
     }
 
+    // --- Top-Layer Password Confirmation Modal (Security Downgrade Guard) ---
+    function openPasswordConfirmModal(cfg) {
+      if (!hasDom()) return;
+      closeConfirmModal();
+      var bs = backStack();
+      if (bs) bs.push("lk:confirm", function () { closeConfirmModal(); });
+
+      var backdrop = document.createElement("div");
+      backdrop.id = "lkConfirmModal";
+      backdrop.className = "lk-confirm-backdrop";
+
+      var card = document.createElement("div");
+      card.className = "lk-confirm-card";
+      card.setAttribute("role", "alertdialog");
+      card.setAttribute("aria-modal", "true");
+      card.innerHTML =
+        "<strong>" + esc(cfg.title || "安全变更二次确认") + "</strong>" +
+        "<p>" + esc(cfg.message || "此项操作会降低门锁安全防护等级，请输入当前 SmartHome 账号密码确认。") + "</p>" +
+        '<form class="lk-sheet-form" data-lk-pwd-cfm-form="1">' +
+          '<label class="lk-field">' +
+            "<span>SmartHome 账号密码</span>" +
+            '<input id="lkDowngradePwdInput" type="password" maxlength="128" autocomplete="current-password" placeholder="请输入账号登录密码" required>' +
+          "</label>" +
+          '<div class="lk-confirm-actions">' +
+            '<button type="button" class="lk-btn-secondary" data-lk-cfm="cancel">取消</button>' +
+            '<button type="submit" class="lk-btn-danger" data-lk-cfm="ok">' + esc(cfg.confirmText || "确认修改") + "</button>" +
+          "</div>" +
+        "</form>";
+
+      var wipeAndClose = function () {
+        var inp = card.querySelector("#lkDowngradePwdInput");
+        if (inp) inp.value = "";
+        closeConfirmModal();
+      };
+
+      backdrop.addEventListener("click", function (ev) {
+        if (ev.target === backdrop) {
+          wipeAndClose();
+          return;
+        }
+        var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-cfm]") : null;
+        if (btn && btn.dataset.lkCfm === "cancel") {
+          wipeAndClose();
+        }
+      });
+
+      var form = card.querySelector("[data-lk-pwd-cfm-form]");
+      if (form) {
+        form.addEventListener("submit", async function (ev) {
+          ev.preventDefault();
+          var inp = card.querySelector("#lkDowngradePwdInput");
+          var pwd = String((inp && inp.value) || "");
+          if (!pwd) {
+            showToast("请输入账号密码");
+            return;
+          }
+          if (inp) inp.value = "";
+          closeConfirmModal();
+          try {
+            if (typeof cfg.onConfirm === "function") await cfg.onConfirm(pwd);
+          } finally {
+            pwd = "";
+          }
+        });
+      }
+
+      backdrop.appendChild(card);
+      document.body.appendChild(backdrop);
+      state.confirmEl = backdrop;
+    }
+
+    // --- Active Peephole Snapshot (LOCK-V2-P6, single-shot, zero auto-loop) ---
+    async function triggerActiveSnapshot() {
+      var dev = currentDevice();
+      if (!dev || !state.canManage || state.snapshotBusy) return;
+      state.snapshotBusy = true;
+      state.snapshotFeedback = { status: "pending", text: "正在唤醒猫眼抓拍...", mediaId: "" };
+      render();
+      try {
+        var res = await api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/snapshot", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({}),
+        });
+        var st = String((res && res.status) || "").toLowerCase();
+        if (st === "ready") {
+          var mySeq = state.loadSeq;
+          await loadMediaAndCall(dev.device_id, mySeq);
+          state.snapshotFeedback = {
+            status: "ready",
+            text: (res && res.message) || "猫眼抓拍完成，已更新至相册",
+            mediaId: String((res && res.media_id) || ""),
+          };
+          showToast("猫眼抓拍完成");
+        } else {
+          state.snapshotFeedback = {
+            status: st || "pending",
+            text: (res && res.message) || (st === "timeout" ? "门锁猫眼响应超时，请稍后再试" : "已下发抓拍指令，等待门锁上传画面"),
+            mediaId: "",
+          };
+          showToast(state.snapshotFeedback.text);
+        }
+      } catch (err) {
+        var msg = errText(err, "主动抓拍失败，请稍后重试");
+        state.snapshotFeedback = null;
+        showToast(msg);
+      } finally {
+        state.snapshotBusy = false;
+        render();
+      }
+    }
+
     // --- Top-Layer Immersive Snapshot Lightbox (#lkLightboxPortal on document.body) ---
     function activeLightboxList() {
       return Array.isArray(state.lbList) ? state.lbList : state.media;
@@ -1463,115 +1665,696 @@
       fetchFiltered();
     }
 
-    // --- Bottom Sheet: Household Members & Inline Local Nickname Editor ---
+    // --- Bottom Sheet: Federal Family Members Grouping & Cloud Alias Sync (LOCK-V2-P7) ---
     function openMembersSheet() {
       var dev = currentDevice();
       if (!dev) return;
-      var users = state.users.slice();
-      var loadingUsers = true;
+      var federalUsers = [];
+      var ungroupedUsers = state.users.slice();
+      var groupMemberships = [];
+      var loadingMembers = true;
       var savingKey = "";
+      var syncingKey = "";
+
+      function renderCredCard(u) {
+        var method = String(u.auth_method || "UNKNOWN").toUpperCase();
+        var slot = String(u.user_slot_id || "");
+        var key = method + ":" + slot;
+        var display = sanitizeDisplayName(u.display_name || u.local_nickname || u.vendor_alias, method, slot);
+        var methodCn = formatMethod(method);
+        var roleCn = String(u.role || "").toLowerCase() === "admin" ? "管理员" : "普通成员";
+        var aliasNote = u.vendor_alias ? (" · 云端名：" + u.vendor_alias) : "";
+        var isSaving = savingKey === key;
+        var isSyncing = syncingKey === key;
+
+        return (
+          '<div class="lk-member-card" data-lk-user-card="' + esc(key) + '">' +
+            '<div class="lk-member-top">' +
+              '<div class="lk-member-info">' +
+                "<strong>" + esc(display || (methodCn + " " + slot + "号")) + "</strong>" +
+                "<small>" + esc(methodCn + " · 槽位 #" + slot + " · " + roleCn + aliasNote) + "</small>" +
+              "</div>" +
+              '<span class="lk-pill">' + esc(methodCn) + "</span>" +
+            "</div>" +
+            '<div class="lk-member-edit">' +
+              '<input type="text" maxlength="40" placeholder="输入本地备注名（留空清除）" value="' +
+                esc(u.local_nickname || "") +
+                '" data-lk-nick-input="' + esc(key) + '" aria-label="成员本地备注名">' +
+              '<button type="button" class="lk-member-save" data-lk-nick-save="1" ' +
+                'data-lk-method="' + esc(method) + '" data-lk-slot="' + esc(slot) + '"' +
+                (isSaving || isSyncing ? " disabled" : "") + ">" + (isSaving ? "保存中" : "保存") + "</button>" +
+              (state.canManage
+                ? '<button type="button" class="lk-member-sync" data-lk-nick-sync="1" ' +
+                    'data-lk-method="' + esc(method) + '" data-lk-slot="' + esc(slot) + '"' +
+                    (isSaving || isSyncing ? " disabled" : "") + ">" + (isSyncing ? "同步中" : "同步到云端") + "</button>"
+                : "") +
+            "</div>" +
+          "</div>"
+        );
+      }
 
       function renderBody() {
         var hint =
           '<p class="lk-sheet-hint">' +
-            "可为门锁中的每个验证槽位设置本地友好备注名（如“爸爸”“妈妈”），仅保存在本机数据库，不修改门锁云端配置。" +
+            "按家庭成员聚合展示人脸、指纹、密码与门卡凭证；支持修改本地备注名" +
+            (state.canManage ? "，也可按需将备注名同步到门锁云端。" : "。") +
           "</p>";
-        if (!users.length) {
-          return hint + '<div class="lk-empty">' + (loadingUsers ? "正在读取门锁成员列表…" : "暂无已同步的门锁成员槽位") + "</div>";
+        if (loadingMembers && !federalUsers.length && !ungroupedUsers.length) {
+          return hint + '<div class="lk-empty">正在读取家庭成员与门锁凭证…</div>';
         }
-        var cards = users.map(function (u) {
-          var method = String(u.auth_method || "UNKNOWN").toUpperCase();
-          var slot = String(u.user_slot_id || "");
-          var key = method + ":" + slot;
-          var display = sanitizeDisplayName(u.display_name || u.local_nickname || u.vendor_alias, method, slot);
-          var methodCn = formatMethod(method);
-          var roleCn = String(u.role || "").toLowerCase() === "admin" ? "管理员" : "普通成员";
-          var aliasNote = u.vendor_alias ? (" · 门锁原名：" + u.vendor_alias) : "";
-          var isSaving = savingKey === key;
+        if (!federalUsers.length && !ungroupedUsers.length) {
+          return hint + '<div class="lk-empty">暂无已同步的门锁成员槽位</div>';
+        }
 
-          return (
-            '<div class="lk-member-card" data-lk-user-card="' + esc(key) + '">' +
-              '<div class="lk-member-top">' +
-                '<div class="lk-member-info">' +
-                  "<strong>" + esc(display || (methodCn + " " + slot + "号")) + "</strong>" +
-                  "<small>" + esc(methodCn + " · 槽位 #" + slot + " · " + roleCn + aliasNote) + "</small>" +
+        var parts = [hint];
+        if (federalUsers.length) {
+          parts.push('<div class="sh-sheet-list">' + federalUsers.map(function (fed) {
+            var creds = Array.isArray(fed.credentials) ? fed.credentials : [];
+            var fedTitle = String(fed.alias || "").trim() || ("家庭成员 " + String(fed.federal_user_id || "").slice(0, 6));
+            return (
+              '<div class="lk-fed-group">' +
+                '<div class="lk-fed-head">' +
+                  "<strong>" + esc(fedTitle) + "</strong>" +
+                  '<span class="lk-pill is-brand">' + creds.length + " 个凭证</span>" +
                 "</div>" +
-                '<span class="lk-pill">' + esc(methodCn) + "</span>" +
-              "</div>" +
-              '<div class="lk-member-edit">' +
-                '<input type="text" maxlength="40" placeholder="输入本地备注名（留空清除）" value="' +
-                  esc(u.local_nickname || "") +
-                  '" data-lk-nick-input="' + esc(key) + '" aria-label="成员本地备注名">' +
-                '<button type="button" class="lk-member-save" data-lk-nick-save="1" ' +
-                  'data-lk-method="' + esc(method) + '" data-lk-slot="' + esc(slot) + '"' +
-                  (isSaving ? " disabled" : "") + ">" + (isSaving ? "保存中" : "保存") + "</button>" +
-              "</div>" +
-            "</div>"
-          );
-        }).join("");
-        return hint + '<div class="sh-sheet-list">' + cards + "</div>";
+                (creds.length
+                  ? '<div class="sh-sheet-list">' + creds.map(renderCredCard).join("") + "</div>"
+                  : '<p class="lk-readonly-tip">暂无关联开锁凭证</p>') +
+              "</div>"
+            );
+          }).join("") + "</div>");
+        }
+
+        if (ungroupedUsers.length) {
+          if (federalUsers.length) {
+            parts.push('<div class="lk-cat-heading">未分组成员凭证</div>');
+          }
+          parts.push('<div class="sh-sheet-list">' + ungroupedUsers.map(renderCredCard).join("") + "</div>");
+        }
+
+        if (groupMemberships.length) {
+          parts.push('<div class="lk-cat-heading">家庭共享账号</div>');
+          parts.push('<div class="lk-kv-list">' + groupMemberships.map(function (m) {
+            var name = m.alias || m.name || m.nickname || "共享成员";
+            var role = m.role || m.permission || "成员";
+            return '<div class="lk-kv-row"><span>' + esc(name) + "</span><strong>" + esc(role) + "</strong></div>";
+          }).join("") + "</div>");
+        }
+
+        return parts.join("");
+      }
+
+      function fetchMembers(sh) {
+        api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/members", { headers: headers() })
+          .then(function (res) {
+            if (res && typeof res === "object") {
+              federalUsers = Array.isArray(res.federal_users) ? res.federal_users : [];
+              ungroupedUsers = Array.isArray(res.ungrouped_users) ? res.ungrouped_users : [];
+              groupMemberships = Array.isArray(res.group_memberships) ? res.group_memberships : [];
+            }
+            loadingMembers = false;
+            sh.setContent(renderBody());
+          })
+          .catch(function () {
+            api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/users", { headers: headers() })
+              .then(function (uRes) {
+                if (uRes && Array.isArray(uRes.items)) {
+                  ungroupedUsers = uRes.items;
+                  state.users = uRes.items;
+                }
+                loadingMembers = false;
+                sh.setContent(renderBody());
+              })
+              .catch(function () {
+                loadingMembers = false;
+                sh.setContent(renderBody());
+              });
+          });
       }
 
       var sh = openSheet({
         id: "lock-members",
         title: "家庭成员",
-        subtitle: "门锁槽位与本地备注名映射",
+        subtitle: "成员聚合凭证与云端备注同步",
         content: renderBody(),
         onMount: function (sheetEl) {
           sheetEl.addEventListener("click", async function (ev) {
-            var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-nick-save]") : null;
-            if (!btn || btn.disabled) return;
-            var method = btn.dataset.lkMethod || "";
-            var slot = btn.dataset.lkSlot || "";
-            var key = method + ":" + slot;
-            var card = sheetEl.querySelector('[data-lk-user-card="' + key.replace(/"/g, '\\"') + '"]');
-            var inp = card ? card.querySelector("[data-lk-nick-input]") : null;
-            var nick = String((inp && inp.value) || "").trim();
+            var saveBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-nick-save]") : null;
+            if (saveBtn && !saveBtn.disabled) {
+              var method = saveBtn.dataset.lkMethod || "";
+              var slot = saveBtn.dataset.lkSlot || "";
+              var key = method + ":" + slot;
+              var card = sheetEl.querySelector('[data-lk-user-card="' + key.replace(/"/g, '\\"') + '"]');
+              var inp = card ? card.querySelector("[data-lk-nick-input]") : null;
+              var nick = String((inp && inp.value) || "").trim();
 
-            savingKey = key;
-            btn.disabled = true;
-            btn.textContent = "保存中";
-            try {
-              var res = await api(
-                "/api/lock/devices/" + encodeURIComponent(dev.device_id) +
-                  "/users/" + encodeURIComponent(method) +
-                  "/" + encodeURIComponent(slot),
-                {
-                  method: "PUT",
-                  headers: headers(true),
-                  body: JSON.stringify({ local_nickname: nick }),
-                }
-              );
-              if (res && res.user) {
-                users = users.map(function (u) {
-                  return u.auth_method === method && String(u.user_slot_id) === slot ? res.user : u;
-                });
-                state.users = users.slice();
+              savingKey = key;
+              sh.setContent(renderBody());
+              try {
+                await api(
+                  "/api/lock/devices/" + encodeURIComponent(dev.device_id) +
+                    "/users/" + encodeURIComponent(method) +
+                    "/" + encodeURIComponent(slot),
+                  {
+                    method: "PUT",
+                    headers: headers(true),
+                    body: JSON.stringify({ local_nickname: nick }),
+                  }
+                );
+                showToast(nick ? "已更新成员备注为「" + nick + "」" : "已清除本地备注名");
+                fetchMembers(sh);
+                load(false);
+              } catch (err) {
+                showToast(errText(err, "保存备注失败"));
+              } finally {
+                savingKey = "";
+                sh.setContent(renderBody());
               }
-              showToast(nick ? "已更新成员备注为「" + nick + "」" : "已清除本地备注名");
-              load(false);
+              return;
+            }
+
+            var syncBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-nick-sync]") : null;
+            if (syncBtn && !syncBtn.disabled && state.canManage) {
+              var sm = syncBtn.dataset.lkMethod || "";
+              var ss = syncBtn.dataset.lkSlot || "";
+              var skey = sm + ":" + ss;
+              var scard = sheetEl.querySelector('[data-lk-user-card="' + skey.replace(/"/g, '\\"') + '"]');
+              var sinp = scard ? scard.querySelector("[data-lk-nick-input]") : null;
+              var aliasVal = String((sinp && sinp.value) || "").trim();
+
+              syncingKey = skey;
+              sh.setContent(renderBody());
+              try {
+                var bodyObj = aliasVal ? { alias: aliasVal } : {};
+                var sRes = await api(
+                  "/api/lock/devices/" + encodeURIComponent(dev.device_id) +
+                    "/users/" + encodeURIComponent(sm) +
+                    "/" + encodeURIComponent(ss) + "/sync-alias",
+                  {
+                    method: "POST",
+                    headers: headers(true),
+                    body: JSON.stringify(bodyObj),
+                  }
+                );
+                var syncedName = (sRes && sRes.synced_alias) || aliasVal || "";
+                showToast(syncedName ? ("已同步备注「" + syncedName + "」到门锁云端") : "已同步备注到门锁云端");
+                fetchMembers(sh);
+                load(false);
+              } catch (err) {
+                showToast(errText(err, "同步到云端失败"));
+              } finally {
+                syncingKey = "";
+                sh.setContent(renderBody());
+              }
+            }
+          });
+        },
+      });
+      if (!sh) return;
+      fetchMembers(sh);
+    }
+
+    // --- Bottom Sheet: Temporary Passwords (LOCK-V2-P5) ---
+    function openTempPasswordsSheet() {
+      var dev = currentDevice();
+      if (!dev) return;
+      var loadingList = true;
+      var supported = true;
+      var unsupportedReason = "";
+      var items = [];
+      var passcodeType = "one_time";
+      var busyCreate = false;
+      var revokingId = "";
+      // Ephemeral only — NEVER persisted to storage/DOM dataset; cleared on sheet close!
+      var oneTimePinPreview = "";
+
+      function defaultFutureLocalInput(hoursAhead) {
+        var d = new Date(Date.now() + hoursAhead * 3600 * 1000);
+        var pad = function (n) { return String(n).padStart(2, "0"); };
+        return (
+          d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" +
+          pad(d.getHours()) + ":" + pad(d.getMinutes())
+        );
+      }
+
+      function renderBody() {
+        if (loadingList) {
+          return '<div class="lk-empty">正在读取临时密码状态…</div>';
+        }
+        if (!supported) {
+          return (
+            '<div class="lk-sheet-form">' +
+              '<p class="lk-sheet-hint">' + esc(unsupportedReason || "当前门锁型号或固件暂不支持远程下发临时密码。") + "</p>" +
+              '<div class="lk-empty">当前门锁不支持临时密码功能</div>' +
+            "</div>"
+          );
+        }
+
+        var parts = [];
+        if (oneTimePinPreview) {
+          parts.push(
+            '<div class="lk-pin-banner" role="status">' +
+              '<div class="lk-pin-banner-top">' +
+                '<span class="lk-pin-code">' + esc(oneTimePinPreview) + "</span>" +
+                '<button type="button" class="lk-snap-open-btn" data-lk-tp-act="copy-pin">' + svg("copy", 14) + " 复制密码</button>" +
+              "</div>" +
+              '<p class="lk-pin-note">仅本次展示，关闭后不再显示明文。请妥善转告可信访客。</p>' +
+            "</div>"
+          );
+        }
+
+        if (state.canManage) {
+          var types = [
+            { id: "one_time", label: "一次性" },
+            { id: "timed", label: "限时" },
+            { id: "periodic", label: "周期" },
+          ];
+          var extraFields = "";
+          if (passcodeType === "timed") {
+            extraFields =
+              '<div class="lk-inline-grid-2">' +
+                '<label class="lk-field"><span>生效时间</span><input id="lkTpFrom" type="datetime-local" value="' + esc(defaultFutureLocalInput(0)) + '"></label>' +
+                '<label class="lk-field"><span>失效时间</span><input id="lkTpUntil" type="datetime-local" value="' + esc(defaultFutureLocalInput(2)) + '"></label>' +
+              "</div>";
+          } else if (passcodeType === "periodic") {
+            extraFields =
+              '<div class="lk-inline-grid-2">' +
+                '<label class="lk-field"><span>开始时段 (0-23时)</span><input id="lkTpStartH" type="number" min="0" max="23" value="9"></label>' +
+                '<label class="lk-field"><span>结束时段 (0-23时)</span><input id="lkTpEndH" type="number" min="0" max="23" value="18"></label>' +
+              "</div>";
+          }
+
+          parts.push(
+            '<form class="lk-settings-block" data-lk-tp-form="1">' +
+              '<div class="lk-settings-block-head"><strong>创建临时密码</strong><small>安全下发</small></div>' +
+              '<div class="lk-seg-row is-3" role="tablist" aria-label="临时密码类型">' +
+                types.map(function (t) {
+                  return (
+                    '<button type="button" class="lk-seg-btn' + (passcodeType === t.id ? " is-active" : "") +
+                    '" data-lk-tp-type="' + esc(t.id) + '">' + esc(t.label) + "</button>"
+                  );
+                }).join("") +
+              "</div>" +
+              '<label class="lk-field">' +
+                "<span>用途备注（可选）</span>" +
+                '<input id="lkTpLabel" type="text" maxlength="40" placeholder="如：快递、保洁、亲友">' +
+              "</label>" +
+              '<label class="lk-field">' +
+                "<span>自定义 6-8 位数字密码（留空自动生成）</span>" +
+                '<input id="lkTpPin" type="password" inputmode="numeric" maxlength="8" autocomplete="one-time-code" placeholder="留空自动生成 6 位安全密码">' +
+              "</label>" +
+              extraFields +
+              '<button type="submit" class="lk-btn-primary"' + (busyCreate ? " disabled" : "") + ">" +
+                (busyCreate ? "正在下发临时密码…" : "生成并下发临时密码") +
+              "</button>" +
+            "</form>"
+          );
+        } else {
+          parts.push('<p class="lk-sheet-hint">当前账号仅支持查看临时密码记录，需「门锁管理」权限才可创建或撤销临时密码。</p>');
+        }
+
+        if (!items.length) {
+          parts.push('<div class="lk-empty">暂无临时密码记录</div>');
+        } else {
+          parts.push('<div class="sh-sheet-list">' + items.map(function (it) {
+            var stMeta = passcodeStatusMeta(it.status);
+            var isRevokable = state.canManage && String(it.status || "").toLowerCase() === "active";
+            var isRevoking = revokingId === it.passcode_id;
+            var validity = it.valid_until
+              ? ((it.valid_from ? formatDateTime(it.valid_from) + " 至 " : "有效期至 ") + formatDateTime(it.valid_until))
+              : "单次有效";
+            return (
+              '<div class="lk-pwd-card">' +
+                '<div class="lk-pwd-top">' +
+                  '<div class="lk-pwd-title">' +
+                    '<span class="lk-pill is-brand">' + esc(passcodeTypeLabel(it.passcode_type)) + "</span>" +
+                    "<strong>" + esc(it.label || "临时密码") + "</strong>" +
+                  "</div>" +
+                  '<span class="lk-pill ' + stMeta.cls + '">' + esc(stMeta.label) + "</span>" +
+                "</div>" +
+                '<div class="lk-pwd-meta">' +
+                  "<span>密码：" + esc(it.masked_pin || "******") + " · " + esc(validity) + "</span>" +
+                  (isRevokable
+                    ? '<button type="button" class="lk-cred-del" data-lk-tp-revoke="' + esc(it.passcode_id) + '" data-lk-tp-label="' + esc(it.label || "该临时密码") + '"' + (isRevoking ? " disabled" : "") + ">" +
+                        (isRevoking ? "撤销中" : "撤销") +
+                      "</button>"
+                    : "") +
+                "</div>" +
+              "</div>"
+            );
+          }).join("") + "</div>");
+        }
+
+        return parts.join("");
+      }
+
+      function fetchList(sh) {
+        api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/temp-passwords", { headers: headers() })
+          .then(function (res) {
+            if (res && typeof res === "object") {
+              supported = res.supported !== false;
+              unsupportedReason = String(res.unsupported_reason || "");
+              items = Array.isArray(res.items) ? res.items : [];
+            }
+            loadingList = false;
+            sh.setContent(renderBody());
+          })
+          .catch(function (err) {
+            loadingList = false;
+            showToast(errText(err, "读取临时密码失败"));
+            sh.setContent(renderBody());
+          });
+      }
+
+      var sh = openSheet({
+        id: "lock-temp-passwords",
+        title: "临时密码",
+        subtitle: "一次性 / 限时 / 周期密码下发与撤销",
+        content: renderBody(),
+        onClose: function () {
+          oneTimePinPreview = "";
+        },
+        onMount: function (sheetEl) {
+          sheetEl.addEventListener("click", function (ev) {
+            var typeBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-tp-type]") : null;
+            if (typeBtn) {
+              passcodeType = typeBtn.dataset.lkTpType || "one_time";
+              sh.setContent(renderBody());
+              return;
+            }
+            var actBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-tp-act]") : null;
+            if (actBtn && actBtn.dataset.lkTpAct === "copy-pin" && oneTimePinPreview) {
+              copyPlainText(oneTimePinPreview).then(function (ok) {
+                showToast(ok ? "临时密码已复制" : "请手动长按上方数字复制");
+              });
+              return;
+            }
+            var revBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-tp-revoke]") : null;
+            if (revBtn && !revBtn.disabled && state.canManage) {
+              var pid = revBtn.dataset.lkTpRevoke || "";
+              var plabel = revBtn.dataset.lkTpLabel || "该临时密码";
+              if (!pid) return;
+              openConfirmModal({
+                title: "撤销临时密码？",
+                message: "确认立即撤销「" + plabel + "」？撤销后访客将无法使用该密码开锁。",
+                confirmText: "确认撤销",
+                onConfirm: async function () {
+                  revokingId = pid;
+                  sh.setContent(renderBody());
+                  try {
+                    await api(
+                      "/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/temp-passwords/" + encodeURIComponent(pid),
+                      { method: "DELETE", headers: headers(true) }
+                    );
+                    showToast("临时密码已撤销");
+                    fetchList(sh);
+                  } catch (err) {
+                    showToast(errText(err, "撤销临时密码失败"));
+                  } finally {
+                    revokingId = "";
+                    sh.setContent(renderBody());
+                  }
+                },
+              });
+            }
+          });
+
+          sheetEl.addEventListener("submit", async function (ev) {
+            var form = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-tp-form]") : null;
+            if (!form || busyCreate || !state.canManage) return;
+            ev.preventDefault();
+
+            var labelInp = form.querySelector("#lkTpLabel");
+            var pinInp = form.querySelector("#lkTpPin");
+            var labelVal = String((labelInp && labelInp.value) || "").trim();
+            var pinVal = String((pinInp && pinInp.value) || "").trim();
+            if (pinVal && !/^\d{6,8}$/.test(pinVal)) {
+              showToast("自定义密码须为 6-8 位纯数字");
+              return;
+            }
+            // Clear sensitive PIN input immediately
+            if (pinInp) pinInp.value = "";
+
+            var payload = {
+              passcode_type: passcodeType,
+              label: labelVal,
+            };
+            if (pinVal) payload.pin = pinVal;
+
+            if (passcodeType === "timed") {
+              var fromInp = form.querySelector("#lkTpFrom");
+              var untilInp = form.querySelector("#lkTpUntil");
+              if (fromInp && fromInp.value) payload.valid_from = new Date(fromInp.value).toISOString();
+              if (untilInp && untilInp.value) payload.valid_until = new Date(untilInp.value).toISOString();
+            } else if (passcodeType === "periodic") {
+              var shInp = form.querySelector("#lkTpStartH");
+              var ehInp = form.querySelector("#lkTpEndH");
+              payload.start_hour = Math.max(0, Math.min(23, Number(shInp && shInp.value) || 0));
+              payload.end_hour = Math.max(0, Math.min(23, Number(ehInp && ehInp.value) || 23));
+            }
+
+            busyCreate = true;
+            oneTimePinPreview = "";
+            sh.setContent(renderBody());
+            try {
+              var res = await api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/temp-passwords", {
+                method: "POST",
+                headers: headers(true),
+                body: JSON.stringify(payload),
+              });
+              pinVal = "";
+              if ("pin" in payload) payload.pin = "";
+              oneTimePinPreview = String((res && res.one_time_pin_preview) || "");
+              showToast("临时密码已下发");
+              fetchList(sh);
             } catch (err) {
-              showToast(errText(err, "保存备注失败"));
+              showToast(errText(err, "创建临时密码失败"));
             } finally {
-              savingKey = "";
+              pinVal = "";
+              busyCreate = false;
               sh.setContent(renderBody());
             }
           });
         },
       });
       if (!sh) return;
+      fetchList(sh);
+    }
 
-      api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/users", { headers: headers() })
-        .then(function (res) {
+    // --- Bottom Sheet: Ability-Gated Device Settings (LOCK-V2-P4) ---
+    function openDeviceSettingsSheet() {
+      var dev = currentDevice();
+      if (!dev) return;
+      var loadingSettings = true;
+      var items = [];
+      var busyKey = "";
+
+      function findItem(key) {
+        for (var i = 0; i < items.length; i++) {
+          if (items[i] && items[i].key === key) return items[i];
+        }
+        return null;
+      }
+
+      async function submitSettingUpdate(key, nextValue, downgradePwd, sh) {
+        if (!state.canManage || busyKey) return;
+        busyKey = key;
+        sh.setContent(renderBody());
+        var payload = { key: key, value: nextValue };
+        if (downgradePwd) {
+          payload.confirm_security_downgrade = true;
+          payload.account_password = downgradePwd;
+        }
+        try {
+          var res = await api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/settings", {
+            method: "PUT",
+            headers: headers(true),
+            body: JSON.stringify(payload),
+          });
           if (res && Array.isArray(res.items)) {
-            users = res.items;
-            state.users = res.items;
+            items = res.items;
           }
-          loadingUsers = false;
+          showToast("门锁参数已提交同步");
+        } catch (err) {
+          showToast(errText(err, "保存门锁参数失败"));
+        } finally {
+          if ("account_password" in payload) payload.account_password = "";
+          busyKey = "";
+          sh.setContent(renderBody());
+        }
+      }
+
+      function requestSettingUpdate(item, nextValue, sh) {
+        if (!item || !item.supported || !state.canManage) return;
+        if (isSecurityDowngradeChange(item, nextValue)) {
+          openPasswordConfirmModal({
+            title: "安全等级降低确认",
+            message: "即将修改「" + item.label + "」，此项调整会降低门锁安全防护等级。请输入 SmartHome 账号密码确认。",
+            confirmText: "确认修改",
+            onConfirm: async function (pwd) {
+              await submitSettingUpdate(item.key, nextValue, pwd, sh);
+            },
+          });
+          return;
+        }
+        submitSettingUpdate(item.key, nextValue, "", sh);
+      }
+
+      function renderSettingCard(it) {
+        var sup = Boolean(it.supported);
+        var disabled = !sup || !state.canManage || busyKey === it.key;
+        var cardCls = "lk-setting-card" + (sup ? "" : " is-unsupported");
+        var subText = !sup
+          ? (it.unsupported_reason || "当前门锁不支持此设置项")
+          : (it.security_sensitive ? "安全敏感项 · 降低防护需密码确认" : "按门锁能力位支持");
+
+        var ctrlHtml = "";
+        var extraRowHtml = "";
+        if (!sup) {
+          ctrlHtml = '<span class="lk-pill">不支持</span>';
+        } else if (it.value_type === "bool") {
+          var isOn = it.current_value === true;
+          ctrlHtml =
+            '<button type="button" class="lk-toggle-btn' + (isOn ? " is-on" : "") + '" ' +
+              'data-lk-ds-bool="' + esc(it.key) + '" data-lk-ds-next="' + (isOn ? "0" : "1") + '"' +
+              (disabled ? " disabled" : "") + ">" +
+              (busyKey === it.key ? "同步中" : (isOn ? "已开启" : "已关闭")) +
+            "</button>";
+        } else if (it.value_type === "enum" && Array.isArray(it.options) && it.options.length) {
+          var curStr = it.current_value != null ? String(it.current_value) : "";
+          ctrlHtml =
+            '<select class="lk-setting-select" data-lk-ds-enum="' + esc(it.key) + '" aria-label="' + esc(it.label) + '"' + (disabled ? " disabled" : "") + ">" +
+              (curStr === "" ? '<option value="">未上报</option>' : "") +
+              it.options.map(function (opt) {
+                var valStr = String(opt);
+                var selected = curStr === valStr ? " selected" : "";
+                return '<option value="' + esc(valStr) + '"' + selected + ">" + esc(formatSettingOptionLabel(it.key, opt)) + "</option>";
+              }).join("") +
+            "</select>";
+        } else if (it.value_type === "smart_mute") {
+          var sm = it.current_value && typeof it.current_value === "object"
+            ? it.current_value
+            : { enabled: false, start_minute: 1320, end_minute: 420 };
+          var smOn = Boolean(sm.enabled);
+          ctrlHtml =
+            '<button type="button" class="lk-toggle-btn' + (smOn ? " is-on" : "") + '" ' +
+              'data-lk-ds-sm-toggle="' + esc(it.key) + '"' + (disabled ? " disabled" : "") + ">" +
+              (busyKey === it.key ? "同步中" : (smOn ? "已开启" : "已关闭")) +
+            "</button>";
+          if (smOn) {
+            extraRowHtml =
+              '<div class="lk-smart-mute-row" data-lk-ds-sm-box="' + esc(it.key) + '">' +
+                '<input type="time" data-lk-ds-sm-start="1" value="' + esc(minutesToHHMM(sm.start_minute)) + '"' + (disabled ? " disabled" : "") + ' aria-label="静音开始时间">' +
+                '<input type="time" data-lk-ds-sm-end="1" value="' + esc(minutesToHHMM(sm.end_minute)) + '"' + (disabled ? " disabled" : "") + ' aria-label="静音结束时间">' +
+                '<button type="button" class="lk-member-save" data-lk-ds-sm-save="' + esc(it.key) + '"' + (disabled ? " disabled" : "") + ">保存</button>" +
+              "</div>";
+          }
+        } else {
+          ctrlHtml = '<span class="lk-pill">' + esc(it.current_value != null ? String(it.current_value) : "未上报") + "</span>";
+        }
+
+        return (
+          '<div class="' + cardCls + '">' +
+            '<div class="lk-setting-row">' +
+              '<div class="lk-setting-copy">' +
+                "<strong>" + esc(it.label || it.key) + "</strong>" +
+                "<small>" + esc(subText) + "</small>" +
+              "</div>" +
+              '<div class="lk-setting-ctrl">' + ctrlHtml + "</div>" +
+            "</div>" +
+            extraRowHtml +
+          "</div>"
+        );
+      }
+
+      function renderBody() {
+        var hint =
+          '<p class="lk-sheet-hint">' +
+            "所有参数均按门锁真实上报能力位启用；休眠门锁将在下次唤醒或通信时自动应用已下发参数。" +
+            (!state.canManage ? "（当前账号仅支持查看）" : "") +
+          "</p>";
+        if (loadingSettings) {
+          return hint + '<div class="lk-empty">正在读取门锁参数与能力位…</div>';
+        }
+        if (!items.length) {
+          return hint + '<div class="lk-empty">暂未获取到门锁参数列表</div>';
+        }
+        var order = ["security", "audio", "alert", "peephole"];
+        var htmlParts = [hint];
+        order.forEach(function (cat) {
+          var group = items.filter(function (it) { return it && it.category === cat; });
+          if (!group.length) return;
+          htmlParts.push('<div class="lk-cat-heading">' + esc(SETTING_CAT_CN[cat] || cat) + "</div>");
+          htmlParts.push('<div class="sh-sheet-list">' + group.map(renderSettingCard).join("") + "</div>");
+        });
+        var others = items.filter(function (it) { return it && order.indexOf(it.category) < 0; });
+        if (others.length) {
+          htmlParts.push('<div class="lk-cat-heading">其他参数</div>');
+          htmlParts.push('<div class="sh-sheet-list">' + others.map(renderSettingCard).join("") + "</div>");
+        }
+        return htmlParts.join("");
+      }
+
+      var sh = openSheet({
+        id: "lock-device-settings",
+        title: "门锁参数",
+        subtitle: "按实机能力位展示与配置",
+        content: renderBody(),
+        onMount: function (sheetEl) {
+          sheetEl.addEventListener("click", function (ev) {
+            var boolBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-ds-bool]") : null;
+            if (boolBtn && !boolBtn.disabled) {
+              var it = findItem(boolBtn.dataset.lkDsBool);
+              requestSettingUpdate(it, boolBtn.dataset.lkDsNext === "1", sh);
+              return;
+            }
+            var smTog = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-ds-sm-toggle]") : null;
+            if (smTog && !smTog.disabled) {
+              var smIt = findItem(smTog.dataset.lkDsSmToggle);
+              var cur = smIt && smIt.current_value && typeof smIt.current_value === "object"
+                ? smIt.current_value
+                : { enabled: false, start_minute: 1320, end_minute: 420 };
+              requestSettingUpdate(smIt, {
+                enabled: !cur.enabled,
+                start_minute: cur.start_minute || 1320,
+                end_minute: cur.end_minute || 420,
+              }, sh);
+              return;
+            }
+            var smSave = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-ds-sm-save]") : null;
+            if (smSave && !smSave.disabled) {
+              var key = smSave.dataset.lkDsSmSave;
+              var box = sheetEl.querySelector('[data-lk-ds-sm-box="' + key.replace(/"/g, '\\"') + '"]');
+              var sInp = box ? box.querySelector("[data-lk-ds-sm-start]") : null;
+              var eInp = box ? box.querySelector("[data-lk-ds-sm-end]") : null;
+              requestSettingUpdate(findItem(key), {
+                enabled: true,
+                start_minute: hhmmToMinutes(sInp && sInp.value),
+                end_minute: hhmmToMinutes(eInp && eInp.value),
+              }, sh);
+            }
+          });
+
+          sheetEl.addEventListener("change", function (ev) {
+            var sel = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-ds-enum]") : null;
+            if (!sel || sel.disabled || sel.value === "") return;
+            var it = findItem(sel.dataset.lkDsEnum);
+            var numVal = Number(sel.value);
+            requestSettingUpdate(it, Number.isFinite(numVal) ? numVal : sel.value, sh);
+          });
+        },
+      });
+      if (!sh) return;
+
+      api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/settings", { headers: headers() })
+        .then(function (res) {
+          if (res && Array.isArray(res.items)) items = res.items;
+          loadingSettings = false;
           sh.setContent(renderBody());
         })
-        .catch(function () {
-          loadingUsers = false;
+        .catch(function (err) {
+          loadingSettings = false;
+          showToast(errText(err, "读取门锁参数失败"));
           sh.setContent(renderBody());
         });
     }
@@ -1816,6 +2599,15 @@
 
         var actions =
           '<div class="sh-sheet-list">' +
+            '<button type="button" class="sh-sheet-row" data-lk-more-act="device-settings">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("sliders", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>门锁参数配置</strong>" +
+                  "<small>音量、静音时段、防撬/双重验证及猫眼侦测参数</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
             '<button type="button" class="sh-sheet-row" data-lk-more-act="sync">' +
               '<span class="sh-sheet-row-main">' +
                 '<span class="sh-sheet-row-icon">' + svg("sync", 18) + "</span>" +
@@ -1962,6 +2754,9 @@
                 busyPasskeyReg = false;
                 sh.setContent(renderBody());
               }
+            } else if (act === "device-settings") {
+              sh.close("action");
+              openDeviceSettingsSheet();
             } else if (act === "sync") {
               sh.close("action");
               await syncNow();
@@ -2103,10 +2898,14 @@
       }
       var battCellCls = "lk-meta-cell" + (critBatt ? " is-danger" : (lowBatt ? " is-warn" : ""));
 
-      // Real Wi-Fi RSSI (only shown when non-null)
+      // Real Wi-Fi RSSI & Firmware Version pills (only shown when non-null/non-empty)
       var hasWifiRssi = typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi);
       var wifiRssiPill = hasWifiRssi
         ? '<span class="lk-pill">Wi-Fi ' + esc(Math.round(dev.wifi_rssi)) + " dBm</span>"
+        : "";
+      var fwStr = String(dev.firmware_version || "").trim();
+      var fwPill = fwStr
+        ? '<span class="lk-pill">固件 ' + esc(fwStr) + "</span>"
         : "";
 
       var syncStamp = formatShortClock(st.last_sync_at || dev.updated_at);
@@ -2175,15 +2974,32 @@
       var bellInfo = isRecentDoorbell(dev, state.events, st.alerts);
       var hasActiveCall = isActiveCallUsable(state.activeCall);
 
-      // Section 4: 6-Entry Quick Grid
+      // Section 4: 8-Entry Quick Grid
       var quickItems = [
         { id: "unlock-records", icon: "records", label: "开锁记录" },
         { id: "doorbell-records", icon: "bell", label: "门铃记录" },
         { id: "snapshots", icon: "camera", label: "访客抓拍" },
         { id: "members", icon: "users", label: "家庭成员" },
+        { id: "temp-passwords", icon: "keypad", label: "临时密码" },
+        { id: "device-settings", icon: "sliders", label: "门锁参数" },
         { id: "automations", icon: "scenes", label: "智能联动" },
         { id: "alerts", icon: "alert", label: "告警设置" },
       ];
+
+      // Active Peephole Snapshot availability & feedback banner
+      var canTriggerSnap = state.canManage && supportsPeepholeSnapshot(dev);
+      var snapFeedbackHtml = "";
+      if (state.snapshotFeedback) {
+        var fb = state.snapshotFeedback;
+        var fbCls = "lk-snap-feedback" + (fb.status === "ready" ? " is-ready" : (fb.status === "timeout" ? " is-warn" : ""));
+        snapFeedbackHtml =
+          '<div class="' + fbCls + '" role="status">' +
+            "<span>" + esc(fb.text) + "</span>" +
+            (fb.status === "ready" && state.media.length > 0
+              ? '<button type="button" class="lk-snap-open-btn" data-lk-act="open-latest-snap">查看大图</button>'
+              : "") +
+          "</div>";
+      }
 
       // Section 5: Recent 12 events
       var recent12 = state.events.slice(0, 12);
@@ -2200,6 +3016,7 @@
                 '<span class="lk-pill ' + connMeta.cls + '"><i class="lk-pill-dot" aria-hidden="true"></i>' + esc(connMeta.label) + "</span>" +
                 '<span class="lk-pill ' + (wsConnected ? "is-brand" : "") + '">' + (wsConnected ? "实时监听中" : "通道重连中") + "</span>" +
                 wifiRssiPill +
+                fwPill +
               "</div>" +
               '<button type="button" class="lk-more-btn" data-lk-act="open-more" aria-label="更多设置">' +
                 svg("more", 16) + "<span>设置</span>" +
@@ -2230,16 +3047,22 @@
             "</div>" +
           "</section>" +
 
-          /* Section 2: Visual Peephole & Visitor Snapshots Gallery (LOCK-P4) */
+          /* Section 2: Visual Peephole & Visitor Snapshots Gallery (LOCK-P4 + LOCK-V2-P6) */
           '<section class="lk-card lk-peephole-card" aria-label="访客抓拍与猫眼">' +
             '<div class="lk-card-head">' +
               '<h3 class="lk-card-title">访客抓拍与猫眼</h3>' +
               '<div class="lk-card-head-actions">' +
+                (canTriggerSnap
+                  ? '<button type="button" class="lk-snap-trigger-btn" data-lk-act="trigger-snapshot"' + (state.snapshotBusy ? " disabled" : "") + ">" +
+                      svg("shutter", 14) + "<span>" + (state.snapshotBusy ? "抓拍中…" : "主动抓拍") + "</span>" +
+                    "</button>"
+                  : "") +
                 (state.media.length > 0
                   ? '<button type="button" class="lk-text-btn" data-lk-quick="snapshots">全部 (' + state.media.length + ")</button>"
-                  : '<span class="lk-pill">事件抓拍</span>') +
+                  : (!canTriggerSnap ? '<span class="lk-pill">事件抓拍</span>' : "")) +
               "</div>" +
             "</div>" +
+            snapFeedbackHtml +
             mediaGalleryHtml +
             '<div class="lk-native-tip">' +
               svg("phone", 15) +
@@ -2353,7 +3176,20 @@
           if (act === "open-auth") openAuthSheet();
           else if (act === "open-more") openMoreSheet();
           else if (act === "sync") syncNow();
-          else if (act === "open-active-call") {
+          else if (act === "trigger-snapshot") triggerActiveSnapshot();
+          else if (act === "open-latest-snap") {
+            var targetIdx = 0;
+            var fbMid = state.snapshotFeedback && state.snapshotFeedback.mediaId;
+            if (fbMid) {
+              for (var k = 0; k < state.media.length; k++) {
+                if (state.media[k] && state.media[k].media_id === fbMid) {
+                  targetIdx = k;
+                  break;
+                }
+              }
+            }
+            openLightbox(targetIdx);
+          } else if (act === "open-active-call") {
             if (state.activeCall && global.LockCallOverlay && typeof global.LockCallOverlay.showCall === "function") {
               global.LockCallOverlay.showCall(state.activeCall, { forceShow: true });
             } else {
@@ -2369,6 +3205,8 @@
           else if (q === "doorbell-records") openDoorbellRecordsSheet();
           else if (q === "snapshots") openSnapshotsSheet();
           else if (q === "members") openMembersSheet();
+          else if (q === "temp-passwords") openTempPasswordsSheet();
+          else if (q === "device-settings") openDeviceSettingsSheet();
           else if (q === "automations") onNavigate("scenes");
           else if (q === "alerts") openAlertSettingsSheet();
         }
@@ -2395,6 +3233,9 @@
       normalizeMediaItem: normalizeMediaItem,
       describeControlMode: describeControlMode,
       computeDateRange: computeDateRange,
+      supportsPeepholeSnapshot: supportsPeepholeSnapshot,
+      isSecurityDowngradeChange: isSecurityDowngradeChange,
+      formatSettingOptionLabel: formatSettingOptionLabel,
     };
   }
 })(typeof window !== "undefined" ? window : globalThis);
