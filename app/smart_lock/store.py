@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -19,10 +22,90 @@ from app.smart_lock.models import (
     LockState,
     NormalizedLockEvent,
     iso_utc,
+    parse_iso_dt,
     utc_now,
 )
 
 logger = get_logger("smart_lock.store")
+
+_AUDIT_GENESIS_HASH = "0" * 64
+_FORBIDDEN_AUDIT_KEYS = frozenset(
+    {
+        "password",
+        "credential",
+        "vendor_pin",
+        "pin",
+        "securetoken",
+        "secure_token",
+        "access_token",
+        "refresh_token",
+        "stepup_token",
+        "unlock_nonce",
+        "nonce",
+        "secret",
+        "authorization",
+        "cookie",
+        "token",
+    }
+)
+
+
+def _sanitize_audit_detail(data: Any, *, _depth: int = 0) -> Any:
+    """Recursively strip any credential/token/PIN/nonce keys before persisting audit detail."""
+    if _depth > 6:
+        return "[REDACTED_DEPTH]"
+    if isinstance(data, dict):
+        out: dict[str, Any] = {}
+        for k, v in data.items():
+            key_str = str(k)
+            low = key_str.lower()
+            if low in _FORBIDDEN_AUDIT_KEYS or any(
+                bad in low for bad in ("password", "secret", "token", "nonce", "credential", "vendor_pin")
+            ):
+                continue
+            out[key_str[:64]] = _sanitize_audit_detail(v, _depth=_depth + 1)
+        return out
+    if isinstance(data, list):
+        return [_sanitize_audit_detail(item, _depth=_depth + 1) for item in data[:32]]
+    if isinstance(data, (bool, int, float)) or data is None:
+        return data
+    return str(data)[:256]
+
+
+def _compute_audit_hash(
+    *,
+    prev_hash: str,
+    audit_id: str,
+    ts: str,
+    actor_id: str,
+    actor_name: str,
+    action: str,
+    device_id: str | None,
+    call_id: str | None,
+    outcome: str,
+    failure_code: str | None,
+    surface: str | None,
+    client_ip: str | None,
+    detail_json: str,
+) -> str:
+    canonical = "|".join(
+        [
+            prev_hash,
+            audit_id,
+            ts,
+            actor_id,
+            actor_name,
+            action,
+            device_id or "",
+            call_id or "",
+            outcome,
+            failure_code or "",
+            surface or "",
+            client_ip or "",
+            detail_json,
+        ]
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _chmod_0600(path: Path) -> None:
@@ -50,6 +133,26 @@ class SmartLockStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")
             yield conn
+        finally:
+            conn.close()
+
+    @contextmanager
+    def _transaction(self, *, immediate: bool = True):
+        """Explicit SQLite transaction with immediate write-lock acquisition for atomic CAS."""
+        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+            try:
+                yield conn
+                conn.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("ROLLBACK")
+                raise
         finally:
             conn.close()
 
@@ -185,7 +288,120 @@ class SmartLockStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_lock_calls_state_exp
                     ON lock_doorbell_calls(state, expires_at DESC);
+
+                CREATE TABLE IF NOT EXISTS lock_unlock_policy (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    remote_unlock_enabled INTEGER NOT NULL DEFAULT 0,
+                    hardware_verified INTEGER NOT NULL DEFAULT 0,
+                    call_ttl_seconds INTEGER NOT NULL DEFAULT 60,
+                    cooldown_seconds INTEGER NOT NULL DEFAULT 10,
+                    require_vendor_pin INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    updated_by TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS lock_unlock_grants (
+                    principal_id TEXT PRIMARY KEY,
+                    granted INTEGER NOT NULL DEFAULT 0,
+                    granted_by TEXT NOT NULL DEFAULT '',
+                    granted_at TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS lock_webauthn_credentials (
+                    credential_id TEXT PRIMARY KEY,
+                    principal_id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    rp_id TEXT NOT NULL,
+                    alg INTEGER NOT NULL,
+                    public_key_json TEXT NOT NULL,
+                    sign_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_webauthn_creds_principal
+                    ON lock_webauthn_credentials(principal_id);
+
+                CREATE TABLE IF NOT EXISTS lock_webauthn_challenges (
+                    challenge_id TEXT PRIMARY KEY,
+                    principal_id TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    call_id TEXT,
+                    challenge TEXT NOT NULL,
+                    rp_id TEXT NOT NULL,
+                    expected_origin TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_webauthn_ch_exp
+                    ON lock_webauthn_challenges(expires_at);
+
+                CREATE TABLE IF NOT EXISTS lock_stepup_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    principal_id TEXT NOT NULL,
+                    call_id TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_stepup_tok_exp
+                    ON lock_stepup_tokens(expires_at);
+
+                CREATE TABLE IF NOT EXISTS lock_stepup_lockouts (
+                    principal_id TEXT PRIMARY KEY,
+                    fail_count INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS lock_audit_log (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    audit_id TEXT UNIQUE NOT NULL,
+                    ts TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    actor_name TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    device_id TEXT,
+                    call_id TEXT,
+                    outcome TEXT NOT NULL,
+                    failure_code TEXT,
+                    surface TEXT,
+                    client_ip TEXT,
+                    detail_json TEXT NOT NULL DEFAULT '{}',
+                    prev_hash TEXT NOT NULL,
+                    entry_hash TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_audit_seq
+                    ON lock_audit_log(seq DESC);
+                CREATE INDEX IF NOT EXISTS idx_lock_audit_call
+                    ON lock_audit_log(call_id);
                 """
+            )
+            # Idempotent LOCK-P5 column migrations on lock_doorbell_calls
+            existing_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(lock_doorbell_calls)").fetchall()
+            }
+            for col_name, col_type in (
+                ("unlock_nonce", "TEXT"),
+                ("unlock_attempt_by", "TEXT"),
+                ("unlock_failure_code", "TEXT"),
+                ("accepted_at", "TEXT"),
+                ("confirmed_at", "TEXT"),
+            ):
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE lock_doorbell_calls ADD COLUMN {col_name} {col_type}")
+
+            # Ensure default kill-switch policy row exists (ALL OFF by default)
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO lock_unlock_policy (
+                    id, remote_unlock_enabled, hardware_verified,
+                    call_ttl_seconds, cooldown_seconds, require_vendor_pin,
+                    updated_at, updated_by
+                ) VALUES (1, 0, 0, 60, 10, 1, ?, '')
+                """,
+                (iso_utc(),),
             )
             conn.commit()
         for suffix in ("", "-wal", "-shm"):
@@ -301,6 +517,7 @@ class SmartLockStore:
 
     @staticmethod
     def _call_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
         return {
             "call_id": row["call_id"],
             "device_id": row["device_id"],
@@ -315,6 +532,11 @@ class SmartLockStore:
             "media_id": row["media_id"],
             "snapshot_captured_at": row["snapshot_captured_at"],
             "ws_epoch_id": row["ws_epoch_id"],
+            "unlock_nonce": row["unlock_nonce"] if "unlock_nonce" in keys else None,
+            "unlock_attempt_by": row["unlock_attempt_by"] if "unlock_attempt_by" in keys else None,
+            "unlock_failure_code": row["unlock_failure_code"] if "unlock_failure_code" in keys else None,
+            "accepted_at": row["accepted_at"] if "accepted_at" in keys else None,
+            "confirmed_at": row["confirmed_at"] if "confirmed_at" in keys else None,
         }
 
     def upsert_device(
@@ -927,7 +1149,7 @@ class SmartLockStore:
             "updated_at": now,
         }
 
-    # --- LOCK-P4: Doorbell Calls CRUD ---
+    # --- LOCK-P4 / P5: Doorbell Calls CRUD & Atomic CAS ---
 
     def create_doorbell_call(
         self,
@@ -942,6 +1164,7 @@ class SmartLockStore:
         media_id: str | None = None,
         snapshot_captured_at: str | None = None,
         ws_epoch_id: str = "",
+        unlock_nonce: str | None = None,
     ) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -949,8 +1172,10 @@ class SmartLockStore:
                 INSERT INTO lock_doorbell_calls (
                     call_id, device_id, device_name, event_id, state,
                     triggered_at, expires_at, resolved_at, resolution,
-                    handled_by, media_id, snapshot_captured_at, ws_epoch_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+                    handled_by, media_id, snapshot_captured_at, ws_epoch_id,
+                    unlock_nonce, unlock_attempt_by, unlock_failure_code,
+                    accepted_at, confirmed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, NULL, NULL, NULL, NULL)
                 """,
                 (
                     call_id,
@@ -963,6 +1188,7 @@ class SmartLockStore:
                     media_id,
                     snapshot_captured_at,
                     ws_epoch_id,
+                    unlock_nonce,
                 ),
             )
             conn.commit()
@@ -980,7 +1206,8 @@ class SmartLockStore:
             row = conn.execute(
                 """
                 SELECT * FROM lock_doorbell_calls
-                WHERE state = 'ringing' AND expires_at > ?
+                WHERE (state IN ('ringing', 'confirming') AND expires_at > ?)
+                   OR state IN ('unlocking', 'accepted')
                 ORDER BY triggered_at DESC, call_id DESC
                 LIMIT 1
                 """,
@@ -988,13 +1215,26 @@ class SmartLockStore:
             ).fetchone()
             return self._call_row_to_dict(row) if row is not None else None
 
+    def get_accepted_call_for_device(self, device_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM lock_doorbell_calls
+                WHERE device_id = ? AND state = 'accepted'
+                ORDER BY accepted_at DESC, triggered_at DESC
+                LIMIT 1
+                """,
+                (device_id,),
+            ).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
     def expire_stale_calls(self, now_iso: str | None = None) -> list[dict[str, Any]]:
         now = now_iso or iso_utc()
-        with self._lock, self._connect() as conn:
+        with self._lock, self._transaction(immediate=True) as conn:
             stale_rows = conn.execute(
                 """
                 SELECT * FROM lock_doorbell_calls
-                WHERE state = 'ringing' AND expires_at <= ?
+                WHERE state IN ('ringing', 'confirming') AND expires_at <= ?
                 """,
                 (now,),
             ).fetchall()
@@ -1005,17 +1245,33 @@ class SmartLockStore:
             conn.execute(
                 f"""
                 UPDATE lock_doorbell_calls
-                SET state = 'expired', resolved_at = ?, resolution = 'expired'
-                WHERE call_id IN ({placeholders}) AND state = 'ringing'
+                SET state = 'expired', resolved_at = ?, resolution = 'expired', unlock_nonce = NULL
+                WHERE call_id IN ({placeholders}) AND state IN ('ringing', 'confirming')
                 """,
                 [now, *stale_ids],
             )
-            conn.commit()
             updated_rows = conn.execute(
                 f"SELECT * FROM lock_doorbell_calls WHERE call_id IN ({placeholders})",
                 stale_ids,
             ).fetchall()
             return [self._call_row_to_dict(r) for r in updated_rows]
+
+    def boot_invalidate_calls(self, now_iso: str | None = None) -> int:
+        """Invalidate any non-terminal calls surviving a server restart (ZERO post-restart replay)."""
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'expired',
+                    resolved_at = ?,
+                    resolution = 'server_restarted',
+                    unlock_nonce = NULL
+                WHERE state IN ('ringing', 'confirming', 'unlocking', 'accepted')
+                """,
+                (now,),
+            )
+            return int(cur.rowcount or 0)
 
     def dismiss_call(
         self,
@@ -1023,32 +1279,219 @@ class SmartLockStore:
         actor_name: str = "",
         now_iso: str | None = None,
     ) -> tuple[dict[str, Any] | None, bool]:
-        """Idempotently dismiss a ringing doorbell call. Returns ``(call_dict, changed)``."""
+        """Idempotently dismiss a ringing/confirming doorbell call. Returns ``(call_dict, changed)``."""
         now = now_iso or iso_utc()
         clean_actor = str(actor_name or "").strip()[:64]
-        with self._lock, self._connect() as conn:
+        with self._lock, self._transaction(immediate=True) as conn:
             existing = conn.execute(
                 "SELECT * FROM lock_doorbell_calls WHERE call_id = ?",
                 (call_id,),
             ).fetchone()
             if existing is None:
                 return None, False
-            if existing["state"] != "ringing":
+            if existing["state"] not in ("ringing", "confirming"):
                 return self._call_row_to_dict(existing), False
             conn.execute(
                 """
                 UPDATE lock_doorbell_calls
-                SET state = 'dismissed', resolved_at = ?, resolution = 'dismissed', handled_by = ?
-                WHERE call_id = ? AND state = 'ringing'
+                SET state = 'dismissed',
+                    resolved_at = ?,
+                    resolution = 'dismissed',
+                    handled_by = ?,
+                    unlock_nonce = NULL
+                WHERE call_id = ? AND state IN ('ringing', 'confirming')
                 """,
                 (now, clean_actor, call_id),
             )
-            conn.commit()
             updated = conn.execute(
                 "SELECT * FROM lock_doorbell_calls WHERE call_id = ?",
                 (call_id,),
             ).fetchone()
             return (self._call_row_to_dict(updated) if updated is not None else None), True
+
+    def mark_call_confirming(self, call_id: str, now_iso: str | None = None) -> dict[str, Any] | None:
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'confirming'
+                WHERE call_id = ? AND state = 'ringing' AND expires_at > ?
+                """,
+                (call_id, now),
+            )
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
+    def claim_call_for_unlock(
+        self,
+        call_id: str,
+        expected_nonce: str,
+        actor_id: str,
+        actor_name: str,
+        now_iso: str | None = None,
+    ) -> tuple[bool, str, dict[str, Any] | None]:
+        """Atomic BEGIN IMMEDIATE CAS to claim a doorbell call for remote unlock & burn single-use nonce."""
+        now = now_iso or iso_utc()
+        clean_actor = str(actor_name or actor_id or "").strip()[:64]
+        with self._lock, self._transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_doorbell_calls WHERE call_id = ?",
+                (call_id,),
+            ).fetchone()
+            if row is None:
+                return False, "not_found", None
+
+            state = str(row["state"])
+            if state in ("unlocking", "accepted", "unlocked_confirmed"):
+                return False, "handled_by_other", self._call_row_to_dict(row)
+            if state in ("expired", "dismissed", "failed", "unconfirmed"):
+                return False, state, self._call_row_to_dict(row)
+            if state not in ("ringing", "confirming"):
+                return False, "invalid_state", self._call_row_to_dict(row)
+
+            if str(row["expires_at"]) <= now:
+                conn.execute(
+                    """
+                    UPDATE lock_doorbell_calls
+                    SET state = 'expired', resolved_at = ?, resolution = 'expired', unlock_nonce = NULL
+                    WHERE call_id = ? AND state IN ('ringing', 'confirming')
+                    """,
+                    (now, call_id),
+                )
+                expired_row = conn.execute(
+                    "SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)
+                ).fetchone()
+                return False, "expired", (self._call_row_to_dict(expired_row) if expired_row else None)
+
+            stored_nonce = str(row["unlock_nonce"] or "")
+            supplied_nonce = str(expected_nonce or "")
+            if not stored_nonce or not supplied_nonce or not hmac.compare_digest(stored_nonce, supplied_nonce):
+                return False, "nonce_invalid", self._call_row_to_dict(row)
+
+            cur = conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'unlocking',
+                    unlock_attempt_by = ?,
+                    handled_by = ?,
+                    unlock_nonce = NULL
+                WHERE call_id = ?
+                  AND state IN ('ringing', 'confirming')
+                  AND unlock_nonce IS NOT NULL
+                  AND expires_at > ?
+                """,
+                (clean_actor, clean_actor, call_id, now),
+            )
+            updated = conn.execute(
+                "SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)
+            ).fetchone()
+            if cur.rowcount != 1:
+                return False, "handled_by_other", (self._call_row_to_dict(updated) if updated else None)
+            return True, "claimed", (self._call_row_to_dict(updated) if updated else None)
+
+    def mark_call_accepted(self, call_id: str, now_iso: str | None = None) -> dict[str, Any] | None:
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'accepted', accepted_at = ?
+                WHERE call_id = ? AND state = 'unlocking'
+                """,
+                (now, call_id),
+            )
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
+    def mark_call_confirmed(
+        self,
+        call_id: str,
+        now_iso: str | None = None,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'unlocked_confirmed',
+                    confirmed_at = ?,
+                    resolved_at = ?,
+                    resolution = 'unlocked_confirmed'
+                WHERE call_id = ? AND state IN ('accepted', 'unlocking')
+                """,
+                (now, now, call_id),
+            )
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return (self._call_row_to_dict(row) if row is not None else None), (cur.rowcount == 1)
+
+    def mark_call_unconfirmed(
+        self,
+        call_id: str,
+        failure_code: str = "CONFIRMATION_TIMEOUT",
+        now_iso: str | None = None,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'unconfirmed',
+                    resolved_at = ?,
+                    resolution = 'unconfirmed',
+                    unlock_failure_code = ?
+                WHERE call_id = ? AND state = 'accepted'
+                """,
+                (now, str(failure_code or "CONFIRMATION_TIMEOUT")[:64], call_id),
+            )
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return (self._call_row_to_dict(row) if row is not None else None), (cur.rowcount == 1)
+
+    def mark_call_failed(
+        self,
+        call_id: str,
+        failure_code: str,
+        now_iso: str | None = None,
+    ) -> dict[str, Any] | None:
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'failed',
+                    resolved_at = ?,
+                    resolution = 'failed',
+                    unlock_failure_code = ?,
+                    unlock_nonce = NULL
+                WHERE call_id = ? AND state IN ('unlocking', 'accepted')
+                """,
+                (now, str(failure_code or "UNLOCK_FAILED")[:64], call_id),
+            )
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
+    def get_last_unlock_attempt_at(self, device_id: str | None = None) -> str | None:
+        with self._lock, self._connect() as conn:
+            if device_id:
+                row = conn.execute(
+                    """
+                    SELECT ts FROM lock_audit_log
+                    WHERE device_id = ? AND action = 'unlock_dispatch'
+                    ORDER BY seq DESC
+                    LIMIT 1
+                    """,
+                    (device_id,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT ts FROM lock_audit_log
+                    WHERE action = 'unlock_dispatch'
+                    ORDER BY seq DESC
+                    LIMIT 1
+                    """
+                ).fetchone()
+            return str(row["ts"]) if row is not None and row["ts"] else None
 
     def attach_media_to_call(
         self,
@@ -1070,3 +1513,594 @@ class SmartLockStore:
                 return None
             row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
             return self._call_row_to_dict(row) if row is not None else None
+
+    # --- LOCK-P5: Unlock Policy & Per-Principal Explicit Grants ---
+
+    def get_unlock_policy(self) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM lock_unlock_policy WHERE id = 1").fetchone()
+            if row is None:
+                return {
+                    "remote_unlock_enabled": False,
+                    "hardware_verified": False,
+                    "call_ttl_seconds": 60,
+                    "cooldown_seconds": 10,
+                    "require_vendor_pin": True,
+                    "updated_at": "",
+                    "updated_by": "",
+                }
+            return {
+                "remote_unlock_enabled": bool(row["remote_unlock_enabled"]),
+                "hardware_verified": bool(row["hardware_verified"]),
+                "call_ttl_seconds": int(row["call_ttl_seconds"]),
+                "cooldown_seconds": int(row["cooldown_seconds"]),
+                "require_vendor_pin": bool(row["require_vendor_pin"]),
+                "updated_at": row["updated_at"],
+                "updated_by": row["updated_by"],
+            }
+
+    def update_unlock_policy(
+        self,
+        *,
+        remote_unlock_enabled: bool | None = None,
+        hardware_verified: bool | None = None,
+        call_ttl_seconds: int | None = None,
+        cooldown_seconds: int | None = None,
+        require_vendor_pin: bool | None = None,
+        updated_by: str = "",
+    ) -> dict[str, Any]:
+        cur = self.get_unlock_policy()
+        new_enabled = cur["remote_unlock_enabled"] if remote_unlock_enabled is None else bool(remote_unlock_enabled)
+        new_hw = cur["hardware_verified"] if hardware_verified is None else bool(hardware_verified)
+        new_ttl = cur["call_ttl_seconds"] if call_ttl_seconds is None else max(30, min(90, int(call_ttl_seconds)))
+        new_cd = cur["cooldown_seconds"] if cooldown_seconds is None else max(0, min(300, int(cooldown_seconds)))
+        new_pin = cur["require_vendor_pin"] if require_vendor_pin is None else bool(require_vendor_pin)
+        now = iso_utc()
+        clean_actor = str(updated_by or "").strip()[:64]
+
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO lock_unlock_policy (
+                    id, remote_unlock_enabled, hardware_verified,
+                    call_ttl_seconds, cooldown_seconds, require_vendor_pin,
+                    updated_at, updated_by
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    remote_unlock_enabled = excluded.remote_unlock_enabled,
+                    hardware_verified = excluded.hardware_verified,
+                    call_ttl_seconds = excluded.call_ttl_seconds,
+                    cooldown_seconds = excluded.cooldown_seconds,
+                    require_vendor_pin = excluded.require_vendor_pin,
+                    updated_at = excluded.updated_at,
+                    updated_by = excluded.updated_by
+                """,
+                (
+                    1 if new_enabled else 0,
+                    1 if new_hw else 0,
+                    new_ttl,
+                    new_cd,
+                    1 if new_pin else 0,
+                    now,
+                    clean_actor,
+                ),
+            )
+        return {
+            "remote_unlock_enabled": new_enabled,
+            "hardware_verified": new_hw,
+            "call_ttl_seconds": new_ttl,
+            "cooldown_seconds": new_cd,
+            "require_vendor_pin": new_pin,
+            "updated_at": now,
+            "updated_by": clean_actor,
+        }
+
+    def get_unlock_grant(self, principal_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_unlock_grants WHERE principal_id = ?",
+                (principal_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "principal_id": row["principal_id"],
+                "granted": bool(row["granted"]),
+                "granted_by": row["granted_by"],
+                "granted_at": row["granted_at"],
+                "note": row["note"],
+            }
+
+    def list_unlock_grants(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM lock_unlock_grants ORDER BY granted DESC, granted_at DESC, principal_id ASC"
+            ).fetchall()
+            return [
+                {
+                    "principal_id": r["principal_id"],
+                    "granted": bool(r["granted"]),
+                    "granted_by": r["granted_by"],
+                    "granted_at": r["granted_at"],
+                    "note": r["note"],
+                }
+                for r in rows
+            ]
+
+    def set_unlock_grant(
+        self,
+        *,
+        principal_id: str,
+        granted: bool,
+        granted_by: str,
+        note: str = "",
+    ) -> dict[str, Any]:
+        clean_pid = str(principal_id or "").strip()[:128]
+        clean_by = str(granted_by or "").strip()[:64]
+        clean_note = str(note or "").strip()[:128]
+        now = iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO lock_unlock_grants (principal_id, granted, granted_by, granted_at, note)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(principal_id) DO UPDATE SET
+                    granted = excluded.granted,
+                    granted_by = excluded.granted_by,
+                    granted_at = excluded.granted_at,
+                    note = excluded.note
+                """,
+                (clean_pid, 1 if granted else 0, clean_by, now, clean_note),
+            )
+        return {
+            "principal_id": clean_pid,
+            "granted": bool(granted),
+            "granted_by": clean_by,
+            "granted_at": now,
+            "note": clean_note,
+        }
+
+    # --- LOCK-P5: WebAuthn Credentials & Challenges ---
+
+    def create_webauthn_credential(
+        self,
+        *,
+        credential_id: str,
+        principal_id: str,
+        label: str,
+        rp_id: str,
+        alg: int,
+        public_key_json: str,
+        sign_count: int = 0,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        now = created_at or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO lock_webauthn_credentials (
+                    credential_id, principal_id, label, rp_id, alg,
+                    public_key_json, sign_count, created_at, last_used_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                """,
+                (credential_id, principal_id, label, rp_id, int(alg), public_key_json, int(sign_count), now),
+            )
+        return {
+            "credential_id": credential_id,
+            "principal_id": principal_id,
+            "label": label,
+            "rp_id": rp_id,
+            "alg": int(alg),
+            "sign_count": int(sign_count),
+            "created_at": now,
+            "last_used_at": None,
+        }
+
+    def get_webauthn_credential(self, credential_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_webauthn_credentials WHERE credential_id = ?",
+                (credential_id,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def list_webauthn_credentials(self, principal_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT credential_id, principal_id, label, rp_id, alg, sign_count, created_at, last_used_at
+                FROM lock_webauthn_credentials
+                WHERE principal_id = ?
+                ORDER BY created_at DESC
+                """,
+                (principal_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_webauthn_sign_count(self, credential_id: str, sign_count: int, last_used_at: str) -> None:
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE lock_webauthn_credentials
+                SET sign_count = ?, last_used_at = ?
+                WHERE credential_id = ?
+                """,
+                (int(sign_count), last_used_at, credential_id),
+            )
+
+    def delete_webauthn_credential(self, credential_id: str, *, principal_id: str | None = None) -> bool:
+        with self._lock, self._transaction(immediate=True) as conn:
+            if principal_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM lock_webauthn_credentials WHERE credential_id = ? AND principal_id = ?",
+                    (credential_id, principal_id),
+                )
+            else:
+                cur = conn.execute(
+                    "DELETE FROM lock_webauthn_credentials WHERE credential_id = ?",
+                    (credential_id,),
+                )
+            return int(cur.rowcount or 0) > 0
+
+    def create_webauthn_challenge(
+        self,
+        *,
+        challenge_id: str,
+        principal_id: str,
+        purpose: str,
+        call_id: str | None,
+        challenge: str,
+        rp_id: str,
+        expected_origin: str,
+        expires_at: str,
+    ) -> None:
+        now = iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            # Prune expired challenges opportunistically
+            conn.execute("DELETE FROM lock_webauthn_challenges WHERE expires_at <= ?", (now,))
+            conn.execute(
+                """
+                INSERT INTO lock_webauthn_challenges (
+                    challenge_id, principal_id, purpose, call_id,
+                    challenge, rp_id, expected_origin, expires_at, consumed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                """,
+                (challenge_id, principal_id, purpose, call_id, challenge, rp_id, expected_origin, expires_at),
+            )
+
+    def consume_webauthn_challenge(
+        self,
+        *,
+        challenge_id: str,
+        principal_id: str,
+        purpose: str,
+        call_id: str | None = None,
+        now_iso: str | None = None,
+    ) -> dict[str, Any] | None:
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_webauthn_challenges WHERE challenge_id = ?",
+                (challenge_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            if (
+                row["consumed_at"] is not None
+                or row["principal_id"] != principal_id
+                or row["purpose"] != purpose
+                or str(row["expires_at"]) <= now
+            ):
+                return None
+            if call_id is not None and row["call_id"] != call_id:
+                return None
+            cur = conn.execute(
+                """
+                UPDATE lock_webauthn_challenges
+                SET consumed_at = ?
+                WHERE challenge_id = ? AND consumed_at IS NULL AND expires_at > ?
+                """,
+                (now, challenge_id, now),
+            )
+            if cur.rowcount != 1:
+                return None
+            return dict(row)
+
+    # --- LOCK-P5: Step-Up Tokens & Lockouts ---
+
+    def create_stepup_token(
+        self,
+        *,
+        token_hash: str,
+        principal_id: str,
+        call_id: str,
+        method: str,
+        expires_at: str,
+    ) -> None:
+        now = iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute("DELETE FROM lock_stepup_tokens WHERE expires_at <= ?", (now,))
+            conn.execute(
+                """
+                INSERT INTO lock_stepup_tokens (
+                    token_hash, principal_id, call_id, method, expires_at, consumed_at
+                ) VALUES (?, ?, ?, ?, ?, NULL)
+                """,
+                (token_hash, principal_id, call_id, method, expires_at),
+            )
+
+    def consume_stepup_token(
+        self,
+        *,
+        token_hash: str,
+        principal_id: str,
+        call_id: str,
+        now_iso: str | None = None,
+    ) -> tuple[bool, str, str]:
+        """Atomically consume a single-use stepup token. Returns ``(ok, code, method)``."""
+        now = now_iso or iso_utc()
+        with self._lock, self._transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_stepup_tokens WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+            if row is None:
+                return False, "stepup_token_invalid", ""
+            if row["consumed_at"] is not None:
+                return False, "stepup_token_reused", ""
+            if str(row["expires_at"]) <= now:
+                return False, "stepup_token_expired", ""
+            if row["principal_id"] != principal_id:
+                return False, "stepup_token_wrong_user", ""
+            if row["call_id"] != call_id:
+                return False, "stepup_token_wrong_call", ""
+            cur = conn.execute(
+                """
+                UPDATE lock_stepup_tokens
+                SET consumed_at = ?
+                WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?
+                """,
+                (now, token_hash, now),
+            )
+            if cur.rowcount != 1:
+                return False, "stepup_token_reused", ""
+            return True, "ok", str(row["method"])
+
+    def get_stepup_lockout(self, principal_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_stepup_lockouts WHERE principal_id = ?",
+                (principal_id,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def record_stepup_failure(
+        self,
+        principal_id: str,
+        *,
+        now_iso: str | None = None,
+        max_failures: int = 3,
+        lockout_seconds: int = 600,
+    ) -> dict[str, Any]:
+        now_dt = parse_iso_dt(now_iso) if now_iso else utc_now()
+        if now_dt is None:
+            now_dt = utc_now()
+        now = iso_utc(now_dt)
+        with self._lock, self._transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_stepup_lockouts WHERE principal_id = ?",
+                (principal_id,),
+            ).fetchone()
+            prev_fails = int(row["fail_count"]) if row is not None else 0
+            # Reset counter if previous lockout already expired
+            if row is not None and row["locked_until"] and str(row["locked_until"]) <= now:
+                prev_fails = 0
+            new_fails = prev_fails + 1
+            locked_until: str | None = None
+            if new_fails >= max_failures:
+                locked_until = iso_utc(now_dt + timedelta(seconds=lockout_seconds))
+            conn.execute(
+                """
+                INSERT INTO lock_stepup_lockouts (principal_id, fail_count, locked_until, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(principal_id) DO UPDATE SET
+                    fail_count = excluded.fail_count,
+                    locked_until = excluded.locked_until,
+                    updated_at = excluded.updated_at
+                """,
+                (principal_id, new_fails, locked_until, now),
+            )
+            return {
+                "principal_id": principal_id,
+                "fail_count": new_fails,
+                "locked_until": locked_until,
+                "updated_at": now,
+            }
+
+    def clear_stepup_lockout(self, principal_id: str) -> None:
+        with self._lock, self._transaction(immediate=True) as conn:
+            conn.execute("DELETE FROM lock_stepup_lockouts WHERE principal_id = ?", (principal_id,))
+
+    # --- LOCK-P5: Tamper-Evident Hash-Chained Audit Log (NEVER PRUNED) ---
+
+    def append_audit(
+        self,
+        *,
+        actor_id: str,
+        actor_name: str,
+        action: str,
+        outcome: str,
+        device_id: str | None = None,
+        call_id: str | None = None,
+        failure_code: str | None = None,
+        surface: str | None = None,
+        client_ip: str | None = None,
+        detail: dict[str, Any] | None = None,
+        ts: str | None = None,
+    ) -> dict[str, Any]:
+        clean_ts = ts or iso_utc()
+        audit_id = secrets.token_hex(16)
+        clean_actor_id = str(actor_id or "system")[:128]
+        clean_actor_name = str(actor_name or clean_actor_id)[:64]
+        clean_action = str(action or "unknown")[:64]
+        clean_outcome = str(outcome or "unknown")[:32]
+        clean_device = str(device_id)[:128] if device_id else None
+        clean_call = str(call_id)[:64] if call_id else None
+        clean_failure = str(failure_code)[:64] if failure_code else None
+        clean_surface = str(surface)[:32] if surface else None
+        clean_ip = str(client_ip)[:64] if client_ip else None
+        safe_detail = _sanitize_audit_detail(detail or {})
+        detail_json = json.dumps(safe_detail, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+        with self._lock, self._transaction(immediate=True) as conn:
+            last_row = conn.execute(
+                "SELECT entry_hash FROM lock_audit_log ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            prev_hash = str(last_row["entry_hash"]) if last_row is not None else _AUDIT_GENESIS_HASH
+            entry_hash = _compute_audit_hash(
+                prev_hash=prev_hash,
+                audit_id=audit_id,
+                ts=clean_ts,
+                actor_id=clean_actor_id,
+                actor_name=clean_actor_name,
+                action=clean_action,
+                device_id=clean_device,
+                call_id=clean_call,
+                outcome=clean_outcome,
+                failure_code=clean_failure,
+                surface=clean_surface,
+                client_ip=clean_ip,
+                detail_json=detail_json,
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO lock_audit_log (
+                    audit_id, ts, actor_id, actor_name, action,
+                    device_id, call_id, outcome, failure_code,
+                    surface, client_ip, detail_json, prev_hash, entry_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    audit_id,
+                    clean_ts,
+                    clean_actor_id,
+                    clean_actor_name,
+                    clean_action,
+                    clean_device,
+                    clean_call,
+                    clean_outcome,
+                    clean_failure,
+                    clean_surface,
+                    clean_ip,
+                    detail_json,
+                    prev_hash,
+                    entry_hash,
+                ),
+            )
+            seq = int(cur.lastrowid or 0)
+        return {
+            "seq": seq,
+            "audit_id": audit_id,
+            "ts": clean_ts,
+            "actor_id": clean_actor_id,
+            "actor_name": clean_actor_name,
+            "action": clean_action,
+            "device_id": clean_device,
+            "call_id": clean_call,
+            "outcome": clean_outcome,
+            "failure_code": clean_failure,
+            "surface": clean_surface,
+            "client_ip": clean_ip,
+            "detail": safe_detail,
+            "prev_hash": prev_hash,
+            "entry_hash": entry_hash,
+        }
+
+    def list_audit_log(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        action: str | None = None,
+        call_id: str | None = None,
+        device_id: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        safe_limit = max(1, min(200, int(limit)))
+        safe_offset = max(0, int(offset))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if action:
+            clauses.append("action = ?")
+            params.append(action)
+        if call_id:
+            clauses.append("call_id = ?")
+            params.append(call_id)
+        if device_id:
+            clauses.append("device_id = ?")
+            params.append(device_id)
+        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+
+        with self._lock, self._connect() as conn:
+            total = int(conn.execute(f"SELECT COUNT(*) FROM lock_audit_log {where_sql}", params).fetchone()[0])
+            rows = conn.execute(
+                f"SELECT * FROM lock_audit_log {where_sql} ORDER BY seq DESC LIMIT ? OFFSET ?",
+                [*params, safe_limit, safe_offset],
+            ).fetchall()
+
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            parsed_detail: dict[str, Any] = {}
+            with contextlib.suppress(ValueError, TypeError):
+                loaded = json.loads(r["detail_json"] or "{}")
+                if isinstance(loaded, dict):
+                    parsed_detail = loaded
+            items.append(
+                {
+                    "seq": r["seq"],
+                    "audit_id": r["audit_id"],
+                    "ts": r["ts"],
+                    "actor_id": r["actor_id"],
+                    "actor_name": r["actor_name"],
+                    "action": r["action"],
+                    "device_id": r["device_id"],
+                    "call_id": r["call_id"],
+                    "outcome": r["outcome"],
+                    "failure_code": r["failure_code"],
+                    "surface": r["surface"],
+                    "client_ip": r["client_ip"],
+                    "detail": parsed_detail,
+                    "prev_hash": r["prev_hash"],
+                    "entry_hash": r["entry_hash"],
+                }
+            )
+        return items, total
+
+    def verify_audit_chain(self) -> tuple[bool, int]:
+        """Verify SHA-256 hash chain integrity across the entire ``lock_audit_log`` table."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM lock_audit_log ORDER BY seq ASC").fetchall()
+        expected_prev = _AUDIT_GENESIS_HASH
+        checked = 0
+        for row in rows:
+            if not hmac.compare_digest(str(row["prev_hash"]), expected_prev):
+                return False, checked
+            recomputed = _compute_audit_hash(
+                prev_hash=expected_prev,
+                audit_id=str(row["audit_id"]),
+                ts=str(row["ts"]),
+                actor_id=str(row["actor_id"]),
+                actor_name=str(row["actor_name"]),
+                action=str(row["action"]),
+                device_id=row["device_id"],
+                call_id=row["call_id"],
+                outcome=str(row["outcome"]),
+                failure_code=row["failure_code"],
+                surface=row["surface"],
+                client_ip=row["client_ip"],
+                detail_json=str(row["detail_json"] or "{}"),
+            )
+            if not hmac.compare_digest(str(row["entry_hash"]), recomputed):
+                return False, checked
+            expected_prev = str(row["entry_hash"])
+            checked += 1
+        return True, checked

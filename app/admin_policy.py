@@ -157,7 +157,16 @@ def authorize(request, principal):
         if path.startswith("lock/auth/"):
             require("system.manage", True)
             require("lock.manage", True)
-        elif path.startswith("lock/calls/") and path.endswith("/dismiss"):
+        elif path == "lock/policy" and write:
+            require("system.manage", True)
+            require("lock.manage", True)
+        elif path == "lock/grants" or path.startswith("lock/grants/"):
+            if write:
+                require("system.manage", True)
+            require("lock.manage", True)
+        elif path == "lock/audit":
+            check(full and (has(actor, "lock.manage") or has(actor, "audit.read")))
+        elif path.startswith("lock/webauthn/") or path.startswith("lock/calls/"):
             require("lock.view")
             check(full or "lock" in scope)
         elif write:

@@ -1,14 +1,20 @@
 /* ==========================================================================
-   SmartHome Platform — Shared Global Visitor Doorbell Call Overlay (LOCK-P4)
+   SmartHome Platform — Shared Global Visitor Doorbell Call Overlay +
+   LOCK-P5 2-Second Hold-to-Unlock + Step-Up WebAuthn / Password Confirm Modal
    Usable on BOTH H5/PWA (useOwnSse: true) and PC Admin (useOwnSse: false).
-   Mounted on document.body > #smarthomeCallPortal (--z-portal-call: 2147483150).
+   Exports: window.LockCallOverlay & window.LockWebAuthnHelper.
    Zero inline event handlers (strict CSP), XSS-escaped via SmartHomeUI.escHtml.
    ========================================================================== */
 (function (global) {
   "use strict";
 
   var PORTAL_ID = "smarthomeCallPortal";
-  var BACKSTACK_KEY = "lk:call-overlay";
+  var UNLOCK_MODAL_ID = "lkUnlockConfirmModal";
+  var BACKSTACK_CALL_KEY = "lk:call-overlay";
+  var BACKSTACK_UNLOCK_KEY = "lk:unlock-confirm";
+  var HOLD_DURATION_MS = 2000;
+  var ACCEPTED_POLL_MS = 2000;
+  var ACCEPTED_MAX_MS = 16000;
 
   function esc(val) {
     if (global.SmartHomeUI && typeof global.SmartHomeUI.escHtml === "function") {
@@ -27,16 +33,207 @@
     return fallback || "操作失败，请稍后重试";
   }
 
+  // ==========================================================================
+  // Shared WebAuthn Base64URL & Credential Helper (window.LockWebAuthnHelper)
+  // Reused by lock_call_overlay.js, lock_center.js, and admin/locks.js.
+  // ==========================================================================
+  function toBuf(b64u) {
+    if (b64u instanceof ArrayBuffer) return new Uint8Array(b64u);
+    if (ArrayBuffer.isView(b64u)) return new Uint8Array(b64u.buffer, b64u.byteOffset, b64u.byteLength);
+    var s = String(b64u || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4 !== 0) s += "=";
+    var bin = typeof atob === "function"
+      ? atob(s)
+      : Buffer.from(s, "base64").toString("binary");
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function toB64u(buf) {
+    if (!buf) return "";
+    var bytes = buf instanceof Uint8Array
+      ? buf
+      : (ArrayBuffer.isView(buf)
+          ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+          : new Uint8Array(buf));
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    var b64 = typeof btoa === "function"
+      ? btoa(bin)
+      : Buffer.from(bytes).toString("base64");
+    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function isWebAuthnSupported() {
+    return Boolean(
+      typeof global !== "undefined" &&
+      global.PublicKeyCredential &&
+      global.isSecureContext !== false &&
+      typeof navigator !== "undefined" &&
+      navigator &&
+      navigator.credentials &&
+      typeof navigator.credentials.get === "function" &&
+      typeof navigator.credentials.create === "function"
+    );
+  }
+
+  async function webauthnJsonPost(url, body, opts) {
+    var o = opts || {};
+    var hdrs = {
+      "Content-Type": "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+      "X-Control-Surface": o.surface === "admin" ? "desktop" : "mobile",
+    };
+    if (typeof o.headers === "function") {
+      try { Object.assign(hdrs, o.headers(true) || {}); } catch (_) {}
+    } else if (o.headers && typeof o.headers === "object") {
+      Object.assign(hdrs, o.headers);
+    }
+    if (typeof o.api === "function") {
+      return await o.api(url, { method: "POST", headers: hdrs, body: JSON.stringify(body || {}) });
+    }
+    var resp = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: hdrs,
+      body: JSON.stringify(body || {}),
+    });
+    var data = resp.status === 204 ? {} : await resp.json().catch(function () { return null; });
+    if (!resp.ok) {
+      var err = new Error(errText(data, "请求失败 (" + resp.status + ")"));
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function prepareCreationOptions(raw) {
+    var pk = raw && raw.publicKey ? raw.publicKey : (raw && raw.options ? raw.options : raw);
+    var cloned = Object.assign({}, pk);
+    cloned.challenge = toBuf(pk.challenge);
+    if (pk.user && typeof pk.user === "object") {
+      cloned.user = Object.assign({}, pk.user, { id: toBuf(pk.user.id) });
+    }
+    if (Array.isArray(pk.excludeCredentials)) {
+      cloned.excludeCredentials = pk.excludeCredentials.map(function (c) {
+        return Object.assign({}, c, { id: toBuf(c.id) });
+      });
+    }
+    return cloned;
+  }
+
+  function prepareRequestOptions(raw) {
+    var pk = raw && raw.publicKey ? raw.publicKey : (raw && raw.options ? raw.options : raw);
+    var cloned = Object.assign({}, pk);
+    cloned.challenge = toBuf(pk.challenge);
+    if (Array.isArray(pk.allowCredentials)) {
+      cloned.allowCredentials = pk.allowCredentials.map(function (c) {
+        return Object.assign({}, c, { id: toBuf(c.id) });
+      });
+    }
+    return cloned;
+  }
+
+  async function createPasskey(labelOrOptions, opts) {
+    if (!isWebAuthnSupported()) {
+      throw new Error("当前浏览器或非 HTTPS 环境不支持注册通行密钥 / Face ID");
+    }
+    if (labelOrOptions && typeof labelOrOptions === "object" && (labelOrOptions.challenge || labelOrOptions.publicKey || labelOrOptions.options)) {
+      var pubKeyObj = prepareCreationOptions(labelOrOptions);
+      var credDirect = await navigator.credentials.create({ publicKey: pubKeyObj });
+      if (!credDirect) throw new Error("已取消通行密钥创建");
+      var transportsDirect = credDirect.response && typeof credDirect.response.getTransports === "function"
+        ? credDirect.response.getTransports()
+        : [];
+      return {
+        id: credDirect.id,
+        rawId: toB64u(credDirect.rawId),
+        type: credDirect.type || "public-key",
+        response: {
+          clientDataJSON: toB64u(credDirect.response.clientDataJSON),
+          attestationObject: toB64u(credDirect.response.attestationObject),
+          transports: transportsDirect,
+        },
+      };
+    }
+
+    var label = String(labelOrOptions || "").trim() || "本机通行密钥";
+    var beginRes = await webauthnJsonPost("/api/lock/webauthn/register/begin", { label: label }, opts);
+    var challengeId = beginRes.challenge_id || beginRes.challengeId || "";
+    var pubKey = prepareCreationOptions(beginRes.publicKey || beginRes.options || beginRes.public_key || beginRes);
+    var cred = await navigator.credentials.create({ publicKey: pubKey });
+    if (!cred) throw new Error("已取消 Face ID / 通行密钥注册");
+
+    var transports = cred.response && typeof cred.response.getTransports === "function"
+      ? cred.response.getTransports()
+      : [];
+    var credentialPayload = {
+      id: cred.id,
+      rawId: toB64u(cred.rawId),
+      type: cred.type || "public-key",
+      response: {
+        clientDataJSON: toB64u(cred.response.clientDataJSON),
+        attestationObject: toB64u(cred.response.attestationObject),
+        transports: transports,
+      },
+    };
+    return await webauthnJsonPost(
+      "/api/lock/webauthn/register/complete",
+      Object.assign({ challenge_id: challengeId, label: label, credential: credentialPayload }, credentialPayload),
+      opts
+    );
+  }
+
+  async function assertPasskey(publicKeyOpts) {
+    if (!isWebAuthnSupported()) {
+      throw new Error("当前浏览器或非 HTTPS 环境不支持 Face ID / 通行密钥验证");
+    }
+    var pubKey = prepareRequestOptions(publicKeyOpts);
+    var assertion = await navigator.credentials.get({ publicKey: pubKey });
+    if (!assertion) throw new Error("已取消身份验证");
+    return {
+      id: assertion.id,
+      rawId: toB64u(assertion.rawId),
+      type: assertion.type || "public-key",
+      response: {
+        clientDataJSON: toB64u(assertion.response.clientDataJSON),
+        authenticatorData: toB64u(assertion.response.authenticatorData),
+        signature: toB64u(assertion.response.signature),
+        userHandle: assertion.response.userHandle ? toB64u(assertion.response.userHandle) : null,
+      },
+    };
+  }
+
+  var LockWebAuthnHelper = {
+    toBuf: toBuf,
+    toB64u: toB64u,
+    isSupported: isWebAuthnSupported,
+    createPasskey: createPasskey,
+    assertPasskey: assertPasskey,
+  };
+  global.LockWebAuthnHelper = LockWebAuthnHelper;
+
+  // ==========================================================================
+  // Icons & Formatting Helpers
+  // ==========================================================================
   var ICONS = {
     bell: '<path d="M6.5 15.5h11l-1.3-2.2V10a4.2 4.2 0 1 0-8.4 0v3.3l-1.3 2.2Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/>',
     close: '<path d="M18 6L6 18"/><path d="M6 6l12 12"/>',
     peephole: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><circle cx="13.2" cy="10.8" r="0.8" fill="currentColor"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
-    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.8" fill="currentColor"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1"/>',
     lockOpen: '<rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.6"/><circle cx="12" cy="15.5" r="1"/>',
     check: '<path d="M20 6L9 17l-5-5"/>',
     phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/>',
+    warn: '<path d="M12 4L3.5 19h17L12 4Z"/><path d="M12 10v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/>',
+    faceId: '<path d="M7 4H5a1 1 0 0 0-1 1v2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M17 20h2a1 1 0 0 0 1-1v-2"/><path d="M9 9.5v1.5"/><path d="M15 9.5v1.5"/><path d="M12 9.5v3.5h-1"/><path d="M9.5 15.5a3.5 3.5 0 0 0 5 0"/>',
+    shield: '<path d="M12 3l7 3v5c0 4.8-3 8.2-7 10-4-1.8-7-5.2-7-10V6l7-3Z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/>',
   };
 
   function svg(name, size) {
@@ -80,7 +277,16 @@
     var st = String(status || "").toLowerCase();
     var who = String(handledBy || "").trim();
     if (st === "unlocked_confirmed" || st === "unlocked") {
-      return who ? ("已由 " + who + " 远程开锁") : "已完成远程开锁";
+      return who ? ("已由 " + who + " 远程开锁（门锁已确认开启）") : "门锁已确认开启";
+    }
+    if (st === "accepted") {
+      return "云端已接收指令，正在等待门锁回执确认...";
+    }
+    if (st === "unconfirmed") {
+      return "指令已发送，暂未收到门锁开锁回执，请核实门锁状态";
+    }
+    if (st === "failed") {
+      return "远程开锁失败，建议在优智云家 App 中操作";
     }
     if (st === "dismissed") {
       return who ? ("已由 " + who + " 忽略此次呼叫") : "已忽略此次呼叫";
@@ -89,7 +295,7 @@
       return who ? ("已由 " + who + " 处理") : "已由其他家庭成员处理";
     }
     if (st === "expired" || st === "timeout") {
-      return "呼叫已过期";
+      return "访客呼叫已过期";
     }
     return who ? ("已由 " + who + " 处理") : "呼叫已结束";
   }
@@ -110,7 +316,7 @@
       expiresAtMs = Date.now() + Math.max(0, Number(obj.remaining_seconds)) * 1000;
     }
     if (expiresAtMs === null && Number.isFinite(Number(obj.ttl_seconds))) {
-      var startMs = obj.started_at ? Date.parse(obj.started_at) : Date.now();
+      var startMs = Date.parse(obj.triggered_at || obj.started_at || "");
       expiresAtMs = (Number.isFinite(startMs) ? startMs : Date.now()) + Number(obj.ttl_seconds) * 1000;
     }
     if (expiresAtMs === null) {
@@ -118,22 +324,37 @@
     }
 
     var snapUrl = String(obj.snapshot_url || obj.image_url || "").trim();
+    var rawState = String(obj.state || obj.status || "ringing").toLowerCase();
+    var stepupMethods = Array.isArray(obj.stepup_methods)
+      ? obj.stepup_methods.map(function (m) { return String(m).toLowerCase(); })
+      : (Array.isArray(raw.stepup_methods) ? raw.stepup_methods.map(function (m) { return String(m).toLowerCase(); }) : ["password"]);
+
+    var allowed = obj.remote_unlock_allowed === true || (obj.remote_unlock_allowed === undefined && raw.remote_unlock_allowed === true);
+    var reason = String(obj.remote_unlock_reason || raw.remote_unlock_reason || "请在优智云家 App 中接听并远程开锁").trim();
+    var requiresPin = obj.requires_vendor_pin === true || raw.requires_vendor_pin === true;
+    var unlockNonce = String(obj.unlock_nonce || raw.unlock_nonce || "").trim();
+
     return {
       call_id: callId,
       device_id: String(obj.device_id || "").trim(),
       device_name: String(obj.device_name || obj.lock_name || "入户门智能门锁").trim() || "入户门智能门锁",
-      status: String(obj.status || "ringing").toLowerCase(),
-      started_at: obj.started_at || obj.created_at || null,
+      state: rawState,
+      status: rawState,
+      triggered_at: obj.triggered_at || obj.started_at || obj.created_at || null,
+      started_at: obj.started_at || obj.triggered_at || obj.created_at || null,
       expires_at: obj.expires_at || new Date(expiresAtMs).toISOString(),
       expires_at_ms: expiresAtMs,
       has_snapshot: Boolean(obj.has_snapshot || snapUrl),
       snapshot_url: snapUrl,
-      snapshot_captured_at: obj.snapshot_captured_at || obj.captured_at || obj.started_at || null,
+      snapshot_captured_at: obj.snapshot_captured_at || obj.captured_at || obj.triggered_at || obj.started_at || null,
       snapshot_source: obj.snapshot_source || obj.media_source || obj.source_type || "",
       snapshot_source_label: obj.snapshot_source_label || "",
       rotation: normalizeRotation(obj.rotation != null ? obj.rotation : obj.rotation_deg),
-      remote_unlock_allowed: obj.remote_unlock_allowed === true,
-      remote_unlock_reason: String(obj.remote_unlock_reason || "请在优智云家 App 中接听并远程开锁").trim(),
+      remote_unlock_allowed: allowed,
+      remote_unlock_reason: reason,
+      stepup_methods: stepupMethods,
+      requires_vendor_pin: requiresPin,
+      unlock_nonce: unlockNonce,
       handled_by: String(obj.handled_by || obj.resolved_by || "").trim(),
       resolution: String(obj.resolution || "").toLowerCase(),
       _imgBust: obj._imgBust || 0,
@@ -145,6 +366,9 @@
     return Math.max(0, Math.ceil((call.expires_at_ms - Date.now()) / 1000));
   }
 
+  // ==========================================================================
+  // Overlay + Step-Up Unlock State
+  // ==========================================================================
   var state = {
     initialized: false,
     surface: "h5",
@@ -162,6 +386,23 @@
     minimizedCallIds: new Set(),
     busyDismiss: false,
     busyRefreshSnap: false,
+
+    // Hold-to-unlock 2s gesture state
+    holdActive: false,
+    holdStartMs: 0,
+    holdRaf: null,
+    holdPointerId: null,
+
+    // Step-Up & Unlock Confirm Modal (#lkUnlockConfirmModal)
+    // SECURITY: passwords, vendor_pin, and stepup_token are NEVER persisted to storage/DOM.
+    unlockModalEl: null,
+    unlockPhase: "ringing", // ringing | confirming | unlocking | accepted | unlocked_confirmed | unconfirmed | failed | expired | handled_by_other
+    unlockAuthMode: "password", // webauthn | password
+    unlockMessage: "",
+    unlockDetail: "",
+    unlockBusy: false,
+    acceptedPollTimer: null,
+    acceptedStartedMs: 0,
 
     countdownTimer: null,
     autoCloseTimer: null,
@@ -194,7 +435,7 @@
       if (toastEl) {
         toastEl.textContent = String(msg || "");
         toastEl.classList.add("show");
-        setTimeout(function () { toastEl.classList.remove("show"); }, 2400);
+        setTimeout(function () { toastEl.classList.remove("show"); }, 2600);
       }
     }
   }
@@ -236,6 +477,7 @@
     if (!resp.ok) {
       var err = new Error(errText(data, "请求失败 (" + resp.status + ")"));
       err.status = resp.status;
+      err.data = data;
       throw err;
     }
     return data;
@@ -250,6 +492,38 @@
       clearTimeout(state.autoCloseTimer);
       state.autoCloseTimer = null;
     }
+    if (state.acceptedPollTimer) {
+      clearTimeout(state.acceptedPollTimer);
+      state.acceptedPollTimer = null;
+    }
+  }
+
+  function stopAcceptedPolling() {
+    if (state.acceptedPollTimer) {
+      clearTimeout(state.acceptedPollTimer);
+      state.acceptedPollTimer = null;
+    }
+  }
+
+  function cancelHoldGesture() {
+    state.holdActive = false;
+    state.holdStartMs = 0;
+    state.holdPointerId = null;
+    if (state.holdRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(state.holdRaf);
+    }
+    state.holdRaf = null;
+    if (state.portalEl) {
+      var btn = state.portalEl.querySelector("[data-lk-hold-unlock]");
+      if (btn) {
+        btn.classList.remove("is-holding", "is-holding-deep");
+        btn.setAttribute("aria-valuenow", "0");
+        var fill = btn.querySelector(".lk-hold-fill");
+        var lbl = btn.querySelector("[data-lk-hold-label]");
+        if (fill) fill.style.width = "0%";
+        if (lbl) lbl.textContent = "按住 2 秒授权开锁";
+      }
+    }
   }
 
   function setBodyLock(locked) {
@@ -261,16 +535,13 @@
     }
   }
 
-  function syncBackStack(open) {
+  function syncBackStack(key, open, onBack) {
     var bs = global.SmartHomeUI && global.SmartHomeUI.backStack;
     if (!bs) return;
     if (open && state.surface === "h5") {
-      bs.push(BACKSTACK_KEY, function () {
-        if (state.activeCall) state.minimizedCallIds.add(state.activeCall.call_id);
-        hideCall("back");
-      });
+      bs.push(key, onBack);
     } else {
-      bs.remove(BACKSTACK_KEY);
+      bs.remove(key);
     }
   }
 
@@ -281,8 +552,592 @@
     return call.snapshot_url + sep + "_t=" + call._imgBust;
   }
 
+  // ==========================================================================
+  // Step-Up & Remote Unlock Confirm Modal (#lkUnlockConfirmModal)
+  // ==========================================================================
+  function clearSensitiveInputs(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    var inputs = root.querySelectorAll('input[type="password"]');
+    for (var i = 0; i < inputs.length; i++) {
+      inputs[i].value = "";
+    }
+  }
+
+  function closeUnlockModal() {
+    stopAcceptedPolling();
+    syncBackStack(BACKSTACK_UNLOCK_KEY, false);
+    if (state.unlockModalEl) {
+      clearSensitiveInputs(state.unlockModalEl);
+      if (state.unlockModalEl.parentNode) {
+        state.unlockModalEl.parentNode.removeChild(state.unlockModalEl);
+      }
+    }
+    state.unlockModalEl = null;
+    state.unlockBusy = false;
+    state.unlockPhase = state.activeCall ? state.activeCall.state : "ringing";
+    state.unlockMessage = "";
+    state.unlockDetail = "";
+  }
+
+  function canUseWebAuthnForCall(call) {
+    if (!call || !Array.isArray(call.stepup_methods)) return false;
+    return call.stepup_methods.indexOf("webauthn") >= 0 && isWebAuthnSupported();
+  }
+
+  function renderUnlockModal() {
+    if (!hasDom() || !state.unlockModalEl || !state.activeCall) return;
+    var call = state.activeCall;
+    var phase = state.unlockPhase;
+    var rem = remainingSeconds(call);
+    var urgent = rem > 0 && rem <= 15;
+    var isTerminal = phase === "unlocked_confirmed" || phase === "unconfirmed" || phase === "expired" || phase === "handled_by_other";
+    var isBusyPhase = phase === "unlocking" || phase === "accepted" || state.unlockBusy;
+    var webauthnAvail = canUseWebAuthnForCall(call);
+    var snapTime = formatHms(call.snapshot_captured_at);
+
+    var thumbHtml = (call.has_snapshot && call.snapshot_url)
+      ? '<img src="' + esc(buildImgUrl(call)) + '" alt="访客抓拍">'
+      : svg("peephole", 22);
+
+    var bodyInner = "";
+    if (phase === "confirming") {
+      var pinFieldHtml = call.requires_vendor_pin
+        ? '<label class="lk-unlock-field">' +
+            "<span>原厂 6 位门锁安全密码</span>" +
+            '<input id="lkVendorPinInput" name="vendor_pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="请输入 6 位数字安全密码" required>' +
+          "</label>"
+        : "";
+
+      if (state.unlockAuthMode === "webauthn" && webauthnAvail) {
+        bodyInner =
+          '<form class="lk-unlock-form" data-lk-unlock-form="webauthn">' +
+            pinFieldHtml +
+            (state.unlockMessage
+              ? '<div class="lk-call-status-banner is-danger" role="alert">' + svg("warn", 16) + "<span>" + esc(state.unlockMessage) + "</span></div>"
+              : "") +
+            '<button type="submit" class="lk-call-btn-unlock" data-lk-unlock-submit="1"' + (state.unlockBusy ? " disabled" : "") + ">" +
+              svg("faceId", 19) + "<span>" + (state.unlockBusy ? "正在验证身份…" : "使用 Face ID / 通行密钥验证") + "</span>" +
+            "</button>" +
+            '<button type="button" class="lk-unlock-switch-btn" data-lk-unlock-act="switch-password"' + (state.unlockBusy ? " disabled" : "") + ">改用账号密码验证</button>" +
+          "</form>";
+      } else {
+        bodyInner =
+          '<form class="lk-unlock-form" data-lk-unlock-form="password">' +
+            '<label class="lk-unlock-field">' +
+              "<span>SmartHome 账号密码</span>" +
+              '<input id="lkStepupPwdInput" name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="输入 SmartHome 账号密码验证" required>' +
+            "</label>" +
+            pinFieldHtml +
+            (state.unlockMessage
+              ? '<div class="lk-call-status-banner is-danger" role="alert">' + svg("warn", 16) + "<span>" + esc(state.unlockMessage) + "</span></div>"
+              : "") +
+            '<button type="submit" class="lk-call-btn-unlock" data-lk-unlock-submit="1"' + (state.unlockBusy ? " disabled" : "") + ">" +
+              svg("shield", 18) + "<span>" + (state.unlockBusy ? "正在验证并开锁…" : "验证并授权远程开锁") + "</span>" +
+            "</button>" +
+            (webauthnAvail
+              ? '<button type="button" class="lk-unlock-switch-btn" data-lk-unlock-act="switch-webauthn"' + (state.unlockBusy ? " disabled" : "") + ">改用 Face ID / 通行密钥验证</button>"
+              : "") +
+          "</form>";
+      }
+    } else if (phase === "unlocking") {
+      bodyInner =
+        '<div class="lk-unlock-status-box is-pending" role="status">' +
+          '<span class="lk-unlock-status-ico">' + svg("lockOpen", 22) + "</span>" +
+          "<strong>正在发送授权开锁指令...</strong>" +
+          "<p>单次安全执行中，请勿重复提交。</p>" +
+        "</div>";
+    } else if (phase === "accepted") {
+      bodyInner =
+        '<div class="lk-unlock-status-box is-pending" role="status">' +
+          '<span class="lk-unlock-status-ico">' + svg("shield", 22) + "</span>" +
+          "<strong>云端已接收指令，正在等待门锁回执确认...</strong>" +
+          "<p>正在监听门锁实时状态回执，请稍候。</p>" +
+        "</div>";
+    } else if (phase === "unlocked_confirmed") {
+      bodyInner =
+        '<div class="lk-unlock-status-box is-success" role="status">' +
+          '<span class="lk-unlock-status-ico">' + svg("check", 22) + "</span>" +
+          "<strong>门锁已确认开启</strong>" +
+          "<p>" + esc(state.unlockDetail || "门锁已回报开锁成功，本窗口将自动关闭。") + "</p>" +
+        "</div>";
+    } else if (phase === "unconfirmed") {
+      bodyInner =
+        '<div class="lk-unlock-status-box is-warn" role="status">' +
+          '<span class="lk-unlock-status-ico">' + svg("warn", 22) + "</span>" +
+          "<strong>指令已发送，暂未收到门锁开锁回执，请核实门锁状态</strong>" +
+          "<p>" + esc(state.unlockDetail || "为防止误开锁，平台不会自动重试；请先确认门外情况或前往优智云家 App 核查。") + "</p>" +
+        "</div>";
+    } else if (phase === "failed") {
+      bodyInner =
+        '<div class="lk-unlock-status-box is-danger" role="alert">' +
+          '<span class="lk-unlock-status-ico">' + svg("warn", 22) + "</span>" +
+          "<strong>" + esc(state.unlockMessage || "远程开锁失败") + "</strong>" +
+          "<p>建议在优智云家 App 中操作。</p>" +
+        "</div>";
+    } else if (phase === "expired") {
+      bodyInner =
+        '<div class="lk-unlock-status-box is-warn" role="status">' +
+          '<span class="lk-unlock-status-ico">' + svg("warn", 22) + "</span>" +
+          "<strong>访客呼叫已过期</strong>" +
+          "<p>本次门铃呼叫已超出有效授权窗口，已停止远程开锁。</p>" +
+        "</div>";
+    } else if (phase === "handled_by_other") {
+      bodyInner =
+        '<div class="lk-unlock-status-box" role="status">' +
+          '<span class="lk-unlock-status-ico">' + svg("check", 22) + "</span>" +
+          "<strong>" + esc(state.unlockMessage || "已由其他家庭成员处理") + "</strong>" +
+          "<p>本次访客呼叫已被其他家庭成员处理完毕。</p>" +
+        "</div>";
+    }
+
+    var footerHtml = "";
+    if (phase === "confirming") {
+      footerHtml =
+        '<footer class="lk-unlock-footer">' +
+          '<button type="button" class="lk-call-btn-sec is-muted" data-lk-unlock-act="close"' + (state.unlockBusy ? " disabled" : "") + ">取消</button>" +
+        "</footer>";
+    } else if (phase === "failed") {
+      var canManualBack = remainingSeconds(call) > 0 && call.state === "ringing";
+      footerHtml =
+        '<footer class="lk-unlock-footer">' +
+          (canManualBack
+            ? '<button type="button" class="lk-call-btn-sec" data-lk-unlock-act="back-confirm">重新验证</button>'
+            : "") +
+          '<button type="button" class="lk-call-btn-sec is-muted" data-lk-unlock-act="close">关闭</button>' +
+        "</footer>";
+    } else if (isTerminal) {
+      footerHtml =
+        '<footer class="lk-unlock-footer">' +
+          '<button type="button" class="lk-call-btn-sec" data-lk-unlock-act="close-all">关闭</button>' +
+        "</footer>";
+    }
+
+    state.unlockModalEl.innerHTML =
+      '<div class="lk-unlock-modal" role="dialog" aria-modal="true" aria-label="确认远程开锁">' +
+        '<header class="lk-unlock-head">' +
+          '<div class="lk-unlock-head-copy">' +
+            "<strong>二次身份确认 · 远程开锁</strong>" +
+            "<small>" + esc(call.device_name) + "</small>" +
+          "</div>" +
+          '<div class="lk-call-head-right">' +
+            '<span class="lk-call-timer' + (isTerminal ? " is-ended" : (urgent ? " is-urgent" : "")) + '" data-lk-unlock-timer="1">' +
+              (isTerminal ? "已结束" : ("剩余 " + rem + "s")) +
+            "</span>" +
+            (!isBusyPhase
+              ? '<button type="button" class="lk-call-close" data-lk-unlock-act="close" aria-label="关闭">' + svg("close", 18) + "</button>"
+              : "") +
+          "</div>" +
+        "</header>" +
+        '<div class="lk-unlock-body">' +
+          '<div class="lk-unlock-preview">' +
+            '<span class="lk-unlock-thumb">' + thumbHtml + "</span>" +
+            '<div class="lk-unlock-preview-meta">' +
+              "<strong>" + esc(call.device_name) + "</strong>" +
+              "<small>" + esc(snapTime ? ("抓拍于 " + snapTime) : "本次门铃呼叫尚无抓拍") + "</small>" +
+            "</div>" +
+          "</div>" +
+          '<div class="lk-unlock-warn" role="note">' +
+            svg("warn", 16) +
+            "<span>仅在确认门外为可信访客后执行远程开锁</span>" +
+          "</div>" +
+          bodyInner +
+        "</div>" +
+        footerHtml +
+      "</div>";
+  }
+
+  function pollAcceptedReceipt(callId) {
+    stopAcceptedPolling();
+    if (!state.activeCall || state.activeCall.call_id !== callId || state.unlockPhase !== "accepted") return;
+
+    var elapsed = Date.now() - state.acceptedStartedMs;
+    if (elapsed >= ACCEPTED_MAX_MS) {
+      state.unlockPhase = "unconfirmed";
+      state.unlockDetail = "等待门锁回执超时，请先核实入户门实际状态。";
+      renderUnlockModal();
+      return;
+    }
+
+    state.acceptedPollTimer = setTimeout(async function () {
+      state.acceptedPollTimer = null;
+      if (!state.activeCall || state.activeCall.call_id !== callId || state.unlockPhase !== "accepted") return;
+      try {
+        var res = await requestJson("/api/lock/calls/active", { method: "GET" });
+        var cand = res && (res.call || (Array.isArray(res.calls) ? res.calls[0] : null));
+        if (cand && String(cand.call_id || cand.id || "") === callId) {
+          var st = String(cand.state || cand.status || cand.resolution || "").toLowerCase();
+          if (st === "unlocked_confirmed" || st === "unlocked") {
+            applyUnlockOutcome("unlocked_confirmed", cand.handled_by || "", "");
+            return;
+          }
+          if (st === "unconfirmed") {
+            applyUnlockOutcome("unconfirmed", "", cand.message || "");
+            return;
+          }
+          if (st === "failed") {
+            applyUnlockOutcome("failed", "", cand.error || cand.message || "门锁执行失败");
+            return;
+          }
+          if (st === "handled_by_other" || st === "dismissed") {
+            applyUnlockOutcome("handled_by_other", cand.handled_by || "", "");
+            return;
+          }
+          if (st === "expired") {
+            applyUnlockOutcome("expired", "", "");
+            return;
+          }
+        } else if (res && res.active === false) {
+          // Call left active slot without explicit failure — poll once more or report unconfirmed if not confirmed via SSE
+          if (Date.now() - state.acceptedStartedMs >= 6000) {
+            applyUnlockOutcome("unconfirmed", "", "");
+            return;
+          }
+        }
+      } catch (_) {}
+      pollAcceptedReceipt(callId);
+    }, ACCEPTED_POLL_MS);
+  }
+
+  function applyUnlockOutcome(outcomeState, handledBy, detailMsg) {
+    stopAcceptedPolling();
+    var norm = String(outcomeState || "").toLowerCase();
+    if (norm === "unlocked" || norm === "confirmed" || norm === "unlocked_confirmed") {
+      state.unlockPhase = "unlocked_confirmed";
+      state.unlockDetail = detailMsg || "";
+      renderUnlockModal();
+      transitionToResolved("unlocked_confirmed", handledBy || "", false, true);
+      return;
+    }
+    if (norm === "accepted" || norm === "pending") {
+      state.unlockPhase = "accepted";
+      state.acceptedStartedMs = Date.now();
+      renderUnlockModal();
+      if (state.activeCall) pollAcceptedReceipt(state.activeCall.call_id);
+      return;
+    }
+    if (norm === "unconfirmed") {
+      state.unlockPhase = "unconfirmed";
+      state.unlockDetail = detailMsg || "";
+      renderUnlockModal();
+      if (state.activeCall) state.dismissedCallIds.add(state.activeCall.call_id);
+      return;
+    }
+    if (norm === "expired") {
+      state.unlockPhase = "expired";
+      renderUnlockModal();
+      transitionToResolved("expired", "", true, false);
+      return;
+    }
+    if (norm === "handled_by_other" || norm === "dismissed") {
+      state.unlockPhase = "handled_by_other";
+      state.unlockMessage = handledBy ? ("已由 " + handledBy + " 处理") : "已由其他家庭成员处理";
+      renderUnlockModal();
+      transitionToResolved("handled_by_other", handledBy || "", false, true);
+      return;
+    }
+    state.unlockPhase = "failed";
+    state.unlockMessage = detailMsg || "远程开锁失败";
+    renderUnlockModal();
+  }
+
+  async function executeStepUpAndUnlock(mode, formEl) {
+    var call = state.activeCall;
+    if (!call || state.unlockBusy) return;
+    if (remainingSeconds(call) <= 0) {
+      applyUnlockOutcome("expired", "", "");
+      return;
+    }
+
+    // Read secrets into ephemeral local variables ONLY and immediately clear DOM inputs
+    var pwdInput = formEl ? formEl.querySelector("#lkStepupPwdInput") : null;
+    var pinInput = formEl ? formEl.querySelector("#lkVendorPinInput") : null;
+    var password = pwdInput ? String(pwdInput.value || "") : "";
+    var vendorPin = pinInput ? String(pinInput.value || "").trim() : "";
+
+    if (mode === "password" && !password) {
+      state.unlockMessage = "请输入 SmartHome 账号密码";
+      renderUnlockModal();
+      return;
+    }
+    if (call.requires_vendor_pin && !/^\d{6}$/.test(vendorPin)) {
+      state.unlockMessage = "请输入 6 位数字原厂门锁安全密码";
+      renderUnlockModal();
+      return;
+    }
+
+    // Immediately clear inputs before network awaits
+    if (pwdInput) pwdInput.value = "";
+    if (pinInput) pinInput.value = "";
+
+    state.unlockBusy = true;
+    state.unlockMessage = "";
+    renderUnlockModal();
+
+    var stepupToken = "";
+    try {
+      var callPath = "/api/lock/calls/" + encodeURIComponent(call.call_id);
+      if (mode === "webauthn") {
+        var beginWa = await requestJson(callPath + "/stepup/begin", {
+          method: "POST",
+          body: { method: "webauthn" },
+        });
+        var waChallengeId = beginWa.challenge_id || beginWa.challengeId || "";
+        var assertion = await assertPasskey(beginWa.publicKey || beginWa.options || beginWa.public_key || beginWa);
+        var verifyWa = await requestJson(callPath + "/stepup/verify", {
+          method: "POST",
+          body: Object.assign(
+            { method: "webauthn", challenge_id: waChallengeId, credential: assertion },
+            assertion
+          ),
+        });
+        stepupToken = String((verifyWa && (verifyWa.stepup_token || verifyWa.step_up_token || verifyWa.token)) || "");
+      } else {
+        var beginPwd = await requestJson(callPath + "/stepup/begin", {
+          method: "POST",
+          body: { method: "password" },
+        });
+        var pwdChallengeId = beginPwd.challenge_id || beginPwd.challengeId || "";
+        var verifyPwd = await requestJson(callPath + "/stepup/verify", {
+          method: "POST",
+          body: { method: "password", challenge_id: pwdChallengeId, password: password },
+        });
+        stepupToken = String((verifyPwd && (verifyPwd.stepup_token || verifyPwd.step_up_token || verifyPwd.token)) || "");
+      }
+      // Wipe password immediately after step-up verify
+      password = "";
+
+      if (!stepupToken) {
+        throw new Error("身份校验未返回有效凭证，请重试");
+      }
+
+      // Transition to unlocking & send SINGLE-SHOT unlock POST (ZERO auto-retry!)
+      state.unlockPhase = "unlocking";
+      renderUnlockModal();
+
+      var unlockBody = {
+        stepup_token: stepupToken,
+        unlock_nonce: call.unlock_nonce || undefined,
+      };
+      if (call.requires_vendor_pin) {
+        unlockBody.vendor_pin = vendorPin;
+      }
+      // Wipe local secrets immediately after constructing body
+      stepupToken = "";
+      vendorPin = "";
+
+      var unlockRes = await requestJson(callPath + "/unlock", {
+        method: "POST",
+        body: unlockBody,
+      });
+      // Wipe body references
+      unlockBody.stepup_token = "";
+      if ("vendor_pin" in unlockBody) unlockBody.vendor_pin = "";
+
+      var resState = String(
+        (unlockRes && (unlockRes.state || unlockRes.status || (unlockRes.call && unlockRes.call.state))) || ""
+      ).toLowerCase();
+      var handledBy = String((unlockRes && (unlockRes.handled_by || (unlockRes.call && unlockRes.call.handled_by))) || "");
+      var resDetail = String((unlockRes && (unlockRes.message || unlockRes.detail || unlockRes.error)) || "");
+
+      if (unlockRes && unlockRes.confirmed === true) {
+        applyUnlockOutcome("unlocked_confirmed", handledBy, resDetail);
+      } else if (resState === "unlocked_confirmed" || resState === "confirmed") {
+        applyUnlockOutcome("unlocked_confirmed", handledBy, resDetail);
+      } else if (resState === "accepted" || resState === "pending") {
+        applyUnlockOutcome("accepted", handledBy, resDetail);
+      } else if (resState === "unconfirmed") {
+        applyUnlockOutcome("unconfirmed", handledBy, resDetail);
+      } else if (resState === "expired") {
+        applyUnlockOutcome("expired", "", resDetail);
+      } else if (resState === "handled_by_other" || resState === "dismissed") {
+        applyUnlockOutcome("handled_by_other", handledBy, resDetail);
+      } else if (unlockRes && unlockRes.ok === true) {
+        // Honest: ok without confirmed means accepted / awaiting lock confirmation!
+        applyUnlockOutcome("accepted", handledBy, resDetail);
+      } else {
+        applyUnlockOutcome("failed", "", resDetail || "门锁未能执行开锁指令");
+      }
+    } catch (err) {
+      var msg = errText(err, "验证或开锁请求未完成");
+      if (state.unlockPhase === "unlocking") {
+        applyUnlockOutcome("failed", "", msg);
+      } else {
+        // Failed during step-up (e.g. cancelled Face ID or wrong password) — keep user on confirming step
+        state.unlockPhase = "confirming";
+        state.unlockMessage = msg;
+        renderUnlockModal();
+      }
+    } finally {
+      password = "";
+      vendorPin = "";
+      stepupToken = "";
+      state.unlockBusy = false;
+      if (state.unlockModalEl) clearSensitiveInputs(state.unlockModalEl);
+    }
+  }
+
+  function openUnlockConfirmModal(call) {
+    if (!hasDom() || !call || !call.remote_unlock_allowed || call.state !== "ringing") return;
+    if (remainingSeconds(call) <= 0) {
+      transitionToResolved("expired", "", true);
+      return;
+    }
+    closeUnlockModal();
+
+    state.unlockPhase = "confirming";
+    state.unlockAuthMode = canUseWebAuthnForCall(call) ? "webauthn" : "password";
+    state.unlockMessage = "";
+    state.unlockDetail = "";
+    state.unlockBusy = false;
+
+    var existing = document.getElementById(UNLOCK_MODAL_ID);
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+
+    var modal = document.createElement("div");
+    modal.id = UNLOCK_MODAL_ID;
+    modal.className = "lk-unlock-modal-backdrop";
+
+    modal.addEventListener("click", function (ev) {
+      if (ev.target === modal && !state.unlockBusy && state.unlockPhase !== "unlocking" && state.unlockPhase !== "accepted") {
+        closeUnlockModal();
+        return;
+      }
+      var btn = ev.target && typeof ev.target.closest === "function"
+        ? ev.target.closest("[data-lk-unlock-act]")
+        : null;
+      if (!btn || btn.disabled) return;
+      var act = btn.dataset.lkUnlockAct;
+      if (act === "close") {
+        closeUnlockModal();
+      } else if (act === "close-all") {
+        closeUnlockModal();
+        hideCall("unlock-done");
+      } else if (act === "switch-password") {
+        clearSensitiveInputs(modal);
+        state.unlockAuthMode = "password";
+        state.unlockMessage = "";
+        renderUnlockModal();
+      } else if (act === "switch-webauthn") {
+        clearSensitiveInputs(modal);
+        state.unlockAuthMode = "webauthn";
+        state.unlockMessage = "";
+        renderUnlockModal();
+      } else if (act === "back-confirm") {
+        state.unlockPhase = "confirming";
+        state.unlockMessage = "";
+        renderUnlockModal();
+      }
+    });
+
+    modal.addEventListener("submit", function (ev) {
+      var form = ev.target && typeof ev.target.closest === "function"
+        ? ev.target.closest("[data-lk-unlock-form]")
+        : null;
+      if (!form) return;
+      ev.preventDefault();
+      var mode = form.dataset.lkUnlockForm === "webauthn" ? "webauthn" : "password";
+      executeStepUpAndUnlock(mode, form);
+    });
+
+    document.body.appendChild(modal);
+    state.unlockModalEl = modal;
+    syncBackStack(BACKSTACK_UNLOCK_KEY, true, function () {
+      if (!state.unlockBusy && state.unlockPhase !== "unlocking") {
+        closeUnlockModal();
+      }
+    });
+    renderUnlockModal();
+  }
+
+  // ==========================================================================
+  // Main Global Call Overlay (#smarthomeCallPortal)
+  // ==========================================================================
+  function startHoldGesture(btn, pointerId) {
+    if (!state.activeCall || !state.activeCall.remote_unlock_allowed || state.activeCall.state !== "ringing" || state.resolvedNotice) {
+      return;
+    }
+    if (state.holdActive) return;
+    state.holdActive = true;
+    state.holdStartMs = Date.now();
+    state.holdPointerId = pointerId != null ? pointerId : null;
+    btn.classList.add("is-holding");
+
+    var tick = function () {
+      if (!state.holdActive || !state.portalEl) return;
+      var curBtn = state.portalEl.querySelector("[data-lk-hold-unlock]");
+      if (!curBtn) {
+        cancelHoldGesture();
+        return;
+      }
+      var elapsed = Date.now() - state.holdStartMs;
+      var ratio = Math.min(1, elapsed / HOLD_DURATION_MS);
+      var pct = Math.round(ratio * 100);
+      var fill = curBtn.querySelector(".lk-hold-fill");
+      var lbl = curBtn.querySelector("[data-lk-hold-label]");
+      if (fill) fill.style.width = pct + "%";
+      curBtn.setAttribute("aria-valuenow", String(pct));
+      if (ratio >= 0.48) curBtn.classList.add("is-holding-deep");
+      if (lbl) {
+        var leftSec = Math.max(0.1, (HOLD_DURATION_MS - elapsed) / 1000).toFixed(1);
+        lbl.textContent = ratio >= 1 ? "正在打开安全确认…" : ("继续按住… " + leftSec + "s");
+      }
+      if (ratio >= 1) {
+        var completedCall = state.activeCall;
+        cancelHoldGesture();
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          try { navigator.vibrate(15); } catch (_) {}
+        }
+        if (typeof state.onRequestUnlock === "function") {
+          try { state.onRequestUnlock(completedCall); } catch (_) {}
+        } else {
+          openUnlockConfirmModal(completedCall);
+        }
+        return;
+      }
+      if (typeof requestAnimationFrame === "function") {
+        state.holdRaf = requestAnimationFrame(tick);
+      } else {
+        state.holdRaf = setTimeout(tick, 32);
+      }
+    };
+    tick();
+  }
+
+  function bindHoldUnlockEvents(portal) {
+    var btn = portal.querySelector("[data-lk-hold-unlock]");
+    if (!btn) return;
+    btn.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+    btn.addEventListener("pointerdown", function (ev) {
+      if (ev.button && ev.button !== 0) return;
+      ev.preventDefault();
+      if (typeof btn.setPointerCapture === "function") {
+        try { btn.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+      startHoldGesture(btn, ev.pointerId);
+    });
+    btn.addEventListener("pointerup", function () { cancelHoldGesture(); });
+    btn.addEventListener("pointercancel", function () { cancelHoldGesture(); });
+    btn.addEventListener("pointerleave", function () {
+      if (state.holdActive) cancelHoldGesture();
+    });
+    btn.addEventListener("blur", function () { cancelHoldGesture(); });
+    btn.addEventListener("keydown", function (ev) {
+      if ((ev.key === " " || ev.key === "Enter") && !ev.repeat) {
+        ev.preventDefault();
+        startHoldGesture(btn, null);
+      }
+    });
+    btn.addEventListener("keyup", function (ev) {
+      if (ev.key === " " || ev.key === "Enter") {
+        ev.preventDefault();
+        cancelHoldGesture();
+      }
+    });
+  }
+
   function renderPortal() {
     if (!hasDom() || !state.portalEl || !state.activeCall) return;
+    cancelHoldGesture();
     var call = state.activeCall;
     var resolved = Boolean(state.resolvedNotice);
     var rem = resolved ? 0 : remainingSeconds(call);
@@ -335,10 +1190,12 @@
       : "";
 
     var primarySlotHtml = "";
-    if (call.remote_unlock_allowed && !resolved) {
+    if (call.remote_unlock_allowed && call.state === "ringing" && !resolved) {
       primarySlotHtml =
-        '<button type="button" class="lk-call-btn-unlock" data-action="unlock" data-lk-call-act="unlock">' +
-          svg("lockOpen", 18) + "<span>授权远程开锁</span>" +
+        '<button type="button" class="lk-hold-btn" data-action="unlock" data-lk-hold-unlock="1" ' +
+          'role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="按住 2 秒授权开锁">' +
+          '<span class="lk-hold-fill" aria-hidden="true"></span>' +
+          '<span class="lk-hold-content">' + svg("lockOpen", 18) + '<span data-lk-hold-label="1">按住 2 秒授权开锁</span></span>' +
         "</button>";
     } else {
       primarySlotHtml =
@@ -385,13 +1242,19 @@
           "</div>" +
         "</footer>" +
       "</div>";
+
+    bindHoldUnlockEvents(state.portalEl);
   }
 
   function updateCountdownTick() {
     if (!state.activeCall || state.resolvedNotice) return;
     var rem = remainingSeconds(state.activeCall);
     if (rem <= 0) {
-      transitionToResolved("expired", "", true);
+      if (state.unlockModalEl && (state.unlockPhase === "confirming" || state.unlockPhase === "failed")) {
+        applyUnlockOutcome("expired", "", "");
+      } else {
+        transitionToResolved("expired", "", true);
+      }
       return;
     }
     if (state.portalEl) {
@@ -405,22 +1268,33 @@
         emblemEl.classList.add("is-urgent");
       }
     }
+    if (state.unlockModalEl) {
+      var uTimer = state.unlockModalEl.querySelector("[data-lk-unlock-timer]");
+      if (uTimer && (state.unlockPhase === "confirming" || state.unlockPhase === "unlocking" || state.unlockPhase === "accepted")) {
+        uTimer.textContent = "剩余 " + rem + "s";
+        if (rem <= 15) uTimer.classList.add("is-urgent");
+      }
+    }
   }
 
-  function transitionToResolved(status, handledBy, showExpiredToast) {
+  function transitionToResolved(status, handledBy, showExpiredToast, keepUnlockModalBriefly) {
     if (!state.activeCall) return;
     clearTimers();
+    cancelHoldGesture();
     var text = resolutionText(status, handledBy);
     var tone = (status === "unlocked_confirmed" || status === "unlocked") ? "is-success" : "is-ended";
     state.resolvedNotice = { text: text, tone: tone };
     state.dismissedCallIds.add(state.activeCall.call_id);
+    if (!keepUnlockModalBriefly && state.unlockModalEl) {
+      closeUnlockModal();
+    }
     renderPortal();
     if (showExpiredToast) {
-      notifyToast("呼叫已过期");
+      notifyToast("访客呼叫已过期");
     }
     state.autoCloseTimer = setTimeout(function () {
       hideCall(status || "resolved");
-    }, 1500);
+    }, keepUnlockModalBriefly ? 2200 : 1500);
   }
 
   function ensurePortal() {
@@ -472,15 +1346,6 @@
       return;
     }
 
-    if (act === "unlock") {
-      if (call && call.remote_unlock_allowed && typeof state.onRequestUnlock === "function") {
-        try {
-          state.onRequestUnlock(call);
-        } catch (_) {}
-      }
-      return;
-    }
-
     if (act === "refresh-snapshot") {
       if (!call || state.busyRefreshSnap) return;
       state.busyRefreshSnap = true;
@@ -516,9 +1381,9 @@
     var o = opts || {};
     var normalized = normalizeCall(callObj);
     if (!normalized) return false;
-    if (normalized.status !== "ringing") {
+    if (normalized.state !== "ringing") {
       if (state.activeCall && state.activeCall.call_id === normalized.call_id) {
-        transitionToResolved(normalized.resolution || normalized.status, normalized.handled_by, false);
+        transitionToResolved(normalized.resolution || normalized.state, normalized.handled_by, false);
       }
       return false;
     }
@@ -555,7 +1420,10 @@
     renderPortal();
     setBodyLock(true);
     if (isNewOpen) {
-      syncBackStack(true);
+      syncBackStack(BACKSTACK_CALL_KEY, true, function () {
+        if (state.activeCall) state.minimizedCallIds.add(state.activeCall.call_id);
+        hideCall("back");
+      });
       if (typeof global.requestAnimationFrame === "function") {
         global.requestAnimationFrame(function () {
           if (state.portalEl === portal) portal.classList.add("is-open");
@@ -573,8 +1441,10 @@
 
   function hideCall() {
     clearTimers();
+    cancelHoldGesture();
+    closeUnlockModal();
     setBodyLock(false);
-    syncBackStack(false);
+    syncBackStack(BACKSTACK_CALL_KEY, false);
     var portal = state.portalEl;
     state.portalEl = null;
     state.activeCall = null;
@@ -603,7 +1473,7 @@
       if (res.active === false) {
         candidate = null;
       } else if (res.call && typeof res.call === "object") {
-        candidate = res.call;
+        candidate = Object.assign({}, res, { call: res.call });
       } else if (Array.isArray(res.calls) && res.calls.length > 0) {
         candidate = res.calls[0];
       } else if (res.call_id || res.id) {
@@ -612,22 +1482,26 @@
 
       if (candidate) {
         var norm = normalizeCall(candidate);
-        if (norm && norm.status === "ringing" && remainingSeconds(norm) > 0) {
+        if (norm && norm.state === "ringing" && remainingSeconds(norm) > 0) {
           showCall(norm, o);
           return norm;
         }
         if (norm && state.activeCall && state.activeCall.call_id === norm.call_id) {
-          transitionToResolved(norm.resolution || norm.status, norm.handled_by, false);
+          var resolvedState = norm.resolution || norm.state;
+          if (state.unlockModalEl) {
+            applyUnlockOutcome(resolvedState, norm.handled_by, "");
+          } else {
+            transitionToResolved(resolvedState, norm.handled_by, resolvedState === "expired");
+          }
         }
         return norm;
       }
 
-      if (state.activeCall && !state.resolvedNotice) {
+      if (state.activeCall && !state.resolvedNotice && state.unlockPhase !== "accepted" && state.unlockPhase !== "unconfirmed") {
         transitionToResolved("resolved", "", false);
       }
       return null;
-    } catch (err) {
-      // Silently ignore 401/403/404 (unauthenticated, no lock.view permission, or not configured)
+    } catch (_) {
       return null;
     }
   }
@@ -645,13 +1519,19 @@
       return;
     }
 
-    if (etype === "lock.call_resolved" || etype === "lock.call_expired") {
+    if (etype === "lock.call_resolved" || etype === "lock.call_expired" || etype === "lock.unlock_confirmed") {
       var callId = String(payload.call_id || ev.resource_id || "").trim();
-      var resolution = String(payload.resolution || payload.status || (etype === "lock.call_expired" ? "expired" : "resolved")).toLowerCase();
+      var resolution = String(
+        payload.resolution || payload.status || (etype === "lock.unlock_confirmed" ? "unlocked_confirmed" : (etype === "lock.call_expired" ? "expired" : "resolved"))
+      ).toLowerCase();
       var handledBy = String(payload.handled_by || payload.resolved_by || "").trim();
       if (callId) state.dismissedCallIds.add(callId);
       if (state.activeCall && (!callId || state.activeCall.call_id === callId)) {
-        transitionToResolved(resolution, handledBy, resolution === "expired");
+        if (state.unlockModalEl) {
+          applyUnlockOutcome(resolution, handledBy, "");
+        } else {
+          transitionToResolved(resolution, handledBy, resolution === "expired");
+        }
       }
       return;
     }
@@ -788,10 +1668,19 @@
       global.addEventListener("online", state.boundOnlineHandler);
 
       state.boundKeyHandler = function (ev) {
-        if (ev.key === "Escape" && state.portalEl && state.activeCall) {
-          ev.preventDefault();
-          state.minimizedCallIds.add(state.activeCall.call_id);
-          hideCall("escape");
+        if (ev.key === "Escape") {
+          if (state.unlockModalEl) {
+            if (!state.unlockBusy && state.unlockPhase !== "unlocking") {
+              ev.preventDefault();
+              closeUnlockModal();
+            }
+            return;
+          }
+          if (state.portalEl && state.activeCall) {
+            ev.preventDefault();
+            state.minimizedCallIds.add(state.activeCall.call_id);
+            hideCall("escape");
+          }
         }
       };
       document.addEventListener("keydown", state.boundKeyHandler);
@@ -833,6 +1722,7 @@
     init: init,
     showCall: showCall,
     hideCall: hideCall,
+    openUnlockConfirm: openUnlockConfirmModal,
     refreshActiveCall: refreshActiveCall,
     handleRealtimeEvent: handleRealtimeEvent,
     getActiveCall: function () { return state.activeCall; },
@@ -842,6 +1732,11 @@
   global.LockCallOverlay = LockCallOverlay;
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { LockCallOverlay: LockCallOverlay, normalizeCall: normalizeCall, resolutionText: resolutionText };
+    module.exports = {
+      LockCallOverlay: LockCallOverlay,
+      LockWebAuthnHelper: LockWebAuthnHelper,
+      normalizeCall: normalizeCall,
+      resolutionText: resolutionText,
+    };
   }
 })(typeof window !== "undefined" ? window : globalThis);

@@ -47,6 +47,7 @@
     download: '<path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
     trash: '<path d="M4.5 7h15"/><path d="M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2"/><path d="M7 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h5a1.5 1.5 0 0 0 1.5-1.5L17 7"/>',
     phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/>',
+    faceId: '<path d="M7 4H5a1 1 0 0 0-1 1v2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M17 20h2a1 1 0 0 0 1-1v-2"/><path d="M9 9.5v1.5"/><path d="M15 9.5v1.5"/><path d="M12 9.5v3.5h-1"/><path d="M9.5 15.5a3.5 3.5 0 0 0 5 0"/>',
   };
 
   function svg(name, size) {
@@ -235,12 +236,39 @@
     if (!call || typeof call !== "object") return false;
     var callId = String(call.call_id || call.id || "").trim();
     if (!callId) return false;
-    if (String(call.status || "ringing").toLowerCase() !== "ringing") return false;
+    var st = String(call.state || call.status || "ringing").toLowerCase();
+    if (st !== "ringing") return false;
     if (call.expires_at) {
       var ts = Date.parse(call.expires_at);
       if (Number.isFinite(ts) && ts <= Date.now()) return false;
     }
     return true;
+  }
+
+  function normalizePolicySummary(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var p = raw.policy && typeof raw.policy === "object" ? raw.policy : raw;
+    var masterEnabled = Boolean(p.remote_unlock_enabled === true || p.enabled === true);
+    var hwVerified = Boolean(p.hardware_verified === true || p.real_device_verified === true || p.verified === true);
+    var userAllowed = Boolean(
+      p.user_can_remote_unlock === true ||
+      p.current_user_allowed === true ||
+      p.account_allowed === true ||
+      raw.user_can_remote_unlock === true
+    );
+    var effectiveAllowed = Boolean(
+      p.effective_allowed === true ||
+      raw.effective_allowed === true ||
+      (masterEnabled && hwVerified && userAllowed)
+    );
+    var reason = String(p.reason || raw.reason || "").trim();
+    return {
+      masterEnabled: masterEnabled,
+      hwVerified: hwVerified,
+      userAllowed: userAllowed,
+      effectiveAllowed: effectiveAllowed,
+      reason: reason,
+    };
   }
 
   function sanitizeDisplayName(name, authMethod, slotId) {
@@ -403,8 +431,11 @@
         retention_days: 14,
         rotationKey: "rotation",
       },
+      policy: null,
+      webauthnCreds: [],
       activeCall: null,
       canManage: typeof o.canManage === "boolean" ? o.canManage : false,
+      canRemoteUnlock: typeof o.canRemoteUnlock === "boolean" ? o.canRemoteUnlock : false,
       meLoaded: typeof o.canManage === "boolean",
       loadSeq: 0,
       snapshotsSheetHandle: null,
@@ -477,8 +508,28 @@
         var me = await api("/api/admin/me", { headers: headers() });
         if (me && Array.isArray(me.permissions)) {
           state.canManage = me.permissions.indexOf("lock.manage") >= 0 && (me.all_devices !== false);
+          state.canRemoteUnlock = me.permissions.indexOf("lock.remote_unlock") >= 0;
         }
       } catch (_) {}
+    }
+
+    async function loadPolicyAndPasskeys() {
+      if (typeof api !== "function") return;
+      var results = await Promise.all([
+        api("/api/lock/policy", { headers: headers() }).catch(function () { return null; }),
+        api("/api/lock/webauthn/credentials", { headers: headers() }).catch(function () { return null; }),
+      ]);
+      var polRes = results[0];
+      var credRes = results[1];
+      if (polRes && typeof polRes === "object") {
+        state.policy = normalizePolicySummary(polRes);
+      }
+      if (credRes && typeof credRes === "object") {
+        var list = Array.isArray(credRes.items)
+          ? credRes.items
+          : (Array.isArray(credRes.credentials) ? credRes.credentials : []);
+        state.webauthnCreds = list;
+      }
     }
 
     async function loadMediaAndCall(deviceId, seq) {
@@ -488,6 +539,7 @@
         api(mediaUrl, { headers: headers() }).catch(function () { return null; }),
         api("/api/lock/calls/active", { headers: headers() }).catch(function () { return null; }),
         api("/api/lock/media/settings", { headers: headers() }).catch(function () { return null; }),
+        loadPolicyAndPasskeys(),
       ]);
       if (seq !== state.loadSeq) return;
       var mediaRes = results[0];
@@ -1464,7 +1516,7 @@
       });
     }
 
-    // --- Bottom Sheet: More Settings, Media Preferences & Technical Metadata ---
+    // --- Bottom Sheet: More Settings, Policy Summary, Face ID Passkeys & Media Preferences ---
     function openMoreSheet() {
       var dev = currentDevice();
       var st = state.status || {};
@@ -1472,6 +1524,8 @@
       var confirmLogout = false;
       var busyLogout = false;
       var busyMediaSetting = false;
+      var busyPasskeyReg = false;
+      var deletingCredId = "";
       var rotations = [
         { val: 0, label: "0° 正常" },
         { val: 90, label: "90°" },
@@ -1484,11 +1538,80 @@
         { val: 30, label: "30 天" },
       ];
 
+      function canRegisterPasskey() {
+        if (global.LockWebAuthnHelper && typeof global.LockWebAuthnHelper.isSupported === "function") {
+          return global.LockWebAuthnHelper.isSupported();
+        }
+        return Boolean(typeof global !== "undefined" && global.PublicKeyCredential && global.isSecureContext);
+      }
+
       function renderBody() {
         var canEditMedia = Boolean(state.canManage);
         var disabledAttr = (!canEditMedia || busyMediaSetting) ? " disabled" : "";
         var disabledTitle = !canEditMedia ? ' title="当前账号为只读权限，需门锁管理权限方可调整"' : "";
 
+        // 1. Remote Unlock Policy Summary (Read-Only on H5)
+        var pol = state.policy;
+        var userGranted = pol ? (pol.userAllowed || state.canRemoteUnlock) : state.canRemoteUnlock;
+        var policySummaryHtml =
+          '<div class="lk-settings-block" aria-label="远程开锁安全策略">' +
+            '<div class="lk-settings-block-head">' +
+              "<strong>远程开锁安全策略</strong>" +
+              '<small>' + (pol && pol.effectiveAllowed ? "已就绪" : "仅查看") + "</small>" +
+            "</div>" +
+            '<div class="lk-kv-list">' +
+              '<div class="lk-kv-row"><span>全局总开关</span><strong>' + (pol ? (pol.masterEnabled ? "已开启" : "已关闭（默认）") : "未读取") + "</strong></div>" +
+              '<div class="lk-kv-row"><span>实机核验状态</span><strong>' + (pol ? (pol.hwVerified ? "已通过核验" : "未核验") : "未读取") + "</strong></div>" +
+              '<div class="lk-kv-row"><span>本账号授权</span><strong>' + (userGranted ? "已授权" : "未授权") + "</strong></div>" +
+            "</div>" +
+            '<p class="lk-readonly-tip">高危安全策略请在 PC 管理后台配置；远程开锁仅在访客按门铃期间并完成二次身份验证后方可执行。</p>' +
+          "</div>";
+
+        // 2. WebAuthn / Face ID Passkey Credentials Management
+        var creds = Array.isArray(state.webauthnCreds) ? state.webauthnCreds : [];
+        var credRowsHtml = creds.length
+          ? '<div class="lk-cred-list">' +
+              creds.map(function (c) {
+                var cid = String(c.credential_id || c.id || "");
+                var label = String(c.label || c.name || "本机通行密钥");
+                var created = formatDateTime(c.created_at);
+                var lastUsed = c.last_used_at ? (" · 最近使用 " + formatDateTime(c.last_used_at)) : " · 尚未使用";
+                var isDel = deletingCredId === cid;
+                return (
+                  '<div class="lk-cred-row">' +
+                    '<div class="lk-cred-info">' +
+                      "<strong>" + esc(label) + "</strong>" +
+                      "<small>注册于 " + esc(created) + esc(lastUsed) + "</small>" +
+                    "</div>" +
+                    '<button type="button" class="lk-cred-del" data-lk-del-cred="' + esc(cid) + '" data-lk-del-label="' + esc(label) + '"' + (isDel ? " disabled" : "") + ">" +
+                      (isDel ? "删除中" : "删除") +
+                    "</button>" +
+                  "</div>"
+                );
+              }).join("") +
+            "</div>"
+          : '<p class="lk-readonly-tip">当前账号尚未注册通行密钥 / Face ID 凭证。</p>';
+
+        var passkeyActionHtml = canRegisterPasskey()
+          ? '<div class="lk-passkey-row">' +
+              '<input id="lkPasskeyLabelInput" type="text" maxlength="32" placeholder="设备备注名（可选，如：我的 iPhone）" aria-label="通行密钥备注名">' +
+              '<button type="button" class="lk-btn-primary" data-lk-more-act="register-passkey"' + (busyPasskeyReg ? " disabled" : "") + ">" +
+                svg("faceId", 18) + "<span>" + (busyPasskeyReg ? "正在呼起 Face ID / 通行密钥…" : "注册本机 Face ID / 通行密钥") + "</span>" +
+              "</button>" +
+            "</div>"
+          : '<p class="lk-readonly-tip">Face ID 通行密钥需在 HTTPS 域名访问时注册，局域网 HTTP 环境下可使用账号密码验证。</p>';
+
+        var passkeyBlockHtml =
+          '<div class="lk-settings-block" aria-label="通行密钥 / Face ID 快捷验证">' +
+            '<div class="lk-settings-block-head">' +
+              "<strong>通行密钥 / Face ID 快捷验证</strong>" +
+              "<small>" + creds.length + " 个已注册</small>" +
+            "</div>" +
+            credRowsHtml +
+            passkeyActionHtml +
+          "</div>";
+
+        // 3. Media Settings
         var mediaSettingsHtml =
           '<div class="lk-settings-block" aria-label="猫眼与抓拍设置">' +
             '<div class="lk-settings-block-head">' +
@@ -1529,7 +1652,7 @@
         var metaRows = dev
           ? '<div class="lk-kv-list">' +
               '<div class="lk-kv-row"><span>绑定账号</span><strong>' + esc(st.masked_phone || "已绑定") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>接入模式</span><strong>只读状态 · 事件抓拍代理</strong></div>' +
+              '<div class="lk-kv-row"><span>接入模式</span><strong>' + (pol && pol.effectiveAllowed ? "门铃授权开锁 · 抓拍代理" : "只读状态 · 事件抓拍代理") + "</strong></div>" +
               '<div class="lk-kv-row"><span>设备型号</span><strong>' + esc(dev.model || "星月神智能门锁") + "</strong></div>" +
               '<div class="lk-kv-row"><span>产品标识 (PK)</span><strong>' + esc(dev.product_key || dev.pk || "—") + "</strong></div>" +
               '<div class="lk-kv-row"><span>固件版本</span><strong>' + esc(dev.firmware_version || "未上报") + "</strong></div>" +
@@ -1584,7 +1707,7 @@
                 "</div>") +
           "</div>";
 
-        return mediaSettingsHtml + actions + metaRows;
+        return policySummaryHtml + passkeyBlockHtml + mediaSettingsHtml + actions + metaRows;
       }
 
       async function updateMediaSettings(patch, sh) {
@@ -1632,10 +1755,59 @@
               await updateMediaSettings({ retention_days: Number(retBtn.dataset.lkSetRet) }, sh);
               return;
             }
+            var delCredBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-del-cred]") : null;
+            if (delCredBtn && !delCredBtn.disabled) {
+              var credId = delCredBtn.dataset.lkDelCred || "";
+              var credLabel = delCredBtn.dataset.lkDelLabel || "该通行密钥";
+              if (!credId) return;
+              openConfirmModal({
+                title: "删除通行密钥？",
+                message: "确认删除「" + credLabel + "」？删除后将无法使用该设备的 Face ID / 通行密钥快捷验证远程开锁。",
+                confirmText: "确认删除",
+                onConfirm: async function () {
+                  deletingCredId = credId;
+                  sh.setContent(renderBody());
+                  try {
+                    await api("/api/lock/webauthn/credentials/" + encodeURIComponent(credId), {
+                      method: "DELETE",
+                      headers: headers(true),
+                    });
+                    showToast("已删除通行密钥");
+                    await loadPolicyAndPasskeys();
+                  } catch (err) {
+                    showToast(errText(err, "删除通行密钥失败"));
+                  } finally {
+                    deletingCredId = "";
+                    sh.setContent(renderBody());
+                  }
+                },
+              });
+              return;
+            }
             var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-more-act]") : null;
             if (!btn) return;
             var act = btn.dataset.lkMoreAct;
-            if (act === "sync") {
+            if (act === "register-passkey" && !busyPasskeyReg) {
+              var helper = global.LockWebAuthnHelper;
+              if (!helper || !helper.isSupported()) {
+                showToast("Face ID 通行密钥需在 HTTPS 域名环境下注册");
+                return;
+              }
+              var labelInp = sheetEl.querySelector("#lkPasskeyLabelInput");
+              var labelVal = String((labelInp && labelInp.value) || "").trim() || "本机通行密钥";
+              busyPasskeyReg = true;
+              sh.setContent(renderBody());
+              try {
+                await helper.createPasskey(labelVal, { api: api, headers: headers, surface: "h5" });
+                showToast("Face ID / 通行密钥注册成功");
+                await loadPolicyAndPasskeys();
+              } catch (err) {
+                showToast(errText(err, "通行密钥注册未完成"));
+              } finally {
+                busyPasskeyReg = false;
+                sh.setContent(renderBody());
+              }
+            } else if (act === "sync") {
               sh.close("action");
               await syncNow();
             } else if (act === "ws") {
@@ -1671,6 +1843,12 @@
           });
         },
       });
+
+      if (sh) {
+        loadPolicyAndPasskeys().then(function () {
+          sh.setContent(renderBody());
+        });
+      }
     }
 
     // --- Main View Render ---
@@ -1913,7 +2091,17 @@
             "</div>" +
             (hasActiveCall
               ? '<button type="button" class="lk-btn-primary" data-lk-act="open-active-call">查看访客呼叫</button>'
-              : '<span class="lk-readonly-banner">当前为只读接入（远程授权开锁将在 LOCK-P5 启用）</span>') +
+              : '<span class="lk-readonly-banner">' + esc(
+                  state.policy
+                    ? (state.policy.effectiveAllowed
+                        ? "远程开锁已就绪 · 仅在访客按门铃时可二次验证开锁"
+                        : (!state.policy.masterEnabled
+                            ? "远程开锁总开关已关闭（请在 PC 管理后台配置）"
+                            : (!state.policy.hwVerified
+                                ? "远程开锁待实机核验（请在 PC 管理后台查看）"
+                                : "当前账号未获远程开锁授权")))
+                    : "当前为只读模式 · 远程开锁策略请在 PC 管理后台配置"
+                ) + "</span>") +
           "</section>" +
 
           /* Section 4: 6-Entry Quick Grid */

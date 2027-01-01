@@ -1,11 +1,13 @@
-"""Smart Lock Center API routes (LOCK-P2 strictly read-only cloud integration + local nickname mapping)."""
+"""Smart Lock Center API routes (LOCK-P2 read-only, LOCK-P4 media/call, LOCK-P5 authorized remote unlock)."""
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app import admin_identity
 from app.core import auth
 from app.core.container import container
 from app.core.logging import get_logger
@@ -29,6 +31,57 @@ def _handle(exc: Exception) -> None:
     raise HTTPException(status_code=500, detail=f"智能门锁服务异常: {type(exc).__name__}") from exc
 
 
+def require_interactive_lock_session(request: Request) -> dict[str, Any]:
+    """Strict interactive browser session guard for high-risk lock endpoints (LOCK-P5).
+
+    - Explicitly rejects X-Api-Token / Authorization: Bearer static tokens.
+    - Requires a real interactive cookie session principal (never legacy static principal).
+    - Enforces strict same-origin / Sec-Fetch-Site CSRF verification even on GET/POST/PUT/DELETE.
+    """
+    if request.headers.get("x-api-token") or request.headers.get("authorization"):
+        raise HTTPException(
+            status_code=403,
+            detail="门锁高危操作禁止使用静态 API Token，请使用浏览器登录会话",
+        )
+    cookie_val = request.cookies.get(auth.SESSION_COOKIE)
+    principal = getattr(request.state, "principal", None)
+    if not cookie_val or not isinstance(principal, dict) or str(principal.get("id") or "") in {"", "legacy"}:
+        raise HTTPException(
+            status_code=403,
+            detail="门锁高危操作需要有效的交互式登录会话",
+        )
+    auth.require_same_origin(request)
+    if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+        site = request.headers.get("sec-fetch-site")
+        if site is not None and site.strip().lower() not in {"same-origin", "none"}:
+            raise HTTPException(status_code=403, detail="此操作只接受本站请求")
+    return principal
+
+
+def _principal_from_request(request: Request) -> dict[str, Any]:
+    principal = getattr(request.state, "principal", None)
+    return principal if isinstance(principal, dict) else {}
+
+
+def _request_meta(request: Request) -> tuple[str, str]:
+    surface = (request.headers.get("x-control-surface") or "").strip()[:32]
+    client_ip = auth._client_address(request)
+    return surface, client_ip
+
+
+def _origin_and_rp_id(request: Request) -> tuple[str, str]:
+    origin_hdr = (request.headers.get("origin") or "").strip()
+    if origin_hdr:
+        parts = urlsplit(origin_hdr)
+        if parts.scheme in {"http", "https"} and parts.hostname:
+            port_part = f":{parts.port}" if parts.port is not None else ""
+            return f"{parts.scheme.lower()}://{parts.hostname.lower()}{port_part}", parts.hostname.lower()
+    scheme = "https" if auth._secure_cookie(request) else "http"
+    host = request.url.hostname or "localhost"
+    netloc = request.url.netloc or host
+    return f"{scheme}://{netloc.lower()}", host.lower()
+
+
 class LockLoginRequest(BaseModel):
     phone: str = Field(..., min_length=11, max_length=20)
     password: str = Field(..., min_length=1, max_length=128)
@@ -44,10 +97,56 @@ class LockMediaSettingsUpdateRequest(BaseModel):
     retention_days: int | None = Field(default=None)
 
 
+class LockPolicyUpdateRequest(BaseModel):
+    remote_unlock_enabled: bool | None = Field(default=None)
+    hardware_verified: bool | None = Field(default=None)
+    call_ttl_seconds: int | None = Field(default=None, ge=30, le=90)
+    cooldown_seconds: int | None = Field(default=None, ge=0, le=300)
+    require_vendor_pin: bool | None = Field(default=None)
+
+
+class LockGrantUpdateRequest(BaseModel):
+    granted: bool
+    note: str = Field(default="", max_length=120)
+
+
+class LockWebAuthnRegisterBeginRequest(BaseModel):
+    label: str = Field(default="", max_length=64)
+
+
+class LockWebAuthnRegisterCompleteRequest(BaseModel):
+    challenge_id: str = Field(..., min_length=8, max_length=128)
+    label: str = Field(default="", max_length=64)
+    id: str | None = Field(default=None, max_length=512)
+    rawId: str | None = Field(default=None, max_length=512)
+    client_data_json: str | None = Field(default=None, max_length=8192)
+    attestation_object: str | None = Field(default=None, max_length=32768)
+    response: dict[str, Any] | None = Field(default=None)
+
+
+class LockStepupBeginRequest(BaseModel):
+    method: str = Field(default="password", max_length=32)
+
+
+class LockStepupVerifyRequest(BaseModel):
+    method: str = Field(..., max_length=32)
+    challenge_id: str = Field(default="", max_length=128)
+    password: str | None = Field(default=None, max_length=128)
+    credential: dict[str, Any] | None = Field(default=None)
+
+
+class LockRemoteUnlockRequest(BaseModel):
+    stepup_token: str = Field(..., min_length=16, max_length=256)
+    unlock_nonce: str = Field(..., min_length=16, max_length=256)
+    vendor_pin: str = Field(default="", max_length=16)
+
+
 @router.get("/status", dependencies=[Depends(auth.require_token)])
-async def lock_status() -> dict[str, Any]:
+async def lock_status(request: Request) -> dict[str, Any]:
     try:
-        return _svc().status_snapshot()
+        principal = _principal_from_request(request)
+        pid = str(principal.get("id") or "") or None
+        return _svc().status_snapshot(principal_id=pid)
     except Exception as exc:
         _handle(exc)
 
@@ -223,9 +322,11 @@ async def lock_media_delete(media_id: str) -> dict[str, Any]:
 
 
 @router.get("/calls/active", dependencies=[Depends(auth.require_token)])
-async def lock_calls_active() -> dict[str, Any]:
+async def lock_calls_active(request: Request) -> dict[str, Any]:
     try:
-        return {"ok": True, **_svc().get_active_call()}
+        principal = _principal_from_request(request)
+        pid = str(principal.get("id") or "") or None
+        return {"ok": True, **_svc().get_active_call(principal_id=pid)}
     except Exception as exc:
         _handle(exc)
 
@@ -233,7 +334,7 @@ async def lock_calls_active() -> dict[str, Any]:
 @router.post("/calls/{call_id}/dismiss", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def lock_call_dismiss(call_id: str, request: Request) -> dict[str, Any]:
     try:
-        principal = getattr(request.state, "principal", None) or {}
+        principal = _principal_from_request(request)
         actor_name = str(
             principal.get("display_name")
             or principal.get("username")
@@ -241,5 +342,315 @@ async def lock_call_dismiss(call_id: str, request: Request) -> dict[str, Any]:
             or ""
         ).strip()
         return _svc().dismiss_call(call_id, actor_name=actor_name)
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/policy", dependencies=[Depends(auth.require_token)])
+async def lock_policy_get(request: Request) -> dict[str, Any]:
+    try:
+        principal = _principal_from_request(request)
+        pid = str(principal.get("id") or "") or None
+        data = _svc().get_policy(principal_id=pid)
+        creds = _svc().list_webauthn_credentials(pid) if pid else []
+        data["user_granted"] = bool(data.get("principal_granted"))
+        data["user_webauthn_count"] = len(creds)
+        return data
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.put(
+    "/policy",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_policy_update(body: LockPolicyUpdateRequest, request: Request) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        updated = _svc().update_policy(
+            principal,
+            remote_unlock_enabled=body.remote_unlock_enabled,
+            hardware_verified=body.hardware_verified,
+            call_ttl_seconds=body.call_ttl_seconds,
+            cooldown_seconds=body.cooldown_seconds,
+            require_vendor_pin=body.require_vendor_pin,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        return {"ok": True, "policy": updated}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get(
+    "/grants",
+    dependencies=[Depends(auth.require_token)],
+)
+async def lock_grants_list(request: Request) -> dict[str, Any]:
+    require_interactive_lock_session(request)
+    try:
+        raw_grants = {row["principal_id"]: row for row in _svc().list_grants()}
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        try:
+            users = admin_identity.list_users()
+        except Exception:
+            users = []
+        for u in users:
+            uid = str(u.get("id") or "")
+            if not uid:
+                continue
+            seen.add(uid)
+            g = raw_grants.get(uid) or {}
+            merged.append(
+                {
+                    "principal_id": uid,
+                    "username": str(u.get("username") or uid),
+                    "display_name": str(u.get("display_name") or u.get("name") or u.get("username") or uid),
+                    "role": str(u.get("role") or ""),
+                    "active": bool(u.get("active", True)),
+                    "granted": bool(g.get("granted", False)),
+                    "granted_by": str(g.get("granted_by") or ""),
+                    "granted_at": g.get("granted_at"),
+                    "note": str(g.get("note") or ""),
+                }
+            )
+        for uid, g in raw_grants.items():
+            if uid in seen:
+                continue
+            merged.append(
+                {
+                    "principal_id": uid,
+                    "username": uid,
+                    "display_name": uid,
+                    "role": "",
+                    "active": True,
+                    "granted": bool(g.get("granted", False)),
+                    "granted_by": str(g.get("granted_by") or ""),
+                    "granted_at": g.get("granted_at"),
+                    "note": str(g.get("note") or ""),
+                }
+            )
+        return {"ok": True, "items": merged}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.put(
+    "/grants/{principal_id}",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_grant_set(principal_id: str, body: LockGrantUpdateRequest, request: Request) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        grant = _svc().set_grant(
+            principal,
+            target_principal_id=principal_id,
+            granted=body.granted,
+            note=body.note,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        return {"ok": True, "grant": grant}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get(
+    "/webauthn/credentials",
+    dependencies=[Depends(auth.require_token)],
+)
+async def lock_webauthn_credentials_list(request: Request) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        pid = str(principal.get("id") or "")
+        origin, rp_id = _origin_and_rp_id(request)
+        items = _svc().list_webauthn_credentials(pid)
+        return {
+            "ok": True,
+            "items": items,
+            "rp_id": rp_id,
+            "supported_origin": origin,
+        }
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/webauthn/register/begin",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_webauthn_register_begin(body: LockWebAuthnRegisterBeginRequest, request: Request) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        origin, rp_id = _origin_and_rp_id(request)
+        data = _svc().begin_webauthn_register(principal, rp_id=rp_id, origin=origin, label=body.label)
+        return {"ok": True, **data}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/webauthn/register/complete",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_webauthn_register_complete(
+    body: LockWebAuthnRegisterCompleteRequest, request: Request
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        origin, rp_id = _origin_and_rp_id(request)
+        surface, client_ip = _request_meta(request)
+        resp = body.response if isinstance(body.response, dict) else {}
+        client_data_json = body.client_data_json or str(resp.get("clientDataJSON") or "")
+        attestation_object = body.attestation_object or str(resp.get("attestationObject") or "")
+        if not client_data_json or not attestation_object:
+            raise ValueError("缺少 WebAuthn 注册凭证数据")
+        cred = _svc().complete_webauthn_register(
+            principal,
+            challenge_id=body.challenge_id,
+            client_data_json=client_data_json,
+            attestation_object=attestation_object,
+            label=body.label,
+            origin=origin,
+            rp_id=rp_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        return {"ok": True, "credential": cred}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.delete(
+    "/webauthn/credentials/{credential_id}",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_webauthn_credential_delete(credential_id: str, request: Request) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        deleted = _svc().delete_webauthn_credential(
+            principal,
+            credential_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="通行密钥不存在")
+        return {"ok": True, "credential_id": credential_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/calls/{call_id}/stepup/begin",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_call_stepup_begin(
+    call_id: str, body: LockStepupBeginRequest, request: Request
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        origin, rp_id = _origin_and_rp_id(request)
+        surface, client_ip = _request_meta(request)
+        data = _svc().begin_stepup(
+            principal,
+            call_id=call_id,
+            method=body.method,
+            origin=origin,
+            rp_id=rp_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        return {"ok": True, **data}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/calls/{call_id}/stepup/verify",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_call_stepup_verify(
+    call_id: str, body: LockStepupVerifyRequest, request: Request
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        origin, rp_id = _origin_and_rp_id(request)
+        surface, client_ip = _request_meta(request)
+        data = _svc().verify_stepup(
+            principal,
+            call_id=call_id,
+            method=body.method,
+            challenge_id=body.challenge_id,
+            password=body.password,
+            credential=body.credential,
+            origin=origin,
+            rp_id=rp_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        return {"ok": True, **data}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/calls/{call_id}/unlock",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_call_remote_unlock(
+    call_id: str, body: LockRemoteUnlockRequest, request: Request
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().execute_remote_unlock(
+            call_id=call_id,
+            principal=principal,
+            stepup_token=body.stepup_token,
+            unlock_nonce=body.unlock_nonce,
+            vendor_pin=body.vendor_pin,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/audit", dependencies=[Depends(auth.require_token)])
+async def lock_audit_list(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=5000),
+    action: str | None = Query(default=None, max_length=64),
+    outcome: str | None = Query(default=None, max_length=32),
+    call_id: str | None = Query(default=None, max_length=128),
+    device_id: str | None = Query(default=None, max_length=128),
+) -> dict[str, Any]:
+    try:
+        data = _svc().list_audit_log(
+            limit=limit,
+            offset=offset,
+            action=action or None,
+            call_id=call_id or None,
+            device_id=device_id or None,
+            verify_chain=True,
+        )
+        if outcome:
+            clean_outcome = outcome.strip().lower()
+            items = data.get("items") or []
+            if clean_outcome in {"ok", "success"}:
+                items = [i for i in items if str(i.get("outcome") or "").lower() in {"ok", "success", "accepted", "confirmed"}]
+            elif clean_outcome in {"denied", "failed", "error"}:
+                items = [i for i in items if str(i.get("outcome") or "").lower() not in {"ok", "success", "accepted", "confirmed"}]
+            else:
+                items = [i for i in items if str(i.get("outcome") or "").lower() == clean_outcome]
+            data["items"] = items
+        return data
     except Exception as exc:
         _handle(exc)

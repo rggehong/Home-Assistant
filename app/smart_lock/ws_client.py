@@ -14,7 +14,7 @@ from typing import Any
 import aiohttp
 
 from app.core.logging import get_logger
-from app.smart_lock.models import SmartLockAuthError, iso_utc, utc_now
+from app.smart_lock.models import SmartLockAuthError, SmartLockError, iso_utc, utc_now
 
 logger = get_logger("smart_lock.ws")
 
@@ -81,6 +81,9 @@ class KiwiotWebSocketClient:
 
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._ws_epoch_id: str = ""
+        self._active_ws: aiohttp.ClientWebSocketResponse | None = None
+        self._pending_ctrl: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
         # Runtime diagnostics
         self.connected: bool = False
@@ -101,10 +104,16 @@ class KiwiotWebSocketClient:
         self.last_close_code: str = ""
         self.last_error: str = ""
 
+    @property
+    def ws_epoch_id(self) -> str:
+        """Current live WebSocket connection epoch ID (empty when disconnected)."""
+        return self._ws_epoch_id
+
     def health_snapshot(self) -> dict[str, Any]:
         return {
             "running": self.running,
             "connected": self.connected,
+            "ws_epoch_id": self._ws_epoch_id,
             "connect_attempts": self.connect_attempts,
             "connect_successes": self.connect_successes,
             "reconnect_count": self.reconnect_count,
@@ -129,7 +138,20 @@ class KiwiotWebSocketClient:
             except Exception as exc:
                 logger.debug("ws health callback failed: %s", type(exc).__name__)
 
+    def _fail_pending_ctrl(self, message: str, *, code: str = "WS_DISCONNECTED") -> None:
+        if not self._pending_ctrl:
+            return
+        pending = list(self._pending_ctrl.items())
+        self._pending_ctrl.clear()
+        for _msg_id, fut in pending:
+            if not fut.done():
+                fut.set_exception(SmartLockError(message, code=code, status_code=502))
+
     def _set_connected(self, state: bool) -> None:
+        if not state:
+            self._ws_epoch_id = ""
+            self._active_ws = None
+            self._fail_pending_ctrl("门锁实时通道已断开，禁止重放开锁指令", code="WS_DISCONNECTED")
         if self.connected != state:
             self.connected = state
             if self._on_connection_change is not None:
@@ -188,6 +210,8 @@ class KiwiotWebSocketClient:
                             attempt = 0
                             self.last_connected_at = iso_utc(connected_at)
                             self.last_error = ""
+                            self._ws_epoch_id = uuid.uuid4().hex
+                            self._active_ws = ws
                             self._set_connected(True)
                             self._emit_health("connected", detail=f"attempt={self.connect_attempts}")
                             logger.info("smart_lock ws connected (total=%d)", self.connect_successes)
@@ -200,6 +224,9 @@ class KiwiotWebSocketClient:
                             if close_code in (401, 403, 1008, 4001, 4003):
                                 force_refresh_next = True
                         finally:
+                            self._ws_epoch_id = ""
+                            self._active_ws = None
+                            self._fail_pending_ctrl("门锁实时通道已关闭，禁止重放开锁指令", code="WS_DISCONNECTED")
                             with contextlib.suppress(Exception):
                                 await ws_ctx.__aexit__(None, None, None)
 
@@ -296,6 +323,72 @@ class KiwiotWebSocketClient:
                     raise exc
                 return
 
+    async def send_ctrl_once(
+        self,
+        *,
+        device_id: str,
+        payload_data_b64: str,
+        expected_ws_epoch_id: str,
+        secure_token: str = "",
+        verify: bool = True,
+        timeout_s: float = 8.0,
+    ) -> dict[str, Any]:
+        """Send ONE ``Iot.Device/Ctrl`` frame directly on the active WS bound to ``expected_ws_epoch_id``.
+
+        SECURITY INVARIANTS:
+        - ZERO queueing, ZERO retries, ZERO post-reconnect replay.
+        - Fails immediately with ``WS_EPOCH_CHANGED`` if WS reconnected since doorbell call began.
+        - Correlates ``CtrlResponse`` / ``ErrorResponse`` strictly by ``header.messageId``.
+        """
+        ws = self._active_ws
+        if not self.connected or ws is None or getattr(ws, "closed", False):
+            raise SmartLockError("门锁实时通道未连接，无法下发开锁指令", code="WS_NOT_CONNECTED", status_code=503)
+        if not expected_ws_epoch_id or self._ws_epoch_id != expected_ws_epoch_id:
+            raise SmartLockError(
+                "门锁实时通道已重连，原门铃会话已失效，禁止重放开锁",
+                code="WS_EPOCH_CHANGED",
+                status_code=409,
+            )
+
+        message_id = str(uuid.uuid4())
+        header: dict[str, Any] = {
+            "namespace": "Iot.Device",
+            "name": "Ctrl",
+            "messageId": message_id,
+            "payloadVersion": 1,
+        }
+        if secure_token:
+            header["secureToken"] = secure_token
+
+        frame = {
+            "header": header,
+            "payload": {
+                "did": device_id,
+                "verify": bool(verify),
+                "data": payload_data_b64,
+            },
+        }
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending_ctrl[message_id] = fut
+        try:
+            # Final epoch check right before socket write
+            if self._active_ws is not ws or self._ws_epoch_id != expected_ws_epoch_id or getattr(ws, "closed", False):
+                raise SmartLockError("门锁实时通道已变更，取消发送", code="WS_EPOCH_CHANGED", status_code=409)
+            try:
+                await ws.send_json(frame)
+            except Exception as exc:
+                logger.warning("smart_lock ws send_ctrl_once write failed: %s", type(exc).__name__)
+                raise SmartLockError("门锁指令发送失败，已中止（不自动重试）", code="WS_SEND_FAILED", status_code=502) from exc
+
+            try:
+                return await asyncio.wait_for(fut, timeout=max(1.0, float(timeout_s)))
+            except asyncio.TimeoutError as exc:
+                raise SmartLockError("等待门锁云端开锁响应超时", code="VENDOR_CTRL_TIMEOUT", status_code=504) from exc
+        finally:
+            self._pending_ctrl.pop(message_id, None)
+
     async def handle_text_frame(self, raw_text: str, *, connected_at: datetime | None = None) -> str:
         """Process a single WS TEXT frame (also unit-testable directly without network)."""
         frame = parse_ws_json_object(raw_text)
@@ -325,11 +418,42 @@ class KiwiotWebSocketClient:
                     logger.warning("smart_lock ws event callback error: %s", type(exc).__name__)
             return "event_notify"
 
-        if ns == "Iot.Device" and name == "CtrlResponse":
-            # Observed empirically in P1 probe; record cleanly in diagnostics only.
+        if name == "CtrlResponse" and ns in ("Iot.Device", ""):
             self.ctrl_response_count += 1
             self.last_ctrl_response_at = iso_utc()
+            msg_id = str(header.get("messageId") or "").strip()
+            payload = frame.get("payload") if isinstance(frame.get("payload"), dict) else {}
+            fut = self._pending_ctrl.pop(msg_id, None) if msg_id else None
+            if fut is not None and not fut.done():
+                fut.set_result(
+                    {
+                        "ok": True,
+                        "type": "CtrlResponse",
+                        "message_id": msg_id,
+                        "payload": payload,
+                    }
+                )
             return "ctrl_response"
+
+        if name == "ErrorResponse":
+            msg_id = str(header.get("messageId") or "").strip()
+            payload = frame.get("payload") if isinstance(frame.get("payload"), dict) else {}
+            err_code = str(payload.get("errorCode") or "VENDOR_ERROR").strip()
+            fut = self._pending_ctrl.pop(msg_id, None) if msg_id else None
+            if fut is None and not msg_id and len(self._pending_ctrl) == 1:
+                only_id = next(iter(self._pending_ctrl))
+                fut = self._pending_ctrl.pop(only_id, None)
+            if fut is not None and not fut.done():
+                fut.set_result(
+                    {
+                        "ok": False,
+                        "type": "ErrorResponse",
+                        "message_id": msg_id,
+                        "error_code": err_code,
+                        "payload": payload,
+                    }
+                )
+            return "error_response"
 
         self.other_frames += 1
         return "other"

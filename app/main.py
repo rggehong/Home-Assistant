@@ -503,7 +503,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation(request: Request, exc: RequestValidationError):
-    if request.url.path.startswith(("/api/auth/", "/api/admin/users", "/api/lock/auth/")):
+    if request.url.path.startswith(("/api/auth/", "/api/admin/users", "/api/lock/auth/", "/api/lock/calls/")):
         from starlette.responses import JSONResponse
         return JSONResponse({"detail": "账号信息或密码格式不符合要求"}, status_code=422)
     return await request_validation_exception_handler(request, exc)

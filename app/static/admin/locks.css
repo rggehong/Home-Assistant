@@ -467,6 +467,122 @@
   font-size: 12px;
 }
 
+/* LOCK-P5: Three-gate security policy, explicit grants, passkeys & audit chain */
+.pc .lock-gate-list {
+  display: grid;
+  gap: 10px;
+}
+
+.pc .lock-gate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid var(--pc-line);
+  border-radius: 9px;
+  background: var(--pc-bg);
+}
+
+.pc .lock-gate-row.is-armed {
+  border-color: #f0b45b;
+  background: #fffaf0;
+}
+
+.pc .lock-gate-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.pc .lock-gate-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--pc-ink);
+}
+
+.pc .lock-gate-desc {
+  font-size: 12.5px;
+  color: var(--pc-muted);
+  line-height: 1.55;
+}
+
+.pc .lock-gate-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pc-ink);
+  cursor: pointer;
+  user-select: none;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--pc-line);
+  background: var(--pc-card);
+}
+
+.pc .lock-gate-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.pc .lock-policy-nums {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px 16px;
+  padding: 14px;
+  border: 1px solid var(--pc-line);
+  border-radius: 9px;
+  background: var(--pc-bg);
+}
+
+.pc .lock-policy-nums .pc-field input[type="number"] {
+  width: 100%;
+}
+
+.pc .lock-chain-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--pc-line);
+  background: var(--pc-bg);
+  font-size: 13px;
+}
+
+.pc .lock-chain-banner.is-valid {
+  border-color: #9be0be;
+  background: #edfbf4;
+  color: #0b5d44;
+}
+
+.pc .lock-chain-banner.is-broken {
+  border-color: #f3b5bc;
+  background: #fff1f2;
+  color: #ae2929;
+}
+
+.pc .lock-passkey-form {
+  display: grid;
+  gap: 14px;
+}
+
+.pc .lock-passkey-form .pc-field input {
+  width: 100%;
+}
+
 @media (max-width: 1280px) {
   .pc .lock-media-grid {
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));

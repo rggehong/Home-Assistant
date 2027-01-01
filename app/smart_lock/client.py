@@ -6,6 +6,7 @@ import base64
 import contextlib
 import json
 import re
+import struct
 import time
 from typing import Any, Iterable
 from urllib.parse import urljoin
@@ -26,6 +27,44 @@ logger = get_logger("smart_lock.client")
 
 BASE_URL = "https://h5.kiwik.cn"
 CLIENT_ID_META_RE = re.compile(r'name="apple-mobile-xclient"\s+content="([^"]+)"')
+
+# Clean-room KiwiOT H5 remote unlock binary frame opcodes (LOCK-P5)
+CMD_RMUNLK = 0x140C
+CMD_CMDCACHE = 0x1606
+CMD_DOORPW = 0x080F
+
+
+def build_unlock_ctrl_payload(
+    product_key: str,
+    uid: str,
+    secure_token: str = "",
+    *,
+    unlock: bool = True,
+) -> bytes:
+    """Build binary KiwiOT remote-unlock payload for ``Iot.Device/Ctrl`` (clean-room).
+
+    - ``product_key`` starting with ``"1002"`` (e.g. ``100200001604``): wraps
+      ``CMD_RMUNLK (0x140C)`` inside ``CMD_CMDCACHE (0x1606)`` length-prefixed frame.
+    - Other product keys: emits legacy ``CMD_DOORPW (0x080F)`` 3-byte frame.
+    - ``secure_token`` is carried in the WS Ctrl header and never embedded in logs.
+    """
+    clean_pk = str(product_key or "").strip()
+    clean_uid = str(uid or "").strip()
+    if not clean_pk or not clean_uid or clean_uid.lower() == "unknown":
+        raise SmartLockError("缺少生成开锁帧所需的设备 product_key 或账号 uid", code="INVALID_UNLOCK_PARAMS", status_code=400)
+
+    _ = secure_token  # Explicitly accepted for caller signature; transmitted via WS Ctrl header
+    flag = 1 if unlock else 0
+    if clean_pk.startswith("1002"):
+        uid_bytes = clean_uid.encode("utf-8")
+        uid_len = len(uid_bytes)
+        if uid_len == 0 or uid_len > 200:
+            raise SmartLockError("门锁账号 uid 长度无效", code="INVALID_UNLOCK_PARAMS", status_code=400)
+        rmunlk_frame = struct.pack(">HBBB", CMD_RMUNLK, uid_len + 2, flag, uid_len) + uid_bytes
+        cache_header = struct.pack(">HHBBBBH", CMD_CMDCACHE, uid_len + 11, 0, 0, 0, flag, len(rmunlk_frame))
+        return cache_header + rmunlk_frame
+
+    return struct.pack(">HB", CMD_DOORPW, flag)
 
 ALLOWED_READ_PREFIXES = (
     "/restapi/user",
@@ -412,6 +451,92 @@ class KiwiotReadOnlyClient:
                     ) from exc
 
             raise SmartLockError("媒体重定向次数过多", code="MEDIA_TOO_MANY_REDIRECTS", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def get_user_profile(
+        self,
+        session: aiohttp.ClientSession,
+        access_token: str,
+        *,
+        secrets: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """Read-only lookup of master user profile (`GET /restapi/user`) to retrieve ``uid``."""
+        data = await self._get_json(
+            session,
+            "/restapi/user",
+            access_token,
+            allow_404=True,
+            secrets=secrets,
+        )
+        return data if isinstance(data, dict) else {}
+
+    async def request_mfa_token(
+        self,
+        *,
+        uid: str,
+        credential: str,
+        access_token: str = "",
+        client_id: str = "",
+        session: aiohttp.ClientSession | None = None,
+    ) -> str:
+        """Request a single-use KiwiOT MFA secureToken for authorized P5 remote unlock.
+
+        SECURITY INVARIANTS:
+        - Strictly single attempt (``max_retries=0``, 6s timeout).
+        - NEVER logs ``credential``, ``access_token``, or returned ``secureToken``.
+        """
+        clean_uid = _validate_segment("uid", uid)
+        clean_cred = str(credential or "").strip()
+        if not clean_cred or len(clean_cred) > 16:
+            raise SmartLockError("门锁远程开锁密码格式无效", code="INVALID_VENDOR_PIN", status_code=400)
+
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            cid = str(client_id or "").strip()
+            if not cid:
+                cid = await self.fetch_client_id(sess, secrets=(clean_cred, access_token))
+
+            url = f"{self.base_url}/restapi/users/{clean_uid}/mfa/tokens"
+            headers = {
+                "Content-Type": "application/json",
+                "x-kiwik-client-id": cid,
+            }
+            payload = {
+                "auth_type": "secure_password",
+                "credential": clean_cred,
+            }
+            try:
+                async with sess.post(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=6.0, connect=4.0, sock_connect=4.0),
+                ) as resp:
+                    status = resp.status
+                    text = await resp.text()
+            except asyncio.TimeoutError as exc:
+                logger.warning("kiwiot MFA token request timed out (zero retries)")
+                raise SmartLockError("门锁云端二次校验超时", code="VENDOR_MFA_TIMEOUT", status_code=504) from exc
+            except (aiohttp.ClientError, OSError) as exc:
+                logger.warning("kiwiot MFA token network error: %s", type(exc).__name__)
+                raise SmartLockError("门锁云端二次校验网络异常", code="VENDOR_MFA_NETWORK_ERROR", status_code=502) from exc
+
+            if status in (200, 201):
+                try:
+                    data = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise SmartLockError("门锁云端二次校验返回非 JSON 响应", code="VENDOR_MFA_BAD_RESPONSE", status_code=502) from exc
+                token_val = str(data.get("access_token") or "").strip() if isinstance(data, dict) else ""
+                if not token_val:
+                    raise SmartLockError("门锁云端二次校验未返回有效令牌", code="VENDOR_MFA_MISSING_TOKEN", status_code=502)
+                return token_val
+
+            if status in (400, 401, 403):
+                raise SmartLockAuthError("门锁远程开锁密码校验失败", code="VENDOR_MFA_REJECTED")
+            raise SmartLockError(f"门锁云端二次校验失败: HTTP {status}", code="VENDOR_MFA_HTTP_ERROR", status_code=502)
         finally:
             if owns_session:
                 await sess.close()

@@ -1,4 +1,4 @@
-/* PC Admin Smart Lock Center (LOCK-P2/P3/P4 native read-only monitor, visitor snapshots, active doorbell banner & P5-ready policy/audit layout) */
+/* PC Admin Smart Lock Center (LOCK-P2/P3/P4/P5 native console: monitor, visitor snapshots, security gates, explicit grants, passkeys & tamper-evident audit) */
 (() => {
   "use strict";
 
@@ -10,11 +10,65 @@
     ["events", "开锁与事件记录"],
     ["visitors", "访客记录与抓拍"],
     ["members", "家庭成员映射"],
+    ["security", "安全策略与授权"],
+    ["audit", "门锁审计日志"],
     ["auth", "账号授权与连接"],
-    ["security", "安全策略与审计"],
   ];
   const VALID_TABS = new Set(TABS.map(([k]) => k));
   const PAGE_SIZE = 20;
+  const AUDIT_PAGE_SIZE = 50;
+
+  const ROLE_LABELS = {
+    super: "超级管理员",
+    manager: "家庭管理员",
+    member: "普通家庭成员",
+    guest: "访客",
+    viewer: "只读用户",
+  };
+
+  const AUDIT_OUTCOME_FILTERS = [
+    ["", "全部结果"],
+    ["success", "成功"],
+    ["failed", "拒绝或失败"],
+  ];
+
+  const AUDIT_ACTION_LABELS = {
+    remote_unlock: "远程授权开锁",
+    remote_unlock_begin: "发起远程开锁挑战",
+    remote_unlock_complete: "确认远程开锁",
+    remote_unlock_attempt: "远程开锁尝试",
+    remote_unlock_execute: "执行远程开锁",
+    unlock: "远程开锁",
+    policy_update: "更新门锁安全策略",
+    update_policy: "更新门锁安全策略",
+    grant_update: "变更远程开锁显式授权",
+    grant_granted: "授予远程开锁权限",
+    grant_revoked: "撤销远程开锁权限",
+    grant_set: "变更远程开锁显式授权",
+    webauthn_register: "注册通行密钥",
+    webauthn_register_begin: "发起通行密钥注册",
+    webauthn_register_complete: "完成通行密钥注册",
+    webauthn_delete: "移除通行密钥",
+    webauthn_verify: "生物识别强验证",
+    call_dismiss: "忽略访客门铃呼叫",
+    call_ring: "访客门铃呼叫触发",
+    call_expired: "访客门铃呼叫超时",
+    media_delete: "删除本地抓拍",
+    media_settings_update: "更新抓拍与画面设置",
+    auth_login: "优智云家账号授权登录",
+    auth_logout: "优智云家账号登出解绑",
+    sync: "手动同步门锁台账",
+    user_nickname_update: "更新本地家庭成员备注",
+  };
+
+  const SURFACE_LABELS = {
+    desktop: "PC 管理端",
+    admin: "PC 管理端",
+    mobile: "手机 H5",
+    h5: "手机 H5",
+    api: "API",
+    system: "系统",
+  };
 
   const EVENT_FILTERS = [
     ["", "全部事件"],
@@ -284,6 +338,174 @@
     return { rotation, retention, rotationKey, retentionKey };
   }
 
+  function defaultPolicy() {
+    return {
+      remote_unlock_enabled: false,
+      hardware_verified: false,
+      require_vendor_pin: true,
+      call_ttl_seconds: 60,
+      cooldown_seconds: 10,
+      updated_at: null,
+      updated_by: "",
+    };
+  }
+
+  function normalizePolicy(raw) {
+    const obj = raw && typeof raw === "object" ? (raw.policy && typeof raw.policy === "object" ? raw.policy : raw) : {};
+    const ttl = Number(obj.call_ttl_seconds);
+    const cd = Number(obj.cooldown_seconds);
+    return {
+      remote_unlock_enabled: Boolean(obj.remote_unlock_enabled),
+      hardware_verified: Boolean(obj.hardware_verified),
+      require_vendor_pin: obj.require_vendor_pin === undefined ? true : Boolean(obj.require_vendor_pin),
+      call_ttl_seconds: Number.isFinite(ttl) && ttl >= 30 && ttl <= 90 ? Math.round(ttl) : 60,
+      cooldown_seconds: Number.isFinite(cd) && cd >= 5 && cd <= 60 ? Math.round(cd) : 10,
+      updated_at: obj.updated_at || null,
+      updated_by: String(obj.updated_by || ""),
+    };
+  }
+
+  function normalizeGrantRow(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const principalId = String(raw.principal_id ?? raw.user_id ?? raw.id ?? "").trim();
+    if (!principalId) return null;
+    return {
+      principal_id: principalId,
+      username: String(raw.username || principalId),
+      display_name: String(raw.display_name || raw.name || raw.username || principalId),
+      role: String(raw.role || ""),
+      granted: Boolean(raw.granted),
+      granted_by: String(raw.granted_by || ""),
+      granted_at: raw.granted_at || null,
+    };
+  }
+
+  function normalizeCredentialRow(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const id = String(raw.id ?? raw.credential_id ?? "").trim();
+    if (!id) return null;
+    return {
+      id,
+      label: String(raw.label || raw.name || "通行密钥"),
+      created_at: raw.created_at || null,
+      last_used_at: raw.last_used_at || null,
+      sign_count: Number.isFinite(Number(raw.sign_count)) ? Number(raw.sign_count) : 0,
+    };
+  }
+
+  function roleLabel(role) {
+    const k = String(role || "").toLowerCase();
+    return Object.hasOwn(ROLE_LABELS, k) ? ROLE_LABELS[k] : (role || "—");
+  }
+
+  function auditActionLabel(action) {
+    const raw = String(action || "").trim();
+    const k = raw.toLowerCase();
+    if (Object.hasOwn(AUDIT_ACTION_LABELS, k)) return AUDIT_ACTION_LABELS[k];
+    const clean = k.replace(/^lock[._]/, "");
+    if (Object.hasOwn(AUDIT_ACTION_LABELS, clean)) return AUDIT_ACTION_LABELS[clean];
+    return raw || "门锁操作";
+  }
+
+  function auditOutcomeMeta(outcome) {
+    const k = String(outcome || "").toLowerCase();
+    if (k === "success" || k === "ok" || k === "confirmed" || k === "allowed") return ["成功", "green"];
+    if (k === "accepted" || k === "pending") return ["已受理", "blue"];
+    if (k === "denied" || k === "blocked" || k === "rejected" || k === "forbidden") return ["拒绝", "red"];
+    if (k === "failed" || k === "error" || k === "timeout" || k === "expired") return ["失败", "red"];
+    return [outcome || "未知", "gray"];
+  }
+
+  function isAuditSuccess(row) {
+    const k = String(row?.outcome || row?.status || "").toLowerCase();
+    return k === "success" || k === "ok" || k === "confirmed" || k === "allowed";
+  }
+
+  function surfaceLabel(raw) {
+    const k = String(raw || "").toLowerCase();
+    return Object.hasOwn(SURFACE_LABELS, k) ? SURFACE_LABELS[k] : (raw || "");
+  }
+
+  function b64uToBytes(input) {
+    if (input instanceof Uint8Array) return input;
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    const helper = window.LockWebAuthnHelper;
+    if (helper && typeof helper.base64urlToBuffer === "function") {
+      return new Uint8Array(helper.base64urlToBuffer(input));
+    }
+    if (helper && typeof helper.decodeBase64Url === "function") {
+      return new Uint8Array(helper.decodeBase64Url(input));
+    }
+    const s = String(input || "").replace(/-/g, "+").replace(/_/g, "/");
+    const pad = s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "";
+    const bin = atob(s + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64u(buf) {
+    const helper = window.LockWebAuthnHelper;
+    if (helper && typeof helper.bufferToBase64url === "function") {
+      return helper.bufferToBase64url(buf);
+    }
+    if (helper && typeof helper.encodeBase64Url === "function") {
+      return helper.encodeBase64Url(buf);
+    }
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf || 0);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function prepareWebAuthnCreationOptions(beginRes) {
+    const helper = window.LockWebAuthnHelper;
+    const rawPk = beginRes?.publicKey || beginRes?.options?.publicKey || beginRes?.options || beginRes;
+    if (helper && typeof helper.prepareCreationOptions === "function") {
+      return helper.prepareCreationOptions(rawPk);
+    }
+    const pk = { ...rawPk };
+    if (pk.challenge) pk.challenge = b64uToBytes(pk.challenge);
+    if (pk.user && pk.user.id) {
+      pk.user = { ...pk.user, id: b64uToBytes(pk.user.id) };
+    }
+    if (Array.isArray(pk.excludeCredentials)) {
+      pk.excludeCredentials = pk.excludeCredentials.map((c) => ({
+        ...c,
+        id: b64uToBytes(c.id),
+      }));
+    }
+    return pk;
+  }
+
+  function serializeWebAuthnAttestation(cred) {
+    const helper = window.LockWebAuthnHelper;
+    if (helper && typeof helper.serializeAttestation === "function") {
+      return helper.serializeAttestation(cred);
+    }
+    if (helper && typeof helper.serializeCreationCredential === "function") {
+      return helper.serializeCreationCredential(cred);
+    }
+    const resp = cred.response || {};
+    const transports = typeof resp.getTransports === "function" ? resp.getTransports() : [];
+    return {
+      id: cred.id,
+      rawId: bytesToB64u(cred.rawId),
+      type: cred.type || "public-key",
+      response: {
+        attestationObject: bytesToB64u(resp.attestationObject),
+        clientDataJSON: bytesToB64u(resp.clientDataJSON),
+        transports,
+      },
+      clientExtensionResults: typeof cred.getClientExtensionResults === "function" ? cred.getClientExtensionResults() : {},
+    };
+  }
+
+  function csvCell(v) {
+    const s = String(v ?? "");
+    return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  }
+
   function readTabFromUrl() {
     const tab = new URLSearchParams(location.search).get("tab");
     return tab && VALID_TABS.has(tab) ? tab : "overview";
@@ -301,6 +523,7 @@
     const { root, get, send, toast, confirm, on, panel, close, cleanup, principal, can } = ctx;
     const canManage = can("lock.manage") && principal?.all_devices === true;
     const canAuth = can("system.manage") && canManage;
+    const canPolicyEdit = can("system.manage") && canManage;
     const canRemote = can("lock.remote_unlock");
 
     const state = {
@@ -329,6 +552,30 @@
       users: [],
       usersLoading: false,
       usersError: "",
+      policy: defaultPolicy(),
+      policyDraft: defaultPolicy(),
+      policyLoading: false,
+      policyError: "",
+      policySaving: false,
+      grants: [],
+      grantsLoading: false,
+      grantsError: "",
+      togglingGrantId: "",
+      credentials: [],
+      credentialsLoading: false,
+      credentialsError: "",
+      deletingCredId: "",
+      registeringPasskey: false,
+      auditItems: [],
+      auditTotal: 0,
+      auditHasMore: false,
+      auditOffset: 0,
+      auditOutcomeFilter: "",
+      auditChainValid: null,
+      auditChainChecked: 0,
+      auditChainError: "",
+      auditLoading: false,
+      auditError: "",
       wsHealth: null,
       wsLoading: false,
       wsError: "",
@@ -649,6 +896,131 @@
       }
     }
 
+    async function loadSecurityData(background = false, signal = null) {
+      if (!background) {
+        state.policyLoading = true;
+        state.grantsLoading = canManage;
+        state.credentialsLoading = true;
+        state.policyError = "";
+        state.grantsError = "";
+        state.credentialsError = "";
+        render();
+      }
+      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
+      const [policyOutcome, grantsOutcome, credsOutcome] = await Promise.allSettled([
+        readFn("/api/lock/policy"),
+        canManage ? readFn("/api/lock/grants") : Promise.resolve(null),
+        readFn("/api/lock/webauthn/credentials"),
+      ]);
+      if (!ctx.current()) return;
+
+      if (policyOutcome.status === "fulfilled" && policyOutcome.value) {
+        const pol = normalizePolicy(policyOutcome.value);
+        state.policy = pol;
+        if (!state.policySaving) state.policyDraft = { ...pol };
+        state.policyError = "";
+      } else if (policyOutcome.status === "rejected" && !background) {
+        state.policyError = policyOutcome.reason?.message || "加载门锁安全策略失败";
+      }
+
+      if (canManage) {
+        if (grantsOutcome.status === "fulfilled" && grantsOutcome.value) {
+          const gRes = grantsOutcome.value;
+          const rawGrants = Array.isArray(gRes.items)
+            ? gRes.items
+            : (Array.isArray(gRes.grants) ? gRes.grants : (Array.isArray(gRes.users) ? gRes.users : []));
+          state.grants = rawGrants.map(normalizeGrantRow).filter(Boolean);
+          state.grantsError = "";
+        } else if (grantsOutcome.status === "rejected" && !background) {
+          state.grantsError = grantsOutcome.reason?.message || "加载显式授权列表失败";
+        }
+      } else {
+        state.grants = [];
+        state.grantsError = "";
+      }
+
+      if (credsOutcome.status === "fulfilled" && credsOutcome.value) {
+        const cRes = credsOutcome.value;
+        const rawCreds = Array.isArray(cRes.credentials)
+          ? cRes.credentials
+          : (Array.isArray(cRes.items) ? cRes.items : []);
+        state.credentials = rawCreds.map(normalizeCredentialRow).filter(Boolean);
+        state.credentialsError = "";
+      } else if (credsOutcome.status === "rejected" && !background) {
+        state.credentialsError = credsOutcome.reason?.message || "加载通行密钥列表失败";
+      }
+
+      state.policyLoading = false;
+      state.grantsLoading = false;
+      state.credentialsLoading = false;
+    }
+
+    async function loadAuditData(background = false, signal = null) {
+      if (!background) {
+        state.auditLoading = true;
+        state.auditError = "";
+        render();
+      }
+      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
+      try {
+        let res;
+        if (state.auditOutcomeFilter === "failed") {
+          const qs = new URLSearchParams({ limit: "200", offset: "0" });
+          res = await readFn(`/api/lock/audit?${qs}`);
+          if (!ctx.current()) return;
+          const rawItems = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.records) ? res.records : []);
+          const filtered = rawItems.filter((r) => !isAuditSuccess(r));
+          state.auditTotal = filtered.length;
+          state.auditHasMore = state.auditOffset + AUDIT_PAGE_SIZE < filtered.length;
+          state.auditItems = filtered.slice(state.auditOffset, state.auditOffset + AUDIT_PAGE_SIZE);
+        } else {
+          const qs = new URLSearchParams({
+            limit: String(AUDIT_PAGE_SIZE),
+            offset: String(state.auditOffset),
+          });
+          if (state.auditOutcomeFilter === "success") qs.set("outcome", "success");
+          res = await readFn(`/api/lock/audit?${qs}`);
+          if (!ctx.current()) return;
+          const rawItems = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.records) ? res.records : []);
+          const items = state.auditOutcomeFilter === "success" ? rawItems.filter(isAuditSuccess) : rawItems;
+          state.auditItems = items;
+          const totalNum = Number(res?.total);
+          state.auditTotal = Number.isFinite(totalNum) ? totalNum : items.length;
+          state.auditHasMore =
+            typeof res?.has_more === "boolean"
+              ? res.has_more
+              : (Number.isFinite(totalNum) ? state.auditOffset + items.length < totalNum : items.length >= AUDIT_PAGE_SIZE);
+        }
+
+        const chainObj = res?.hash_chain || res?.chain || res?.integrity || null;
+        const validRaw =
+          res?.chain_valid ??
+          res?.hash_chain_valid ??
+          chainObj?.valid ??
+          chainObj?.ok ??
+          res?.verified ??
+          null;
+        state.auditChainValid = typeof validRaw === "boolean" ? validRaw : null;
+        const checkedNum = Number(
+          res?.chain_checked ??
+          res?.verified_count ??
+          chainObj?.checked ??
+          chainObj?.verified_count ??
+          chainObj?.count ??
+          res?.total ??
+          state.auditItems.length
+        );
+        state.auditChainChecked = Number.isFinite(checkedNum) ? checkedNum : state.auditItems.length;
+        state.auditChainError = String(res?.chain_error || chainObj?.error || chainObj?.detail || "");
+        state.auditError = "";
+      } catch (err) {
+        if (!ctx.current()) return;
+        if (!background) state.auditError = err?.message || "加载门锁审计日志失败";
+      } finally {
+        if (ctx.current()) state.auditLoading = false;
+      }
+    }
+
     async function loadActiveTab(background = false, signal = null) {
       const seq = ++renderSeq;
       if (state.tab === "overview") {
@@ -659,6 +1031,10 @@
         await loadVisitorsData(background, signal);
       } else if (state.tab === "members") {
         await loadUsersData(background);
+      } else if (state.tab === "security") {
+        await loadSecurityData(background, signal);
+      } else if (state.tab === "audit") {
+        await loadAuditData(background, signal);
       } else if (state.tab === "auth") {
         await loadWsHealthData(background);
       }
@@ -1332,48 +1708,196 @@
     }
 
     function renderSecurityTab() {
+      const pol = state.policyDraft || defaultPolicy();
+      const savedPol = state.policy || defaultPolicy();
+      const secureWebAuthn = Boolean(window.isSecureContext && window.PublicKeyCredential);
+      const disabledAttr = !canPolicyEdit || state.policySaving ? " disabled" : "";
+
+      const policySectionBody = state.policyLoading
+        ? `<div class="pc-empty">正在读取门锁安全策略…</div>`
+        : state.policyError
+          ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.policyError)}</span></div>`
+          : `<div class="lock-gate-list">
+              <div class="lock-gate-row${pol.remote_unlock_enabled ? " is-armed" : ""}">
+                <div class="lock-gate-copy">
+                  <div class="lock-gate-title">
+                    <span>门控 1：全局远程开锁总开关</span>
+                    ${pol.remote_unlock_enabled ? badge("已开启", "amber") : badge("默认关闭", "green")}
+                  </div>
+                  <span class="lock-gate-desc">默认关闭。仅在开启后，经显式授权且完成强身份核验的家庭成员方可在真实访客门铃呼叫窗口期内发起物理开锁。通用设备执行器、自动化规则与定时任务永久硬禁止开锁。</span>
+                </div>
+                <label class="lock-gate-toggle">
+                  <input type="checkbox" data-lock-policy-field="remote_unlock_enabled"${pol.remote_unlock_enabled ? " checked" : ""}${disabledAttr}>
+                  <span>${pol.remote_unlock_enabled ? "已开启" : "已关闭"}</span>
+                </label>
+              </div>
+              <div class="lock-gate-row${pol.hardware_verified ? " is-armed" : ""}">
+                <div class="lock-gate-copy">
+                  <div class="lock-gate-title">
+                    <span>门控 2：门锁协议实机核验状态</span>
+                    ${pol.hardware_verified ? badge("已实机核验", "green") : badge("未核验（拦截）", "amber")}
+                  </div>
+                  <span class="lock-gate-desc">必须完成真实门铃呼叫与物理门锁协议链路实机核验后方可启用；未核验前服务端一律拦截任何远程开锁指令。</span>
+                </div>
+                <label class="lock-gate-toggle">
+                  <input type="checkbox" data-lock-policy-field="hardware_verified"${pol.hardware_verified ? " checked" : ""}${disabledAttr}>
+                  <span>${pol.hardware_verified ? "已核验" : "未核验"}</span>
+                </label>
+              </div>
+              <div class="lock-gate-row">
+                <div class="lock-gate-copy">
+                  <div class="lock-gate-title">
+                    <span>门控 3：原厂 6 位安全密码校验</span>
+                    ${pol.require_vendor_pin ? badge("强制校验", "green") : badge("已跳过", "amber")}
+                  </div>
+                  <span class="lock-gate-desc">推荐保持开启。执行远程开锁时，除生物识别/登录密码强验证外，需一并核验原厂 6 位安全开锁密码。</span>
+                </div>
+                <label class="lock-gate-toggle">
+                  <input type="checkbox" data-lock-policy-field="require_vendor_pin"${pol.require_vendor_pin ? " checked" : ""}${disabledAttr}>
+                  <span>${pol.require_vendor_pin ? "强制要求" : "未强制"}</span>
+                </label>
+              </div>
+            </div>
+            <div class="lock-policy-nums">
+              <label class="pc-field">
+                <span>访客呼叫有效窗口（30–90 秒）</span>
+                <input type="number" min="30" max="90" step="1" value="${esc(String(pol.call_ttl_seconds))}" data-lock-policy-field="call_ttl_seconds"${disabledAttr}>
+              </label>
+              <label class="pc-field">
+                <span>跨次开锁冷却间隔（5–60 秒）</span>
+                <input type="number" min="5" max="60" step="1" value="${esc(String(pol.cooldown_seconds))}" data-lock-policy-field="cooldown_seconds"${disabledAttr}>
+              </label>
+            </div>
+            <div class="pc-toolbar">
+              <span class="pc-muted">${savedPol.updated_at ? `最近更新：${esc(fmtTime(savedPol.updated_at))}${savedPol.updated_by ? ` · ${esc(savedPol.updated_by)}` : ""}` : "默认安全基线（未修改）"}</span>
+              <span class="pc-push"></span>
+              ${canPolicyEdit
+                ? `<button type="button" class="pc-btn primary" data-lock-act="save-policy"${state.policySaving ? " disabled" : ""}>${state.policySaving ? "保存中…" : "保存策略"}</button>`
+                : `<span class="pc-muted">仅同时具备「系统运维」与全局「管理智能门锁」权限可修改策略</span>`}
+            </div>`;
+
+      const grantsBody = !canManage
+        ? `<div class="lock-notice lock-notice-info">
+            <span>仅具备全局「管理智能门锁（lock.manage）」权限的管理员可查看与管理家庭成员远程开锁显式授权列表。</span>
+          </div>`
+        : state.grantsLoading
+          ? `<div class="pc-empty">正在读取家庭成员显式授权列表…</div>`
+          : state.grantsError
+            ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.grantsError)}</span></div>`
+            : state.grants.length
+              ? `<div class="pc-scroll lock-table-wrap">
+                  <table class="pc-table">
+                    <thead>
+                      <tr>
+                        <th>用户名</th>
+                        <th>显示名称</th>
+                        <th>角色</th>
+                        <th>远程开锁显式授权</th>
+                        <th>授权人</th>
+                        <th>授权时间</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${state.grants.map((g) => {
+                        const busy = state.togglingGrantId === g.principal_id;
+                        const btnClass = g.granted ? "pc-btn danger" : "pc-btn primary";
+                        const btnLabel = busy ? "处理中…" : (g.granted ? "撤销权限" : "授予权限");
+                        return `<tr>
+                          <td class="lock-mono">${esc(g.username)}</td>
+                          <td>${esc(g.display_name)}</td>
+                          <td>${esc(roleLabel(g.role))} <span class="pc-muted lock-mono">(${esc(g.role || "—")})</span></td>
+                          <td>${g.granted ? badge("已显式授权", "green") : badge("未授权", "gray")}</td>
+                          <td>${esc(g.granted_by || "—")}</td>
+                          <td>${esc(fmtTime(g.granted_at))}</td>
+                          <td><button type="button" class="${btnClass}" data-lock-toggle-grant="${esc(g.principal_id)}" data-grant-next="${g.granted ? "0" : "1"}" data-grant-label="${esc(g.display_name || g.username)}"${busy ? " disabled" : ""}>${btnLabel}</button></td>
+                        </tr>`;
+                      }).join("")}
+                    </tbody>
+                  </table>
+                </div>`
+              : `<div class="pc-empty">暂无可授权的平台用户记录</div>`;
+
+      const credsBody = state.credentialsLoading
+        ? `<div class="pc-empty">正在读取通行密钥列表…</div>`
+        : state.credentialsError
+          ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.credentialsError)}</span></div>`
+          : state.credentials.length
+            ? `<div class="pc-scroll lock-table-wrap">
+                <table class="pc-table">
+                  <thead>
+                    <tr>
+                      <th>密钥名称</th>
+                      <th>注册时间</th>
+                      <th>最近使用</th>
+                      <th>签名计数</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${state.credentials.map((c) => {
+                      const deleting = state.deletingCredId === c.id;
+                      return `<tr>
+                        <td><strong>${esc(c.label)}</strong></td>
+                        <td>${esc(fmtTime(c.created_at))}</td>
+                        <td>${esc(fmtTime(c.last_used_at))}</td>
+                        <td class="lock-mono">${esc(String(c.sign_count))}</td>
+                        <td><button type="button" class="pc-btn danger" data-lock-delete-cred="${esc(c.id)}" data-cred-label="${esc(c.label)}"${deleting ? " disabled" : ""}>${deleting ? "移除中…" : "移除"}</button></td>
+                      </tr>`;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>`
+            : `<div class="pc-empty">尚未注册通行密钥。注册后可在访客呼叫弹窗中直接使用 Face ID / Touch ID 完成强身份核验。</div>`;
+
       const currentRights = [
         ["lock.view", "查看智能门锁", can("lock.view")],
         ["lock.manage", "管理智能门锁", canManage],
         ["lock.remote_unlock", "远程授权开锁", canRemote],
       ];
 
-      const roleMatrix = [
-        ["超级管理员", "super", "默认拥有", "默认拥有", "允许授予（P5 前硬禁止执行）"],
-        ["家庭管理员", "manager", "默认拥有", "默认拥有", "默认关闭，可按需授予（P5 后生效）"],
-        ["普通家庭成员", "member", "默认拥有", "禁止授予", "默认关闭，可按需授予（P5 后生效）"],
-        ["只读用户", "viewer", "默认关闭，可按需授予", "禁止授予", "禁止授予"],
-        ["访客", "guest", "禁止授予", "禁止授予", "禁止授予"],
-      ];
-
-      const canReadAudit = ctx.permitted?.("audit") === true;
-
       return `
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
-            <h2>当前阶段安全边界（LOCK-P2 / P3 / P4 只读基线）</h2>
-            ${badge("严禁自动开锁", "green")}
-            ${badge("远程开锁已关闭", "amber")}
+            <h2>三重安全门控策略</h2>
+            ${savedPol.remote_unlock_enabled && savedPol.hardware_verified ? badge("门控已就绪", "amber") : badge("远程开锁受限/关闭", "green")}
+            ${badge("自动化开锁永久硬禁止", "green")}
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-act="reload-security">刷新</button>
           </div>
-          <div class="lock-policy-grid">
-            <article class="lock-policy-card">
-              <h3><span>通用执行器与自动化硬禁止开锁</span>${badge("已强制拦截", "green")}</h3>
-              <p>服务端通用设备执行器与策略守卫对所有门锁目标无条件拒绝写控制指令。智能场景、自动化规则、定时任务与工作流严禁配置或触发任何开锁动作；门锁仅可作为只读事件触发源（且历史补发与乱序事件不会触发自动化）。</p>
-            </article>
-            <article class="lock-policy-card">
-              <h3><span>远程授权开锁默认关闭</span>${badge("待 LOCK-P5 启用", "amber")}</h3>
-              <p>当前阶段全链路为严格只读模式，WebSocket 仅发送 Ping 心跳并被动接收事件通知，不向云端发送任何控制帧。远程授权开锁默认关闭，待 LOCK-P5 完成二次验证、强审计与风控门禁后再按需启用。</p>
-            </article>
-            <article class="lock-policy-card">
-              <h3><span>诚实媒体边界与原厂 App 接力</span>${badge("静态抓拍 + 原厂接力", "blue")}</h3>
-              <p>SmartHome 仅在门铃呼叫或徘徊事件发生时，以脱敏方式本地缓存静态抓拍（事件抓拍 / 猫眼关键帧），不伪造实时视频流与双向语音对讲；如需实时查看猫眼画面或远程应答，请打开原厂「优智云家」App。</p>
-            </article>
+          ${policySectionBody}
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>家庭成员显式远程开锁授权</h2>
+            ${badge(`${state.grants.filter((g) => g.granted).length} 人已授权`, state.grants.some((g) => g.granted) ? "amber" : "gray")}
           </div>
+          <div class="lock-notice lock-notice-warn">
+            <span><strong>显式授权红线：</strong>遵循最小权限与防误触红线，即使超级管理员（super）也不会自动获得远程开锁权限，必须在此显式授权。</span>
+          </div>
+          ${grantsBody}
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>我的通行密钥（WebAuthn / Face ID / Touch ID）</h2>
+            ${badge(`${state.credentials.length} 个`, state.credentials.length ? "green" : "gray")}
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn primary" data-lock-act="register-passkey"${!secureWebAuthn || state.registeringPasskey ? " disabled" : ""}>${state.registeringPasskey ? "注册中…" : "注册通行密钥"}</button>
+          </div>
+          ${!secureWebAuthn
+            ? `<div class="lock-notice lock-notice-warn">
+                <span><strong>需要安全上下文（HTTPS）：</strong>当前页面未运行在 HTTPS / 安全上下文或浏览器不支持 WebAuthn（PublicKeyCredential），无法注册或使用 Face ID / Touch ID 通行密钥。请通过 HTTPS 域名访问 SmartHome 后再进行注册。</span>
+              </div>`
+            : `<div class="lock-notice lock-notice-info">
+                <span>通行密钥绑定至当前登录账户，仅在浏览器端调用本机生物识别器（Face ID / Touch ID / Windows Hello）生成硬件签名，SmartHome 不存储任何生物特征。</span>
+              </div>`}
+          ${credsBody}
         </section>
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
             <h2>当前账户门锁权限核验</h2>
-            <span class="pc-muted">实时权限以后端 RBAC 策略为准</span>
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-tab="audit">查看门锁审计日志</button>
           </div>
           <div class="pc-toolbar">
             ${currentRights.map(([code, label, ok]) =>
@@ -1381,43 +1905,100 @@
             ).join("")}
           </div>
         </section>
-        <section class="pc-box pc-stack">
-          <div class="pc-toolbar">
-            <h2>角色权限矩阵说明</h2>
-            <span class="pc-muted">可在「系统管理 → 角色权限」中按需细粒度调整</span>
-          </div>
-          <div class="pc-scroll lock-table-wrap">
-            <table class="pc-table">
-              <thead>
-                <tr>
-                  <th>角色</th>
-                  <th>查看智能门锁（lock.view）</th>
-                  <th>管理智能门锁（lock.manage）</th>
-                  <th>远程授权开锁（lock.remote_unlock）</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${roleMatrix.map(([name, code, v, m, r]) => `<tr>
-                  <td><strong>${esc(name)}</strong> <span class="pc-muted lock-mono">(${esc(code)})</span></td>
-                  <td>${esc(v)}</td>
-                  <td>${esc(m)}</td>
-                  <td>${esc(r)}</td>
-                </tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
-          <p class="pc-muted">说明：账号绑定与登出解绑同时要求具备「系统运维（system.manage）」与全局「管理智能门锁（lock.manage）」权限；家庭成员本地备注、抓拍删除/设置修改与手动同步要求全局「管理智能门锁（lock.manage）」权限。</p>
-        </section>
-        <section class="pc-box pc-stack">
-          <div class="pc-toolbar">
-            <h2>门锁安全审计日志</h2>
-            ${badge("LOCK-P5 独立审计面板预留", "blue")}
-            <span class="pc-push"></span>
-            ${canReadAudit ? `<a class="pc-btn" href="/admin/audit">打开平台操作审计</a>` : ""}
-          </div>
-          <p class="pc-muted">所有门锁相关登录、解绑、成员备注修改、抓拍删除与配置变更均已纳入 SmartHome 统一审计链路；LOCK-P5 启用受控远程开锁后，将在此处承接远程授权开锁专属二次验证与独立审计明细视图。</p>
-        </section>
       `;
+    }
+
+    function renderAuditTab() {
+      const pageNum = Math.floor(state.auditOffset / AUDIT_PAGE_SIZE) + 1;
+
+      let chainBannerHtml = "";
+      if (state.auditChainValid === true) {
+        chainBannerHtml = `<div class="lock-chain-banner is-valid">
+          <span>${badge("哈希链校验通过", "green")} <strong>哈希链校验通过 · 已核验 ${esc(String(state.auditChainChecked))} 条不可篡改记录</strong></span>
+          <span class="pc-muted">SHA-256 顺序链接防篡改审计账本</span>
+        </div>`;
+      } else if (state.auditChainValid === false) {
+        chainBannerHtml = `<div class="lock-chain-banner is-broken" role="alert">
+          <span>${badge("哈希链校验异常", "red")} <strong>哈希链校验异常</strong>${state.auditChainError ? ` · ${esc(state.auditChainError)}` : " · 检测到审计链路不连续或摘要不匹配，请立即核查数据库完整性！"}</span>
+        </div>`;
+      } else if (!state.auditLoading && !state.auditError) {
+        chainBannerHtml = `<div class="lock-chain-banner">
+          <span>${badge("审计链就绪", "gray")} <span>当前已记录 ${esc(String(state.auditTotal))} 条门锁审计日志</span></span>
+        </div>`;
+      }
+
+      const tableBody = state.auditLoading
+        ? `<div class="pc-empty">正在读取门锁安全审计日志…</div>`
+        : state.auditError
+          ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.auditError)}</span></div>`
+          : state.auditItems.length
+            ? `<div class="pc-scroll lock-table-wrap">
+                <table class="pc-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>操作人</th>
+                      <th>动作类型</th>
+                      <th>呼叫 ID</th>
+                      <th>结果状态</th>
+                      <th>失败原因码</th>
+                      <th>来源端 / IP</th>
+                      <th>哈希摘要</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${state.auditItems.map((row) => {
+                      const [outLabel, outTone] = auditOutcomeMeta(row.outcome || row.status);
+                      const actor = row.actor_display_name || row.actor_name || row.actor_username || row.actor || row.actor_id || "系统";
+                      const callId = row.call_id || "";
+                      const reasonCode = row.reason_code || row.error_code || row.reason || "";
+                      const surf = surfaceLabel(row.surface || row.source || "");
+                      const ip = row.client_ip || row.ip || "";
+                      const originText = [surf, ip].filter(Boolean).join(" · ") || "—";
+                      const fullHash = String(row.entry_hash || row.record_hash || row.hash || row.chain_hash || "");
+                      const shortHash = fullHash ? fullHash.slice(0, 12) : "—";
+                      return `<tr>
+                        <td>${esc(fmtTime(row.occurred_at || row.created_at || row.timestamp))}</td>
+                        <td>${esc(actor)}</td>
+                        <td>${esc(auditActionLabel(row.action || row.action_type))}</td>
+                        <td class="lock-mono">${esc(callId || "—")}</td>
+                        <td>${badge(outLabel, outTone)}</td>
+                        <td class="lock-mono">${esc(reasonCode || "—")}</td>
+                        <td>${esc(originText)}</td>
+                        <td class="lock-mono" title="${esc(fullHash)}">${esc(shortHash)}</td>
+                      </tr>`;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+              <div class="pc-pages">
+                <span class="pc-muted">共 ${esc(String(state.auditTotal))} 条 · 第 ${esc(String(pageNum))} 页</span>
+                <button type="button" class="pc-btn" data-lock-audit-page="prev"${state.auditOffset <= 0 ? " disabled" : ""}>上一页</button>
+                <button type="button" class="pc-btn" data-lock-audit-page="next"${!state.auditHasMore ? " disabled" : ""}>下一页</button>
+              </div>`
+            : `<div class="pc-empty">当前筛选条件下暂无门锁审计记录</div>`;
+
+      return `<section class="pc-box pc-stack">
+        <div class="pc-toolbar">
+          <h2>门锁安全审计日志</h2>
+          <span class="pc-muted">北京时间 · 远程开锁、策略变更、显式授权与通行密钥全链路留痕</span>
+        </div>
+        ${chainBannerHtml}
+        <div class="pc-toolbar">
+          <label class="pc-field">
+            <span>结果筛选</span>
+            <select data-lock-audit-filter="outcome" aria-label="按结果筛选审计日志">
+              ${AUDIT_OUTCOME_FILTERS.map(([val, label]) =>
+                `<option value="${esc(val)}"${state.auditOutcomeFilter === val ? " selected" : ""}>${esc(label)}</option>`
+              ).join("")}
+            </select>
+          </label>
+          <span class="pc-push"></span>
+          <button type="button" class="pc-btn" data-lock-act="export-audit"${state.auditItems.length ? "" : " disabled"}>导出 CSV</button>
+          <button type="button" class="pc-btn" data-lock-act="reload-audit">刷新</button>
+        </div>
+        ${tableBody}
+      </section>`;
     }
 
     function render() {
@@ -1438,8 +2019,9 @@
       else if (state.tab === "events") tabContent = renderEventsTab();
       else if (state.tab === "visitors") tabContent = renderVisitorsTab();
       else if (state.tab === "members") tabContent = renderMembersTab();
-      else if (state.tab === "auth") tabContent = renderAuthTab();
-      else tabContent = renderSecurityTab();
+      else if (state.tab === "security") tabContent = renderSecurityTab();
+      else if (state.tab === "audit") tabContent = renderAuditTab();
+      else tabContent = renderAuthTab();
 
       root.innerHTML = `<div class="pc-stack lock-view">
         ${renderTopBar()}
@@ -1528,6 +2110,218 @@
           render();
         }
       }
+    }
+
+    async function handleSavePolicy() {
+      if (!canPolicyEdit || state.policySaving) return;
+      const ttlInput = root.querySelector('[data-lock-policy-field="call_ttl_seconds"]');
+      const cdInput = root.querySelector('[data-lock-policy-field="cooldown_seconds"]');
+      const next = {
+        remote_unlock_enabled: Boolean(state.policyDraft.remote_unlock_enabled),
+        hardware_verified: Boolean(state.policyDraft.hardware_verified),
+        require_vendor_pin: Boolean(state.policyDraft.require_vendor_pin),
+        call_ttl_seconds: Number(ttlInput ? ttlInput.value : state.policyDraft.call_ttl_seconds),
+        cooldown_seconds: Number(cdInput ? cdInput.value : state.policyDraft.cooldown_seconds),
+      };
+      if (!Number.isFinite(next.call_ttl_seconds) || next.call_ttl_seconds < 30 || next.call_ttl_seconds > 90) {
+        toast("访客呼叫有效窗口必须在 30–90 秒之间", true);
+        return;
+      }
+      if (!Number.isFinite(next.cooldown_seconds) || next.cooldown_seconds < 5 || next.cooldown_seconds > 60) {
+        toast("跨次开锁冷却间隔必须在 5–60 秒之间", true);
+        return;
+      }
+      next.call_ttl_seconds = Math.round(next.call_ttl_seconds);
+      next.cooldown_seconds = Math.round(next.cooldown_seconds);
+
+      if (!state.policy.remote_unlock_enabled && next.remote_unlock_enabled) {
+        const ok1 = await confirm(
+          "安全警示：确认开启「全局远程开锁总开关」？\n开启后将涉及物理入户安全——仅经显式授权且完成强身份核验的家庭成员方可在真实门铃呼叫窗口内远程开锁。请确认家庭风控条件已满足。"
+        );
+        if (!ok1 || !ctx.current()) return;
+      }
+      if (!state.policy.hardware_verified && next.hardware_verified) {
+        const ok2 = await confirm(
+          "实机核验确认：确认将「门锁协议实机核验状态」设为已核验？\n此开关严禁在未经真实门铃硬件验证的情况下提前开启，请确认已完成真实设备开锁链路验证。"
+        );
+        if (!ok2 || !ctx.current()) return;
+      }
+
+      state.policySaving = true;
+      render();
+      try {
+        const res = await send("/api/lock/policy", next, "PUT");
+        if (!ctx.current()) return;
+        const saved = normalizePolicy(res || next);
+        state.policy = saved;
+        state.policyDraft = { ...saved };
+        toast("门锁安全策略已保存");
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "保存门锁安全策略失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.policySaving = false;
+          render();
+        }
+      }
+    }
+
+    async function handleToggleGrant(btn) {
+      if (!canManage || state.togglingGrantId) return;
+      const principalId = btn.dataset.lockToggleGrant || "";
+      const nextGranted = btn.dataset.grantNext === "1";
+      const label = btn.dataset.grantLabel || principalId;
+      if (!principalId) return;
+      const msg = nextGranted
+        ? `确认向「${label}」显式授予门锁远程开锁权限？该成员需在三重门控满足、真实呼叫窗口内且通过强验证后方可执行开锁。`
+        : `确认立即撤销「${label}」的门锁远程开锁权限？撤销后立即生效。`;
+      const ok = await confirm(msg);
+      if (!ok || !ctx.current()) return;
+
+      state.togglingGrantId = principalId;
+      render();
+      try {
+        await send(`/api/lock/grants/${encodeURIComponent(principalId)}`, { granted: nextGranted }, "PUT");
+        if (!ctx.current()) return;
+        toast(nextGranted ? `已向 ${label} 授予远程开锁权限` : `已撤销 ${label} 的远程开锁权限`);
+        await loadSecurityData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "更新显式授权失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.togglingGrantId = "";
+          render();
+        }
+      }
+    }
+
+    function openRegisterPasskeyPanel() {
+      if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials?.create) {
+        toast("当前页面非 HTTPS 安全上下文或浏览器不支持 WebAuthn，无法注册通行密钥", true);
+        return;
+      }
+      const box = panel(
+        "注册通行密钥",
+        `<form class="lock-passkey-form" data-lock-passkey-form autocomplete="off">
+          <p class="pc-muted">请为此设备的通行密钥填写易识别的名称，随后浏览器将唤起本机 Face ID / Touch ID / Windows Hello 完成安全密钥生成。</p>
+          <label class="pc-field">
+            <span>密钥名称</span>
+            <input type="text" name="label" maxlength="48" required placeholder="例如：MacBook Touch ID 或 iPhone Face ID">
+          </label>
+          <div class="lock-drawer-actions">
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-passkey-cancel>取消</button>
+            <button type="submit" class="pc-btn primary">开始注册</button>
+          </div>
+        </form>`
+      );
+
+      on(box, "click", (ev) => {
+        if (ev.target.closest("[data-lock-passkey-cancel]")) close();
+      });
+
+      on(box, "submit", async (ev) => {
+        const form = ev.target.closest("[data-lock-passkey-form]");
+        if (!form || state.registeringPasskey) return;
+        ev.preventDefault();
+        const label = (form.querySelector('input[name="label"]')?.value || "").trim() || "我的通行密钥";
+        const submitBtn = form.querySelector('[type="submit"]');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "等待生物识别…";
+        }
+        state.registeringPasskey = true;
+        try {
+          const beginRes = await send("/api/lock/webauthn/register/begin", { label }, "POST");
+          if (!ctx.current()) return;
+          const publicKey = prepareWebAuthnCreationOptions(beginRes);
+          const cred = await navigator.credentials.create({ publicKey });
+          if (!cred) throw new Error("未获取到通行密钥凭据");
+          const serialized = serializeWebAuthnAttestation(cred);
+          const completeBody = {
+            label,
+            credential: serialized,
+            ...serialized,
+            ...(beginRes?.challenge_id ? { challenge_id: beginRes.challenge_id } : {}),
+            ...(beginRes?.state ? { state: beginRes.state } : {}),
+          };
+          await send("/api/lock/webauthn/register/complete", completeBody, "POST");
+          if (!ctx.current()) return;
+          close();
+          toast("通行密钥注册成功");
+          await loadSecurityData(false);
+          render();
+        } catch (err) {
+          if (!ctx.current()) return;
+          const msg = err?.name === "NotAllowedError"
+            ? "已取消通行密钥注册或验证超时"
+            : (err?.message || "通行密钥注册失败");
+          toast(msg, true);
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "开始注册";
+          }
+        } finally {
+          state.registeringPasskey = false;
+        }
+      });
+    }
+
+    async function handleDeleteCredential(btn) {
+      const credId = btn.dataset.lockDeleteCred || "";
+      const label = btn.dataset.credLabel || "该通行密钥";
+      if (!credId || state.deletingCredId) return;
+      const ok = await confirm(`确认移除通行密钥「${label}」？移除后该设备将无法用于生物识别开锁核验。`);
+      if (!ok || !ctx.current()) return;
+      state.deletingCredId = credId;
+      render();
+      try {
+        await send(`/api/lock/webauthn/credentials/${encodeURIComponent(credId)}`, null, "DELETE");
+        if (!ctx.current()) return;
+        toast("通行密钥已移除");
+        await loadSecurityData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "移除通行密钥失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.deletingCredId = "";
+          render();
+        }
+      }
+    }
+
+    function handleExportAuditCsv() {
+      if (!state.auditItems.length) return;
+      const headers = ["时间", "操作人", "动作类型", "呼叫ID", "结果状态", "失败原因码", "来源端", "IP", "哈希摘要"];
+      const lines = [headers.map(csvCell).join(",")];
+      for (const row of state.auditItems) {
+        const [outLabel] = auditOutcomeMeta(row.outcome || row.status);
+        const actor = row.actor_display_name || row.actor_name || row.actor_username || row.actor || row.actor_id || "系统";
+        const fullHash = String(row.entry_hash || row.record_hash || row.hash || row.chain_hash || "");
+        lines.push([
+          fmtTime(row.occurred_at || row.created_at || row.timestamp),
+          actor,
+          auditActionLabel(row.action || row.action_type),
+          row.call_id || "",
+          outLabel,
+          row.reason_code || row.error_code || row.reason || "",
+          surfaceLabel(row.surface || row.source || ""),
+          row.client_ip || row.ip || "",
+          fullHash,
+        ].map(csvCell).join(","));
+      }
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const today = fmtTime(Date.now()).slice(0, 10);
+      a.href = url;
+      a.download = `lock-audit-${today}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      ctx.logExport?.("lock_audit")?.catch?.(() => {});
+      toast("已导出当前页门锁审计 CSV");
     }
 
     async function handleLogout() {
@@ -1655,6 +2449,18 @@
         } else if (act === "reload-visitors") {
           await loadVisitorsData(false);
           render();
+        } else if (act === "save-policy") {
+          await handleSavePolicy();
+        } else if (act === "reload-security") {
+          await loadSecurityData(false);
+          render();
+        } else if (act === "register-passkey") {
+          openRegisterPasskeyPanel();
+        } else if (act === "reload-audit") {
+          await loadAuditData(false);
+          render();
+        } else if (act === "export-audit") {
+          handleExportAuditCsv();
         } else if (act === "logout") {
           await handleLogout();
         } else if (act === "reset-events") {
@@ -1683,6 +2489,28 @@
         else if (dir === "next" && state.eventsHasMore) state.eventsOffset += PAGE_SIZE;
         await loadEventsData(false);
         render();
+        return;
+      }
+
+      const auditPageBtn = ev.target.closest("[data-lock-audit-page]");
+      if (auditPageBtn && !auditPageBtn.disabled) {
+        const dir = auditPageBtn.dataset.lockAuditPage;
+        if (dir === "prev") state.auditOffset = Math.max(0, state.auditOffset - AUDIT_PAGE_SIZE);
+        else if (dir === "next" && state.auditHasMore) state.auditOffset += AUDIT_PAGE_SIZE;
+        await loadAuditData(false);
+        render();
+        return;
+      }
+
+      const grantBtn = ev.target.closest("[data-lock-toggle-grant]");
+      if (grantBtn && !grantBtn.disabled) {
+        await handleToggleGrant(grantBtn);
+        return;
+      }
+
+      const delCredBtn = ev.target.closest("[data-lock-delete-cred]");
+      if (delCredBtn && !delCredBtn.disabled) {
+        await handleDeleteCredential(delCredBtn);
         return;
       }
 
@@ -1722,6 +2550,23 @@
       if (target.matches('[data-lock-media-setting="retention"]')) {
         const days = Number(target.value);
         if (RETENTION_OPTIONS.includes(days)) state.mediaSettings.retention = days;
+        return;
+      }
+      if (target.matches("[data-lock-policy-field]")) {
+        const field = target.dataset.lockPolicyField;
+        if (field === "remote_unlock_enabled" || field === "hardware_verified" || field === "require_vendor_pin") {
+          state.policyDraft[field] = Boolean(target.checked);
+          render();
+        } else if (field === "call_ttl_seconds" || field === "cooldown_seconds") {
+          state.policyDraft[field] = Number(target.value);
+        }
+        return;
+      }
+      if (target.matches('[data-lock-audit-filter="outcome"]')) {
+        state.auditOutcomeFilter = target.value;
+        state.auditOffset = 0;
+        await loadAuditData(false);
+        render();
       }
     });
 
@@ -1757,7 +2602,7 @@
       seconds: 60,
       run: async ({ initial, events, manual, signal }) => {
         if (initial && !events.length && !manual) return;
-        if (isEditingInput() || state.syncing || state.authBusy || state.savingUserKey || state.mediaSettingsSaving) return;
+        if (isEditingInput() || state.syncing || state.authBusy || state.savingUserKey || state.mediaSettingsSaving || state.policySaving || state.registeringPasskey) return;
         if (state.tab === "auth" || state.tab === "members" || state.tab === "security") return;
         await reloadAll(true, signal);
       },

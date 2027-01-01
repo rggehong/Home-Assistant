@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -19,7 +20,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.domain.events import DomainEvent, event_bus
-from app.smart_lock.client import KiwiotReadOnlyClient
+from app.smart_lock.client import KiwiotReadOnlyClient, build_unlock_ctrl_payload
 from app.smart_lock.media import (
     ALLOWED_RETENTION_DAYS,
     LockMediaManager,
@@ -48,6 +49,7 @@ from app.smart_lock.models import (
     utc_now,
 )
 from app.smart_lock.store import SmartLockStore
+from app.smart_lock.unlock_security import UnlockSecurityManager, extract_principal_identity
 from app.smart_lock.ws_client import KiwiotWebSocketClient
 
 logger = get_logger("smart_lock.service")
@@ -177,6 +179,7 @@ class SmartLockService:
     DOORBELL_CALL_TTL_SEC = 60.0
     LIVE_DOORBELL_MEDIA_TIMEOUT_SEC = 4.0
     LIVE_EVENT_MEDIA_TIMEOUT_SEC = 6.0
+    UNLOCK_CONFIRM_TIMEOUT_SEC = 12.0
 
     def __init__(
         self,
@@ -190,6 +193,7 @@ class SmartLockService:
         self._explicit_data_dir = data_dir
         self._store: SmartLockStore | None = store
         self._media_manager: LockMediaManager | None = media_manager
+        self._unlock_security_instance: UnlockSecurityManager | None = None
         self._vault_instance: _LockAuthVault | None = _LockAuthVault(data_dir) if data_dir is not None else None
         self.client = client or KiwiotReadOnlyClient()
         self.bus = bus if bus is not None else event_bus
@@ -205,6 +209,7 @@ class SmartLockService:
         self._latest_live_dt: dict[str, datetime] = {}
         self._latest_backfill_dt: dict[tuple[str, str], datetime] = {}
         self._startup_task: asyncio.Task[None] | None = None
+        self._confirm_tasks: dict[str, asyncio.Task[None]] = {}
 
         self.ws_client = KiwiotWebSocketClient(
             token_provider=self.ensure_access_token,
@@ -231,6 +236,12 @@ class SmartLockService:
                 media_dir=self.store.db_path.parent / "lock_media",
             )
         return self._media_manager
+
+    @property
+    def unlock_security(self) -> UnlockSecurityManager:
+        if self._unlock_security_instance is None:
+            self._unlock_security_instance = UnlockSecurityManager(self.store)
+        return self._unlock_security_instance
 
     @property
     def _vault(self) -> _LockAuthVault:
@@ -267,7 +278,16 @@ class SmartLockService:
             logger.debug("realtime ws emit skipped: %s", type(exc).__name__)
 
     async def start(self) -> None:
-        """Start background sync + persistent WS listener if credentials exist in Fernet vault."""
+        """Invalidate pre-restart calls, then start background sync + persistent WS listener."""
+        invalidated = self.store.boot_invalidate_calls(iso_utc())
+        if invalidated > 0:
+            self.unlock_security.record_audit(
+                actor_id="system",
+                actor_name="system",
+                action="boot_invalidate_calls",
+                outcome="ok",
+                detail={"invalidated_count": invalidated},
+            )
         if not self.is_authorized():
             logger.debug("smart_lock not configured; skipping startup")
             return
@@ -285,6 +305,12 @@ class SmartLockService:
             logger.warning("smart_lock startup sync deferred: %s", type(exc).__name__)
 
     async def stop(self) -> None:
+        for _cid, ctask in list(self._confirm_tasks.items()):
+            if not ctask.done():
+                ctask.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ctask
+        self._confirm_tasks.clear()
         if self._startup_task is not None and not self._startup_task.done():
             self._startup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -540,6 +566,19 @@ class SmartLockService:
                 if not token:
                     raise
                 groups = await self.client.list_groups(sess, token, secrets=secrets_tuple)
+
+            # Best-effort cache of KiwiOT master uid in encrypted vault (used by P5 unlock framing)
+            if hasattr(self.client, "get_user_profile"):
+                try:
+                    profile = await self.client.get_user_profile(sess, token, secrets=secrets_tuple)
+                    uid_val = str((profile or {}).get("uid") or "").strip()
+                    if uid_val:
+                        saved = self._vault.load()
+                        if saved is not None and saved.get("master_uid") != uid_val:
+                            saved["master_uid"] = uid_val
+                            self._vault.save(saved)
+                except Exception as exc:
+                    logger.debug("smart_lock profile uid lookup skipped: %s", type(exc).__name__)
 
             for group in groups:
                 gid = str(group.get("gid") or "").strip()
@@ -823,24 +862,32 @@ class SmartLockService:
                     raw_event=raw_event,
                     extra_secrets=extra_secrets,
                 )
-            elif self._is_visitor_media_event(ev):
-                desc = _extract_raw_media_descriptor(raw_event)
-                if desc["image_uri"] or desc["media_uri"] or desc["stream_id"]:
-                    try:
-                        media_item = await asyncio.wait_for(
-                            self._ingest_event_media(
-                                device_id=device_id,
-                                vendor_did=vendor_did,
-                                event_id=event_id_str,
-                                ev=ev,
-                                raw_event=raw_event,
-                                timeout_s=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC,
-                                secrets_tuple=extra_secrets,
-                            ),
-                            timeout=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC + 1.0,
-                        )
-                    except Exception as exc:
-                        logger.debug("live event media ingest skipped: %s", type(exc).__name__)
+            else:
+                # Confirm an in-flight accepted remote unlock ONLY on genuine UNLOCKED event
+                # (NEVER confuse CRITICAL REMOTE_UNLOCK doorbell prompt with physical actuation!)
+                if ev.normalized_type == "lock_unlocked" and not (
+                    ev.vendor_event_name == "REMOTE_UNLOCK" and ev.vendor_level == "CRITICAL"
+                ):
+                    self._confirm_accepted_call_from_event(device_id, ev)
+
+                if self._is_visitor_media_event(ev):
+                    desc = _extract_raw_media_descriptor(raw_event)
+                    if desc["image_uri"] or desc["media_uri"] or desc["stream_id"]:
+                        try:
+                            media_item = await asyncio.wait_for(
+                                self._ingest_event_media(
+                                    device_id=device_id,
+                                    vendor_did=vendor_did,
+                                    event_id=event_id_str,
+                                    ev=ev,
+                                    raw_event=raw_event,
+                                    timeout_s=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC,
+                                    secrets_tuple=extra_secrets,
+                                ),
+                                timeout=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC + 1.0,
+                            )
+                        except Exception as exc:
+                            logger.debug("live event media ingest skipped: %s", type(exc).__name__)
 
             await self._publish_live_event(ev, dev_row, media_item=media_item, call_info=call_info)
             published = True
@@ -868,12 +915,15 @@ class SmartLockService:
         raw_event: dict[str, Any],
         extra_secrets: tuple[str, ...] = (),
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        """Create a 60s doorbell call session, fetch snapshot with short timeout, and emit realtime call."""
+        """Create a bounded doorbell call session with single-use nonce & live WS epoch, fetch snapshot, emit call."""
         now_dt = utc_now()
+        policy = self.store.get_unlock_policy()
+        ttl_sec = max(30, min(90, int(policy.get("call_ttl_seconds") or self.DOORBELL_CALL_TTL_SEC)))
         triggered_iso = iso_utc(now_dt)
-        expires_iso = iso_utc(now_dt + timedelta(seconds=self.DOORBELL_CALL_TTL_SEC))
+        expires_iso = iso_utc(now_dt + timedelta(seconds=ttl_sec))
         call_id = secrets.token_hex(12)
-        ws_epoch = str(getattr(self.ws_client, "connect_count", 0))
+        unlock_nonce = secrets.token_urlsafe(32)
+        ws_epoch = self.ws_client.ws_epoch_id or ""
 
         self.store.expire_stale_calls(triggered_iso)
         call_row = self.store.create_doorbell_call(
@@ -887,6 +937,16 @@ class SmartLockService:
             media_id=None,
             snapshot_captured_at=None,
             ws_epoch_id=ws_epoch,
+            unlock_nonce=unlock_nonce,
+        )
+        self.unlock_security.record_audit(
+            actor_id="system",
+            actor_name="doorbell",
+            action="doorbell_ring",
+            device_id=device_id,
+            call_id=call_id,
+            outcome="ok",
+            detail={"ttl_seconds": ttl_sec, "ws_bound": bool(ws_epoch)},
         )
 
         media_item: dict[str, Any] | None = None
@@ -1140,14 +1200,27 @@ class SmartLockService:
             "purged_count": purged,
         }
 
-    # --- LOCK-P4: Doorbell Call Public API ---
+    # --- LOCK-P4 / P5: Doorbell Call & Remote Unlock Public API ---
 
-    @staticmethod
-    def _format_call(row: dict[str, Any], *, now_dt: datetime | None = None) -> dict[str, Any]:
+    def _format_call(
+        self,
+        row: dict[str, Any],
+        *,
+        now_dt: datetime | None = None,
+        principal_id: str | None = None,
+        eligibility: tuple[bool, str, str] | None = None,
+    ) -> dict[str, Any]:
         ref_dt = now_dt or utc_now()
         exp_dt = parse_iso_dt(row.get("expires_at"))
         remaining = max(0, int((exp_dt - ref_dt).total_seconds())) if exp_dt is not None else 0
         mid = row.get("media_id")
+        policy = self.store.get_unlock_policy()
+        allowed, code, reason = (
+            eligibility
+            if eligibility is not None
+            else self.unlock_security.evaluate_unlock_eligibility(principal_id, row, now_dt=ref_dt)
+        )
+        stepup_methods = self.unlock_security.available_stepup_methods(principal_id)
         return {
             "call_id": row["call_id"],
             "device_id": row["device_id"],
@@ -1156,15 +1229,24 @@ class SmartLockService:
             "state": row["state"],
             "triggered_at": row["triggered_at"],
             "expires_at": row["expires_at"],
-            "remaining_seconds": remaining if row["state"] == "ringing" else 0,
+            "remaining_seconds": remaining if row["state"] in ("ringing", "confirming") else 0,
             "resolved_at": row.get("resolved_at"),
             "resolution": row.get("resolution"),
             "handled_by": row.get("handled_by"),
+            "unlock_attempt_by": row.get("unlock_attempt_by"),
+            "unlock_failure_code": row.get("unlock_failure_code"),
+            "accepted_at": row.get("accepted_at"),
+            "confirmed_at": row.get("confirmed_at"),
             "media_id": mid,
             "snapshot_url": f"/api/lock/media/{mid}" if mid else None,
             "snapshot_captured_at": row.get("snapshot_captured_at"),
-            "remote_unlock_allowed": False,
-            "remote_unlock_reason": _P4_REMOTE_UNLOCK_REASON,
+            "remote_unlock_allowed": bool(allowed),
+            "remote_unlock_code": code,
+            "remote_unlock_reason": reason,
+            # SECURITY: unlock_nonce is ONLY exposed when the principal passes all policy gates!
+            "unlock_nonce": row.get("unlock_nonce") if allowed else None,
+            "requires_vendor_pin": bool(policy["require_vendor_pin"]),
+            "stepup_methods": stepup_methods,
         }
 
     def _emit_call_resolved(self, call_row: dict[str, Any], *, resolution: str, handled_by: str = "") -> None:
@@ -1182,26 +1264,100 @@ class SmartLockService:
         except Exception as exc:
             logger.debug("realtime call_resolved emit skipped: %s", type(exc).__name__)
 
-    def get_active_call(self) -> dict[str, Any]:
+    def _confirm_accepted_call_from_event(self, device_id: str, ev: NormalizedLockEvent) -> None:
+        accepted = self.store.get_accepted_call_for_device(device_id)
+        if accepted is None:
+            return
+        call_id = accepted["call_id"]
+        now_iso = iso_utc()
+        updated, changed = self.store.mark_call_confirmed(call_id, now_iso=now_iso)
+        if not changed or updated is None:
+            return
+        watcher = self._confirm_tasks.pop(call_id, None)
+        if watcher is not None and not watcher.done():
+            watcher.cancel()
+        actor_name = str(updated.get("unlock_attempt_by") or updated.get("handled_by") or "")
+        self.unlock_security.record_audit(
+            actor_id="system",
+            actor_name=actor_name or "lock_event",
+            action="unlock_confirmed",
+            device_id=device_id,
+            call_id=call_id,
+            outcome="confirmed",
+            detail={"vendor_event": ev.vendor_event_name, "auth_method": ev.auth_method},
+        )
+        self._emit_call_resolved(updated, resolution="unlocked_confirmed", handled_by=actor_name)
+
+    def _start_unlock_confirmation_watcher(self, call_id: str, *, timeout_s: float | None = None) -> None:
+        wait_sec = float(timeout_s if timeout_s is not None else self.UNLOCK_CONFIRM_TIMEOUT_SEC)
+
+        async def _watch() -> None:
+            try:
+                await asyncio.sleep(max(0.5, wait_sec))
+                updated, changed = self.store.mark_call_unconfirmed(
+                    call_id,
+                    failure_code="CONFIRMATION_TIMEOUT",
+                    now_iso=iso_utc(),
+                )
+                if changed and updated is not None:
+                    actor_name = str(updated.get("unlock_attempt_by") or updated.get("handled_by") or "")
+                    self.unlock_security.record_audit(
+                        actor_id="system",
+                        actor_name=actor_name or "system",
+                        action="unlock_unconfirmed",
+                        device_id=updated.get("device_id"),
+                        call_id=call_id,
+                        outcome="unconfirmed",
+                        failure_code="CONFIRMATION_TIMEOUT",
+                    )
+                    self._emit_call_resolved(updated, resolution="unconfirmed", handled_by=actor_name)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("unlock confirmation watcher error: %s", type(exc).__name__)
+            finally:
+                self._confirm_tasks.pop(call_id, None)
+
+        old = self._confirm_tasks.pop(call_id, None)
+        if old is not None and not old.done():
+            old.cancel()
+        self._confirm_tasks[call_id] = asyncio.create_task(_watch(), name=f"smart-lock-confirm-{call_id[:8]}")
+
+    def get_active_call(self, principal_id: str | None = None) -> dict[str, Any]:
         now_dt = utc_now()
         now_iso = iso_utc(now_dt)
         expired_calls = self.store.expire_stale_calls(now_iso)
         for expired in expired_calls:
             self._emit_call_resolved(expired, resolution="expired", handled_by="")
 
+        policy = self.store.get_unlock_policy()
+        stepup_methods = self.unlock_security.available_stepup_methods(principal_id)
         active = self.store.get_active_call(now_iso)
+        allowed, code, reason = self.unlock_security.evaluate_unlock_eligibility(principal_id, active, now_dt=now_dt)
         if active is None:
             return {
                 "active": False,
                 "call": None,
                 "remote_unlock_allowed": False,
-                "remote_unlock_reason": _P4_REMOTE_UNLOCK_REASON,
+                "remote_unlock_code": code,
+                "remote_unlock_reason": reason,
+                "requires_vendor_pin": bool(policy["require_vendor_pin"]),
+                "stepup_methods": stepup_methods,
             }
+        formatted = self._format_call(
+            active,
+            now_dt=now_dt,
+            principal_id=principal_id,
+            eligibility=(allowed, code, reason),
+        )
         return {
             "active": True,
-            "call": self._format_call(active, now_dt=now_dt),
-            "remote_unlock_allowed": False,
-            "remote_unlock_reason": _P4_REMOTE_UNLOCK_REASON,
+            "call": formatted,
+            "remote_unlock_allowed": bool(allowed),
+            "remote_unlock_code": code,
+            "remote_unlock_reason": reason,
+            "requires_vendor_pin": bool(policy["require_vendor_pin"]),
+            "stepup_methods": stepup_methods,
         }
 
     def dismiss_call(self, call_id: str, actor_name: str = "") -> dict[str, Any]:
@@ -1220,6 +1376,542 @@ class SmartLockService:
             "ok": True,
             "changed": changed,
             "call": self._format_call(call_row, now_dt=now_dt),
+        }
+
+    # --- LOCK-P5: Policy, Grants, WebAuthn, Step-Up, Remote Unlock Execution & Audit ---
+
+    def get_policy(self, principal_id: str | None = None) -> dict[str, Any]:
+        policy = self.store.get_unlock_policy()
+        grant = self.store.get_unlock_grant(principal_id) if principal_id else None
+        return {
+            "ok": True,
+            "policy": policy,
+            "principal_granted": bool(grant and grant["granted"]),
+            "stepup_methods": self.unlock_security.available_stepup_methods(principal_id),
+        }
+
+    def update_policy(
+        self,
+        principal: dict[str, Any],
+        *,
+        remote_unlock_enabled: bool | None = None,
+        hardware_verified: bool | None = None,
+        call_ttl_seconds: int | None = None,
+        cooldown_seconds: int | None = None,
+        require_vendor_pin: bool | None = None,
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        if call_ttl_seconds is not None and not (30 <= int(call_ttl_seconds) <= 90):
+            raise ValueError("call_ttl_seconds 必须在 30 到 90 秒之间")
+        if cooldown_seconds is not None and not (0 <= int(cooldown_seconds) <= 300):
+            raise ValueError("cooldown_seconds 必须在 0 到 300 秒之间")
+
+        before = self.store.get_unlock_policy()
+        updated = self.store.update_unlock_policy(
+            remote_unlock_enabled=remote_unlock_enabled,
+            hardware_verified=hardware_verified,
+            call_ttl_seconds=call_ttl_seconds,
+            cooldown_seconds=cooldown_seconds,
+            require_vendor_pin=require_vendor_pin,
+            updated_by=actor_name or pid,
+        )
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="policy_updated",
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={
+                "before_enabled": before["remote_unlock_enabled"],
+                "after_enabled": updated["remote_unlock_enabled"],
+                "before_hw": before["hardware_verified"],
+                "after_hw": updated["hardware_verified"],
+                "call_ttl_seconds": updated["call_ttl_seconds"],
+                "cooldown_seconds": updated["cooldown_seconds"],
+                "require_vendor_pin": updated["require_vendor_pin"],
+            },
+        )
+        return {"ok": True, "policy": updated}
+
+    def list_grants(self) -> list[dict[str, Any]]:
+        return self.store.list_unlock_grants()
+
+    def set_grant(
+        self,
+        principal: dict[str, Any],
+        *,
+        target_principal_id: str,
+        granted: bool,
+        note: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        clean_target = str(target_principal_id or "").strip()
+        if not clean_target:
+            raise ValueError("target_principal_id 不能为空")
+        row = self.store.set_unlock_grant(
+            principal_id=clean_target,
+            granted=bool(granted),
+            granted_by=actor_name or pid,
+            note=note,
+        )
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="grant_updated",
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"target_principal_id": clean_target, "granted": bool(granted)},
+        )
+        return {"ok": True, "grant": row}
+
+    def list_webauthn_credentials(self, principal_id: str) -> list[dict[str, Any]]:
+        return self.unlock_security.list_webauthn_credentials(principal_id)
+
+    def begin_webauthn_register(
+        self,
+        principal: dict[str, Any],
+        *,
+        rp_id: str,
+        origin: str,
+        label: str = "",
+    ) -> dict[str, Any]:
+        return self.unlock_security.begin_webauthn_register(
+            principal,
+            rp_id=rp_id,
+            origin=origin,
+            label=label,
+        )
+
+    def complete_webauthn_register(
+        self,
+        principal: dict[str, Any],
+        *,
+        challenge_id: str,
+        client_data_json: str,
+        attestation_object: str,
+        label: str = "",
+        origin: str = "",
+        rp_id: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        return self.unlock_security.complete_webauthn_register(
+            principal,
+            challenge_id=challenge_id,
+            client_data_json=client_data_json,
+            attestation_object=attestation_object,
+            label=label,
+            origin=origin,
+            rp_id=rp_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+
+    def delete_webauthn_credential(
+        self,
+        principal: dict[str, Any],
+        credential_id: str,
+        *,
+        surface: str = "",
+        client_ip: str = "",
+    ) -> bool:
+        return self.unlock_security.delete_webauthn_credential(
+            principal,
+            credential_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+
+    def begin_stepup(
+        self,
+        principal: dict[str, Any],
+        *,
+        call_id: str,
+        method: str,
+        origin: str = "",
+        rp_id: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        return self.unlock_security.begin_stepup(
+            principal,
+            call_id=call_id,
+            method=method,
+            origin=origin,
+            rp_id=rp_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+
+    def verify_stepup(
+        self,
+        principal: dict[str, Any],
+        *,
+        call_id: str,
+        method: str,
+        challenge_id: str = "",
+        password: str | None = None,
+        credential: dict[str, Any] | None = None,
+        origin: str = "",
+        rp_id: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        return self.unlock_security.verify_stepup(
+            principal,
+            call_id=call_id,
+            method=method,
+            challenge_id=challenge_id,
+            password=password,
+            credential=credential,
+            origin=origin,
+            rp_id=rp_id,
+            surface=surface,
+            client_ip=client_ip,
+        )
+
+    def list_audit_log(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        action: str | None = None,
+        call_id: str | None = None,
+        device_id: str | None = None,
+        verify_chain: bool = False,
+    ) -> dict[str, Any]:
+        items, total = self.store.list_audit_log(
+            limit=limit,
+            offset=offset,
+            action=action,
+            call_id=call_id,
+            device_id=device_id,
+        )
+        out: dict[str, Any] = {
+            "ok": True,
+            "items": items,
+            "total": total,
+            "limit": max(1, min(200, int(limit))),
+            "offset": max(0, int(offset)),
+        }
+        if verify_chain:
+            valid, checked = self.store.verify_audit_chain()
+            out["chain_valid"] = valid
+            out["chain_checked"] = checked
+        return out
+
+    async def _resolve_master_uid(self, saved_vault: dict[str, Any] | None, access_token: str) -> str:
+        uid = str((saved_vault or {}).get("master_uid") or "").strip()
+        if uid:
+            return uid
+        if not access_token or not hasattr(self.client, "get_user_profile"):
+            return ""
+        sess = self.client._new_session()
+        try:
+            profile = await self.client.get_user_profile(sess, access_token, secrets=self._vault_secrets(saved_vault))
+            uid = str((profile or {}).get("uid") or "").strip()
+            if uid and saved_vault is not None:
+                saved_vault["master_uid"] = uid
+                self._vault.save(saved_vault)
+            return uid
+        finally:
+            await sess.close()
+
+    async def execute_remote_unlock(
+        self,
+        *,
+        call_id: str,
+        principal: dict[str, Any],
+        stepup_token: str,
+        unlock_nonce: str,
+        vendor_pin: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        """Execute a strictly-authorized, single-use, zero-retry remote unlock for an active doorbell call."""
+        pid, actor_name, _ = extract_principal_identity(principal)
+        if not pid:
+            raise SmartLockAuthError("缺少有效登录身份")
+
+        now_dt = utc_now()
+        now_iso = iso_utc(now_dt)
+        expired_calls = self.store.expire_stale_calls(now_iso)
+        for expired in expired_calls:
+            self._emit_call_resolved(expired, resolution="expired", handled_by="")
+
+        call = self.store.get_doorbell_call(call_id)
+        if call is None:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                call_id=call_id,
+                outcome="denied",
+                failure_code="CALL_NOT_FOUND",
+                surface=surface,
+                client_ip=client_ip,
+            )
+            raise SmartLockNotFoundError("门铃呼叫会话不存在", code="CALL_NOT_FOUND")
+
+        device_id = call["device_id"]
+        # 1) Triple-gate policy + call state + cooldown
+        allowed, code, reason = self.unlock_security.evaluate_unlock_eligibility(pid, call, now_dt=now_dt)
+        if not allowed:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="denied",
+                failure_code=code.upper(),
+                surface=surface,
+                client_ip=client_ip,
+            )
+            status = 403 if code in ("policy_disabled", "hardware_unverified", "grant_required") else (
+                429 if code == "cooldown_active" else 409
+            )
+            raise SmartLockError(reason, code=code.upper(), status_code=status)
+
+        policy = self.store.get_unlock_policy()
+        clean_pin = str(vendor_pin or "").strip()
+        if policy["require_vendor_pin"] and not clean_pin:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="denied",
+                failure_code="VENDOR_PIN_REQUIRED",
+                surface=surface,
+                client_ip=client_ip,
+            )
+            raise SmartLockError("请输入门锁远程开锁密码", code="VENDOR_PIN_REQUIRED", status_code=400)
+
+        # 2) Verify WS live & exact ws_epoch_id match (ZERO post-reconnect replay)
+        call_ws_epoch = str(call.get("ws_epoch_id") or "")
+        live_ws_epoch = self.ws_client.ws_epoch_id
+        if not self.ws_client.connected or not live_ws_epoch:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="denied",
+                failure_code="WS_NOT_CONNECTED",
+                surface=surface,
+                client_ip=client_ip,
+            )
+            raise SmartLockError("门锁实时通道未连接，无法执行远程开锁", code="WS_NOT_CONNECTED", status_code=503)
+        if call_ws_epoch and live_ws_epoch != call_ws_epoch:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="denied",
+                failure_code="WS_EPOCH_CHANGED",
+                surface=surface,
+                client_ip=client_ip,
+            )
+            raise SmartLockError(
+                "门锁实时通道已发生重连，原门铃会话已失效，禁止重放开锁",
+                code="WS_EPOCH_CHANGED",
+                status_code=409,
+            )
+
+        # 3) Atomically consume single-use stepup_token (bound to principal_id + call_id)
+        tok_ok, tok_code, stepup_method = self.unlock_security.consume_stepup_token(
+            stepup_token,
+            pid,
+            call_id,
+            now_iso=now_iso,
+        )
+        if not tok_ok:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="denied",
+                failure_code=tok_code.upper(),
+                surface=surface,
+                client_ip=client_ip,
+            )
+            raise SmartLockAuthError("二次验证令牌无效、已使用或已过期，请重新验证", code=tok_code.upper())
+
+        # 4) Atomically claim call via BEGIN IMMEDIATE SQLite CAS & burn single-use unlock_nonce
+        claimed, claim_code, claimed_row = self.store.claim_call_for_unlock(
+            call_id=call_id,
+            expected_nonce=unlock_nonce,
+            actor_id=pid,
+            actor_name=actor_name,
+            now_iso=now_iso,
+        )
+        if not claimed or claimed_row is None:
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_denied",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="denied",
+                failure_code=claim_code.upper(),
+                surface=surface,
+                client_ip=client_ip,
+            )
+            msg = {
+                "handled_by_other": "该门铃呼叫已由其他家庭成员处理",
+                "expired": "门铃呼叫窗口已超时，请等待访客重新按门铃",
+                "nonce_invalid": "开锁一次性凭证无效或已被消费",
+            }.get(claim_code, "门铃呼叫状态已变更，无法执行远程开锁")
+            raise SmartLockError(msg, code=claim_code.upper(), status_code=409)
+
+        # Notify sibling family clients immediately that call has been claimed
+        try:
+            from app.realtime import emit
+
+            emit(
+                "lock.call_updated",
+                resource_id=device_id,
+                call_id=call_id,
+                handled_by=actor_name,
+                status="unlocking",
+            )
+        except Exception as exc:
+            logger.debug("realtime call_updated emit skipped: %s", type(exc).__name__)
+
+        # 5) Resolve vendor metadata + execute single-attempt MFA & WS Ctrl (ZERO retries!)
+        try:
+            dev_row = self.store.get_device(device_id, include_vendor_did=True)
+            if dev_row is None or not dev_row.get("vendor_did"):
+                raise SmartLockNotFoundError("未找到门锁云端设备标识", code="DEVICE_NOT_FOUND")
+            vendor_did = str(dev_row["vendor_did"])
+            product_key = str(dev_row.get("product_key") or "")
+
+            saved_vault = self._vault.load()
+            access_token = (await self.ensure_access_token(force_refresh=False)) or ""
+            client_id = str((saved_vault or {}).get("client_id") or "")
+            master_uid = await self._resolve_master_uid(saved_vault, access_token)
+
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_dispatch",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="attempting",
+                surface=surface,
+                client_ip=client_ip,
+                detail={"stepup_method": stepup_method},
+            )
+
+            secure_token = ""
+            if policy["require_vendor_pin"] or clean_pin:
+                secure_token = await self.client.request_mfa_token(
+                    uid=master_uid,
+                    credential=clean_pin,
+                    access_token=access_token,
+                    client_id=client_id,
+                )
+
+            raw_payload = build_unlock_ctrl_payload(product_key, master_uid, secure_token)
+            payload_b64 = base64.urlsafe_b64encode(raw_payload).decode("ascii")
+
+            ws_resp = await self.ws_client.send_ctrl_once(
+                device_id=vendor_did,
+                payload_data_b64=payload_b64,
+                expected_ws_epoch_id=live_ws_epoch,
+                secure_token=secure_token,
+                verify=True,
+                timeout_s=8.0,
+            )
+        except SmartLockError as exc:
+            failed_row = self.store.mark_call_failed(call_id, exc.code, iso_utc())
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_failed",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="failed",
+                failure_code=exc.code,
+                surface=surface,
+                client_ip=client_ip,
+            )
+            if failed_row is not None:
+                self._emit_call_resolved(failed_row, resolution="failed", handled_by=actor_name)
+            raise
+        except Exception as exc:
+            err_code = type(exc).__name__
+            failed_row = self.store.mark_call_failed(call_id, err_code, iso_utc())
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_failed",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="failed",
+                failure_code=err_code,
+                surface=surface,
+                client_ip=client_ip,
+            )
+            if failed_row is not None:
+                self._emit_call_resolved(failed_row, resolution="failed", handled_by=actor_name)
+            raise SmartLockError(f"远程开锁执行异常: {err_code}", code=err_code, status_code=502) from exc
+
+        if not ws_resp.get("ok"):
+            err_code = str(ws_resp.get("error_code") or "VENDOR_ERROR")
+            failed_row = self.store.mark_call_failed(call_id, err_code, iso_utc())
+            self.unlock_security.record_audit(
+                actor_id=pid,
+                actor_name=actor_name,
+                action="unlock_failed",
+                device_id=device_id,
+                call_id=call_id,
+                outcome="failed",
+                failure_code=err_code,
+                surface=surface,
+                client_ip=client_ip,
+            )
+            if failed_row is not None:
+                self._emit_call_resolved(failed_row, resolution="failed", handled_by=actor_name)
+            msg = (
+                "门锁云端拒绝了开锁请求（门铃呼叫窗口可能已结束，请让访客重新按门铃）"
+                if err_code == "DEVICE_ERROR_PARAMS"
+                else f"门锁云端返回错误: {err_code}"
+            )
+            raise SmartLockError(msg, code=err_code, status_code=409 if err_code == "DEVICE_ERROR_PARAMS" else 502)
+
+        # CtrlResponse accepted -> transition to 'accepted' (HONEST: NOT yet physically confirmed!)
+        accepted_row = self.store.mark_call_accepted(call_id, iso_utc()) or claimed_row
+        self.unlock_security.record_audit(
+            actor_id=pid,
+            actor_name=actor_name,
+            action="unlock_accepted",
+            device_id=device_id,
+            call_id=call_id,
+            outcome="accepted",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"vendor_msg_id": str(ws_resp.get("message_id") or "")},
+        )
+        self._start_unlock_confirmation_watcher(call_id)
+        return {
+            "ok": True,
+            "state": "accepted",
+            "confirmed": False,
+            "call": self._format_call(accepted_row, principal_id=pid),
         }
 
     def ws_health_report(self, *, limit: int = 50) -> dict[str, Any]:
@@ -1311,12 +2003,13 @@ class SmartLockService:
 
         return alerts
 
-    def status_snapshot(self) -> dict[str, Any]:
+    def status_snapshot(self, principal_id: str | None = None) -> dict[str, Any]:
         saved = self._vault.load()
         devices = self.list_devices()
+        policy = self.store.get_unlock_policy()
         return {
             "ok": True,
-            "read_only": True,
+            "read_only": not (policy["remote_unlock_enabled"] and policy["hardware_verified"]),
             "authorized": self.is_authorized(),
             "masked_phone": mask_phone(saved.get("identifier")) if saved else "",
             "device_count": len(devices),
@@ -1325,9 +2018,10 @@ class SmartLockService:
             "last_sync_at": self._last_sync_at,
             "last_sync_error": self._last_sync_error,
             "alerts": self.evaluate_alerts(),
-            "active_call": self.get_active_call(),
+            "active_call": self.get_active_call(principal_id=principal_id),
+            "unlock_policy": policy,
             "media_settings": self.get_media_settings(),
         }
 
-    def get_overview(self) -> dict[str, Any]:
-        return self.status_snapshot()
+    def get_overview(self, principal_id: str | None = None) -> dict[str, Any]:
+        return self.status_snapshot(principal_id=principal_id)
