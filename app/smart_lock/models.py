@@ -422,11 +422,50 @@ def _clamp_pct(val: Any) -> int | None:
     return max(0, min(100, num))
 
 
+KNOWN_ABILITY_CODES: dict[str, str] = {
+    "2052": "child_lock",
+    "2063": "door_password",
+    "2065": "online_status",
+    "2069": "live_power",
+    "2070": "two_factor",
+    "2071": "tamper_alarm",
+    "2072": "away_guard",
+    "3085": "video_resolution",
+    "4102": "battery_main",
+    "4103": "wifi_rssi",
+    "4105": "human_detect_distance",
+    "4106": "battery_peephole",
+    "4108": "volume",
+    "4361": "unlock_ways_mask",
+    "4362": "wake_time",
+    "4364": "camera_func_mask",
+    "4366": "lock_ext_func",
+    "4371": "human_detect_time",
+    "4372": "human_detect_interval",
+    "4373": "delay_auto_lock",
+    "4382": "wandering_alert",
+    "4383": "door_unclosed_alert",
+    "4615": "low_power_mask",
+    "4618": "lkset_mask",
+    "4620": "geo_latitude",
+    "4621": "geo_longitude",
+    "4622": "geo_code",
+    "4623": "smart_mute",
+}
+
+
 def _unwrap_ability_value(entry: Any) -> Any:
     if isinstance(entry, dict):
         for key in ("status", "value", "val", "data"):
-            if key in entry:
+            if key in entry and entry[key] is not None:
                 return entry[key]
+        # Preserve safe scalar nested fields if present; empty dict preserves advertised code presence
+        safe_nested = {
+            str(k): v
+            for k, v in entry.items()
+            if isinstance(v, (bool, int, float, str)) and len(str(v)) <= 128
+        }
+        return safe_nested
     return entry
 
 
@@ -513,12 +552,22 @@ def parse_device_abilities(
     wifi_rssi = _coerce_int(amap.get("4103"))
     lkset_mask = _coerce_int(amap.get("4618"))
     ulkway_mask = _coerce_int(amap.get("4361"))
+    cmrfunc_mask = _coerce_int(amap.get("4364"))
+    lowpwr_mask = _coerce_int(amap.get("4615"))
 
     lkset_features = decode_lkset_features(lkset_mask)
     has_door_sensor_key = any(k.upper() == "DOOR_SENSOR" for k in amap)
     supports_door_sensor = bool(
         (lkset_mask is not None and lkset_mask >= 0 and ((lkset_mask >> 14) & 1)) or has_door_sensor_key
     )
+    supports_peephole_snapshot = bool(
+        (cmrfunc_mask is not None and cmrfunc_mask >= 0 and (cmrfunc_mask & 1))
+    )
+    decoded_abilities: dict[str, Any] = {}
+    for code, val in sanitized.items():
+        label = KNOWN_ABILITY_CODES.get(code)
+        if label:
+            decoded_abilities[label] = val
 
     return {
         "battery_pct": battery_pct,
@@ -526,8 +575,12 @@ def parse_device_abilities(
         "wifi_rssi": wifi_rssi,
         "lkset_mask": lkset_mask,
         "ulkway_mask": ulkway_mask,
+        "cmrfunc_mask": cmrfunc_mask,
+        "lowpwr_mask": lowpwr_mask,
         "supports_door_sensor": supports_door_sensor,
+        "supports_peephole_snapshot": supports_peephole_snapshot,
         "lkset_features": lkset_features,
+        "decoded_abilities": decoded_abilities,
         "sanitized_abilities": sanitized,
     }
 
@@ -553,6 +606,14 @@ def parse_device_info(
         if val:
             firmware_version = val[:64]
             break
+
+    if not firmware_version and src.get("sVer") is not None and str(src.get("sVer")).strip() != "":
+        sver = str(src.get("sVer")).strip()
+        hver = src.get("hVer")
+        if hver is not None and str(hver).strip() != "":
+            firmware_version = f"v{sver} (HW {str(hver).strip()})"[:64]
+        else:
+            firmware_version = f"v{sver}"[:64]
 
     model = ""
     for key in ("model", "product_model", "device_model", "product_name"):

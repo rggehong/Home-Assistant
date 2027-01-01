@@ -177,6 +177,8 @@ async def update_alert_config(payload: AlertConfigUpdate, request: Request, resp
     response.headers["Cache-Control"] = "no-store"
     try:
         return container.alert_monitor.update_config(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"告警配置保存失败: {exc}") from exc
 

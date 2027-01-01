@@ -20,7 +20,11 @@ from cryptography.fernet import Fernet, InvalidToken
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.domain.events import DomainEvent, event_bus
-from app.smart_lock.client import KiwiotReadOnlyClient, build_unlock_ctrl_payload
+from app.smart_lock.client import (
+    KiwiotReadOnlyClient,
+    build_selfview_ctrl_payload,
+    build_unlock_ctrl_payload,
+)
 from app.smart_lock.media import (
     ALLOWED_RETENTION_DAYS,
     DEFAULT_RETENTION_DAYS,
@@ -49,12 +53,31 @@ from app.smart_lock.models import (
     parse_device_abilities,
     parse_device_info,
     parse_iso_dt,
+    sanitize_vendor_payload,
     scrub_text,
     stable_device_id,
     utc_now,
 )
+from app.smart_lock.passcodes import (
+    VALID_PASSCODE_TYPES,
+    build_genpcd_payload,
+    build_usrmng_payload,
+    mask_passcode,
+    supports_temp_passwords,
+    validate_or_generate_pin,
+)
+from app.smart_lock.settings_codec import (
+    LOCK_SETTING_BY_KEY,
+    build_device_settings_view,
+    build_setting_ctrl_payload,
+    is_security_lowering_change,
+)
 from app.smart_lock.store import SmartLockStore
-from app.smart_lock.unlock_security import UnlockSecurityManager, extract_principal_identity
+from app.smart_lock.unlock_security import (
+    UnlockSecurityManager,
+    _verify_smarthome_password,
+    extract_principal_identity,
+)
 from app.smart_lock.ws_client import KiwiotWebSocketClient
 
 logger = get_logger("smart_lock.service")
@@ -197,6 +220,8 @@ class SmartLockService:
     LIVE_EVENT_MEDIA_TIMEOUT_SEC = 6.0
     MEDIA_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0)
     UNLOCK_CONFIRM_TIMEOUT_SEC = 12.0
+    ACTIVE_SNAPSHOT_COOLDOWN_SEC = 30.0
+    ACTIVE_SNAPSHOT_WAIT_SEC = 8.0
 
     def __init__(
         self,
@@ -229,6 +254,8 @@ class SmartLockService:
         self._ability_refresh_task: asyncio.Task[None] | None = None
         self._confirm_tasks: dict[str, asyncio.Task[None]] = {}
         self._media_retry_tasks: dict[str, asyncio.Task[None]] = {}
+        self._snapshot_cooldowns: dict[str, float] = {}
+        self._snapshot_waiters: dict[str, list[asyncio.Future[dict[str, Any]]]] = {}
 
         self.ws_client = KiwiotWebSocketClient(
             token_provider=self.ensure_access_token,
@@ -300,6 +327,11 @@ class SmartLockService:
 
     def _schedule_ability_refresh(self) -> None:
         """Fire-and-forget bounded read-only WS RPC ability refresh upon WS connect."""
+        for _did, waiters in list(self._snapshot_waiters.items()):
+            for fut in waiters:
+                if not fut.done():
+                    fut.cancel()
+        self._snapshot_waiters.clear()
         if self._ability_refresh_task is not None and not self._ability_refresh_task.done():
             return
         try:
@@ -449,6 +481,11 @@ class SmartLockService:
                 with contextlib.suppress(asyncio.CancelledError):
                     await ctask
         self._confirm_tasks.clear()
+        for _did, waiters in list(self._snapshot_waiters.items()):
+            for fut in waiters:
+                if not fut.done():
+                    fut.cancel()
+        self._snapshot_waiters.clear()
         if self._ability_refresh_task is not None and not self._ability_refresh_task.done():
             self._ability_refresh_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -889,7 +926,7 @@ class SmartLockService:
                     )
                     device_count += 1
 
-                    # Sync lock users (preserving local_nickname)
+                    # Sync lock users (preserving local_nickname) + federal member groups
                     raw_users = await self.client.list_lock_users(sess, token, raw_did, secrets=row_secrets)
                     parsed_users: list[dict[str, Any]] = []
                     for u in raw_users:
@@ -903,9 +940,17 @@ class SmartLockService:
                                 "user_slot_id": str(slot).strip(),
                                 "vendor_alias": str(u.get("alias") or "").strip(),
                                 "role": str(u.get("role") or "member").strip(),
+                                "federal_user_id": str(u.get("federal_user_id") or "").strip(),
                             }
                         )
                     user_count += self.store.upsert_users(device_id, parsed_users)
+                    if hasattr(self.client, "get_federal_users"):
+                        try:
+                            raw_feds = await self.client.get_federal_users(sess, token, raw_did, secrets=row_secrets)
+                            if raw_feds:
+                                self.store.upsert_federal_users(device_id, raw_feds)
+                        except Exception as exc:
+                            logger.debug("smart_lock federal_users sync skipped: %s", type(exc).__name__)
 
                     # Sync historical events (STRICTLY is_backfill=True -> NEVER triggers automation!)
                     raw_events = await self.client.list_device_events(
@@ -1158,7 +1203,8 @@ class SmartLockService:
                 if self._is_visitor_media_event(ev):
                     retention_days = int(self.store.get_media_settings().get("retention_days", DEFAULT_RETENTION_DAYS))
                     desc = _extract_raw_media_descriptor(raw_event)
-                    if retention_days > 0 and (desc["image_uri"] or desc["media_uri"] or desc["stream_id"]):
+                    has_waiters = bool(self._snapshot_waiters.get(device_id))
+                    if (retention_days > 0 or has_waiters) and (desc["image_uri"] or desc["media_uri"] or desc["stream_id"]):
                         try:
                             media_item = await asyncio.wait_for(
                                 self._ingest_event_media(
@@ -1169,6 +1215,7 @@ class SmartLockService:
                                     raw_event=raw_event,
                                     timeout_s=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC,
                                     secrets_tuple=extra_secrets,
+                                    ephemeral=(retention_days == 0),
                                 ),
                                 timeout=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC + 1.0,
                             )
@@ -1189,6 +1236,9 @@ class SmartLockService:
                                 raw_event=raw_event,
                                 extra_secrets=extra_secrets,
                             )
+
+                if ev.normalized_type == "active_monitor" and media_item is not None:
+                    self._resolve_snapshot_waiters(device_id, media_item)
 
             await self._publish_live_event(ev, dev_row, media_item=media_item, call_info=call_info)
             published = True
@@ -2269,6 +2319,630 @@ class SmartLockService:
             "status": self.ws_client.health_snapshot(),
             "history": self.store.list_ws_health(limit=limit),
         }
+
+    # --- LOCK-V2-P4: Device Settings (Ability-Gated Read & Audited Write) ---
+
+    def get_device_settings(self, device_id: str) -> dict[str, Any]:
+        dev = self.store.get_device(device_id, include_vendor_did=False)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+        items = build_device_settings_view(dev)
+        return {
+            "ok": True,
+            "device_id": device_id,
+            "device_name": dev["name"],
+            "lkset_mask": dev.get("lkset_mask"),
+            "ws_connected": self.ws_client.connected,
+            "items": items,
+        }
+
+    async def update_device_setting(
+        self,
+        *,
+        device_id: str,
+        setting_key: str,
+        value: Any,
+        principal: dict[str, Any],
+        confirm_security_downgrade: bool = False,
+        account_password: str = "",
+        stepup_token: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        clean_key = str(setting_key or "").strip()
+        if clean_key not in LOCK_SETTING_BY_KEY:
+            raise SmartLockError(f"未知的门锁设置项: {clean_key}", code="UNKNOWN_SETTING", status_code=400)
+
+        view_items = {item["key"]: item for item in build_device_settings_view(dev)}
+        item_meta = view_items.get(clean_key) or {}
+        if not item_meta.get("supported"):
+            raise SmartLockError(
+                str(item_meta.get("unsupported_reason") or "当前门锁不支持该设置项"),
+                code="SETTING_UNSUPPORTED",
+                status_code=400,
+            )
+
+        downgrade = is_security_lowering_change(clean_key, value)
+        if downgrade:
+            if not confirm_security_downgrade:
+                raise SmartLockError(
+                    "关闭安全防护配置属于降级操作，请勾选确认并完成密码核验",
+                    code="CONFIRM_SECURITY_DOWNGRADE_REQUIRED",
+                    status_code=400,
+                )
+            stepup_ok = False
+            if account_password:
+                stepup_ok = _verify_smarthome_password(principal, account_password)
+            elif stepup_token:
+                tok_ok, _tok_code, _m = self.unlock_security.consume_stepup_token(
+                    stepup_token, pid, f"setting:{device_id}", now_iso=iso_utc()
+                )
+                stepup_ok = tok_ok
+            if not stepup_ok:
+                self.unlock_security.record_audit(
+                    actor_id=pid or "unknown",
+                    actor_name=actor_name or pid or "unknown",
+                    action="setting_downgrade_denied",
+                    device_id=device_id,
+                    outcome="denied",
+                    failure_code="SECURITY_DOWNGRADE_STEPUP_REQUIRED",
+                    surface=surface,
+                    client_ip=client_ip,
+                    detail={"setting_key": clean_key},
+                )
+                raise SmartLockAuthError(
+                    "安全降级操作需要通过当前账号密码二次验证",
+                    code="SECURITY_DOWNGRADE_STEPUP_REQUIRED",
+                )
+
+        if not self.ws_client.connected or not self.ws_client.ws_epoch_id:
+            raise SmartLockError("门锁实时通道未连接，无法下发设置", code="WS_NOT_CONNECTED", status_code=503)
+
+        raw_bytes, opcode, stored_val = build_setting_ctrl_payload(
+            str(dev.get("product_key") or ""),
+            clean_key,
+            value,
+        )
+        payload_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        ws_resp = await self.ws_client.send_ctrl_once(
+            device_id=str(dev["vendor_did"]),
+            payload_data_b64=payload_b64,
+            expected_ws_epoch_id=self.ws_client.ws_epoch_id,
+            verify=False,
+            timeout_s=8.0,
+        )
+        if not ws_resp.get("ok"):
+            err_code = str(ws_resp.get("error_code") or "VENDOR_SETTING_REJECTED")
+            self.unlock_security.record_audit(
+                actor_id=pid or "unknown",
+                actor_name=actor_name or pid or "unknown",
+                action="setting_update_failed",
+                device_id=device_id,
+                outcome="failed",
+                failure_code=err_code,
+                surface=surface,
+                client_ip=client_ip,
+                detail={"setting_key": clean_key},
+            )
+            raise SmartLockError(f"门锁云端拒绝该设置: {err_code}", code=err_code, status_code=502)
+
+        abilities = dict(dev.get("abilities") or {})
+        abilities[str(opcode)] = stored_val
+        self.store.update_device_abilities(device_id, abilities=abilities)
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="setting_updated",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"setting_key": clean_key, "security_downgrade": downgrade},
+        )
+        return {
+            "ok": True,
+            "device_id": device_id,
+            "setting_key": clean_key,
+            "security_downgrade": downgrade,
+            "items": build_device_settings_view(self.store.get_device(device_id) or dev),
+        }
+
+    # --- LOCK-V2-P5: Temporary Passwords (Zero Plaintext PIN Persistence) ---
+
+    def list_temp_passwords(self, device_id: str) -> dict[str, Any]:
+        dev = self.store.get_device(device_id, include_vendor_did=False)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+        supported, reason = supports_temp_passwords(dev)
+        items = self.store.list_temp_passwords(device_id)
+        return {
+            "ok": True,
+            "device_id": device_id,
+            "supported": supported,
+            "unsupported_reason": reason,
+            "items": items,
+        }
+
+    async def create_temp_password(
+        self,
+        *,
+        device_id: str,
+        principal: dict[str, Any],
+        passcode_type: str,
+        label: str = "",
+        pin: str | None = None,
+        valid_from: str | None = None,
+        valid_until: str | None = None,
+        weekdays_mask: int = 127,
+        start_hour: int = 0,
+        end_hour: int = 23,
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        supported, reason = supports_temp_passwords(dev)
+        if not supported:
+            raise SmartLockError(reason or "当前门锁不支持临时密码", code="TEMP_PASSWORD_UNSUPPORTED", status_code=400)
+
+        ptype = str(passcode_type or "").strip().lower()
+        if ptype not in VALID_PASSCODE_TYPES:
+            raise SmartLockError("临时密码类型仅支持 one_time / timed / periodic", code="INVALID_PASSCODE_TYPE", status_code=400)
+
+        raw_pin = validate_or_generate_pin(pin, length=6)
+        masked = mask_passcode(raw_pin)
+        now_dt = utc_now()
+        from_dt = parse_iso_dt(valid_from) if valid_from else now_dt
+        if from_dt is None:
+            raise SmartLockError("valid_from 时间格式无效", code="INVALID_TIME_RANGE", status_code=400)
+        if valid_until:
+            until_dt = parse_iso_dt(valid_until)
+            if until_dt is None or until_dt <= from_dt:
+                raise SmartLockError("valid_until 必须晚于生效时间", code="INVALID_TIME_RANGE", status_code=400)
+        else:
+            default_hours = 1 if ptype == "one_time" else 24
+            until_dt = from_dt + timedelta(hours=default_hours)
+
+        existing = self.store.list_temp_passwords(device_id)
+        used_slots = {str(x.get("slot_id") or "") for x in existing if x.get("status") in ("active", "pending_sync")}
+        slot_num = 1
+        while str(slot_num) in used_slots and slot_num < 30:
+            slot_num += 1
+        slot_str = str(slot_num)
+
+        pk = str(dev.get("product_key") or "")
+        abilities = dev.get("abilities") if isinstance(dev.get("abilities"), dict) else {}
+        use_genpcd = "5129" in abilities and "5139" not in abilities
+        if use_genpcd:
+            frame_bytes = build_genpcd_payload(
+                pk,
+                passcode_type=ptype,
+                pin=raw_pin,
+                slot_id=slot_num,
+                valid_from_ts=int(from_dt.timestamp()),
+                valid_until_ts=int(until_dt.timestamp()),
+                weekdays_mask=weekdays_mask,
+                start_hour=start_hour,
+                end_hour=end_hour,
+                max_uses=1 if ptype == "one_time" else 0,
+            )
+        else:
+            frame_bytes = build_usrmng_payload(
+                pk,
+                action=1,
+                user_type=9,
+                slot_id=slot_num,
+                pin=raw_pin,
+                valid_from_ts=int(from_dt.timestamp()),
+                valid_until_ts=int(until_dt.timestamp()),
+                weekdays_mask=weekdays_mask,
+                start_hour=start_hour,
+                end_hour=end_hour,
+                times=1 if ptype == "one_time" else 0,
+            )
+
+        status = "pending_sync"
+        if self.ws_client.connected and self.ws_client.ws_epoch_id:
+            payload_b64 = base64.b64encode(frame_bytes).decode("ascii")
+            try:
+                ws_resp = await self.ws_client.send_ctrl_once(
+                    device_id=str(dev["vendor_did"]),
+                    payload_data_b64=payload_b64,
+                    expected_ws_epoch_id=self.ws_client.ws_epoch_id,
+                    verify=False,
+                    timeout_s=8.0,
+                )
+                if ws_resp.get("ok"):
+                    status = "active"
+            except SmartLockError as exc:
+                logger.warning("temp password ws dispatch deferred: code=%s", exc.code)
+
+        passcode_id = secrets.token_hex(10)
+        record = self.store.create_temp_password(
+            passcode_id=passcode_id,
+            device_id=device_id,
+            passcode_type=ptype,
+            label=str(label or "").strip()[:64] or f"{ptype}_{slot_str}",
+            masked_pin=masked,
+            slot_id=slot_str,
+            valid_from=iso_utc(from_dt),
+            valid_until=iso_utc(until_dt),
+            status=status,
+            created_by=actor_name or pid or "admin",
+        )
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="temp_password_created",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={
+                "passcode_id": passcode_id,
+                "passcode_type": ptype,
+                "masked_pin": masked,
+                "slot_id": slot_str,
+                "status": status,
+            },
+        )
+        return {
+            "ok": True,
+            "item": record,
+            # Shown ONCE to creator over no-store HTTP response; NEVER persisted in SQLite or logs!
+            "one_time_pin_preview": raw_pin,
+        }
+
+    async def revoke_temp_password(
+        self,
+        *,
+        device_id: str,
+        passcode_id: str,
+        principal: dict[str, Any],
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+        existing = self.store.get_temp_password(device_id, passcode_id)
+        if existing is None:
+            raise SmartLockNotFoundError(f"未找到临时密码记录: {passcode_id}")
+
+        cloud_revoked = False
+        if self.ws_client.connected and self.ws_client.ws_epoch_id and existing.get("slot_id"):
+            slot_num = 0
+            with contextlib.suppress(ValueError, TypeError):
+                slot_num = int(str(existing["slot_id"]))
+            if slot_num > 0:
+                frame_bytes = build_usrmng_payload(
+                    str(dev.get("product_key") or ""),
+                    action=2,
+                    user_type=9,
+                    slot_id=slot_num,
+                )
+                try:
+                    ws_resp = await self.ws_client.send_ctrl_once(
+                        device_id=str(dev["vendor_did"]),
+                        payload_data_b64=base64.b64encode(frame_bytes).decode("ascii"),
+                        expected_ws_epoch_id=self.ws_client.ws_epoch_id,
+                        verify=False,
+                        timeout_s=8.0,
+                    )
+                    cloud_revoked = bool(ws_resp.get("ok"))
+                except SmartLockError as exc:
+                    logger.warning("temp password revoke ws warning: code=%s", exc.code)
+
+        revoked = self.store.revoke_temp_password(device_id, passcode_id)
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="temp_password_revoked",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={
+                "passcode_id": passcode_id,
+                "masked_pin": existing.get("masked_pin", "****"),
+                "cloud_revoked": cloud_revoked,
+            },
+        )
+        return {"ok": True, "cloud_revoked": cloud_revoked, "item": revoked}
+
+    # --- LOCK-V2-P6: Active Peephole Snapshot (Rate-Limited 1-Shot CMD_SELFVIEW) ---
+
+    def _resolve_snapshot_waiters(self, device_id: str, media_item: dict[str, Any]) -> None:
+        waiters = self._snapshot_waiters.pop(device_id, [])
+        for fut in waiters:
+            if not fut.done():
+                fut.set_result(media_item)
+
+    async def trigger_active_snapshot(
+        self,
+        *,
+        device_id: str,
+        principal: dict[str, Any],
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        abilities = dev.get("abilities") if isinstance(dev.get("abilities"), dict) else {}
+        caps = dev.get("capabilities") if isinstance(dev.get("capabilities"), dict) else {}
+        cmr_raw = abilities.get("4364")
+        has_camera = bool(
+            (isinstance(cmr_raw, int) and not isinstance(cmr_raw, bool) and (cmr_raw & 1))
+            or caps.get("support_video")
+            or caps.get("support_cat_eye")
+        )
+        if not has_camera:
+            raise SmartLockError("当前门锁未上报猫眼摄像头能力，不支持主动抓拍", code="SNAPSHOT_UNSUPPORTED", status_code=400)
+
+        now_mono = time.monotonic()
+        last_mono = self._snapshot_cooldowns.get(device_id, 0.0)
+        if last_mono > 0 and (now_mono - last_mono) < self.ACTIVE_SNAPSHOT_COOLDOWN_SEC:
+            wait_sec = max(1, int(round(self.ACTIVE_SNAPSHOT_COOLDOWN_SEC - (now_mono - last_mono))))
+            raise SmartLockRateLimitError(
+                f"主动抓拍冷却中，为保护门锁电池请 {wait_sec} 秒后再试",
+                code="SNAPSHOT_COOLDOWN",
+            )
+
+        if not self.ws_client.connected or not self.ws_client.ws_epoch_id:
+            raise SmartLockError("门锁实时通道未连接，无法触发主动抓拍", code="WS_NOT_CONNECTED", status_code=503)
+
+        saved = self._vault.load() or {}
+        uid = str(saved.get("master_uid") or "").strip()
+        if not uid:
+            token = await self.ensure_access_token(force_refresh=False)
+            if token:
+                sess = self.client._new_session()
+                try:
+                    profile = await self.client.get_user_profile(sess, token, secrets=self._vault_secrets(saved))
+                    uid = str((profile or {}).get("uid") or "").strip()
+                    if uid and saved:
+                        saved["master_uid"] = uid
+                        self._vault.save(saved)
+                finally:
+                    await sess.close()
+        if not uid:
+            raise SmartLockError("无法获取门锁主账号 UID，请先同步账号", code="MISSING_MASTER_UID", status_code=502)
+
+        payload_b64 = base64.b64encode(build_selfview_ctrl_payload(uid)).decode("ascii")
+        self._snapshot_cooldowns[device_id] = now_mono
+
+        loop = asyncio.get_running_loop()
+        waiter: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._snapshot_waiters.setdefault(device_id, []).append(waiter)
+        try:
+            ws_resp = await self.ws_client.send_ctrl_once(
+                device_id=str(dev["vendor_did"]),
+                payload_data_b64=payload_b64,
+                expected_ws_epoch_id=self.ws_client.ws_epoch_id,
+                verify=False,
+                timeout_s=6.0,
+            )
+            if not ws_resp.get("ok"):
+                err_code = str(ws_resp.get("error_code") or "VENDOR_SNAPSHOT_REJECTED")
+                self.unlock_security.record_audit(
+                    actor_id=pid or "unknown",
+                    actor_name=actor_name or pid or "unknown",
+                    action="active_snapshot_failed",
+                    device_id=device_id,
+                    outcome="failed",
+                    failure_code=err_code,
+                    surface=surface,
+                    client_ip=client_ip,
+                )
+                return {
+                    "ok": False,
+                    "status": "pending",
+                    "code": err_code,
+                    "message": f"门锁当前可能处于休眠状态（{err_code}），唤醒后将自动上报画面",
+                }
+
+            try:
+                media_item = await asyncio.wait_for(waiter, timeout=self.ACTIVE_SNAPSHOT_WAIT_SEC)
+            except asyncio.TimeoutError:
+                self.unlock_security.record_audit(
+                    actor_id=pid or "unknown",
+                    actor_name=actor_name or pid or "unknown",
+                    action="active_snapshot_timeout",
+                    device_id=device_id,
+                    outcome="timeout",
+                    surface=surface,
+                    client_ip=client_ip,
+                )
+                return {
+                    "ok": True,
+                    "status": "timeout",
+                    "message": "已下发主动抓拍指令，但门锁在 8 秒内尚未回传画面，请稍后刷新抓拍相册",
+                }
+
+            self.unlock_security.record_audit(
+                actor_id=pid or "unknown",
+                actor_name=actor_name or pid or "unknown",
+                action="active_snapshot_ready",
+                device_id=device_id,
+                outcome="ok",
+                surface=surface,
+                client_ip=client_ip,
+                detail={"media_id": media_item.get("media_id", "")},
+            )
+            return {
+                "ok": True,
+                "status": "ready",
+                "media_id": media_item.get("media_id"),
+                "url": media_item.get("url"),
+                "thumb_url": media_item.get("thumb_url"),
+                "captured_at": media_item.get("captured_at"),
+                "message": "主动抓拍成功",
+            }
+        finally:
+            lst = self._snapshot_waiters.get(device_id)
+            if lst and waiter in lst:
+                lst.remove(waiter)
+            if lst is not None and not lst:
+                self._snapshot_waiters.pop(device_id, None)
+
+    # --- LOCK-V2-P7: Ringtones, Federal Users Grouping & Opt-In Cloud Alias Sync ---
+
+    async def get_device_ringtones(self, device_id: str) -> dict[str, Any]:
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+        items: list[dict[str, Any]] = []
+        if self.is_authorized() and dev.get("vendor_did"):
+            token = await self.ensure_access_token(force_refresh=False)
+            if token:
+                sess = self.client._new_session()
+                try:
+                    raw_items = await self.client.get_device_ringtones(
+                        sess,
+                        token,
+                        str(dev["vendor_did"]),
+                        secrets=self._vault_secrets(),
+                    )
+                    items = [
+                        sanitize_vendor_payload(it, extra_secrets=self._vault_secrets())
+                        for it in raw_items
+                        if isinstance(it, dict)
+                    ]
+                except Exception as exc:
+                    logger.debug("smart_lock ringtones fetch skipped: %s", type(exc).__name__)
+                finally:
+                    await sess.close()
+        return {"ok": True, "device_id": device_id, "count": len(items), "items": items}
+
+    async def get_device_members(self, device_id: str) -> dict[str, Any]:
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        users = self.store.list_users(device_id)
+        feds = self.store.list_federal_users(device_id)
+        fed_map: dict[str, dict[str, Any]] = {
+            f["federal_user_id"]: {
+                "federal_user_id": f["federal_user_id"],
+                "alias": f["alias"],
+                "updated_at": f["updated_at"],
+                "credentials": [],
+            }
+            for f in feds
+        }
+        ungrouped: list[dict[str, Any]] = []
+        for u in users:
+            fid = str(u.get("federal_user_id") or "").strip()
+            if fid:
+                if fid not in fed_map:
+                    fed_map[fid] = {
+                        "federal_user_id": fid,
+                        "alias": u.get("display_name") or fid,
+                        "updated_at": u.get("updated_at"),
+                        "credentials": [],
+                    }
+                fed_map[fid]["credentials"].append(u)
+            else:
+                ungrouped.append(u)
+
+        group_memberships: list[dict[str, Any]] = []
+        gid = str(dev.get("group_id") or "").strip()
+        if gid and self.is_authorized():
+            token = await self.ensure_access_token(force_refresh=False)
+            if token:
+                sess = self.client._new_session()
+                try:
+                    raw_mem = await self.client.get_group_memberships(
+                        sess,
+                        token,
+                        gid,
+                        secrets=self._vault_secrets(),
+                    )
+                    group_memberships = [
+                        sanitize_vendor_payload(m, extra_secrets=self._vault_secrets())
+                        for m in raw_mem
+                        if isinstance(m, dict)
+                    ]
+                except Exception as exc:
+                    logger.debug("smart_lock group memberships fetch skipped: %s", type(exc).__name__)
+                finally:
+                    await sess.close()
+
+        return {
+            "ok": True,
+            "device_id": device_id,
+            "federal_users": list(fed_map.values()),
+            "ungrouped_users": ungrouped,
+            "group_memberships": group_memberships,
+            "total_credentials": len(users),
+        }
+
+    async def sync_user_alias_to_cloud(
+        self,
+        *,
+        device_id: str,
+        auth_method: str,
+        user_slot_id: str,
+        principal: dict[str, Any],
+        alias: str | None = None,
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        norm_method = str(auth_method or "").strip().upper()
+        norm_slot = str(user_slot_id or "").strip()
+        users = self.store.list_users(device_id)
+        match = next(
+            (u for u in users if u["auth_method"] == norm_method and u["user_slot_id"] == norm_slot),
+            None,
+        )
+        if match is None:
+            raise SmartLockNotFoundError(f"未找到门锁用户槽位: {norm_method}/{norm_slot}")
+
+        target_alias = str(alias if alias is not None else (match.get("local_nickname") or match.get("vendor_alias") or "")).strip()
+        if not target_alias or len(target_alias) > 16:
+            raise SmartLockError("同步到云端的别名长度必须为 1 至 16 个字符", code="INVALID_ALIAS", status_code=400)
+
+        token = await self.ensure_access_token(force_refresh=False)
+        if not token:
+            raise SmartLockAuthError("尚未绑定门锁账号")
+
+        await self.client.update_lock_user_alias(
+            did=str(dev["vendor_did"]),
+            auth_method=norm_method,
+            user_slot_id=norm_slot,
+            alias=target_alias,
+            access_token=token,
+            secrets=self._vault_secrets(),
+        )
+        updated = self.store.update_user_vendor_alias(device_id, norm_method, norm_slot, target_alias)
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="user_alias_synced_to_cloud",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"auth_method": norm_method, "user_slot_id": norm_slot},
+        )
+        return {"ok": True, "synced_alias": target_alias, "user": updated or match}
 
     def evaluate_alerts(self) -> list[dict[str, Any]]:
         """Read-only alert evaluation (low battery, explicit offline, live security alarms, recent doorbell)."""

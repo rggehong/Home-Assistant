@@ -28,10 +28,36 @@ logger = get_logger("smart_lock.client")
 BASE_URL = "https://h5.kiwik.cn"
 CLIENT_ID_META_RE = re.compile(r'name="apple-mobile-xclient"\s+content="([^"]+)"')
 
-# Clean-room KiwiOT H5 remote unlock binary frame opcodes (LOCK-P5)
+# Clean-room KiwiOT H5 binary frame opcodes (LOCK-P5 / V2-P6)
 CMD_RMUNLK = 0x140C
+CMD_SELFVIEW = 0x140E  # 5134
 CMD_CMDCACHE = 0x1606
 CMD_DOORPW = 0x080F
+
+AUTHORIZED_ALIAS_WRITE_RE = re.compile(
+    r"^/api/locks/[A-Za-z0-9_.\-]+/users/[A-Za-z0-9_]+/[A-Za-z0-9_.\-]+/alias$"
+)
+
+
+def build_selfview_ctrl_payload(uid: str) -> bytes:
+    """Build clean-room ``CMD_SELFVIEW (0x140E / 5134)`` 1-shot peephole snapshot trigger frame."""
+    clean_uid = str(uid or "").strip()
+    if not clean_uid or clean_uid.lower() == "unknown":
+        raise SmartLockError("缺少触发主动猫眼抓拍所需的账号 uid", code="INVALID_SELFVIEW_UID", status_code=400)
+    uid_bytes = clean_uid.encode("utf-8")
+    if not (1 <= len(uid_bytes) <= 200):
+        raise SmartLockError("门锁账号 uid 长度无效", code="INVALID_SELFVIEW_UID", status_code=400)
+    return struct.pack(">HBBB", CMD_SELFVIEW, len(uid_bytes) + 2, 1, len(uid_bytes)) + uid_bytes
+
+
+def _assert_authorized_write_request(method: str, path: str) -> None:
+    """Explicit narrow allowlist for opt-in cloud metadata writes (currently alias PUT only)."""
+    if method.upper() != "PUT" or not AUTHORIZED_ALIAS_WRITE_RE.fullmatch(path):
+        raise SmartLockError(
+            "未授权的云端写接口路径",
+            code="UNAUTHORIZED_WRITE_PATH",
+            status_code=403,
+        )
 
 
 def build_unlock_ctrl_payload(
@@ -537,6 +563,114 @@ class KiwiotReadOnlyClient:
             if status in (400, 401, 403):
                 raise SmartLockAuthError("门锁远程开锁密码校验失败", code="VENDOR_MFA_REJECTED")
             raise SmartLockError(f"门锁云端二次校验失败: HTTP {status}", code="VENDOR_MFA_HTTP_ERROR", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def get_federal_users(
+        self,
+        session: aiohttp.ClientSession,
+        access_token: str,
+        did: str,
+        *,
+        secrets: Iterable[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Read-only lookup of KiwiOT federal family member groups (`GET /api/locks/{did}/federal_users`)."""
+        clean_did = _validate_segment("did", did)
+        data = await self._get_json(
+            session,
+            f"/api/locks/{clean_did}/federal_users",
+            access_token,
+            allow_404=True,
+            secrets=secrets,
+        )
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    async def get_group_memberships(
+        self,
+        session: aiohttp.ClientSession,
+        access_token: str,
+        gid: str,
+        *,
+        secrets: Iterable[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Read-only lookup of cloud family group memberships (`GET /restapi/groups/{gid}/memberships`)."""
+        clean_gid = _validate_segment("gid", gid)
+        data = await self._get_json(
+            session,
+            f"/restapi/groups/{clean_gid}/memberships",
+            access_token,
+            allow_404=True,
+            secrets=secrets,
+        )
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    async def get_device_ringtones(
+        self,
+        session: aiohttp.ClientSession,
+        access_token: str,
+        did: str,
+        *,
+        secrets: Iterable[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Read-only lookup of device doorbell ringtones (`GET /api/devices/{did}/ringtones`)."""
+        clean_did = _validate_segment("did", did)
+        data = await self._get_json(
+            session,
+            f"/api/devices/{clean_did}/ringtones",
+            access_token,
+            allow_404=True,
+            secrets=secrets,
+        )
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    async def update_lock_user_alias(
+        self,
+        *,
+        did: str,
+        auth_method: str,
+        user_slot_id: str,
+        alias: str,
+        access_token: str,
+        session: aiohttp.ClientSession | None = None,
+        secrets: Iterable[str] = (),
+    ) -> bool:
+        """Opt-in cloud alias sync (`PUT /api/locks/{did}/users/{type}/{number}/alias`, <=16 chars, max_retries=0)."""
+        clean_did = _validate_segment("did", did)
+        clean_method = _validate_segment("auth_method", str(auth_method or "").strip().upper())
+        clean_slot = _validate_segment("user_slot_id", user_slot_id)
+        clean_alias = str(alias or "").strip()
+        if not clean_alias or len(clean_alias) > 16:
+            raise SmartLockError("云端门锁用户别名长度必须为 1 至 16 个字符", code="INVALID_ALIAS", status_code=400)
+
+        path = f"/api/locks/{clean_did}/users/{clean_method}/{clean_slot}/alias"
+        _assert_authorized_write_request("PUT", path)
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {access_token}",
+        }
+        all_secrets = (*secrets, access_token)
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            try:
+                async with sess.put(
+                    url,
+                    headers=headers,
+                    json=clean_alias,
+                    timeout=aiohttp.ClientTimeout(total=10.0, connect=5.0, sock_connect=5.0),
+                ) as resp:
+                    status = resp.status
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                logger.warning("kiwiot alias PUT failed err=%s", scrub_text(type(exc).__name__, all_secrets))
+                raise SmartLockError(f"同步云端用户别名网络异常: {type(exc).__name__}", code="NETWORK_ERROR") from exc
+
+            if status in (200, 204):
+                return True
+            if status in (401, 403):
+                raise SmartLockAuthError("门锁云端鉴权失败，无法同步别名", code="VENDOR_ALIAS_UNAUTHORIZED")
+            raise SmartLockError(f"同步云端用户别名失败: HTTP {status}", code="VENDOR_ALIAS_HTTP_ERROR", status_code=502)
         finally:
             if owns_session:
                 await sess.close()

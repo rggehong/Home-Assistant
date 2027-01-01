@@ -432,6 +432,45 @@ class SmartLockStore:
                 if col_name not in existing_dev_cols:
                     conn.execute(f"ALTER TABLE lock_devices ADD COLUMN {col_name} {col_type}")
 
+            # Idempotent LOCK-V2-P5/P7 schema migrations: lock_users.federal_user_id, lock_temp_passwords, lock_federal_users
+            existing_user_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(lock_users)").fetchall()
+            }
+            if "federal_user_id" not in existing_user_cols:
+                conn.execute("ALTER TABLE lock_users ADD COLUMN federal_user_id TEXT NOT NULL DEFAULT ''")
+
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS lock_temp_passwords (
+                    passcode_id TEXT PRIMARY KEY,
+                    device_id TEXT NOT NULL,
+                    passcode_type TEXT NOT NULL,
+                    label TEXT NOT NULL DEFAULT '',
+                    masked_pin TEXT NOT NULL,
+                    slot_id TEXT,
+                    valid_from TEXT,
+                    valid_until TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending_sync',
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    FOREIGN KEY (device_id) REFERENCES lock_devices(device_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_temp_pw_device_time
+                    ON lock_temp_passwords(device_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS lock_federal_users (
+                    device_id TEXT NOT NULL,
+                    federal_user_id TEXT NOT NULL,
+                    alias TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (device_id, federal_user_id),
+                    FOREIGN KEY (device_id) REFERENCES lock_devices(device_id) ON DELETE CASCADE
+                );
+                """
+            )
+
             # Ensure default kill-switch policy row exists (ALL OFF by default)
             conn.execute(
                 """
@@ -542,10 +581,12 @@ class SmartLockStore:
         }
         if include_vendor_did:
             out["vendor_did"] = row["vendor_did"]
+            out["group_id"] = row["group_id"]
         return out
 
     @staticmethod
     def _user_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
         local_nick = row["local_nickname"] or ""
         vendor_alias = row["vendor_alias"] or ""
         return {
@@ -556,6 +597,7 @@ class SmartLockStore:
             "local_nickname": local_nick,
             "display_name": local_nick or vendor_alias or f"{row['auth_method']}#{row['user_slot_id']}",
             "role": row["role"],
+            "federal_user_id": str(row["federal_user_id"] or "") if "federal_user_id" in keys else "",
             "updated_at": row["updated_at"],
         }
 
@@ -866,21 +908,214 @@ class SmartLockStore:
                     continue
                 vendor_alias = str(u.get("vendor_alias") or "").strip()[:64]
                 role = str(u.get("role") or "member").strip()[:32]
+                fed_id = str(u.get("federal_user_id") or "").strip()[:64]
                 conn.execute(
                     """
                     INSERT INTO lock_users (
-                        device_id, auth_method, user_slot_id, vendor_alias, local_nickname, role, updated_at
-                    ) VALUES (?, ?, ?, ?, '', ?, ?)
+                        device_id, auth_method, user_slot_id, vendor_alias, local_nickname, role, federal_user_id, updated_at
+                    ) VALUES (?, ?, ?, ?, '', ?, ?, ?)
                     ON CONFLICT(device_id, auth_method, user_slot_id) DO UPDATE SET
                         vendor_alias=excluded.vendor_alias,
                         role=excluded.role,
+                        federal_user_id=CASE
+                            WHEN excluded.federal_user_id != '' THEN excluded.federal_user_id
+                            ELSE lock_users.federal_user_id
+                        END,
                         updated_at=excluded.updated_at
                     """,
-                    (device_id, auth_method, slot_id, vendor_alias, role, now),
+                    (device_id, auth_method, slot_id, vendor_alias, role, fed_id, now),
                 )
                 count += 1
             conn.commit()
         return count
+
+    def update_user_vendor_alias(
+        self,
+        device_id: str,
+        auth_method: str,
+        user_slot_id: str,
+        vendor_alias: str,
+    ) -> dict[str, Any] | None:
+        norm_method = auth_method.strip().upper()
+        norm_slot = user_slot_id.strip()
+        clean_alias = vendor_alias.strip()[:64]
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_users
+                SET vendor_alias = ?, updated_at = ?
+                WHERE device_id = ? AND auth_method = ? AND user_slot_id = ?
+                """,
+                (clean_alias, now, device_id, norm_method, norm_slot),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                """
+                SELECT * FROM lock_users
+                WHERE device_id = ? AND auth_method = ? AND user_slot_id = ?
+                """,
+                (device_id, norm_method, norm_slot),
+            ).fetchone()
+            return self._user_row_to_dict(row) if row is not None else None
+
+    def upsert_federal_users(self, device_id: str, federal_users: list[dict[str, Any]]) -> int:
+        now = iso_utc()
+        count = 0
+        with self._lock, self._connect() as conn:
+            for item in federal_users:
+                fid = str(item.get("id") or item.get("federal_user_id") or "").strip()[:64]
+                if not fid:
+                    continue
+                alias = str(item.get("alias") or item.get("name") or "").strip()[:64]
+                conn.execute(
+                    """
+                    INSERT INTO lock_federal_users (device_id, federal_user_id, alias, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(device_id, federal_user_id) DO UPDATE SET
+                        alias=excluded.alias,
+                        updated_at=excluded.updated_at
+                    """,
+                    (device_id, fid, alias, now),
+                )
+                count += 1
+            conn.commit()
+        return count
+
+    def list_federal_users(self, device_id: str) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT device_id, federal_user_id, alias, updated_at
+                FROM lock_federal_users
+                WHERE device_id = ?
+                ORDER BY alias ASC, federal_user_id ASC
+                """,
+                (device_id,),
+            ).fetchall()
+            return [
+                {
+                    "device_id": r["device_id"],
+                    "federal_user_id": r["federal_user_id"],
+                    "alias": r["alias"],
+                    "updated_at": r["updated_at"],
+                }
+                for r in rows
+            ]
+
+    @staticmethod
+    def _temp_password_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "passcode_id": row["passcode_id"],
+            "device_id": row["device_id"],
+            "passcode_type": row["passcode_type"],
+            "label": row["label"],
+            "masked_pin": row["masked_pin"],
+            "slot_id": row["slot_id"],
+            "valid_from": row["valid_from"],
+            "valid_until": row["valid_until"],
+            "status": row["status"],
+            "created_by": row["created_by"],
+            "created_at": row["created_at"],
+            "revoked_at": row["revoked_at"],
+        }
+
+    def create_temp_password(
+        self,
+        *,
+        passcode_id: str,
+        device_id: str,
+        passcode_type: str,
+        label: str,
+        masked_pin: str,
+        slot_id: str | None = None,
+        valid_from: str | None = None,
+        valid_until: str | None = None,
+        status: str = "pending_sync",
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO lock_temp_passwords (
+                    passcode_id, device_id, passcode_type, label, masked_pin,
+                    slot_id, valid_from, valid_until, status, created_by, created_at, revoked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                """,
+                (
+                    passcode_id,
+                    device_id,
+                    passcode_type,
+                    label[:64],
+                    masked_pin[:16],
+                    slot_id,
+                    valid_from,
+                    valid_until,
+                    status,
+                    created_by[:64],
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM lock_temp_passwords WHERE passcode_id = ?",
+                (passcode_id,),
+            ).fetchone()
+            return self._temp_password_row_to_dict(row)
+
+    def list_temp_passwords(self, device_id: str, *, now_iso: str | None = None) -> list[dict[str, Any]]:
+        ref = now_iso or iso_utc()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE lock_temp_passwords
+                SET status = 'expired'
+                WHERE device_id = ? AND status IN ('active', 'pending_sync')
+                  AND valid_until IS NOT NULL AND valid_until != '' AND valid_until <= ?
+                """,
+                (device_id, ref),
+            )
+            conn.commit()
+            rows = conn.execute(
+                """
+                SELECT * FROM lock_temp_passwords
+                WHERE device_id = ?
+                ORDER BY created_at DESC
+                """,
+                (device_id,),
+            ).fetchall()
+            return [self._temp_password_row_to_dict(r) for r in rows]
+
+    def get_temp_password(self, device_id: str, passcode_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_temp_passwords WHERE device_id = ? AND passcode_id = ?",
+                (device_id, passcode_id),
+            ).fetchone()
+            return self._temp_password_row_to_dict(row) if row is not None else None
+
+    def revoke_temp_password(self, device_id: str, passcode_id: str) -> dict[str, Any] | None:
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_temp_passwords
+                SET status = 'revoked', revoked_at = ?
+                WHERE device_id = ? AND passcode_id = ?
+                """,
+                (now, device_id, passcode_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM lock_temp_passwords WHERE device_id = ? AND passcode_id = ?",
+                (device_id, passcode_id),
+            ).fetchone()
+            return self._temp_password_row_to_dict(row) if row is not None else None
 
     def list_users(self, device_id: str) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:

@@ -93,6 +93,29 @@ class LockUserNicknameUpdateRequest(BaseModel):
     local_nickname: str = Field(..., max_length=40)
 
 
+class LockSettingUpdateRequest(BaseModel):
+    key: str = Field(..., min_length=1, max_length=64)
+    value: Any
+    confirm_security_downgrade: bool = False
+    account_password: str = Field(default="", max_length=256)
+    stepup_token: str = Field(default="", max_length=256)
+
+
+class LockTempPasswordCreateRequest(BaseModel):
+    passcode_type: str = Field(..., pattern=r"^(one_time|timed|periodic)$")
+    label: str = Field(default="", max_length=64)
+    pin: str | None = Field(default=None, min_length=6, max_length=10)
+    valid_from: str | None = Field(default=None, max_length=64)
+    valid_until: str | None = Field(default=None, max_length=64)
+    weekdays_mask: int = Field(default=127, ge=1, le=127)
+    start_hour: int = Field(default=0, ge=0, le=23)
+    end_hour: int = Field(default=23, ge=0, le=23)
+
+
+class LockAliasSyncRequest(BaseModel):
+    alias: str | None = Field(default=None, max_length=16)
+
+
 class LockMediaSettingsUpdateRequest(BaseModel):
     rotation: int | None = Field(default=None)
     retention_days: int | None = Field(default=None)
@@ -681,5 +704,180 @@ async def lock_audit_list(
                 items = [i for i in items if str(i.get("outcome") or "").lower() == clean_outcome]
             data["items"] = items
         return data
+    except Exception as exc:
+        _handle(exc)
+
+
+# --- LOCK-V2-P4: Device Settings (Ability-Gated) ---
+
+
+@router.get("/devices/{device_id}/settings", dependencies=[Depends(auth.require_token)])
+async def lock_device_settings_get(device_id: str) -> dict[str, Any]:
+    try:
+        return _svc().get_device_settings(device_id)
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.put(
+    "/devices/{device_id}/settings",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_settings_put(
+    device_id: str,
+    body: LockSettingUpdateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().update_device_setting(
+            device_id=device_id,
+            setting_key=body.key,
+            value=body.value,
+            principal=principal,
+            confirm_security_downgrade=body.confirm_security_downgrade,
+            account_password=body.account_password,
+            stepup_token=body.stepup_token,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/devices/{device_id}/ringtones", dependencies=[Depends(auth.require_token)])
+async def lock_device_ringtones(device_id: str) -> dict[str, Any]:
+    try:
+        return await _svc().get_device_ringtones(device_id)
+    except Exception as exc:
+        _handle(exc)
+
+
+# --- LOCK-V2-P5: Temporary Passwords ---
+
+
+@router.get("/devices/{device_id}/temp-passwords", dependencies=[Depends(auth.require_token)])
+async def lock_temp_passwords_list(device_id: str) -> dict[str, Any]:
+    try:
+        return _svc().list_temp_passwords(device_id)
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/devices/{device_id}/temp-passwords",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_temp_passwords_create(
+    device_id: str,
+    body: LockTempPasswordCreateRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        res = await _svc().create_temp_password(
+            device_id=device_id,
+            principal=principal,
+            passcode_type=body.passcode_type,
+            label=body.label,
+            pin=body.pin,
+            valid_from=body.valid_from,
+            valid_until=body.valid_until,
+            weekdays_mask=body.weekdays_mask,
+            start_hour=body.start_hour,
+            end_hour=body.end_hour,
+            surface=surface,
+            client_ip=client_ip,
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return res
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.delete(
+    "/devices/{device_id}/temp-passwords/{passcode_id}",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_temp_passwords_revoke(
+    device_id: str,
+    passcode_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().revoke_temp_password(
+            device_id=device_id,
+            passcode_id=passcode_id,
+            principal=principal,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+# --- LOCK-V2-P6: Active Peephole Snapshot ---
+
+
+@router.post(
+    "/devices/{device_id}/snapshot",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_snapshot_trigger(
+    device_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().trigger_active_snapshot(
+            device_id=device_id,
+            principal=principal,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+# --- LOCK-V2-P7: Family Members Grouping & Opt-In Cloud Alias Sync ---
+
+
+@router.get("/devices/{device_id}/members", dependencies=[Depends(auth.require_token)])
+async def lock_device_members(device_id: str) -> dict[str, Any]:
+    try:
+        return await _svc().get_device_members(device_id)
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/devices/{device_id}/users/{auth_method}/{user_slot_id}/sync-alias",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_user_alias_sync(
+    device_id: str,
+    auth_method: str,
+    user_slot_id: str,
+    request: Request,
+    body: LockAliasSyncRequest | None = None,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().sync_user_alias_to_cloud(
+            device_id=device_id,
+            auth_method=auth_method,
+            user_slot_id=user_slot_id,
+            principal=principal,
+            alias=body.alias if body is not None else None,
+            surface=surface,
+            client_ip=client_ip,
+        )
     except Exception as exc:
         _handle(exc)

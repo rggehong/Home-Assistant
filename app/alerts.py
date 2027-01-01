@@ -23,43 +23,68 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.alert_state import AlertStateStore
 from app.core.logging import get_logger
+from app.feishu_media import (
+    FeishuImageUploader,
+    clear_feishu_app_credentials,
+    get_feishu_app_status,
+    load_feishu_app_credentials,
+    save_feishu_app_credentials,
+)
 
 logger = get_logger("alerts")
 
 LOCK_NOTIFY_CATEGORY_DEFAULTS: dict[str, bool] = {
     "doorbell_ring": True,
+    "member_home": False,
     "unlocked_outside": False,
-    "unlocked_inside": False,
+    "remote_unlock": True,
     "human_wandering": True,
-    "alarm": True,
+    "auth_failed": True,
+    "tamper_alarm": True,
     "low_battery": True,
-    "offline": True,
     "door_open_too_long": True,
+    "offline": True,
+}
+
+LOCK_LEGACY_CATEGORY_DEFAULTS: dict[str, bool] = {
+    "unlocked_inside": False,
+    "alarm": True,
 }
 
 LOCK_CATEGORY_COOLDOWNS: dict[str, int] = {
     "doorbell_ring": 20,
+    "member_home": 15,
     "unlocked_outside": 15,
     "unlocked_inside": 15,
+    "remote_unlock": 10,
     "human_wandering": 180,
+    "auth_failed": 60,
+    "tamper_alarm": 60,
     "alarm": 60,
     "low_battery": 43200,
-    "offline": 1800,
     "door_open_too_long": 300,
+    "offline": 1800,
 }
 
-LOCK_CRITICAL_CATEGORIES: frozenset[str] = frozenset({"alarm", "doorbell_ring"})
+LOCK_CRITICAL_CATEGORIES: frozenset[str] = frozenset(
+    {"alarm", "tamper_alarm", "auth_failed", "doorbell_ring", "remote_unlock"}
+)
 LOCK_MAX_EVENT_AGE_SECONDS: float = 120.0
 LOCK_LIVE_ALERT_TTL_SECONDS: dict[str, float] = {
     "doorbell_ring": 300.0,
-    "human_wandering": 1800.0,
-    "alarm": 3600.0,
-    "low_battery": 3600.0,
-    "offline": 1800.0,
-    "door_open_too_long": 1800.0,
+    "member_home": 600.0,
     "unlocked_outside": 600.0,
     "unlocked_inside": 600.0,
+    "remote_unlock": 1800.0,
+    "human_wandering": 1800.0,
+    "auth_failed": 3600.0,
+    "tamper_alarm": 3600.0,
+    "alarm": 3600.0,
+    "low_battery": 3600.0,
+    "door_open_too_long": 1800.0,
+    "offline": 1800.0,
 }
+_SAFE_MEDIA_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 _FEISHU_FORBIDDEN_KV_RE = re.compile(
     r"""(?i)\b(?:unlock_nonce|stepup_token|vendor_pin|access_token|refresh_token|client_secret|media_secret|mjif_key|x-kiwik-client-id|authorization|password)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|Bearer\s+\S+|\S+)""",
@@ -95,13 +120,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "notify_offline": True,
     "notify_recovery": True,
     "lock_notify_doorbell_ring": True,
+    "lock_notify_member_home": False,
     "lock_notify_unlocked_outside": False,
     "lock_notify_unlocked_inside": False,
+    "lock_notify_remote_unlock": True,
     "lock_notify_human_wandering": True,
+    "lock_notify_auth_failed": True,
+    "lock_notify_tamper_alarm": True,
     "lock_notify_alarm": True,
     "lock_notify_low_battery": True,
-    "lock_notify_offline": True,
     "lock_notify_door_open_too_long": True,
+    "lock_notify_offline": True,
     "lock_quiet_hours_enabled": True,
     "lock_quiet_start": "23:00",
     "lock_quiet_end": "07:00",
@@ -123,18 +152,26 @@ class AlertConfigUpdate(BaseModel):
     notify_offline: bool | None = None
     notify_recovery: bool | None = None
     lock_notify_doorbell_ring: bool | None = None
+    lock_notify_member_home: bool | None = None
     lock_notify_unlocked_outside: bool | None = None
     lock_notify_unlocked_inside: bool | None = None
+    lock_notify_remote_unlock: bool | None = None
     lock_notify_human_wandering: bool | None = None
+    lock_notify_auth_failed: bool | None = None
+    lock_notify_tamper_alarm: bool | None = None
     lock_notify_alarm: bool | None = None
     lock_notify_low_battery: bool | None = None
-    lock_notify_offline: bool | None = None
     lock_notify_door_open_too_long: bool | None = None
+    lock_notify_offline: bool | None = None
     lock_notify_categories: dict[str, bool] | None = None
     lock_quiet_hours_enabled: bool | None = None
     lock_quiet_start: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     lock_quiet_end: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     lock_quiet_bypass_critical: bool | None = None
+    upload_visitor_photo_to_feishu: bool | None = None
+    feishu_app_id: str | None = Field(default=None, max_length=128)
+    feishu_app_secret: str | None = Field(default=None, max_length=256)
+    clear_feishu_app_credentials: bool = False
 
     @field_validator("webhook_url")
     @classmethod
@@ -202,9 +239,32 @@ def build_feishu_sign(timestamp: str, secret: str) -> str:
     return base64.b64encode(digest).decode("ascii")
 
 
-def _post_feishu_sync(webhook_url: str, title: str, lines: list[str], *, secret: str = "", level: str = "orange") -> None:
+def _post_feishu_sync(
+    webhook_url: str,
+    title: str,
+    lines: list[str],
+    *,
+    secret: str = "",
+    level: str = "orange",
+    image_key: str | None = None,
+) -> None:
     template_map = {"red": "red", "orange": "orange", "green": "green", "blue": "blue"}
     template = template_map.get(level, "orange")
+    elements: list[dict[str, Any]] = [
+        {
+            "tag": "markdown",
+            "content": "\n".join(lines),
+        }
+    ]
+    if image_key:
+        elements.append(
+            {
+                "tag": "img",
+                "img_key": str(image_key),
+                "alt": {"tag": "plain_text", "content": "访客抓拍"},
+                "mode": "fit_horizontal",
+            }
+        )
     body: dict[str, Any] = {
         "msg_type": "interactive",
         "card": {
@@ -212,12 +272,7 @@ def _post_feishu_sync(webhook_url: str, title: str, lines: list[str], *, secret:
                 "title": {"tag": "plain_text", "content": title},
                 "template": template,
             },
-            "elements": [
-                {
-                    "tag": "markdown",
-                    "content": "\n".join(lines),
-                }
-            ],
+            "elements": elements,
         },
     }
     if secret:
@@ -264,6 +319,8 @@ class AlertMonitor:
         self._lock_last_notified: dict[str, float] = {}
         self._lock_seen_events: OrderedDict[str, float] = OrderedDict()
         self._lock_live_alerts: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._feishu_uploader = FeishuImageUploader()
+        self._smart_lock_service: Any = None
 
     def state_store(self) -> AlertStateStore:
         explicit = getattr(self, "path", None)
@@ -346,10 +403,14 @@ class AlertMonitor:
             logger.debug("configuration load; using defaults: %s", type(fallback_error).__name__)
         return cfg
 
+    def _vault_dir(self) -> Path:
+        return self._config_path().parent
+
     def public_config(self) -> dict[str, Any]:
         cfg = self._load_raw_config()
         url = str(cfg.get("webhook_url") or "")
         secret = str(cfg.get("webhook_secret") or "")
+        app_status = get_feishu_app_status(self._vault_dir())
         return {
             "enabled": bool(cfg.get("enabled", True)),
             "webhook_configured": bool(url),
@@ -369,11 +430,17 @@ class AlertMonitor:
             "lock_quiet_start": str(cfg.get("lock_quiet_start") or "23:00"),
             "lock_quiet_end": str(cfg.get("lock_quiet_end") or "07:00"),
             "lock_quiet_bypass_critical": bool(cfg.get("lock_quiet_bypass_critical", True)),
-            "upload_visitor_photo_to_feishu": False,
+            "upload_visitor_photo_to_feishu": bool(cfg.get("upload_visitor_photo_to_feishu", False)),
+            "feishu_app_configured": bool(app_status["configured"]),
+            "feishu_app_id_masked": str(app_status["app_id_masked"]),
             "last_check_at": self._last_check_at,
             "last_push_at": self._last_push_at,
             "last_push_error": self._last_push_error,
         }
+
+    def get_config(self) -> dict[str, Any]:
+        """Public alias returning sanitized alert & lock notification configuration."""
+        return self.public_config()
 
     def update_config(self, payload: AlertConfigUpdate) -> dict[str, Any]:
         cfg = self._load_raw_config()
@@ -399,15 +466,27 @@ class AlertMonitor:
             cfg["notify_offline"] = payload.notify_offline
         if payload.notify_recovery is not None:
             cfg["notify_recovery"] = payload.notify_recovery
+
+        if payload.lock_notify_alarm is not None:
+            cfg["lock_notify_alarm"] = bool(payload.lock_notify_alarm)
+            if payload.lock_notify_tamper_alarm is None:
+                cfg["lock_notify_tamper_alarm"] = bool(payload.lock_notify_alarm)
+            if payload.lock_notify_auth_failed is None:
+                cfg["lock_notify_auth_failed"] = bool(payload.lock_notify_alarm)
+        if payload.lock_notify_unlocked_inside is not None:
+            cfg["lock_notify_unlocked_inside"] = bool(payload.lock_notify_unlocked_inside)
+
         for cat in LOCK_NOTIFY_CATEGORY_DEFAULTS:
             attr = f"lock_notify_{cat}"
             val = getattr(payload, attr, None)
             if val is not None:
                 cfg[attr] = bool(val)
         if isinstance(payload.lock_notify_categories, dict):
+            all_allowed = set(LOCK_NOTIFY_CATEGORY_DEFAULTS) | set(LOCK_LEGACY_CATEGORY_DEFAULTS)
             for cat, enabled_flag in payload.lock_notify_categories.items():
-                if cat in LOCK_NOTIFY_CATEGORY_DEFAULTS and isinstance(enabled_flag, bool):
+                if cat in all_allowed and isinstance(enabled_flag, bool):
                     cfg[f"lock_notify_{cat}"] = enabled_flag
+
         if payload.lock_quiet_hours_enabled is not None:
             cfg["lock_quiet_hours_enabled"] = payload.lock_quiet_hours_enabled
         if payload.lock_quiet_start is not None:
@@ -416,8 +495,28 @@ class AlertMonitor:
             cfg["lock_quiet_end"] = payload.lock_quiet_end
         if payload.lock_quiet_bypass_critical is not None:
             cfg["lock_quiet_bypass_critical"] = payload.lock_quiet_bypass_critical
-        # Hard default: never upload visitor photos to external Feishu webhook
-        cfg["upload_visitor_photo_to_feishu"] = False
+
+        # Opt-in Mode 2 visitor photo upload toggle (defaults to False)
+        if payload.upload_visitor_photo_to_feishu is not None:
+            cfg["upload_visitor_photo_to_feishu"] = bool(payload.upload_visitor_photo_to_feishu)
+
+        # Encrypted 0o600 Fernet vault for Feishu App credentials (NEVER stored in alerts_config.json)
+        vault_dir = self._vault_dir()
+        if payload.clear_feishu_app_credentials:
+            clear_feishu_app_credentials(vault_dir)
+            self._feishu_uploader.invalidate_token()
+        elif payload.feishu_app_id is not None or payload.feishu_app_secret is not None:
+            clean_id = str(payload.feishu_app_id or "").strip()
+            clean_secret = str(payload.feishu_app_secret or "").strip()
+            if not clean_id or not clean_secret:
+                raise ValueError("配置飞书应用凭据时必须同时提供 App ID 和 App Secret")
+            save_feishu_app_credentials(vault_dir, clean_id, clean_secret)
+            self._feishu_uploader.invalidate_token()
+
+        # Defense-in-depth: never persist app credentials inside plaintext alerts_config.json
+        cfg.pop("feishu_app_id", None)
+        cfg.pop("feishu_app_secret", None)
+
         _atomic_write_json(self._config_path(), cfg)
         _publish("notification.updated", "settings", "info")
         return self.public_config()
@@ -516,15 +615,75 @@ class AlertMonitor:
             self._lock_live_alerts.pop(aid, None)
         return [dict(item) for _, item in self._lock_live_alerts.values()]
 
+    def _resolve_smart_lock_service(self, explicit_service: Any = None) -> Any:
+        if explicit_service is not None:
+            return explicit_service
+        if self._smart_lock_service is not None:
+            return self._smart_lock_service
+        try:
+            from app.core.container import container
+
+            return getattr(container, "smart_lock", None)
+        except Exception:
+            return None
+
+    async def _try_upload_lock_photo_mode2(
+        self,
+        *,
+        cfg: dict[str, Any],
+        media_id: str | None,
+        smart_lock_service: Any = None,
+        timeout_s: float = 5.0,
+    ) -> str | None:
+        """Opt-in Mode 2 helper: upload ONLY local rotated JPEG bytes via Feishu IM API; fallback to None."""
+        if not cfg.get("upload_visitor_photo_to_feishu", False):
+            return None
+        if not media_id:
+            return None
+        creds = load_feishu_app_credentials(self._vault_dir())
+        if creds is None:
+            return None
+        lock_svc = self._resolve_smart_lock_service(smart_lock_service)
+        if lock_svc is None or not hasattr(lock_svc, "get_media_file"):
+            return None
+        try:
+            media_res = lock_svc.get_media_file(media_id)
+        except Exception as exc:
+            logger.debug("lock media lookup for Mode 2 skipped: %s", type(exc).__name__)
+            return None
+        if not isinstance(media_res, tuple) or len(media_res) < 1:
+            return None
+        jpeg_bytes = media_res[0]
+        if not isinstance(jpeg_bytes, (bytes, bytearray)) or not jpeg_bytes:
+            return None
+        app_id, app_secret = creds
+        return await asyncio.to_thread(
+            self._feishu_uploader.upload_image_sync,
+            bytes(jpeg_bytes),
+            app_id,
+            app_secret,
+            timeout_s=timeout_s,
+        )
+
+    @staticmethod
+    def _is_category_enabled(cfg: dict[str, Any], category: str) -> bool:
+        if category in LOCK_NOTIFY_CATEGORY_DEFAULTS:
+            return bool(cfg.get(f"lock_notify_{category}", LOCK_NOTIFY_CATEGORY_DEFAULTS[category]))
+        if category in LOCK_LEGACY_CATEGORY_DEFAULTS:
+            return bool(cfg.get(f"lock_notify_{category}", LOCK_LEGACY_CATEGORY_DEFAULTS[category]))
+        return True
+
     async def dispatch_lock_notification(
         self,
         *,
         title: str,
         message: str,
-        category: str = "alarm",
+        category: str = "tamper_alarm",
         severity: str = "info",
         device_id: str = "lock",
         event_id: str | None = None,
+        media_id: str | None = None,
+        smart_lock_service: Any = None,
         channels: list[str] | None = None,
         include_preview_link: bool = False,
         bypass_category_toggle: bool = False,
@@ -534,8 +693,12 @@ class AlertMonitor:
         """Dispatch a strictly sanitized smart-lock notification to Message Center and/or Feishu."""
         now = time.monotonic() if now_mono is None else now_mono
         cfg = self._load_raw_config()
-        cat = str(category or "alarm").strip()
+        cat = str(category or "tamper_alarm").strip()
         chan_set = set(channels or ["message_center", "feishu"])
+
+        raw_mid = str(media_id or "").strip()
+        clean_media_id = raw_mid if (raw_mid and _SAFE_MEDIA_ID_RE.fullmatch(raw_mid)) else None
+        thumb_url = f"/api/lock/media/{clean_media_id}?thumb=1" if clean_media_id else None
 
         # Deduplicate repeated delivery of the exact same (category, event_id)
         if event_id:
@@ -546,6 +709,10 @@ class AlertMonitor:
                     "sent": False,
                     "message_center_recorded": False,
                     "feishu_sent": False,
+                    "feishu_mode": "text",
+                    "feishu_image_key": None,
+                    "media_id": clean_media_id,
+                    "thumb_url": thumb_url,
                     "suppressed_reason": "duplicate",
                     "sanitized_title": "",
                     "sanitized_lines": [],
@@ -559,17 +726,22 @@ class AlertMonitor:
         if include_preview_link and "门锁中心" not in safe_msg:
             safe_msg = f"{safe_msg} 可在 SmartHome 门锁中心查看详情。"
 
-        # 1. Unified Message Center persistence (always sanitized, target_view="lock")
+        # 1. Unified Message Center persistence (always sanitized, target_view="lock", includes local thumb_url)
         mc_recorded = False
         if "message_center" in chan_set:
             alert_prefix = {
                 "doorbell_ring": "lock_doorbell",
-                "human_wandering": "lock_wandering",
-                "low_battery": "lock_battery_low",
-                "offline": "lock_offline",
-                "door_open_too_long": "lock_door_open",
+                "member_home": "lock_unlock",
                 "unlocked_outside": "lock_unlock",
                 "unlocked_inside": "lock_leave_home",
+                "remote_unlock": "lock_remote_unlock",
+                "human_wandering": "lock_wandering",
+                "auth_failed": "lock_alarm",
+                "tamper_alarm": "lock_alarm",
+                "alarm": "lock_alarm",
+                "low_battery": "lock_battery_low",
+                "door_open_too_long": "lock_door_open",
+                "offline": "lock_offline",
             }.get(cat, "lock_alarm")
             alert_id = f"{alert_prefix}:{device_id or 'lock'}"
             alert_item: dict[str, Any] = {
@@ -583,120 +755,143 @@ class AlertMonitor:
             }
             if event_id:
                 alert_item["event_id"] = str(event_id)
+            if clean_media_id:
+                alert_item["media_id"] = clean_media_id
+                alert_item["thumb_url"] = thumb_url
             self._record_lock_alert(alert_item, category=cat, now_mono=now)
             mc_recorded = True
 
-        # 2. Feishu push (text-only, ZERO photo upload, ZERO unlock links, category toggle + quiet hours + cooldown)
+        # 2. Feishu push (Mode 1 text-only default; opt-in Mode 2 local JPEG upload; ZERO unlock links/tokens/CDN URLs)
         feishu_lines = [
-            f"**事件**：{safe_title}",
-            f"**详情**：{safe_msg}",
+            sanitize_feishu_lock_text(f"**事件**：{safe_title}"),
+            sanitize_feishu_lock_text(f"**详情**：{safe_msg}"),
             "**查看**：请在 SmartHome 门锁中心查看详情（本通知不附带访客照片与开锁链接）",
         ]
-        if "feishu" not in chan_set:
-            return {
-                "sent": mc_recorded,
+
+        def _ret(
+            *,
+            sent: bool,
+            feishu_sent: bool,
+            reason: str | None = None,
+            detail: str | None = None,
+            mode: str = "text",
+            image_key: str | None = None,
+            lines_out: list[str] | None = None,
+        ) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "sent": sent,
                 "message_center_recorded": mc_recorded,
-                "feishu_sent": False,
-                "suppressed_reason": "feishu_channel_disabled",
+                "feishu_sent": feishu_sent,
+                "feishu_mode": mode,
+                "feishu_image_key": image_key,
+                "media_id": clean_media_id,
+                "thumb_url": thumb_url,
+                "suppressed_reason": reason,
                 "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
+                "sanitized_lines": lines_out if lines_out is not None else feishu_lines,
             }
+            if detail is not None:
+                out["detail"] = detail
+            return out
+
+        if "feishu" not in chan_set:
+            return _ret(sent=mc_recorded, feishu_sent=False, reason="feishu_channel_disabled")
 
         if not cfg.get("enabled", True):
-            return {
-                "sent": mc_recorded,
-                "message_center_recorded": mc_recorded,
-                "feishu_sent": False,
-                "suppressed_reason": "alerts_disabled",
-                "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
-            }
+            return _ret(sent=mc_recorded, feishu_sent=False, reason="alerts_disabled")
 
-        if not bypass_category_toggle and cat in LOCK_NOTIFY_CATEGORY_DEFAULTS:
-            if not bool(cfg.get(f"lock_notify_{cat}", LOCK_NOTIFY_CATEGORY_DEFAULTS[cat])):
-                return {
-                    "sent": mc_recorded,
-                    "message_center_recorded": mc_recorded,
-                    "feishu_sent": False,
-                    "suppressed_reason": "category_disabled",
-                    "sanitized_title": safe_title,
-                    "sanitized_lines": feishu_lines,
-                }
+        if not bypass_category_toggle and not self._is_category_enabled(cfg, cat):
+            return _ret(sent=mc_recorded, feishu_sent=False, reason="category_disabled")
 
         in_quiet = self._is_in_lock_quiet_hours(cfg, now_local=now_local)
         is_critical = cat in LOCK_CRITICAL_CATEGORIES
         if in_quiet and not (is_critical and bool(cfg.get("lock_quiet_bypass_critical", True))):
-            return {
-                "sent": mc_recorded,
-                "message_center_recorded": mc_recorded,
-                "feishu_sent": False,
-                "suppressed_reason": "quiet_hours",
-                "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
-            }
+            return _ret(sent=mc_recorded, feishu_sent=False, reason="quiet_hours")
 
         cooldown_sec = int(LOCK_CATEGORY_COOLDOWNS.get(cat, 60))
         cooldown_key = f"{device_id or 'lock'}:{cat}"
         last_sent = self._lock_last_notified.get(cooldown_key)
         if last_sent is not None and (now - last_sent) < cooldown_sec:
-            return {
-                "sent": mc_recorded,
-                "message_center_recorded": mc_recorded,
-                "feishu_sent": False,
-                "suppressed_reason": "cooldown",
-                "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
-            }
+            return _ret(sent=mc_recorded, feishu_sent=False, reason="cooldown")
 
         url = str(cfg.get("webhook_url") or "")
         if not url:
-            return {
-                "sent": mc_recorded,
-                "message_center_recorded": mc_recorded,
-                "feishu_sent": False,
-                "suppressed_reason": "webhook_unconfigured",
-                "detail": "未配置飞书 Webhook 地址",
-                "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
-            }
+            return _ret(sent=mc_recorded, feishu_sent=False, reason="webhook_unconfigured", detail="未配置飞书 Webhook 地址")
+
+        # Opt-in Mode 2: upload local rotated JPEG bytes from LockMediaManager (never upstream CDN URL!)
+        uploaded_image_key = await self._try_upload_lock_photo_mode2(
+            cfg=cfg,
+            media_id=clean_media_id,
+            smart_lock_service=smart_lock_service,
+            timeout_s=5.0,
+        )
+        mode_used = "photo" if uploaded_image_key else "text"
+        if uploaded_image_key:
+            feishu_lines = [
+                sanitize_feishu_lock_text(f"**事件**：{safe_title}"),
+                sanitize_feishu_lock_text(f"**详情**：{safe_msg}"),
+                "**查看**：请在 SmartHome 门锁中心查看详情（本通知不含开锁链接）",
+            ]
 
         level_map = {"error": "red", "warning": "orange", "info": "blue"}
-        level = level_map.get(severity, "orange" if cat in ("human_wandering", "low_battery", "door_open_too_long") else "blue")
-        if cat == "alarm":
+        level = level_map.get(
+            severity,
+            "orange" if cat in ("human_wandering", "low_battery", "door_open_too_long") else "blue",
+        )
+        if cat in ("alarm", "tamper_alarm", "auth_failed"):
             level = "red"
         secret = str(cfg.get("webhook_secret") or "")
         try:
-            await asyncio.to_thread(_post_feishu_sync, url, f"智能门锁 · {safe_title}", feishu_lines, secret=secret, level=level)
+            if uploaded_image_key:
+                await asyncio.to_thread(
+                    _post_feishu_sync,
+                    url,
+                    f"智能门锁 · {safe_title}",
+                    feishu_lines,
+                    secret=secret,
+                    level=level,
+                    image_key=uploaded_image_key,
+                )
+            else:
+                await asyncio.to_thread(
+                    _post_feishu_sync,
+                    url,
+                    f"智能门锁 · {safe_title}",
+                    feishu_lines,
+                    secret=secret,
+                    level=level,
+                )
             self._lock_last_notified[cooldown_key] = now
             self._last_push_at = _now_iso()
             self._last_push_error = None
             _publish("notification.created", f"lock:{cat}", "info")
-            return {
-                "sent": True,
-                "message_center_recorded": mc_recorded,
-                "feishu_sent": True,
-                "suppressed_reason": None,
-                "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
-            }
+            return _ret(
+                sent=True,
+                feishu_sent=True,
+                reason=None,
+                mode=mode_used,
+                image_key=uploaded_image_key,
+                lines_out=feishu_lines,
+            )
         except Exception as exc:
             self._last_push_error = "门锁消息推送未成功"
             logger.warning("Feishu lock push failed: %s", type(exc).__name__)
             _publish("notification.created", f"lock:{cat}", "error")
-            return {
-                "sent": mc_recorded,
-                "message_center_recorded": mc_recorded,
-                "feishu_sent": False,
-                "suppressed_reason": "push_error",
-                "detail": type(exc).__name__,
-                "sanitized_title": safe_title,
-                "sanitized_lines": feishu_lines,
-            }
+            return _ret(
+                sent=mc_recorded,
+                feishu_sent=False,
+                reason="push_error",
+                detail=type(exc).__name__,
+                mode=mode_used,
+                image_key=uploaded_image_key,
+                lines_out=feishu_lines,
+            )
 
     async def on_lock_event(
         self,
         event: Any,
         *,
+        smart_lock_service: Any = None,
         now_utc: datetime | None = None,
         now_local: datetime | None = None,
         now_mono: float | None = None,
@@ -726,29 +921,53 @@ class AlertMonitor:
         if occurred_dt is None or (ref_utc - occurred_dt).total_seconds() > LOCK_MAX_EVENT_AGE_SECONDS:
             return {"sent": False, "suppressed_reason": "stale_event"}
 
-        ntype = str(payload.get("normalized_type") or "").strip()
+        cfg = self._load_raw_config()
+        ntype = str(payload.get("normalized_type") or "").strip().lower()
+        vendor_name = str(payload.get("vendor_event_name") or "").strip().upper()
         direction = str(payload.get("direction") or "").strip().lower()
-        if etype in ("lock.unlocked", "unlocked_outside", "unlocked_inside") or ntype == "lock_unlocked":
-            category = "unlocked_inside" if (etype == "unlocked_inside" or direction == "inside") else "unlocked_outside"
+        auth_method = str(payload.get("auth_method") or payload.get("method") or "").strip().upper()
+        dev_name = sanitize_feishu_lock_text(payload.get("device_name") or "智能门锁") or "智能门锁"
+        actor = sanitize_feishu_lock_text(
+            payload.get("actor_name") or payload.get("user_display_name") or payload.get("member_name") or ""
+        )
+
+        # Classify into the 10 canonical categories (+ backwards-compatible unlocked_inside)
+        if etype in ("lock.remote_unlock", "remote_unlock") or direction == "remote" or auth_method == "REMOTE":
+            category = "remote_unlock"
+        elif etype in ("lock.unlocked", "unlocked_outside", "unlocked_inside", "member_home") or ntype == "lock_unlocked":
+            if etype == "unlocked_inside" or direction == "inside":
+                category = "unlocked_inside"
+            elif etype == "member_home":
+                category = "member_home"
+            elif actor:
+                if self._is_category_enabled(cfg, "member_home"):
+                    category = "member_home"
+                elif self._is_category_enabled(cfg, "unlocked_outside"):
+                    category = "unlocked_outside"
+                else:
+                    category = "member_home"
+            else:
+                category = "unlocked_outside"
         elif etype in ("lock.doorbell_ring", "doorbell_ring") or ntype == "doorbell_ring":
             category = "doorbell_ring"
         elif etype in ("lock.wandering", "human_wandering") or ntype == "human_wandering":
             category = "human_wandering"
-        elif etype in ("lock.door_open_too_long", "door_open_too_long") or ntype == "door_open_too_long":
+        elif etype in ("lock.door_open_too_long", "door_open_too_long") or ntype in ("door_open_too_long", "door_ajar"):
             category = "door_open_too_long"
         elif etype in ("lock.battery_low", "low_battery") or ntype == "alarm_low_battery":
             category = "low_battery"
         elif etype in ("lock.offline", "offline", "device_offline") or ntype == "device_offline":
             category = "offline"
-        elif etype in ("lock.alarm", "alarm") or ntype.startswith("alarm_") or ntype == "door_ajar":
-            category = "alarm"
+        elif etype in ("lock.auth_failed", "auth_failed") or any(
+            kw in ntype or kw in vendor_name.lower()
+            for kw in ("try_and_error", "wrong_password", "auth_failed", "failed_attempt", "freeze")
+        ):
+            category = "auth_failed"
+        elif etype in ("lock.tamper_alarm", "tamper_alarm", "lock.alarm", "alarm") or ntype.startswith("alarm_"):
+            category = "tamper_alarm"
         else:
             return {"sent": False, "suppressed_reason": "non_notifiable_event"}
 
-        dev_name = sanitize_feishu_lock_text(payload.get("device_name") or "智能门锁") or "智能门锁"
-        actor = sanitize_feishu_lock_text(
-            payload.get("actor_name") or payload.get("user_display_name") or payload.get("member_name") or ""
-        )
         local_dt = self._local_now(now_local)
         ts_label = local_dt.strftime("%H:%M:%S")
         event_id = str(
@@ -758,35 +977,41 @@ class AlertMonitor:
             or payload.get("vendor_event_id")
             or ""
         ).strip() or None
+        media_id = str(payload.get("media_id") or "").strip() or None
 
         title_map = {
             "doorbell_ring": "门口有人按门铃",
+            "member_home": "家庭成员回家通知",
             "unlocked_outside": "门外开锁通知",
             "unlocked_inside": "门内开锁通知",
+            "remote_unlock": "远程开锁通知",
             "human_wandering": "门口异常徘徊告警",
-            "alarm": "门锁安全异常告警",
+            "auth_failed": "多次验证失败告警",
+            "tamper_alarm": "门锁防撬/安全异常告警",
             "low_battery": "门锁电量偏低提醒",
-            "offline": "门锁离线提醒",
             "door_open_too_long": "入户门未关闭提醒",
+            "offline": "门锁离线提醒",
         }
         sev_map = {
             "doorbell_ring": "info",
+            "member_home": "info",
             "unlocked_outside": "info",
             "unlocked_inside": "info",
+            "remote_unlock": "warning",
             "human_wandering": "warning",
-            "alarm": "error",
+            "auth_failed": "error",
+            "tamper_alarm": "error",
             "low_battery": "warning",
-            "offline": "warning",
             "door_open_too_long": "warning",
+            "offline": "warning",
         }
         title = title_map[category]
-        actor_part = f"（成员：{actor}）" if actor and category in ("unlocked_outside", "unlocked_inside") else ""
+        actor_part = f"（成员：{actor}）" if actor and category in ("member_home", "unlocked_outside", "unlocked_inside", "remote_unlock") else ""
         batt_part = f"（当前电量 {payload.get('battery_pct')}%）" if category == "low_battery" and payload.get("battery_pct") is not None else ""
         message = f"{dev_name}于 {ts_label} 发生「{title}」{actor_part}{batt_part}。"
 
-        # Respect category toggle before even creating noisy Message Center entries for disabled unlock categories
-        cfg = self._load_raw_config()
-        if not bool(cfg.get(f"lock_notify_{category}", LOCK_NOTIFY_CATEGORY_DEFAULTS.get(category, False))):
+        # Respect category toggle before even creating noisy Message Center entries for disabled categories
+        if not self._is_category_enabled(cfg, category):
             return {"sent": False, "message_center_recorded": False, "feishu_sent": False, "suppressed_reason": "category_disabled"}
 
         return await self.dispatch_lock_notification(
@@ -796,13 +1021,14 @@ class AlertMonitor:
             severity=sev_map[category],
             device_id=device_id or "lock",
             event_id=event_id,
+            media_id=media_id,
+            smart_lock_service=smart_lock_service,
             channels=["message_center", "feishu"],
-            include_preview_link=(category in ("doorbell_ring", "human_wandering", "alarm")),
+            include_preview_link=(category in ("doorbell_ring", "human_wandering", "tamper_alarm", "auth_failed")),
             bypass_category_toggle=False,
             now_local=local_dt,
             now_mono=now_mono,
         )
-
     async def _safe_call(self, coro: Any, timeout: float = 4.0) -> dict[str, Any] | None:
         try:
             result = await asyncio.wait_for(coro, timeout=timeout)
