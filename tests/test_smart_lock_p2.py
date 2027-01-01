@@ -764,6 +764,9 @@ class SmartLockSecurityAndRbacAsgiTests(RouteCase):
         self.secret = secrets.token_hex(12) + "Lk!"
         self.lock_service = SmartLockService(data_dir=self.root, bus=container.event_bus)
         self.enterContext(patch.object(container, "smart_lock", self.lock_service))
+        lock_adapter = container.adapter_registry.resolve("lock")
+        if lock_adapter is not None:
+            self.enterContext(patch.object(lock_adapter, "service", self.lock_service))
         self.device_id = stable_device_id("DID_RBAC_TEST_01")
         self.lock_service.store.upsert_device(
             device_id=self.device_id,

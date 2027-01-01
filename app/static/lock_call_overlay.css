@@ -185,7 +185,7 @@ body.lk-call-open {
   color: var(--ds-text-secondary);
 }
 
-.lk-call-close {
+#smarthomeCallPortal .lk-call-close, #lkUnlockConfirmModal .lk-call-close {
   width: 44px;
   height: 44px;
   padding: 0;
@@ -479,7 +479,7 @@ body.lk-call-open {
   width: 100%;
 }
 
-.lk-call-btn-sec {
+#smarthomeCallPortal .lk-call-btn-sec, #lkUnlockConfirmModal .lk-call-btn-sec {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -522,7 +522,7 @@ body.lk-call-open {
   .lk-call-footer {
     padding: 10px 12px max(12px, env(safe-area-inset-bottom));
   }
-  .lk-call-btn-sec {
+  #smarthomeCallPortal .lk-call-btn-sec, #lkUnlockConfirmModal .lk-call-btn-sec {
     font-size: 12.5px;
     padding: 8px 8px;
   }
@@ -543,7 +543,7 @@ body.lk-call-open {
    Mounted at --z-portal-confirm (2147483200). Zero !important, --ds-* tokens.
    ========================================================================== */
 
-.lk-hold-btn {
+#smarthomeCallPortal .lk-hold-btn {
   position: relative;
   display: flex;
   align-items: center;

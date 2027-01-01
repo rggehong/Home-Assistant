@@ -1951,14 +1951,14 @@
                       const [outLabel, outTone] = auditOutcomeMeta(row.outcome || row.status);
                       const actor = row.actor_display_name || row.actor_name || row.actor_username || row.actor || row.actor_id || "系统";
                       const callId = row.call_id || "";
-                      const reasonCode = row.reason_code || row.error_code || row.reason || "";
+                      const reasonCode = row.failure_code || row.reason_code || row.error_code || row.reason || "";
                       const surf = surfaceLabel(row.surface || row.source || "");
                       const ip = row.client_ip || row.ip || "";
                       const originText = [surf, ip].filter(Boolean).join(" · ") || "—";
                       const fullHash = String(row.entry_hash || row.record_hash || row.hash || row.chain_hash || "");
                       const shortHash = fullHash ? fullHash.slice(0, 12) : "—";
                       return `<tr>
-                        <td>${esc(fmtTime(row.occurred_at || row.created_at || row.timestamp))}</td>
+                        <td>${esc(fmtTime(row.ts || row.occurred_at || row.created_at || row.timestamp))}</td>
                         <td>${esc(actor)}</td>
                         <td>${esc(auditActionLabel(row.action || row.action_type))}</td>
                         <td class="lock-mono">${esc(callId || "—")}</td>
@@ -2301,12 +2301,12 @@
         const actor = row.actor_display_name || row.actor_name || row.actor_username || row.actor || row.actor_id || "系统";
         const fullHash = String(row.entry_hash || row.record_hash || row.hash || row.chain_hash || "");
         lines.push([
-          fmtTime(row.occurred_at || row.created_at || row.timestamp),
+          fmtTime(row.ts || row.occurred_at || row.created_at || row.timestamp),
           actor,
           auditActionLabel(row.action || row.action_type),
           row.call_id || "",
           outLabel,
-          row.reason_code || row.error_code || row.reason || "",
+          row.failure_code || row.reason_code || row.error_code || row.reason || "",
           surfaceLabel(row.surface || row.source || ""),
           row.client_ip || row.ip || "",
           fullHash,

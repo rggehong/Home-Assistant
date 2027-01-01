@@ -368,7 +368,7 @@ async def lock_policy_update(body: LockPolicyUpdateRequest, request: Request) ->
     principal = require_interactive_lock_session(request)
     try:
         surface, client_ip = _request_meta(request)
-        updated = _svc().update_policy(
+        return _svc().update_policy(
             principal,
             remote_unlock_enabled=body.remote_unlock_enabled,
             hardware_verified=body.hardware_verified,
@@ -378,7 +378,6 @@ async def lock_policy_update(body: LockPolicyUpdateRequest, request: Request) ->
             surface=surface,
             client_ip=client_ip,
         )
-        return {"ok": True, "policy": updated}
     except Exception as exc:
         _handle(exc)
 
@@ -388,14 +387,15 @@ async def lock_policy_update(body: LockPolicyUpdateRequest, request: Request) ->
     dependencies=[Depends(auth.require_token)],
 )
 async def lock_grants_list(request: Request) -> dict[str, Any]:
-    require_interactive_lock_session(request)
+    principal = require_interactive_lock_session(request)
     try:
         raw_grants = {row["principal_id"]: row for row in _svc().list_grants()}
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
         try:
-            users = admin_identity.list_users()
-        except Exception:
+            users = admin_identity.directory(principal).get("users", [])
+        except Exception as exc:
+            logger.debug("lock grants user directory lookup skipped: %s", type(exc).__name__)
             users = []
         for u in users:
             uid = str(u.get("id") or "")
@@ -409,7 +409,7 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
                     "username": str(u.get("username") or uid),
                     "display_name": str(u.get("display_name") or u.get("name") or u.get("username") or uid),
                     "role": str(u.get("role") or ""),
-                    "active": bool(u.get("active", True)),
+                    "active": bool(u.get("enabled", u.get("active", True))),
                     "granted": bool(g.get("granted", False)),
                     "granted_by": str(g.get("granted_by") or ""),
                     "granted_at": g.get("granted_at"),
@@ -445,7 +445,7 @@ async def lock_grant_set(principal_id: str, body: LockGrantUpdateRequest, reques
     principal = require_interactive_lock_session(request)
     try:
         surface, client_ip = _request_meta(request)
-        grant = _svc().set_grant(
+        return _svc().set_grant(
             principal,
             target_principal_id=principal_id,
             granted=body.granted,
@@ -453,7 +453,6 @@ async def lock_grant_set(principal_id: str, body: LockGrantUpdateRequest, reques
             surface=surface,
             client_ip=client_ip,
         )
-        return {"ok": True, "grant": grant}
     except Exception as exc:
         _handle(exc)
 
@@ -508,7 +507,7 @@ async def lock_webauthn_register_complete(
         attestation_object = body.attestation_object or str(resp.get("attestationObject") or "")
         if not client_data_json or not attestation_object:
             raise ValueError("缺少 WebAuthn 注册凭证数据")
-        cred = _svc().complete_webauthn_register(
+        return _svc().complete_webauthn_register(
             principal,
             challenge_id=body.challenge_id,
             client_data_json=client_data_json,
@@ -519,7 +518,6 @@ async def lock_webauthn_register_complete(
             surface=surface,
             client_ip=client_ip,
         )
-        return {"ok": True, "credential": cred}
     except Exception as exc:
         _handle(exc)
 
