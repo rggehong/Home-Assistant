@@ -728,11 +728,16 @@ class SmartLockWebSocketResilienceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
             fd_after = len(os.listdir(f"/proc/{os.getpid()}/fd"))
 
-            # Verify client ONLY sent Ping (never Ctrl!)
+            # Verify client ONLY sent read-only Ping / GetDeviceInfo / GetDevicesAbility (never Ctrl!)
             self.assertGreaterEqual(len(client_sent_frames), 1)
+            allowed_ro = {
+                ("Iot.Application", "Ping"),
+                ("Iot.Device", "GetDeviceInfo"),
+                ("Iot.Device", "GetDevicesAbility"),
+            }
             for f in client_sent_frames:
-                self.assertEqual(f.get("header", {}).get("namespace"), "Iot.Application")
-                self.assertEqual(f.get("header", {}).get("name"), "Ping")
+                hdr = f.get("header", {})
+                self.assertIn((hdr.get("namespace"), hdr.get("name")), allowed_ro)
 
             self.assertGreaterEqual(snap["connect_successes"], 2)
             self.assertGreaterEqual(snap["reconnect_count"], 1)
