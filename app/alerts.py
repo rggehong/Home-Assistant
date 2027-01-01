@@ -2246,13 +2246,11 @@ class AlertMonitor:
                 room="入户",
                 view="lock",
                 target_id=str(dev.get("device_id") or "lock"),
-                online=online,
                 connection_state="online" if online else ("offline" if conn == "offline" else "unknown"),
                 run_state=run_state,
                 abnormal=abnormal,
                 status_label=status_label,
                 detail=detail,
-                sort_rank=rank,
             ))
         return out
 
