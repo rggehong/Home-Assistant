@@ -41,6 +41,8 @@ class Audience:
             return self.can("data.read") and self.device(event["resource_id"])
         if group == "resource":
             return self.can("device.view")
+        if group == "lock":
+            return self.can("lock.view") and (self.scope is None or "lock" in self.scope)
         return self.scope is None and group in PERMISSIONS and self.can(PERMISSIONS[group])
 
 

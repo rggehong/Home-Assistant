@@ -192,6 +192,12 @@
     button.setAttribute("aria-label",n?"通知 · "+n+" 条未读":"通知");
   }
   function announcements(data,events){
+    if(Array.isArray(events)&&window.LockCallOverlay&&typeof window.LockCallOverlay.handleRealtimeEvent==="function"){
+      for(const ev of events){
+        const t=String(ev?.event_type||ev?.type||"");
+        if(t.startsWith("lock."))window.LockCallOverlay.handleRealtimeEvent(ev);
+      }
+    }
     if(!permitted("alerts")||!Array.isArray(data?.alerts)||data.count==null)return;
     const seen=new Set(data.alerts.map(a=>String(a.id)));
     for(const id of notified)if(!seen.has(id))notified.delete(id);
@@ -224,6 +230,17 @@
       denied:()=>{if(logged)revalidate(true)}
     });
     syncService.start();
+    if(window.LockCallOverlay&&typeof window.LockCallOverlay.init==="function"){
+      if(can("lock.view")){
+        window.LockCallOverlay.init({
+          surface:"admin",
+          useOwnSse:false,
+          onOpenLockPage:()=>go("locks"),
+        });
+      }else{
+        window.LockCallOverlay.destroy?.();
+      }
+    }
   }
   el("#syncSettings").onclick=()=>{
     const {interval,paused,mode,lastOK}=syncService.info();

@@ -32,7 +32,7 @@ def _chmod_0600(path: Path) -> None:
 
 
 class SmartLockStore:
-    """Thread-safe SQLite WAL store for lock devices, users, events, and WS health."""
+    """Thread-safe SQLite WAL store for lock devices, users, events, media, calls, and WS health."""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or (settings.data_dir / "smart_lock.db")
@@ -137,6 +137,54 @@ class SmartLockStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_lock_ws_health_time
                     ON lock_ws_health(id DESC);
+
+                CREATE TABLE IF NOT EXISTS lock_media (
+                    media_id TEXT PRIMARY KEY,
+                    device_id TEXT NOT NULL,
+                    event_id TEXT,
+                    event_type TEXT,
+                    source_type TEXT NOT NULL,
+                    captured_at TEXT,
+                    created_at TEXT NOT NULL,
+                    mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+                    size_bytes INTEGER NOT NULL,
+                    width INTEGER,
+                    height INTEGER,
+                    rotation INTEGER NOT NULL DEFAULT 0,
+                    file_relpath TEXT NOT NULL,
+                    event_title TEXT,
+                    upstream_hash TEXT,
+                    UNIQUE (device_id, upstream_hash)
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_media_device_time
+                    ON lock_media(device_id, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_lock_media_event
+                    ON lock_media(event_id);
+
+                CREATE TABLE IF NOT EXISTS lock_media_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    rotation INTEGER NOT NULL DEFAULT 0,
+                    retention_days INTEGER NOT NULL DEFAULT 14,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS lock_doorbell_calls (
+                    call_id TEXT PRIMARY KEY,
+                    device_id TEXT NOT NULL,
+                    device_name TEXT NOT NULL,
+                    event_id TEXT,
+                    state TEXT NOT NULL,
+                    triggered_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    resolved_at TEXT,
+                    resolution TEXT,
+                    handled_by TEXT,
+                    media_id TEXT,
+                    snapshot_captured_at TEXT,
+                    ws_epoch_id TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_lock_calls_state_exp
+                    ON lock_doorbell_calls(state, expires_at DESC);
                 """
             )
             conn.commit()
@@ -229,6 +277,44 @@ class SmartLockStore:
             "latency_ms": row["latency_ms"],
             "state_delta": delta,
             "sanitized_payload": payload,
+        }
+
+    @staticmethod
+    def _media_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "media_id": row["media_id"],
+            "device_id": row["device_id"],
+            "event_id": row["event_id"],
+            "event_type": row["event_type"] or "",
+            "source_type": row["source_type"],
+            "captured_at": row["captured_at"],
+            "created_at": row["created_at"],
+            "mime_type": row["mime_type"] or "image/jpeg",
+            "size_bytes": int(row["size_bytes"] or 0),
+            "width": row["width"],
+            "height": row["height"],
+            "rotation": int(row["rotation"] or 0),
+            "file_relpath": row["file_relpath"],
+            "event_title": row["event_title"] or "",
+            "upstream_hash": row["upstream_hash"],
+        }
+
+    @staticmethod
+    def _call_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "call_id": row["call_id"],
+            "device_id": row["device_id"],
+            "device_name": row["device_name"],
+            "event_id": row["event_id"],
+            "state": row["state"],
+            "triggered_at": row["triggered_at"],
+            "expires_at": row["expires_at"],
+            "resolved_at": row["resolved_at"],
+            "resolution": row["resolution"],
+            "handled_by": row["handled_by"],
+            "media_id": row["media_id"],
+            "snapshot_captured_at": row["snapshot_captured_at"],
+            "ws_epoch_id": row["ws_epoch_id"],
         }
 
     def upsert_device(
@@ -516,7 +602,7 @@ class SmartLockStore:
 
     def list_events(
         self,
-        device_id: str,
+        device_id: str | None = None,
         *,
         limit: int = 50,
         offset: int = 0,
@@ -525,19 +611,23 @@ class SmartLockStore:
     ) -> list[dict[str, Any]]:
         safe_limit = max(1, min(200, int(limit)))
         safe_offset = max(0, int(offset))
-        clauses = ["device_id = ?"]
-        params: list[Any] = [device_id]
+        clauses: list[str] = []
+        params: list[Any] = []
+        if device_id:
+            clauses.append("device_id = ?")
+            params.append(device_id)
         if event_type:
             clauses.append("normalized_type = ?")
             params.append(event_type.strip())
         if not include_backfill:
             clauses.append("is_backfill = 0")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.extend([safe_limit, safe_offset])
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT * FROM lock_events
-                WHERE {' AND '.join(clauses)}
+                {where_sql}
                 ORDER BY COALESCE(event_created_at, platform_received_at) DESC, id DESC
                 LIMIT ? OFFSET ?
                 """,
@@ -615,3 +705,368 @@ class SmartLockStore:
             )
             conn.commit()
             return (cur1.rowcount or 0) + (cur2.rowcount or 0)
+
+    # --- LOCK-P4: Visitor Media CRUD ---
+
+    def insert_media(
+        self,
+        *,
+        media_id: str,
+        device_id: str,
+        event_id: str | None = None,
+        event_type: str = "",
+        source_type: str = "image",
+        captured_at: str | None = None,
+        created_at: str | None = None,
+        mime_type: str = "image/jpeg",
+        size_bytes: int = 0,
+        width: int | None = None,
+        height: int | None = None,
+        rotation: int = 0,
+        file_relpath: str = "",
+        event_title: str = "",
+        upstream_hash: str | None = None,
+    ) -> dict[str, Any]:
+        now = created_at or iso_utc()
+        clean_hash = str(upstream_hash).strip() if upstream_hash else None
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO lock_media (
+                    media_id, device_id, event_id, event_type, source_type,
+                    captured_at, created_at, mime_type, size_bytes,
+                    width, height, rotation, file_relpath, event_title, upstream_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    media_id,
+                    device_id,
+                    event_id,
+                    event_type,
+                    source_type,
+                    captured_at or now,
+                    now,
+                    mime_type,
+                    int(size_bytes),
+                    width,
+                    height,
+                    int(rotation),
+                    file_relpath,
+                    event_title,
+                    clean_hash,
+                ),
+            )
+            conn.commit()
+            if cur.rowcount == 0 and clean_hash is not None:
+                existing = conn.execute(
+                    "SELECT * FROM lock_media WHERE device_id = ? AND upstream_hash = ?",
+                    (device_id, clean_hash),
+                ).fetchone()
+                if existing is not None:
+                    return self._media_row_to_dict(existing)
+            row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
+            return self._media_row_to_dict(row)
+
+    def get_media(self, media_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
+            return self._media_row_to_dict(row) if row is not None else None
+
+    def get_media_by_upstream_hash(self, device_id: str, upstream_hash: str) -> dict[str, Any] | None:
+        if not upstream_hash:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM lock_media WHERE device_id = ? AND upstream_hash = ?",
+                (device_id, upstream_hash),
+            ).fetchone()
+            return self._media_row_to_dict(row) if row is not None else None
+
+    def get_media_map_by_event_ids(self, event_ids: list[str]) -> dict[str, dict[str, Any]]:
+        clean_ids = [str(eid) for eid in event_ids if eid]
+        if not clean_ids:
+            return {}
+        placeholders = ",".join("?" for _ in clean_ids)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM lock_media
+                WHERE event_id IN ({placeholders})
+                ORDER BY created_at DESC, media_id DESC
+                """,
+                clean_ids,
+            ).fetchall()
+            out: dict[str, dict[str, Any]] = {}
+            for r in rows:
+                eid = str(r["event_id"] or "")
+                if eid and eid not in out:
+                    out[eid] = self._media_row_to_dict(r)
+            return out
+
+    def list_media(
+        self,
+        *,
+        device_id: str | None = None,
+        limit: int = 30,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        safe_limit = max(1, min(200, int(limit)))
+        safe_offset = max(0, int(offset))
+        where_sql = "WHERE device_id = ?" if device_id else ""
+        base_params: list[Any] = [device_id] if device_id else []
+        with self._lock, self._connect() as conn:
+            total_row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM lock_media {where_sql}",
+                base_params,
+            ).fetchone()
+            total = int(total_row["cnt"]) if total_row is not None else 0
+            rows = conn.execute(
+                f"""
+                SELECT * FROM lock_media
+                {where_sql}
+                ORDER BY COALESCE(captured_at, created_at) DESC, created_at DESC, media_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                [*base_params, safe_limit, safe_offset],
+            ).fetchall()
+            return [self._media_row_to_dict(r) for r in rows], total
+
+    def list_all_media_for_retention(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM lock_media ORDER BY created_at DESC, media_id DESC"
+            ).fetchall()
+            return [self._media_row_to_dict(r) for r in rows]
+
+    def update_media_transform(
+        self,
+        media_id: str,
+        *,
+        rotation: int,
+        size_bytes: int,
+        width: int | None,
+        height: int | None,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_media
+                SET rotation = ?, size_bytes = ?, width = ?, height = ?
+                WHERE media_id = ?
+                """,
+                (int(rotation), int(size_bytes), width, height, media_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
+            return self._media_row_to_dict(row) if row is not None else None
+
+    def delete_media(self, media_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM lock_media WHERE media_id = ?", (media_id,)).fetchone()
+            if row is None:
+                return None
+            conn.execute("DELETE FROM lock_media WHERE media_id = ?", (media_id,))
+            conn.commit()
+            return self._media_row_to_dict(row)
+
+    def delete_media_batch(self, media_ids: list[str]) -> int:
+        clean_ids = [str(mid) for mid in media_ids if mid]
+        if not clean_ids:
+            return 0
+        placeholders = ",".join("?" for _ in clean_ids)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(f"DELETE FROM lock_media WHERE media_id IN ({placeholders})", clean_ids)
+            conn.commit()
+            return cur.rowcount or 0
+
+    # --- LOCK-P4: Media Settings CRUD ---
+
+    def get_media_settings(self) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM lock_media_settings WHERE id = 1").fetchone()
+            if row is None:
+                return {
+                    "rotation": 0,
+                    "retention_days": 14,
+                    "updated_at": None,
+                }
+            return {
+                "rotation": int(row["rotation"]),
+                "retention_days": int(row["retention_days"]),
+                "updated_at": row["updated_at"],
+            }
+
+    def update_media_settings(
+        self,
+        *,
+        rotation: int | None = None,
+        retention_days: int | None = None,
+    ) -> dict[str, Any]:
+        current = self.get_media_settings()
+        new_rot = int(current["rotation"] if rotation is None else rotation)
+        new_days = int(current["retention_days"] if retention_days is None else retention_days)
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO lock_media_settings (id, rotation, retention_days, updated_at)
+                VALUES (1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    rotation = excluded.rotation,
+                    retention_days = excluded.retention_days,
+                    updated_at = excluded.updated_at
+                """,
+                (new_rot, new_days, now),
+            )
+            conn.commit()
+        return {
+            "rotation": new_rot,
+            "retention_days": new_days,
+            "updated_at": now,
+        }
+
+    # --- LOCK-P4: Doorbell Calls CRUD ---
+
+    def create_doorbell_call(
+        self,
+        *,
+        call_id: str,
+        device_id: str,
+        device_name: str,
+        event_id: str | None = None,
+        state: str = "ringing",
+        triggered_at: str,
+        expires_at: str,
+        media_id: str | None = None,
+        snapshot_captured_at: str | None = None,
+        ws_epoch_id: str = "",
+    ) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO lock_doorbell_calls (
+                    call_id, device_id, device_name, event_id, state,
+                    triggered_at, expires_at, resolved_at, resolution,
+                    handled_by, media_id, snapshot_captured_at, ws_epoch_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+                """,
+                (
+                    call_id,
+                    device_id,
+                    device_name,
+                    event_id,
+                    state,
+                    triggered_at,
+                    expires_at,
+                    media_id,
+                    snapshot_captured_at,
+                    ws_epoch_id,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row)
+
+    def get_doorbell_call(self, call_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
+    def get_active_call(self, now_iso: str | None = None) -> dict[str, Any] | None:
+        now = now_iso or iso_utc()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM lock_doorbell_calls
+                WHERE state = 'ringing' AND expires_at > ?
+                ORDER BY triggered_at DESC, call_id DESC
+                LIMIT 1
+                """,
+                (now,),
+            ).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None
+
+    def expire_stale_calls(self, now_iso: str | None = None) -> list[dict[str, Any]]:
+        now = now_iso or iso_utc()
+        with self._lock, self._connect() as conn:
+            stale_rows = conn.execute(
+                """
+                SELECT * FROM lock_doorbell_calls
+                WHERE state = 'ringing' AND expires_at <= ?
+                """,
+                (now,),
+            ).fetchall()
+            if not stale_rows:
+                return []
+            stale_ids = [str(r["call_id"]) for r in stale_rows]
+            placeholders = ",".join("?" for _ in stale_ids)
+            conn.execute(
+                f"""
+                UPDATE lock_doorbell_calls
+                SET state = 'expired', resolved_at = ?, resolution = 'expired'
+                WHERE call_id IN ({placeholders}) AND state = 'ringing'
+                """,
+                [now, *stale_ids],
+            )
+            conn.commit()
+            updated_rows = conn.execute(
+                f"SELECT * FROM lock_doorbell_calls WHERE call_id IN ({placeholders})",
+                stale_ids,
+            ).fetchall()
+            return [self._call_row_to_dict(r) for r in updated_rows]
+
+    def dismiss_call(
+        self,
+        call_id: str,
+        actor_name: str = "",
+        now_iso: str | None = None,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Idempotently dismiss a ringing doorbell call. Returns ``(call_dict, changed)``."""
+        now = now_iso or iso_utc()
+        clean_actor = str(actor_name or "").strip()[:64]
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM lock_doorbell_calls WHERE call_id = ?",
+                (call_id,),
+            ).fetchone()
+            if existing is None:
+                return None, False
+            if existing["state"] != "ringing":
+                return self._call_row_to_dict(existing), False
+            conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET state = 'dismissed', resolved_at = ?, resolution = 'dismissed', handled_by = ?
+                WHERE call_id = ? AND state = 'ringing'
+                """,
+                (now, clean_actor, call_id),
+            )
+            conn.commit()
+            updated = conn.execute(
+                "SELECT * FROM lock_doorbell_calls WHERE call_id = ?",
+                (call_id,),
+            ).fetchone()
+            return (self._call_row_to_dict(updated) if updated is not None else None), True
+
+    def attach_media_to_call(
+        self,
+        call_id: str,
+        media_id: str,
+        captured_at: str | None,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_doorbell_calls
+                SET media_id = ?, snapshot_captured_at = COALESCE(?, snapshot_captured_at)
+                WHERE call_id = ?
+                """,
+                (media_id, captured_at, call_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM lock_doorbell_calls WHERE call_id = ?", (call_id,)).fetchone()
+            return self._call_row_to_dict(row) if row is not None else None

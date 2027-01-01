@@ -1,4 +1,4 @@
-/* PC Admin Smart Lock Center (LOCK-P2/P3 native read-only monitor, events, local member mapping & WS health) */
+/* PC Admin Smart Lock Center (LOCK-P2/P3/P4 native read-only monitor, visitor snapshots, active doorbell banner & P5-ready policy/audit layout) */
 (() => {
   "use strict";
 
@@ -7,10 +7,11 @@
 
   const TABS = [
     ["overview", "门锁总览"],
-    ["events", "开锁与访客记录"],
+    ["events", "开锁与事件记录"],
+    ["visitors", "访客记录与抓拍"],
     ["members", "家庭成员映射"],
-    ["auth", "账号授权与连接状态"],
-    ["security", "远程开锁与联动安全策略"],
+    ["auth", "账号授权与连接"],
+    ["security", "安全策略与审计"],
   ];
   const VALID_TABS = new Set(TABS.map(([k]) => k));
   const PAGE_SIZE = 20;
@@ -23,6 +24,10 @@
     ["active_monitor", "查看猫眼"],
     ["__alarms__", "安全告警"],
   ];
+
+  const VISITOR_EVENT_TYPES = new Set(["doorbell_ring", "human_wandering", "active_monitor"]);
+  const ROTATION_OPTIONS = [0, 90, 180, 270];
+  const RETENTION_OPTIONS = [7, 14, 30];
 
   const AUTH_METHOD_LABELS = {
     FINGERPRINT: "指纹",
@@ -86,10 +91,41 @@
 
   function fmtTime(iso) {
     if (!iso) return "—";
+    if (typeof iso === "number" && Number.isFinite(iso)) {
+      const ms = iso > 1e12 ? iso : iso * 1000;
+      const shifted = new Date(ms + 8 * 3600 * 1000);
+      return shifted.toISOString().slice(0, 19).replace("T", " ");
+    }
     const dt = new Date(iso);
     if (Number.isNaN(dt.getTime())) return String(iso);
     const shifted = new Date(dt.getTime() + 8 * 3600 * 1000);
     return shifted.toISOString().slice(0, 19).replace("T", " ");
+  }
+
+  function safeMediaUrl(raw) {
+    const val = String(raw || "").trim();
+    if (!val) return "";
+    if (val.startsWith("/") && !val.startsWith("//")) return val;
+    if (/^https?:\/\//i.test(val)) return val;
+    return "";
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return "—";
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(/\.0$/, "")} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, "")} MB`;
+  }
+
+  function formatDimensions(w, h, fallback = "") {
+    const wn = Number(w);
+    const hn = Number(h);
+    if (Number.isFinite(wn) && wn > 0 && Number.isFinite(hn) && hn > 0) {
+      return `${Math.round(wn)}×${Math.round(hn)}`;
+    }
+    const fb = String(fallback || "").trim();
+    return fb || "—";
   }
 
   function authMethodLabel(method) {
@@ -131,9 +167,33 @@
     }
   }
 
+  function mediaSourceMeta(rawSource) {
+    const s = String(rawSource || "").toLowerCase();
+    if (
+      s.includes("keyframe") ||
+      s.includes("key_frame") ||
+      s.includes("cat_eye") ||
+      s.includes("cateye") ||
+      s.includes("peephole") ||
+      s.includes("stream") ||
+      s.includes("video") ||
+      s.includes("hls") ||
+      s.includes("webrtc") ||
+      s.includes("猫眼关键帧")
+    ) {
+      return ["猫眼关键帧", "purple"];
+    }
+    return ["事件抓拍", "blue"];
+  }
+
   function isAlarmEvent(ev) {
     const t = String(ev?.normalized_type || "");
     return t.startsWith("alarm_") || t === "door_ajar" || String(ev?.vendor_level || "").toUpperCase() === "CRITICAL";
+  }
+
+  function isVisitorEvent(ev) {
+    if (!ev) return false;
+    return VISITOR_EVENT_TYPES.has(String(ev.normalized_type || "")) || Boolean(ev.has_image || ev.has_media);
   }
 
   function batteryDisplay(dev) {
@@ -163,6 +223,67 @@
     return ["未连接", "red", ws?.last_error || "WebSocket 监听未运行"];
   }
 
+  function normalizeMediaItem(raw, fallbackDevName = "智能门锁") {
+    if (!raw || typeof raw !== "object") return null;
+    const mediaId = String(raw.media_id ?? raw.id ?? "").trim();
+    if (!mediaId) return null;
+    const url = safeMediaUrl(raw.url || raw.image_url || `/api/lock/media/${encodeURIComponent(mediaId)}`);
+    const downloadUrl = safeMediaUrl(raw.download_url || url);
+    const eventType = String(raw.normalized_type || raw.event_type || "").trim();
+    const [fallbackTitle] = eventType ? eventTypeMeta(eventType) : ["访客抓拍"];
+    const eventTitle = String(raw.event_title || raw.title || fallbackTitle || "访客抓拍").trim();
+    const sourceRaw = String(raw.source_type || raw.source || raw.media_source || raw.kind || "").trim();
+    const [sourceLabel, sourceTone] = mediaSourceMeta(sourceRaw);
+    const capturedAt = raw.captured_at || raw.event_created_at || raw.created_at || raw.timestamp || "";
+    const rotVal = Number(raw.rotation ?? raw.rotation_deg ?? 0);
+    return {
+      raw,
+      mediaId,
+      url,
+      downloadUrl,
+      eventType,
+      eventTitle,
+      sourceRaw,
+      sourceLabel,
+      sourceTone,
+      capturedAt,
+      sizeBytes: raw.size_bytes ?? raw.file_size ?? raw.bytes ?? raw.size ?? null,
+      width: raw.width ?? null,
+      height: raw.height ?? null,
+      dimensions: String(raw.dimensions || ""),
+      rotation: ROTATION_OPTIONS.includes(rotVal) ? rotVal : 0,
+      deviceId: String(raw.device_id || ""),
+      deviceName: String(raw.device_name || fallbackDevName || "智能门锁"),
+      eventId: raw.event_id != null && raw.event_id !== "" ? String(raw.event_id) : "",
+      direction: String(raw.direction || ""),
+      userDisplayName: String(raw.user_display_name || ""),
+      mimeType: String(raw.mime_type || raw.content_type || ""),
+    };
+  }
+
+  function parseMediaSettings(raw) {
+    const obj = raw && typeof raw === "object" ? raw : {};
+    let rotationKey = "rotation";
+    for (const k of ["rotation", "rotation_deg", "rotate_deg", "orientation_deg", "orientation", "camera_rotation", "peephole_rotation"]) {
+      if (Object.hasOwn(obj, k)) {
+        rotationKey = k;
+        break;
+      }
+    }
+    let retentionKey = "retention_days";
+    for (const k of ["retention_days", "media_retention_days", "keep_days"]) {
+      if (Object.hasOwn(obj, k)) {
+        retentionKey = k;
+        break;
+      }
+    }
+    const rawRot = Number(obj[rotationKey]);
+    const rotation = ROTATION_OPTIONS.includes(rawRot) ? rawRot : 0;
+    const rawRet = Number(obj[retentionKey]);
+    const retention = RETENTION_OPTIONS.includes(rawRet) ? rawRet : 14;
+    return { rotation, retention, rotationKey, retentionKey };
+  }
+
   function readTabFromUrl() {
     const tab = new URLSearchParams(location.search).get("tab");
     return tab && VALID_TABS.has(tab) ? tab : "overview";
@@ -177,7 +298,7 @@
   }
 
   pages.locks = async (ctx) => {
-    const { root, get, send, toast, confirm, on, principal, can } = ctx;
+    const { root, get, send, toast, confirm, on, panel, close, cleanup, principal, can } = ctx;
     const canManage = can("lock.manage") && principal?.all_devices === true;
     const canAuth = can("system.manage") && canManage;
     const canRemote = can("lock.remote_unlock");
@@ -185,6 +306,9 @@
     const state = {
       tab: readTabFromUrl(),
       status: null,
+      activeCall: null,
+      activeCallFetchedAt: 0,
+      callDismissing: false,
       selectedDeviceId: "",
       deviceDetail: null,
       totalStoredEventsLabel: "—",
@@ -195,6 +319,13 @@
       eventsIncludeBackfill: true,
       eventsLoading: false,
       eventsError: "",
+      mediaItems: [],
+      visitorEvents: [],
+      visitorsLoading: false,
+      visitorsError: "",
+      mediaSettings: { rotation: 0, retention: 14 },
+      mediaSettingsKeys: { rotationKey: "rotation", retentionKey: "retention_days" },
+      mediaSettingsSaving: false,
       users: [],
       usersLoading: false,
       usersError: "",
@@ -208,11 +339,94 @@
     };
 
     let renderSeq = 0;
+    let callTimer = null;
+
+    function stopCallTimer() {
+      if (callTimer !== null) {
+        clearInterval(callTimer);
+        callTimer = null;
+      }
+    }
+
+    cleanup(stopCallTimer);
 
     function currentDevice() {
       const list = state.status?.devices || [];
       if (!list.length) return null;
       return list.find((d) => d.device_id === state.selectedDeviceId) || list[0];
+    }
+
+    function getActiveCall() {
+      const candidate =
+        state.status?.active_call ||
+        state.status?.overview?.active_call ||
+        state.deviceDetail?.active_call ||
+        state.activeCall;
+      if (!candidate || candidate.active !== true) return null;
+      const inner = candidate.call && typeof candidate.call === "object" ? candidate.call : candidate;
+      const st = String(inner.state || inner.status || "ringing").toLowerCase();
+      if (st && st !== "ringing") return null;
+      if (!inner.call_id && !inner.id) return null;
+      return {
+        ...inner,
+        active: true,
+        status: st || "ringing",
+        call_id: String(inner.call_id || inner.id),
+      };
+    }
+
+    function computeCallRemaining(call) {
+      if (!call) return null;
+      if (call.expires_at != null && call.expires_at !== "") {
+        const expMs = typeof call.expires_at === "number"
+          ? (call.expires_at > 1e12 ? call.expires_at : call.expires_at * 1000)
+          : Date.parse(call.expires_at);
+        if (Number.isFinite(expMs)) {
+          return Math.max(0, Math.ceil((expMs - Date.now()) / 1000));
+        }
+      }
+      const rawRem = call.remaining_seconds ?? call.remaining_sec ?? call.ttl_seconds;
+      if (rawRem != null && Number.isFinite(Number(rawRem))) {
+        const elapsed = state.activeCallFetchedAt ? (Date.now() - state.activeCallFetchedAt) / 1000 : 0;
+        return Math.max(0, Math.ceil(Number(rawRem) - elapsed));
+      }
+      return null;
+    }
+
+    function syncCallTimer() {
+      const call = getActiveCall();
+      if (!call || computeCallRemaining(call) === null) {
+        stopCallTimer();
+        return;
+      }
+      const updateTick = () => {
+        if (!ctx.current()) {
+          stopCallTimer();
+          return;
+        }
+        const cur = getActiveCall();
+        if (!cur) {
+          stopCallTimer();
+          return;
+        }
+        const rem = computeCallRemaining(cur);
+        if (rem === null) {
+          stopCallTimer();
+          return;
+        }
+        const node = root.querySelector("[data-lock-call-remaining]");
+        if (node) node.textContent = String(rem);
+        if (rem <= 0) {
+          stopCallTimer();
+          state.activeCall = null;
+          if (state.status && state.status.active_call) state.status.active_call = null;
+          if (state.status?.overview?.active_call) state.status.overview.active_call = null;
+          reloadAll(true);
+        }
+      };
+      if (callTimer === null) {
+        callTimer = setInterval(updateTick, 1000);
+      }
     }
 
     function isEditingInput() {
@@ -221,11 +435,27 @@
     }
 
     async function loadBase(background = false, signal = null) {
+      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
       try {
-        const status = await (background && ctx.live ? ctx.live.read("/api/lock/status", signal ? { signal } : undefined) : get("/api/lock/status"));
+        const status = await readFn("/api/lock/status");
         if (!ctx.current()) return false;
         state.status = status;
         state.loadError = "";
+        if (status?.media_settings && typeof status.media_settings === "object") {
+          const parsedCfg = parseMediaSettings(status.media_settings);
+          state.mediaSettings = { rotation: parsedCfg.rotation, retention: parsedCfg.retention };
+          state.mediaSettingsKeys = { rotationKey: parsedCfg.rotationKey, retentionKey: parsedCfg.retentionKey };
+        }
+        if (status && Object.hasOwn(status, "active_call")) {
+          state.activeCall = status.active_call || null;
+          state.activeCallFetchedAt = Date.now();
+        } else {
+          const callRes = await readFn("/api/lock/calls/active").catch(() => null);
+          if (!ctx.current()) return false;
+          const resolved = callRes?.active_call ?? (callRes?.active === true ? callRes : null);
+          state.activeCall = resolved && resolved.active === true ? resolved : null;
+          state.activeCallFetchedAt = Date.now();
+        }
         const devices = status?.devices || [];
         if (devices.length) {
           if (!devices.some((d) => d.device_id === state.selectedDeviceId)) {
@@ -261,6 +491,10 @@
       ]);
       if (!ctx.current()) return;
       if (detailRes?.device) state.deviceDetail = detailRes.device;
+      if (detailRes?.active_call) {
+        state.activeCall = detailRes.active_call;
+        state.activeCallFetchedAt = Date.now();
+      }
       if (countRes && Array.isArray(countRes.items)) {
         const n = countRes.items.length;
         state.totalStoredEventsLabel = n >= 200 ? "200+ 条" : `${n} 条`;
@@ -318,6 +552,57 @@
       }
     }
 
+    async function loadVisitorsData(background = false, signal = null) {
+      const dev = currentDevice();
+      if (!background) {
+        state.visitorsLoading = true;
+        state.visitorsError = "";
+        render();
+      }
+      const readFn = (p) => (background && ctx.live ? ctx.live.read(p, signal ? { signal } : undefined) : get(p));
+      try {
+        const eventsReq = dev
+          ? readFn(`/api/lock/devices/${encodeURIComponent(dev.device_id)}/events?limit=60&offset=0&include_backfill=true`).catch(() => ({ items: [] }))
+          : Promise.resolve({ items: [] });
+
+        const [mediaRes, eventsRes] = await Promise.all([
+          readFn("/api/lock/media?limit=48"),
+          eventsReq,
+        ]);
+        if (!ctx.current()) return;
+
+        const rawList = Array.isArray(mediaRes?.items)
+          ? mediaRes.items
+          : (Array.isArray(mediaRes?.media) ? mediaRes.media : []);
+        const fallbackDevName = dev?.name || "智能门锁";
+        state.mediaItems = rawList
+          .map((item) => normalizeMediaItem(item, fallbackDevName))
+          .filter(Boolean);
+
+        const hasInlineSettings =
+          mediaRes &&
+          typeof mediaRes === "object" &&
+          (mediaRes.settings || Object.hasOwn(mediaRes, "rotation") || Object.hasOwn(mediaRes, "retention_days"));
+        const settingsObj = hasInlineSettings
+          ? (mediaRes.settings || mediaRes)
+          : (await readFn("/api/lock/media/settings").catch(() => null));
+        if (!ctx.current()) return;
+        if (settingsObj) {
+          const parsed = parseMediaSettings(settingsObj.settings || settingsObj);
+          state.mediaSettings = { rotation: parsed.rotation, retention: parsed.retention };
+          state.mediaSettingsKeys = { rotationKey: parsed.rotationKey, retentionKey: parsed.retentionKey };
+        }
+
+        state.visitorEvents = (eventsRes?.items || []).filter(isVisitorEvent);
+        state.visitorsError = "";
+      } catch (err) {
+        if (!ctx.current()) return;
+        if (!background) state.visitorsError = err?.message || "加载访客抓拍与记录失败";
+      } finally {
+        if (ctx.current()) state.visitorsLoading = false;
+      }
+    }
+
     async function loadUsersData(background = false) {
       const dev = currentDevice();
       if (!dev) {
@@ -370,6 +655,8 @@
         await loadOverviewData(background, signal);
       } else if (state.tab === "events") {
         await loadEventsData(background, signal);
+      } else if (state.tab === "visitors") {
+        await loadVisitorsData(background, signal);
       } else if (state.tab === "members") {
         await loadUsersData(background);
       } else if (state.tab === "auth") {
@@ -387,6 +674,29 @@
         return;
       }
       await loadActiveTab(background, signal);
+    }
+
+    function renderActiveCallBanner() {
+      const call = getActiveCall();
+      if (!call) return "";
+      const rem = computeCallRemaining(call);
+      const remHtml = rem !== null
+        ? ` · 剩余 <span data-lock-call-remaining>${esc(String(rem))}</span>s`
+        : "";
+      const devName = call.device_name || currentDevice()?.name || "智能门锁";
+      const started = fmtTime(call.created_at || call.started_at || call.triggered_at);
+      const metaText = started && started !== "—" ? `${devName} · 呼叫时间 ${started}` : devName;
+      return `<section class="lock-call-banner" role="alert" aria-live="polite">
+        <div class="lock-call-info">
+          <span class="lock-call-dot" aria-hidden="true"></span>
+          <span class="lock-call-title">正在进行访客门铃呼叫${remHtml}</span>
+          <span class="lock-call-meta">${esc(metaText)}</span>
+        </div>
+        <div class="lock-call-actions">
+          <button type="button" class="pc-btn primary" data-lock-act="show-call">查看呼叫浮窗</button>
+          <button type="button" class="pc-btn" data-lock-act="dismiss-call"${state.callDismissing ? " disabled" : ""}>${state.callDismissing ? "处理中…" : "忽略"}</button>
+        </div>
+      </section>`;
     }
 
     function renderEventRows(items) {
@@ -447,7 +757,7 @@
           <h2>尚未绑定智能门锁账号</h2>
           ${badge("未授权", "gray")}
         </div>
-        <p class="pc-muted">请先前往「账号授权与连接状态」绑定优智云家（KiwiOT）只读账号（强烈推荐使用独立的家庭共享子账号）。绑定成功后将自动同步门锁台账、历史开锁记录与实时 WebSocket 事件推送。</p>
+        <p class="pc-muted">请先前往「账号授权与连接」绑定优智云家（KiwiOT）只读账号（强烈推荐使用独立的家庭共享子账号）。绑定成功后将自动同步门锁台账、历史开锁记录与实时 WebSocket 事件推送。</p>
         <div>
           <button type="button" class="pc-btn primary" data-lock-tab="auth">前往账号授权</button>
         </div>
@@ -561,6 +871,7 @@
           <div class="pc-toolbar">
             <h2>最近 10 条事件速览</h2>
             <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-tab="visitors">查看访客抓拍</button>
             <button type="button" class="pc-btn" data-lock-tab="events">查看全部记录</button>
           </div>
           ${recentEvents.length
@@ -593,7 +904,7 @@
       }
       const pageNum = Math.floor(state.eventsOffset / PAGE_SIZE) + 1;
       const body = state.eventsLoading
-        ? `<div class="pc-empty">正在读取开锁与访客记录…</div>`
+        ? `<div class="pc-empty">正在读取开锁与事件记录…</div>`
         : state.eventsError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.eventsError)}</span></div>`
           : state.events.length
@@ -622,7 +933,7 @@
 
       return `<section class="pc-box pc-stack">
         <div class="pc-toolbar">
-          <h2>开锁与访客记录</h2>
+          <h2>开锁与事件记录</h2>
           <span class="pc-muted">北京时间 · 实时推送与历史补发分明标识</span>
         </div>
         <div class="pc-toolbar">
@@ -644,6 +955,203 @@
         </div>
         ${body}
       </section>`;
+    }
+
+    function renderVisitorsTab() {
+      const dev = currentDevice();
+      if (!state.status?.authorized && !dev && !state.mediaItems.length) {
+        return renderUnboundPrompt();
+      }
+
+      const settingsBar = canManage
+        ? `<div class="lock-media-toolbar">
+            <label class="lock-media-control">
+              <span>猫眼画面方向</span>
+              <select data-lock-media-setting="rotation" aria-label="猫眼画面方向"${state.mediaSettingsSaving ? " disabled" : ""}>
+                ${ROTATION_OPTIONS.map((deg) =>
+                  `<option value="${esc(String(deg))}"${state.mediaSettings.rotation === deg ? " selected" : ""}>${esc(String(deg))}°</option>`
+                ).join("")}
+              </select>
+            </label>
+            <label class="lock-media-control">
+              <span>本地抓拍保留周期</span>
+              <select data-lock-media-setting="retention" aria-label="本地抓拍保留周期"${state.mediaSettingsSaving ? " disabled" : ""}>
+                ${RETENTION_OPTIONS.map((days) =>
+                  `<option value="${esc(String(days))}"${state.mediaSettings.retention === days ? " selected" : ""}>${esc(String(days))}天</option>`
+                ).join("")}
+              </select>
+            </label>
+            <button type="button" class="pc-btn primary" data-lock-act="save-media-settings"${state.mediaSettingsSaving ? " disabled" : ""}>${state.mediaSettingsSaving ? "保存中…" : "保存设置"}</button>
+            <span class="pc-push"></span>
+            <span class="pc-muted">仅作用于 SmartHome 本地抓拍落盘与展示</span>
+          </div>`
+        : "";
+
+      const mediaBody = state.visitorsLoading
+        ? `<div class="pc-empty">正在读取本地访客抓拍…</div>`
+        : state.visitorsError
+          ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.visitorsError)}</span></div>`
+          : state.mediaItems.length
+            ? `<div class="lock-media-grid">
+                ${state.mediaItems.map((item) => {
+                  const thumbHtml = item.url
+                    ? `<img src="${esc(item.url)}" alt="${esc(item.eventTitle)}" loading="lazy">`
+                    : `<div class="lock-media-thumb-empty">抓拍预览不可用</div>`;
+                  const sizeText = formatBytes(item.sizeBytes);
+                  const dimText = formatDimensions(item.width, item.height, item.dimensions);
+                  const specText = sizeText !== "—" && dimText !== "—"
+                    ? `${sizeText} · ${dimText}`
+                    : (sizeText !== "—" ? sizeText : dimText);
+                  return `<button type="button" class="lock-media-card" data-lock-media-id="${esc(item.mediaId)}">
+                    <div class="lock-media-thumb">${thumbHtml}</div>
+                    <div class="lock-media-body">
+                      <div class="lock-media-top">
+                        <span class="lock-media-title">${esc(item.eventTitle)}</span>
+                        ${badge(item.sourceLabel, item.sourceTone)}
+                      </div>
+                      <span class="lock-media-time">${esc(fmtTime(item.capturedAt))}</span>
+                      <div class="lock-media-meta">
+                        <span>${esc(specText)}</span>
+                        <span>点击查看详情</span>
+                      </div>
+                    </div>
+                  </button>`;
+                }).join("")}
+              </div>`
+            : `<div class="pc-empty">暂无本地访客抓拍。当门锁触发按门铃、门口徘徊或猫眼关键帧事件时，系统会自动脱敏拉取并保存静态抓拍。</div>`;
+
+      const mediaByEventId = new Map();
+      for (const m of state.mediaItems) {
+        if (m.eventId && !mediaByEventId.has(m.eventId)) mediaByEventId.set(m.eventId, m);
+      }
+
+      const visitorEventsBody = state.visitorEvents.length
+        ? `<div class="pc-scroll lock-table-wrap">
+            <table class="pc-table">
+              <thead>
+                <tr>
+                  <th>发生时间</th>
+                  <th>访客事件</th>
+                  <th>方向</th>
+                  <th>说明 / 成员备注</th>
+                  <th>来源</th>
+                  <th>抓拍</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${state.visitorEvents.map((ev) => {
+                  const [typeLabel, typeTone] = eventTypeMeta(ev.normalized_type);
+                  const noteText = ev.user_display_name || (ev.auth_method && ev.auth_method !== "UNKNOWN" ? authMethodLabel(ev.auth_method) : "—");
+                  const sourceHtml = ev.is_backfill ? badge("历史补发", "gray") : badge("实时", "green");
+                  const linked = ev.id != null ? mediaByEventId.get(String(ev.id)) : null;
+                  const mediaCell = linked
+                    ? `<button type="button" class="pc-btn" data-lock-media-id="${esc(linked.mediaId)}">查看抓拍</button>`
+                    : (ev.has_image ? badge("含图", "blue") : (ev.has_media ? badge("含媒体", "gray") : `<span class="pc-muted">—</span>`));
+                  return `<tr>
+                    <td>${esc(fmtTime(ev.event_created_at || ev.platform_received_at))}</td>
+                    <td>${badge(typeLabel, typeTone)}</td>
+                    <td>${esc(directionLabel(ev.direction))}</td>
+                    <td class="lock-wrap-cell">${esc(noteText)}</td>
+                    <td>${sourceHtml}</td>
+                    <td>${mediaCell}</td>
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>`
+        : `<div class="pc-empty">暂无门铃、门口徘徊或猫眼访客记录</div>`;
+
+      return `
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>访客抓拍相册</h2>
+            ${badge(`${state.mediaItems.length} 张`, state.mediaItems.length ? "blue" : "gray")}
+            <span class="pc-push"></span>
+            <button type="button" class="pc-btn" data-lock-act="reload-visitors">刷新抓拍</button>
+          </div>
+          <div class="lock-notice lock-notice-info">
+            <span><strong>诚实媒体说明：</strong>此处仅展示事件触发时本地缓存的静态图片（${badge("事件抓拍", "blue")} / ${badge("猫眼关键帧", "purple")}），不提供也不伪造实时直播视频或双向语音对讲；如需实时查看猫眼画面或对讲，请前往原厂「优智云家」App。</span>
+          </div>
+          ${settingsBar}
+          ${mediaBody}
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>访客与猫眼事件记录</h2>
+            <span class="pc-muted">按门铃、门口徘徊、查看猫眼及含抓拍事件</span>
+          </div>
+          ${visitorEventsBody}
+        </section>
+      `;
+    }
+
+    function openMediaDrawer(mediaId) {
+      const idx = state.mediaItems.findIndex((m) => m.mediaId === mediaId);
+      if (idx < 0) return;
+      const item = state.mediaItems[idx];
+      const total = state.mediaItems.length;
+      const prevItem = idx > 0 ? state.mediaItems[idx - 1] : null;
+      const nextItem = idx < total - 1 ? state.mediaItems[idx + 1] : null;
+      const safeStamp = fmtTime(item.capturedAt).replace(/[^\d]/g, "").slice(0, 14) || item.mediaId;
+      const downloadName = `lock-snapshot-${safeStamp}.jpg`;
+
+      const html = `<div class="lock-drawer">
+        <div class="lock-notice lock-notice-info">
+          <span>${badge(item.sourceLabel, item.sourceTone)} <strong>${esc(item.eventTitle)}</strong> · 静态抓拍（非实时视频）</span>
+          <span class="pc-muted">抓拍时间：${esc(fmtTime(item.capturedAt))}</span>
+        </div>
+        <div class="lock-drawer-frame">
+          ${item.url ? `<img src="${esc(item.url)}" alt="${esc(item.eventTitle)}">` : `<span class="pc-muted">原图暂不可用</span>`}
+        </div>
+        <dl class="lock-meta-grid">
+          <div><dt>精确抓拍时间（北京时间）</dt><dd>${esc(fmtTime(item.capturedAt))}</dd></div>
+          <div><dt>抓拍来源</dt><dd>${badge(item.sourceLabel, item.sourceTone)}</dd></div>
+          <div><dt>关联事件</dt><dd>${esc(item.eventTitle)}${item.eventType ? ` <span class="pc-muted lock-mono">(${esc(item.eventType)})</span>` : ""}</dd></div>
+          <div><dt>设备名称</dt><dd>${esc(item.deviceName || "智能门锁")}</dd></div>
+          <div><dt>画面尺寸</dt><dd>${esc(formatDimensions(item.width, item.height, item.dimensions))}</dd></div>
+          <div><dt>文件大小</dt><dd>${esc(formatBytes(item.sizeBytes))}</dd></div>
+          <div><dt>落盘画面方向</dt><dd>${esc(String(item.rotation))}°</dd></div>
+          ${item.eventId ? `<div><dt>关联事件 ID</dt><dd class="lock-mono">${esc(item.eventId)}</dd></div>` : ""}
+          <div><dt>本地抓拍 ID</dt><dd class="lock-mono">${esc(item.mediaId)}</dd></div>
+        </dl>
+        <div class="lock-drawer-actions">
+          ${total > 1 ? `<button type="button" class="pc-btn" data-lock-drawer-nav="${esc(prevItem ? prevItem.mediaId : "")}"${prevItem ? "" : " disabled"}>上一张</button>` : ""}
+          ${total > 1 ? `<button type="button" class="pc-btn" data-lock-drawer-nav="${esc(nextItem ? nextItem.mediaId : "")}"${nextItem ? "" : " disabled"}>下一张</button>` : ""}
+          <span class="pc-push"></span>
+          ${item.downloadUrl ? `<a class="pc-btn primary" href="${esc(item.downloadUrl)}" download="${esc(downloadName)}">下载原图</a>` : ""}
+          ${canManage ? `<button type="button" class="pc-btn danger" data-lock-drawer-delete="${esc(item.mediaId)}">删除抓拍</button>` : ""}
+        </div>
+      </div>`;
+
+      const box = panel(`抓拍详情 · ${item.eventTitle}`, html, { drawer: true });
+      on(box, "click", async (ev) => {
+        const navBtn = ev.target.closest("[data-lock-drawer-nav]");
+        if (navBtn && !navBtn.disabled && navBtn.dataset.lockDrawerNav) {
+          openMediaDrawer(navBtn.dataset.lockDrawerNav);
+          return;
+        }
+        const delBtn = ev.target.closest("[data-lock-drawer-delete]");
+        if (delBtn && !delBtn.disabled) {
+          const targetId = delBtn.dataset.lockDrawerDelete;
+          if (!canManage || !targetId) return;
+          const ok = await confirm("确认永久删除这张本地门锁抓拍图片？删除后无法恢复。");
+          if (!ok || !ctx.current()) return;
+          delBtn.disabled = true;
+          try {
+            await send(`/api/lock/media/${encodeURIComponent(targetId)}`, null, "DELETE");
+            if (!ctx.current()) return;
+            state.mediaItems = state.mediaItems.filter((m) => m.mediaId !== targetId);
+            close();
+            toast("已删除本地抓拍图片");
+            render();
+          } catch (err) {
+            if (ctx.current()) {
+              delBtn.disabled = false;
+              toast(err?.message || "删除抓拍失败", true);
+            }
+          }
+        }
+      });
     }
 
     function renderMembersTab() {
@@ -838,10 +1346,12 @@
         ["访客", "guest", "禁止授予", "禁止授予", "禁止授予"],
       ];
 
+      const canReadAudit = ctx.permitted?.("audit") === true;
+
       return `
         <section class="pc-box pc-stack">
           <div class="pc-toolbar">
-            <h2>当前阶段安全边界（LOCK-P2 / P3 只读基线）</h2>
+            <h2>当前阶段安全边界（LOCK-P2 / P3 / P4 只读基线）</h2>
             ${badge("严禁自动开锁", "green")}
             ${badge("远程开锁已关闭", "amber")}
           </div>
@@ -852,11 +1362,11 @@
             </article>
             <article class="lock-policy-card">
               <h3><span>远程授权开锁默认关闭</span>${badge("待 LOCK-P5 启用", "amber")}</h3>
-              <p>当前 LOCK-P2/P3 阶段全链路为严格只读模式，WebSocket 仅发送 Ping 心跳并被动接收事件通知，不向云端发送任何控制帧。远程授权开锁默认关闭，待 LOCK-P5 完成二次验证、强审计与风控门禁后再按需启用。</p>
+              <p>当前阶段全链路为严格只读模式，WebSocket 仅发送 Ping 心跳并被动接收事件通知，不向云端发送任何控制帧。远程授权开锁默认关闭，待 LOCK-P5 完成二次验证、强审计与风控门禁后再按需启用。</p>
             </article>
             <article class="lock-policy-card">
-              <h3><span>猫眼实时视频与语音对讲</span>${badge("原厂 App 接力", "blue")}</h3>
-              <p>门锁猫眼实时音视频流与双向语音对讲由原厂加密媒体通道承载。SmartHome 不劫持、不转存门锁猫眼音视频；收到按门铃或门口徘徊提醒后，请直接打开原厂「优智云家」App 查看实时画面与远程应答。</p>
+              <h3><span>诚实媒体边界与原厂 App 接力</span>${badge("静态抓拍 + 原厂接力", "blue")}</h3>
+              <p>SmartHome 仅在门铃呼叫或徘徊事件发生时，以脱敏方式本地缓存静态抓拍（事件抓拍 / 猫眼关键帧），不伪造实时视频流与双向语音对讲；如需实时查看猫眼画面或远程应答，请打开原厂「优智云家」App。</p>
             </article>
           </div>
         </section>
@@ -896,7 +1406,16 @@
               </tbody>
             </table>
           </div>
-          <p class="pc-muted">说明：账号绑定与登出解绑同时要求具备「系统运维（system.manage）」与全局「管理智能门锁（lock.manage）」权限；家庭成员本地备注修改与手动同步要求全局「管理智能门锁（lock.manage）」权限。</p>
+          <p class="pc-muted">说明：账号绑定与登出解绑同时要求具备「系统运维（system.manage）」与全局「管理智能门锁（lock.manage）」权限；家庭成员本地备注、抓拍删除/设置修改与手动同步要求全局「管理智能门锁（lock.manage）」权限。</p>
+        </section>
+        <section class="pc-box pc-stack">
+          <div class="pc-toolbar">
+            <h2>门锁安全审计日志</h2>
+            ${badge("LOCK-P5 独立审计面板预留", "blue")}
+            <span class="pc-push"></span>
+            ${canReadAudit ? `<a class="pc-btn" href="/admin/audit">打开平台操作审计</a>` : ""}
+          </div>
+          <p class="pc-muted">所有门锁相关登录、解绑、成员备注修改、抓拍删除与配置变更均已纳入 SmartHome 统一审计链路；LOCK-P5 启用受控远程开锁后，将在此处承接远程授权开锁专属二次验证与独立审计明细视图。</p>
         </section>
       `;
     }
@@ -904,6 +1423,7 @@
     function render() {
       if (!ctx.current()) return;
       if (state.loadError && !state.status) {
+        stopCallTimer();
         root.innerHTML = `<div class="pc-stack lock-view">
           <section class="pc-box pc-stack" role="alert">
             <p>${esc(state.loadError)}</p>
@@ -916,14 +1436,18 @@
       let tabContent = "";
       if (state.tab === "overview") tabContent = renderOverviewTab();
       else if (state.tab === "events") tabContent = renderEventsTab();
+      else if (state.tab === "visitors") tabContent = renderVisitorsTab();
       else if (state.tab === "members") tabContent = renderMembersTab();
       else if (state.tab === "auth") tabContent = renderAuthTab();
       else tabContent = renderSecurityTab();
 
       root.innerHTML = `<div class="pc-stack lock-view">
         ${renderTopBar()}
+        ${renderActiveCallBanner()}
         ${tabContent}
       </div>`;
+
+      syncCallTimer();
     }
 
     async function handleSync() {
@@ -941,6 +1465,66 @@
       } finally {
         if (ctx.current()) {
           state.syncing = false;
+          render();
+        }
+      }
+    }
+
+    async function handleDismissCall() {
+      const call = getActiveCall();
+      if (!call || state.callDismissing) return;
+      const callId = String(call.call_id || call.id || "").trim();
+      if (!callId) return;
+      state.callDismissing = true;
+      render();
+      try {
+        await send(`/api/lock/calls/${encodeURIComponent(callId)}/dismiss`, {}, "POST");
+        if (!ctx.current()) return;
+        state.activeCall = null;
+        if (state.status) {
+          state.status.active_call = null;
+          if (state.status.overview) state.status.overview.active_call = null;
+        }
+        if (state.deviceDetail) state.deviceDetail.active_call = null;
+        stopCallTimer();
+        toast("已忽略当前门铃呼叫");
+        await reloadAll(false);
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "忽略呼叫失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.callDismissing = false;
+          render();
+        }
+      }
+    }
+
+    async function handleSaveMediaSettings() {
+      if (!canManage || state.mediaSettingsSaving) return;
+      const rotSel = root.querySelector('[data-lock-media-setting="rotation"]');
+      const retSel = root.querySelector('[data-lock-media-setting="retention"]');
+      const rotation = Number(rotSel ? rotSel.value : state.mediaSettings.rotation);
+      const retention = Number(retSel ? retSel.value : state.mediaSettings.retention);
+      const payload = {
+        [state.mediaSettingsKeys.rotationKey]: ROTATION_OPTIONS.includes(rotation) ? rotation : 0,
+        [state.mediaSettingsKeys.retentionKey]: RETENTION_OPTIONS.includes(retention) ? retention : 14,
+      };
+      state.mediaSettingsSaving = true;
+      render();
+      try {
+        const res = await send("/api/lock/media/settings", payload, "PUT");
+        if (!ctx.current()) return;
+        const parsed = parseMediaSettings(res?.settings || res || payload);
+        state.mediaSettings = { rotation: parsed.rotation, retention: parsed.retention };
+        state.mediaSettingsKeys = { rotationKey: parsed.rotationKey, retentionKey: parsed.retentionKey };
+        toast("抓拍方向与保留周期设置已保存");
+        await loadVisitorsData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "保存抓拍设置失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.mediaSettingsSaving = false;
           render();
         }
       }
@@ -1044,6 +1628,12 @@
         return;
       }
 
+      const mediaBtn = ev.target.closest("[data-lock-media-id]");
+      if (mediaBtn) {
+        openMediaDrawer(mediaBtn.dataset.lockMediaId);
+        return;
+      }
+
       const actBtn = ev.target.closest("[data-lock-act]");
       if (actBtn && !actBtn.disabled) {
         const act = actBtn.dataset.lockAct;
@@ -1051,6 +1641,20 @@
           await reloadAll(false);
         } else if (act === "sync") {
           await handleSync();
+        } else if (act === "show-call") {
+          const activeCall = getActiveCall();
+          if (activeCall && window.LockCallOverlay && typeof window.LockCallOverlay.showCall === "function") {
+            window.LockCallOverlay.showCall(activeCall);
+          } else {
+            toast("呼叫浮窗组件尚未就绪，请稍后重试", true);
+          }
+        } else if (act === "dismiss-call") {
+          await handleDismissCall();
+        } else if (act === "save-media-settings") {
+          await handleSaveMediaSettings();
+        } else if (act === "reload-visitors") {
+          await loadVisitorsData(false);
+          render();
         } else if (act === "logout") {
           await handleLogout();
         } else if (act === "reset-events") {
@@ -1108,6 +1712,16 @@
         state.eventsOffset = 0;
         await loadEventsData(false);
         render();
+        return;
+      }
+      if (target.matches('[data-lock-media-setting="rotation"]')) {
+        const deg = Number(target.value);
+        if (ROTATION_OPTIONS.includes(deg)) state.mediaSettings.rotation = deg;
+        return;
+      }
+      if (target.matches('[data-lock-media-setting="retention"]')) {
+        const days = Number(target.value);
+        if (RETENTION_OPTIONS.includes(days)) state.mediaSettings.retention = days;
       }
     });
 
@@ -1143,7 +1757,7 @@
       seconds: 60,
       run: async ({ initial, events, manual, signal }) => {
         if (initial && !events.length && !manual) return;
-        if (isEditingInput() || state.syncing || state.authBusy || state.savingUserKey) return;
+        if (isEditingInput() || state.syncing || state.authBusy || state.savingUserKey || state.mediaSettingsSaving) return;
         if (state.tab === "auth" || state.tab === "members" || state.tab === "security") return;
         await reloadAll(true, signal);
       },

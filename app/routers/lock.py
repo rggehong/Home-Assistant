@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core import auth
@@ -37,6 +37,11 @@ class LockLoginRequest(BaseModel):
 
 class LockUserNicknameUpdateRequest(BaseModel):
     local_nickname: str = Field(..., max_length=40)
+
+
+class LockMediaSettingsUpdateRequest(BaseModel):
+    rotation: int | None = Field(default=None)
+    retention_days: int | None = Field(default=None)
 
 
 @router.get("/status", dependencies=[Depends(auth.require_token)])
@@ -146,5 +151,95 @@ async def lock_update_user_local_nickname(
             local_nickname=body.local_nickname,
         )
         return {"ok": True, "user": user}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/media", dependencies=[Depends(auth.require_token)])
+async def lock_media_list(
+    device_id: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=30, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=5000),
+) -> dict[str, Any]:
+    try:
+        data = _svc().list_visitor_media(device_id=device_id, limit=limit, offset=offset)
+        return {"ok": True, **data}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/media/settings", dependencies=[Depends(auth.require_token)])
+async def lock_media_settings_get() -> dict[str, Any]:
+    try:
+        return {"ok": True, **_svc().get_media_settings()}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.put("/media/settings", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def lock_media_settings_update(body: LockMediaSettingsUpdateRequest) -> dict[str, Any]:
+    try:
+        updated = _svc().update_media_settings(
+            rotation=body.rotation,
+            retention_days=body.retention_days,
+        )
+        return {"ok": True, **updated}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/media/{media_id}", dependencies=[Depends(auth.require_token)])
+async def lock_media_get(media_id: str) -> Response:
+    try:
+        result = _svc().get_media_file(media_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="抓拍图片不存在或已过期")
+        raw, mime = result
+        return Response(
+            content=raw,
+            media_type=mime,
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.delete("/media/{media_id}", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def lock_media_delete(media_id: str) -> dict[str, Any]:
+    try:
+        deleted = _svc().delete_media(media_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="抓拍图片不存在或已删除")
+        return {"ok": True, "media_id": media_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.get("/calls/active", dependencies=[Depends(auth.require_token)])
+async def lock_calls_active() -> dict[str, Any]:
+    try:
+        return {"ok": True, **_svc().get_active_call()}
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post("/calls/{call_id}/dismiss", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
+async def lock_call_dismiss(call_id: str, request: Request) -> dict[str, Any]:
+    try:
+        principal = getattr(request.state, "principal", None) or {}
+        actor_name = str(
+            principal.get("display_name")
+            or principal.get("username")
+            or principal.get("name")
+            or ""
+        ).strip()
+        return _svc().dismiss_call(call_id, actor_name=actor_name)
     except Exception as exc:
         _handle(exc)

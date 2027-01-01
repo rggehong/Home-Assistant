@@ -1,16 +1,20 @@
-"""Clean-room read-only KiwiOT HTTPS client (P2: zero unlock/MFA/write endpoints)."""
+"""Clean-room read-only KiwiOT HTTPS client (P2/P4: zero unlock/MFA/write endpoints)."""
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import time
 from typing import Any, Iterable
+from urllib.parse import urljoin
 
 import aiohttp
 
 from app.core.logging import get_logger
+from app.smart_lock.media import validate_media_url
+from app.smart_lock.mjif import MAX_MEDIA_BYTES
 from app.smart_lock.models import (
     KiwiotTokenBundle,
     SmartLockAuthError,
@@ -302,3 +306,112 @@ class KiwiotReadOnlyClient:
             secrets=secrets,
         )
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    async def get_event_stream(
+        self,
+        did: str,
+        stream_id: str,
+        *,
+        access_token: str = "",
+        session: aiohttp.ClientSession | None = None,
+        secrets: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """Read-only lookup of event stream media metadata (`GET /api/devices/{did}/streams/{stream_id}`).
+
+        Returns ``{}`` gracefully on HTTP 404 or transient errors without crashing.
+        """
+        clean_did = _validate_segment("did", did)
+        clean_stream = _validate_segment("stream_id", stream_id)
+        if not access_token:
+            return {}
+
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            data = await self._get_json(
+                sess,
+                f"/api/devices/{clean_did}/streams/{clean_stream}",
+                access_token,
+                extra_query="page=1&per_page=15",
+                allow_404=True,
+                secrets=secrets,
+            )
+            return data if isinstance(data, dict) else {}
+        except SmartLockAuthError:
+            raise
+        except SmartLockError as exc:
+            logger.debug("kiwiot get_event_stream graceful empty: code=%s", exc.code)
+            return {}
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def download_media_bytes(
+        self,
+        url: str,
+        *,
+        max_bytes: int = MAX_MEDIA_BYTES,
+        timeout_s: float = 12.0,
+        session: aiohttp.ClientSession | None = None,
+    ) -> tuple[bytes, str]:
+        """Download upstream visitor snapshot/clip over validated HTTPS with strict size cap.
+
+        NEVER logs URLs, hostnames, or query parameters.
+        """
+        safe_limit = max(1, min(MAX_MEDIA_BYTES, int(max_bytes)))
+        current_url = validate_media_url(url)
+
+        owns_session = session is None
+        sess = session or self._new_session()
+        req_timeout = aiohttp.ClientTimeout(total=max(1.0, float(timeout_s)), connect=min(6.0, max(1.0, float(timeout_s))))
+        try:
+            for _hop in range(3):
+                try:
+                    async with sess.get(current_url, timeout=req_timeout, allow_redirects=False) as resp:
+                        if resp.status in (301, 302, 303, 307, 308):
+                            location = resp.headers.get("Location")
+                            if not location:
+                                raise SmartLockError("媒体重定向缺少目标地址", code="MEDIA_REDIRECT_INVALID", status_code=502)
+                            current_url = validate_media_url(urljoin(current_url, location))
+                            continue
+
+                        if resp.status != 200:
+                            logger.debug("kiwiot media download failed status=%s", resp.status)
+                            raise SmartLockError(
+                                f"访客媒体下载失败: HTTP {resp.status}",
+                                code="MEDIA_HTTP_ERROR",
+                                status_code=502,
+                            )
+
+                        content_len_hdr = resp.headers.get("Content-Length")
+                        if content_len_hdr:
+                            content_len: int | None = None
+                            with contextlib.suppress(ValueError):
+                                content_len = int(content_len_hdr)
+                            if content_len is not None and content_len > safe_limit:
+                                raise SmartLockError("媒体文件超过大小限制", code="MEDIA_TOO_LARGE", status_code=413)
+
+                        buf = bytearray()
+                        async for chunk in resp.content.iter_chunked(65536):
+                            if not chunk:
+                                continue
+                            buf.extend(chunk)
+                            if len(buf) > safe_limit:
+                                raise SmartLockError("媒体文件超过大小限制", code="MEDIA_TOO_LARGE", status_code=413)
+
+                        content_type = (resp.headers.get("Content-Type") or "application/octet-stream").split(";", 1)[0].strip().lower()
+                        return bytes(buf), content_type
+                except SmartLockError:
+                    raise
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                    logger.debug("kiwiot media download network error: %s", type(exc).__name__)
+                    raise SmartLockError(
+                        f"访客媒体下载网络异常: {type(exc).__name__}",
+                        code="MEDIA_NETWORK_ERROR",
+                        status_code=502,
+                    ) from exc
+
+            raise SmartLockError("媒体重定向次数过多", code="MEDIA_TOO_MANY_REDIRECTS", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()

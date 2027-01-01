@@ -2757,6 +2757,13 @@ async function bootstrap() {
     }
     switchView(view, targetId || null, { source: "push" });
   };
+  if (window.LockCallOverlay && typeof window.LockCallOverlay.init === "function") {
+    window.LockCallOverlay.init({
+      surface: "h5",
+      useOwnSse: true,
+      onOpenLockPage: () => switchView("lock", null, { source: "push" }),
+    });
+  }
   if (typeof createAlertCenter === "function") {
     alertCenter = createAlertCenter({
       api,

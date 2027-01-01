@@ -1,0 +1,539 @@
+/* ==========================================================================
+   SmartHome Platform — Shared Global Visitor Doorbell Call Overlay (LOCK-P4)
+   Usable on BOTH H5/PWA and PC Admin. Mounted on document.body > #smarthomeCallPortal.
+   Uses design_tokens.css (--ds-* / --sem-* / --z-portal-call) only. Zero !important.
+   ========================================================================== */
+
+body.lk-call-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.lk-call-portal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-portal-call, 2147483150);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: rgba(15, 23, 42, 0.56);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.lk-call-portal.is-open {
+  opacity: 1;
+}
+
+.lk-call-portal.is-admin {
+  align-items: center;
+  padding: 20px;
+}
+
+@media (min-width: 640px) {
+  .lk-call-portal {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+.lk-call-dialog {
+  width: min(100%, 440px);
+  max-width: 100%;
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - 8px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-dialog, var(--ds-surface-card));
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-shadow-dialog);
+  transform: translateY(18px) scale(0.98);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  box-sizing: border-box;
+}
+
+.lk-call-portal.is-open .lk-call-dialog {
+  transform: translateY(0) scale(1);
+}
+
+/* Header */
+.lk-call-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 14px 12px 16px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  min-width: 0;
+}
+
+.lk-call-head-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lk-call-ring-emblem {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--ds-state-running-soft);
+  border: 1px solid var(--ds-state-running-border);
+  color: var(--ds-state-running);
+  animation: lk-call-pulse 1.5s ease-in-out infinite;
+}
+
+.lk-call-ring-emblem.is-urgent {
+  background: var(--ds-state-warning-soft);
+  border-color: var(--ds-state-warning-border);
+  color: var(--ds-state-warning);
+}
+
+.lk-call-ring-emblem.is-resolved {
+  background: var(--ds-surface-inset);
+  border-color: var(--ds-border);
+  color: var(--ds-text-secondary);
+  animation: none;
+}
+
+@keyframes lk-call-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--ds-state-running-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+.lk-call-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lk-call-head-title {
+  margin: 0;
+  font-family: var(--font-rounded, inherit);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ds-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lk-call-head-sub {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lk-call-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lk-call-timer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  background: var(--ds-state-running-soft);
+  border: 1px solid var(--ds-state-running-border);
+  color: var(--ds-state-running-text);
+  white-space: nowrap;
+}
+
+.lk-call-timer.is-urgent {
+  background: var(--ds-state-warning-soft);
+  border-color: var(--ds-state-warning-border);
+  color: var(--ds-state-warning-text);
+}
+
+.lk-call-timer.is-ended {
+  background: var(--ds-surface-inset);
+  border-color: var(--ds-border);
+  color: var(--ds-text-secondary);
+}
+
+.lk-call-close {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lk-call-close:hover,
+.lk-call-close:active {
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
+}
+
+/* Body */
+.lk-call-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+/* Multi-member resolution / status banner */
+.lk-call-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--ds-brand-soft);
+  border: 1px solid var(--ds-brand-border);
+  color: var(--ds-brand-text);
+}
+
+.lk-call-status-banner.is-success {
+  background: var(--ds-state-running-soft);
+  border-color: var(--ds-state-running-border);
+  color: var(--ds-state-running-text);
+}
+
+.lk-call-status-banner.is-ended {
+  background: var(--ds-surface-inset);
+  border-color: var(--ds-border);
+  color: var(--ds-text-secondary);
+}
+
+/* Snapshot frame */
+.lk-call-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 168px;
+  border-radius: 14px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.lk-call-stage.has-image {
+  background: #0f172a;
+}
+
+.lk-call-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.2s ease;
+}
+
+.lk-call-stage img.is-rot-90 {
+  transform: rotate(90deg);
+  object-fit: contain;
+}
+
+.lk-call-stage img.is-rot-180 {
+  transform: rotate(180deg);
+}
+
+.lk-call-stage img.is-rot-270 {
+  transform: rotate(270deg);
+  object-fit: contain;
+}
+
+.lk-call-snap-badges {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.lk-call-snap-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  background: rgba(15, 23, 42, 0.76);
+  color: #f8fafc;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-call-refresh-fab {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lk-call-refresh-fab:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.lk-call-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 16px;
+  text-align: center;
+}
+
+.lk-call-placeholder-ico {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+  display: inline-grid;
+  place-items: center;
+}
+
+.lk-call-placeholder p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ds-text-secondary);
+  max-width: 280px;
+}
+
+.lk-call-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-card);
+  color: var(--ds-text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lk-call-refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Honest native-App handoff tip */
+.lk-call-handoff {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--ds-surface-inset);
+  border: 1px solid var(--ds-border-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ds-text-secondary);
+}
+
+.lk-call-handoff svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--ds-text-muted);
+}
+
+/* Footer actions */
+.lk-call-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-dialog, var(--ds-surface-card));
+  box-sizing: border-box;
+}
+
+.lk-call-unlock-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  box-sizing: border-box;
+}
+
+.lk-call-unlock-info svg {
+  flex-shrink: 0;
+  color: var(--ds-text-muted);
+}
+
+.lk-call-btn-unlock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--ds-shadow-button);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.lk-call-btn-unlock:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lk-call-secondary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.lk-call-btn-sec {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-inset);
+  color: var(--ds-text-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.lk-call-btn-sec:active,
+.lk-call-btn-sec:hover {
+  background: var(--ds-surface-hover);
+}
+
+.lk-call-btn-sec:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lk-call-btn-sec.is-muted {
+  color: var(--ds-text-secondary);
+}
+
+@media (max-width: 350px) {
+  .lk-call-head {
+    padding: 12px 10px 10px 12px;
+  }
+  .lk-call-body {
+    padding: 12px;
+  }
+  .lk-call-footer {
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+  }
+  .lk-call-btn-sec {
+    font-size: 12.5px;
+    padding: 8px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lk-call-ring-emblem {
+    animation: none;
+  }
+  .lk-call-portal,
+  .lk-call-dialog {
+    transition: none;
+  }
+}

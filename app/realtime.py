@@ -17,7 +17,8 @@ JOURNAL = deque(maxlen=512)
 DEVICES = {}
 _revision = 0
 SIMPLE = re.compile(r"[\w.:-]{1,100}")
-PAYLOAD = {"status", "step", "action", "duration_ms", "timer_id", "automation_id", "scene_id", "severity"}
+PAYLOAD = {"status", "step", "action", "duration_ms", "timer_id", "automation_id", "scene_id", "severity",
+           "call_id", "expires_at", "resolution", "handled_by", "has_snapshot", "media_id"}
 STALE_SECONDS = 600
 
 

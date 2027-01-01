@@ -1,22 +1,32 @@
-"""Smart Lock Service: 0600 Fernet vault, single-flight read-only sync, WS event ingestion, EventBus & alerts."""
+"""Smart Lock Service: 0600 Fernet vault, single-flight read-only sync, WS events, P4 media & doorbell calls."""
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
 import os
+import secrets
 import time
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+import aiohttp
 from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.domain.events import DomainEvent, event_bus
 from app.smart_lock.client import KiwiotReadOnlyClient
+from app.smart_lock.media import (
+    ALLOWED_RETENTION_DAYS,
+    LockMediaManager,
+    compute_upstream_hash,
+    format_media_item,
+)
+from app.smart_lock.mjif import ALLOWED_ROTATIONS
 from app.smart_lock.models import (
     ConnectionState,
     KiwiotTokenBundle,
@@ -42,6 +52,10 @@ from app.smart_lock.ws_client import KiwiotWebSocketClient
 
 logger = get_logger("smart_lock.service")
 
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
+_VISITOR_MEDIA_TYPES = frozenset({"active_monitor", "doorbell_ring", "human_wandering"})
+_P4_REMOTE_UNLOCK_REASON = "远程开锁功能待 P5 启用及硬件授权验证"
+
 
 def _write_atomic_0600(path: Path, raw_bytes: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +71,48 @@ def _write_atomic_0600(path: Path, raw_bytes: bytes) -> None:
             tmp.unlink()
         raise
     tmp.replace(path)
+
+
+def _url_ext_lower(url: str) -> str:
+    path = urlsplit(str(url or "").strip()).path.lower()
+    if "." in path:
+        return "." + path.rsplit(".", 1)[-1]
+    return ""
+
+
+def _extract_raw_media_descriptor(raw_event: dict[str, Any]) -> dict[str, str]:
+    """Extract ephemeral upstream media hints in memory only (NEVER persisted or logged)."""
+    data = raw_event.get("data") if isinstance(raw_event.get("data"), dict) else {}
+    image_obj = data.get("image") if isinstance(data.get("image"), dict) else {}
+    media_obj = data.get("media") if isinstance(data.get("media"), dict) else {}
+
+    image_uri = str(data.get("image_uri") or image_obj.get("uri") or "").strip()
+    media_uri = str(media_obj.get("uri") or "").strip()
+    media_secret = str(media_obj.get("secret") or "").strip()
+    stream_id = str(data.get("stream_id") or "").strip()
+
+    return {
+        "image_uri": image_uri,
+        "media_uri": media_uri,
+        "media_secret": media_secret,
+        "stream_id": stream_id,
+    }
+
+
+def _format_event_title(ev: NormalizedLockEvent) -> str:
+    ntype = ev.normalized_type
+    if ntype == "doorbell_ring":
+        return "门铃呼叫"
+    if ntype == "active_monitor":
+        return "猫眼主动抓拍"
+    if ntype == "human_wandering":
+        return "门口有人徘徊"
+    if ntype == "lock_unlocked":
+        actor = ev.user_display_name or ev.auth_method
+        return f"{actor} 开锁抓拍" if actor and actor != "UNKNOWN" else "开锁抓拍"
+    if ntype.startswith("alarm_") or ntype == "door_ajar":
+        return "门锁安全告警"
+    return ev.vendor_event_name or "访客抓拍"
 
 
 class _LockAuthVault:
@@ -112,11 +168,15 @@ class _BoundedDedupCache:
 
 
 class SmartLockService:
-    """Orchestrates KiwiOT read-only auth, discovery sync, real-time WS events, EventBus, and alerts."""
+    """Orchestrates KiwiOT read-only auth, discovery sync, WS events, visitor media, calls & alerts."""
 
     MANUAL_SYNC_COOLDOWN_SEC = 60.0
     TOKEN_EXPIRY_BUFFER_SEC = 300.0
     STALE_EVENT_AGE_SEC = 120.0
+    MAX_SYNC_MEDIA_DOWNLOADS = 5
+    DOORBELL_CALL_TTL_SEC = 60.0
+    LIVE_DOORBELL_MEDIA_TIMEOUT_SEC = 4.0
+    LIVE_EVENT_MEDIA_TIMEOUT_SEC = 6.0
 
     def __init__(
         self,
@@ -125,9 +185,11 @@ class SmartLockService:
         client: KiwiotReadOnlyClient | None = None,
         data_dir: Path | None = None,
         bus: Any = None,
+        media_manager: LockMediaManager | None = None,
     ) -> None:
         self._explicit_data_dir = data_dir
         self._store: SmartLockStore | None = store
+        self._media_manager: LockMediaManager | None = media_manager
         self._vault_instance: _LockAuthVault | None = _LockAuthVault(data_dir) if data_dir is not None else None
         self.client = client or KiwiotReadOnlyClient()
         self.bus = bus if bus is not None else event_bus
@@ -160,6 +222,15 @@ class SmartLockService:
         if self._store is None:
             self._store = SmartLockStore(self.data_dir / "smart_lock.db")
         return self._store
+
+    @property
+    def media(self) -> LockMediaManager:
+        if self._media_manager is None:
+            self._media_manager = LockMediaManager(
+                self.store,
+                media_dir=self.store.db_path.parent / "lock_media",
+            )
+        return self._media_manager
 
     @property
     def _vault(self) -> _LockAuthVault:
@@ -343,9 +414,113 @@ class SmartLockService:
             if self._sync_inflight is task:
                 self._sync_inflight = None
 
+    @staticmethod
+    def _is_visitor_media_event(ev: NormalizedLockEvent) -> bool:
+        return (
+            ev.has_image
+            or ev.has_media
+            or ev.normalized_type in _VISITOR_MEDIA_TYPES
+            or ev.normalized_type.startswith("alarm_")
+            or ev.vendor_event_name in ("ACTIVE_MONITOR", "DOOR_BELL_RING", "HUMAN_WANDERING", "REMOTE_UNLOCK")
+        )
+
+    async def _ingest_event_media(
+        self,
+        *,
+        device_id: str,
+        vendor_did: str | None,
+        event_id: str | None,
+        ev: NormalizedLockEvent,
+        raw_event: dict[str, Any],
+        session: aiohttp.ClientSession | None = None,
+        access_token: str = "",
+        timeout_s: float = 10.0,
+        secrets_tuple: tuple[str, ...] = (),
+    ) -> dict[str, Any] | None:
+        """Download and locally cache visitor snapshot or .mjif keyframe (zero upstream URL leaks)."""
+        desc = _extract_raw_media_descriptor(raw_event)
+        image_uri = desc["image_uri"]
+        media_uri = desc["media_uri"]
+        media_secret = desc["media_secret"]
+        stream_id = desc["stream_id"]
+
+        # Resolve stream metadata only when no direct media URI is present on the event itself
+        if not image_uri and not media_uri and stream_id and vendor_did:
+            token = access_token
+            if not token and self.is_authorized():
+                with contextlib.suppress(SmartLockError, OSError):
+                    token = (await self.ensure_access_token(force_refresh=False)) or ""
+            if token:
+                stream_info = await self.client.get_event_stream(
+                    vendor_did,
+                    stream_id,
+                    access_token=token,
+                    session=session,
+                    secrets=secrets_tuple,
+                )
+                s_media = stream_info.get("media") if isinstance(stream_info.get("media"), dict) else {}
+                s_img = stream_info.get("image") if isinstance(stream_info.get("image"), dict) else {}
+                if not image_uri:
+                    image_uri = str(stream_info.get("image_uri") or s_img.get("uri") or "").strip()
+                if not media_uri:
+                    media_uri = str(s_media.get("uri") or "").strip()
+                if not media_secret:
+                    media_secret = str(s_media.get("secret") or "").strip()
+
+        target_kind = ""
+        target_url = ""
+        if image_uri and _url_ext_lower(image_uri) != ".mjif":
+            target_kind = "image"
+            target_url = image_uri
+        elif media_uri and _url_ext_lower(media_uri) == ".mjif" and media_secret:
+            target_kind = "mjif"
+            target_url = media_uri
+        elif media_uri and _url_ext_lower(media_uri) in _IMAGE_EXTS:
+            target_kind = "image"
+            target_url = media_uri
+        elif image_uri and _url_ext_lower(image_uri) == ".mjif" and media_secret:
+            target_kind = "mjif"
+            target_url = image_uri
+        else:
+            return None
+
+        upstream_hash = compute_upstream_hash(device_id, target_url)
+        existing = self.store.get_media_by_upstream_hash(device_id, upstream_hash) if upstream_hash else None
+        if existing is not None:
+            return format_media_item(existing)
+
+        raw_bytes, _ctype = await self.client.download_media_bytes(
+            target_url,
+            timeout_s=timeout_s,
+            session=session,
+        )
+        captured_at = ev.event_created_at or ev.platform_received_at
+        title = _format_event_title(ev)
+
+        if target_kind == "mjif":
+            return await self.media.ingest_mjif(
+                device_id=device_id,
+                raw_mjif=raw_bytes,
+                secret=media_secret,
+                event_id=event_id,
+                event_type=ev.normalized_type,
+                captured_at=captured_at,
+                event_title=title,
+                upstream_hash=upstream_hash,
+            )
+        return await self.media.ingest_jpeg(
+            device_id=device_id,
+            raw_jpeg=raw_bytes,
+            event_id=event_id,
+            event_type=ev.normalized_type,
+            captured_at=captured_at,
+            event_title=title,
+            upstream_hash=upstream_hash,
+        )
+
     async def _run_sync(self, *, source: str) -> dict[str, Any]:
         started = time.monotonic()
-        secrets = self._vault_secrets()
+        secrets_tuple = self._vault_secrets()
         token = await self.ensure_access_token(force_refresh=False)
         if not token:
             raise SmartLockAuthError("尚未绑定门锁账号")
@@ -353,23 +528,25 @@ class SmartLockService:
         device_count = 0
         user_count = 0
         backfill_inserted = 0
+        media_fetched = 0
+        media_budget = self.MAX_SYNC_MEDIA_DOWNLOADS
 
         sess = self.client._new_session()
         try:
             try:
-                groups = await self.client.list_groups(sess, token, secrets=secrets)
+                groups = await self.client.list_groups(sess, token, secrets=secrets_tuple)
             except SmartLockAuthError:
                 token = await self.ensure_access_token(force_refresh=True)
                 if not token:
                     raise
-                groups = await self.client.list_groups(sess, token, secrets=secrets)
+                groups = await self.client.list_groups(sess, token, secrets=secrets_tuple)
 
             for group in groups:
                 gid = str(group.get("gid") or "").strip()
                 gname = str(group.get("name") or "").strip()
                 if not gid:
                     continue
-                devices = await self.client.list_group_devices(sess, token, gid, secrets=secrets)
+                devices = await self.client.list_group_devices(sess, token, gid, secrets=secrets_tuple)
                 for dev in devices:
                     raw_did = str(dev.get("did") or "").strip()
                     if not raw_did:
@@ -379,7 +556,7 @@ class SmartLockService:
                         continue
 
                     # P1 finding: /api/devices/{did} may return HTTP 404; treat gracefully!
-                    detail = await self.client.get_device_detail(sess, token, raw_did, secrets=secrets)
+                    detail = await self.client.get_device_detail(sess, token, raw_did, secrets=secrets_tuple)
                     merged = dict(dev)
                     if isinstance(detail, dict):
                         merged.update(detail)
@@ -387,7 +564,7 @@ class SmartLockService:
                     device_id = stable_device_id(raw_did)
                     conn_state = infer_connection_state(merged)
                     battery_pct, low_battery = extract_battery_info(merged)
-                    row_secrets = (*secrets, raw_did, gid)
+                    row_secrets = (*secrets_tuple, raw_did, gid)
                     caps = extract_safe_capabilities(merged, extra_secrets=row_secrets)
 
                     self.store.upsert_device(
@@ -436,15 +613,49 @@ class SmartLockService:
                         key=lambda e: parse_iso_dt(e.get("created_at")) or datetime.min.replace(tzinfo=utc_now().tzinfo),
                         reverse=True,
                     )
-                    for ev in ordered:
+                    for ev_raw in ordered:
                         res = await self.ingest_event(
                             device_id=device_id,
-                            raw_event=ev,
+                            raw_event=ev_raw,
                             is_backfill=True,
                             extra_secrets=row_secrets,
                         )
                         if res.get("inserted"):
                             backfill_inserted += 1
+
+                        # Bounded visitor media download for newest uncached snapshots
+                        ev_obj = res.get("event")
+                        if (
+                            media_budget > 0
+                            and isinstance(ev_obj, NormalizedLockEvent)
+                            and self._is_visitor_media_event(ev_obj)
+                        ):
+                            row_id = res.get("row_id")
+                            event_id_str = str(row_id) if row_id is not None else None
+                            desc = _extract_raw_media_descriptor(ev_raw)
+                            candidate_url = desc["image_uri"] or desc["media_uri"]
+                            already_cached = False
+                            if candidate_url:
+                                h = compute_upstream_hash(device_id, candidate_url)
+                                already_cached = bool(h and self.store.get_media_by_upstream_hash(device_id, h))
+                            if not already_cached and (candidate_url or desc["stream_id"]):
+                                try:
+                                    media_item = await self._ingest_event_media(
+                                        device_id=device_id,
+                                        vendor_did=raw_did,
+                                        event_id=event_id_str,
+                                        ev=ev_obj,
+                                        raw_event=ev_raw,
+                                        session=sess,
+                                        access_token=token,
+                                        timeout_s=8.0,
+                                        secrets_tuple=row_secrets,
+                                    )
+                                    if media_item is not None:
+                                        media_budget -= 1
+                                        media_fetched += 1
+                                except Exception as exc:
+                                    logger.debug("sync media ingest skipped: %s", type(exc).__name__)
 
             self._last_sync_at = iso_utc()
             self._last_sync_error = ""
@@ -455,11 +666,12 @@ class SmartLockService:
                 "device_count": device_count,
                 "user_count": user_count,
                 "backfill_inserted": backfill_inserted,
+                "media_fetched": media_fetched,
                 "duration_ms": duration_ms,
                 "synced_at": self._last_sync_at,
             }
         except Exception as exc:
-            self._last_sync_error = scrub_text(type(exc).__name__, secrets)
+            self._last_sync_error = scrub_text(type(exc).__name__, secrets_tuple)
             raise
         finally:
             await sess.close()
@@ -486,14 +698,14 @@ class SmartLockService:
         else:
             device_id = dev["device_id"]
 
-        secrets = (*self._vault_secrets(), vendor_did)
+        secrets_tuple = (*self._vault_secrets(), vendor_did)
         return await self.ingest_event(
             device_id=device_id,
             raw_event=payload,
             is_backfill=False,
             received_at=received_at,
             ws_connected_at=ws_connected_at,
-            extra_secrets=secrets,
+            extra_secrets=secrets_tuple,
         )
 
     async def ingest_event(
@@ -548,7 +760,7 @@ class SmartLockService:
             return {"inserted": False, "duplicate": True, "is_backfill": ev.is_backfill, "event": ev}
 
         # Apply state transition safely
-        dev_row = self.store.get_device(device_id)
+        dev_row = self.store.get_device(device_id, include_vendor_did=True)
         if dev_row is not None and not ev.is_out_of_order:
             update_kwargs: dict[str, Any] = {}
             for field_name, new_val in ev.state_delta.items():
@@ -587,13 +799,50 @@ class SmartLockService:
                     update_kwargs["low_battery"] = True
 
             if update_kwargs:
-                dev_row = self.store.update_device_state(device_id, **update_kwargs)
+                updated_dev = self.store.update_device_state(device_id, **update_kwargs)
+                if updated_dev is not None:
+                    dev_row = {**updated_dev, "vendor_did": dev_row.get("vendor_did", "")}
 
         # HARD AUTOMATION SAFETY GATE:
-        # Backfill and out-of-order events NEVER publish live EventBus/realtime triggers!
+        # Backfill and out-of-order events NEVER publish live EventBus/realtime triggers or create live calls!
         published = False
+        call_info: dict[str, Any] | None = None
+        media_item: dict[str, Any] | None = None
         if not ev.is_backfill and not ev.is_out_of_order:
-            await self._publish_live_event(ev, dev_row)
+            event_id_str = str(row_id) if row_id is not None else None
+            vendor_did = str((dev_row or {}).get("vendor_did") or "").strip() or None
+            is_doorbell = ev.normalized_type == "doorbell_ring"
+
+            if is_doorbell:
+                call_info, media_item = await self._handle_live_doorbell(
+                    device_id=device_id,
+                    vendor_did=vendor_did,
+                    device_name=(dev_row or {}).get("name") or "智能门锁",
+                    event_id=event_id_str,
+                    ev=ev,
+                    raw_event=raw_event,
+                    extra_secrets=extra_secrets,
+                )
+            elif self._is_visitor_media_event(ev):
+                desc = _extract_raw_media_descriptor(raw_event)
+                if desc["image_uri"] or desc["media_uri"] or desc["stream_id"]:
+                    try:
+                        media_item = await asyncio.wait_for(
+                            self._ingest_event_media(
+                                device_id=device_id,
+                                vendor_did=vendor_did,
+                                event_id=event_id_str,
+                                ev=ev,
+                                raw_event=raw_event,
+                                timeout_s=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC,
+                                secrets_tuple=extra_secrets,
+                            ),
+                            timeout=self.LIVE_EVENT_MEDIA_TIMEOUT_SEC + 1.0,
+                        )
+                    except Exception as exc:
+                        logger.debug("live event media ingest skipped: %s", type(exc).__name__)
+
+            await self._publish_live_event(ev, dev_row, media_item=media_item, call_info=call_info)
             published = True
 
         return {
@@ -603,10 +852,97 @@ class SmartLockService:
             "is_backfill": ev.is_backfill,
             "is_out_of_order": ev.is_out_of_order,
             "published": published,
+            "call": call_info,
+            "media": media_item,
             "event": ev,
         }
 
-    async def _publish_live_event(self, ev: NormalizedLockEvent, dev_row: dict[str, Any] | None) -> None:
+    async def _handle_live_doorbell(
+        self,
+        *,
+        device_id: str,
+        vendor_did: str | None,
+        device_name: str,
+        event_id: str | None,
+        ev: NormalizedLockEvent,
+        raw_event: dict[str, Any],
+        extra_secrets: tuple[str, ...] = (),
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Create a 60s doorbell call session, fetch snapshot with short timeout, and emit realtime call."""
+        now_dt = utc_now()
+        triggered_iso = iso_utc(now_dt)
+        expires_iso = iso_utc(now_dt + timedelta(seconds=self.DOORBELL_CALL_TTL_SEC))
+        call_id = secrets.token_hex(12)
+        ws_epoch = str(getattr(self.ws_client, "connect_count", 0))
+
+        self.store.expire_stale_calls(triggered_iso)
+        call_row = self.store.create_doorbell_call(
+            call_id=call_id,
+            device_id=device_id,
+            device_name=device_name,
+            event_id=event_id,
+            state="ringing",
+            triggered_at=triggered_iso,
+            expires_at=expires_iso,
+            media_id=None,
+            snapshot_captured_at=None,
+            ws_epoch_id=ws_epoch,
+        )
+
+        media_item: dict[str, Any] | None = None
+        desc = _extract_raw_media_descriptor(raw_event)
+        if desc["image_uri"] or desc["media_uri"] or desc["stream_id"]:
+            try:
+                media_item = await asyncio.wait_for(
+                    self._ingest_event_media(
+                        device_id=device_id,
+                        vendor_did=vendor_did,
+                        event_id=event_id,
+                        ev=ev,
+                        raw_event=raw_event,
+                        timeout_s=self.LIVE_DOORBELL_MEDIA_TIMEOUT_SEC,
+                        secrets_tuple=extra_secrets,
+                    ),
+                    timeout=self.LIVE_DOORBELL_MEDIA_TIMEOUT_SEC + 0.5,
+                )
+            except Exception as exc:
+                logger.debug("live doorbell media fetch skipped: %s", type(exc).__name__)
+
+        if media_item is not None:
+            updated = self.store.attach_media_to_call(
+                call_id,
+                media_item["media_id"],
+                media_item.get("captured_at"),
+            )
+            if updated is not None:
+                call_row = updated
+
+        media_id = call_row.get("media_id")
+        try:
+            from app.realtime import emit
+
+            emit(
+                "lock.doorbell_ring",
+                resource_id=device_id,
+                call_id=call_id,
+                expires_at=expires_iso,
+                has_snapshot=bool(media_id),
+                media_id=media_id or "",
+                status="ringing",
+            )
+        except Exception as exc:
+            logger.debug("realtime doorbell emit skipped: %s", type(exc).__name__)
+
+        return self._format_call(call_row, now_dt=now_dt), media_item
+
+    async def _publish_live_event(
+        self,
+        ev: NormalizedLockEvent,
+        dev_row: dict[str, Any] | None,
+        *,
+        media_item: dict[str, Any] | None = None,
+        call_info: dict[str, Any] | None = None,
+    ) -> None:
         domain_payload: dict[str, Any] = {
             "device_id": ev.device_id,
             "device_name": (dev_row or {}).get("name") or "智能门锁",
@@ -618,6 +954,9 @@ class SmartLockService:
             "user_display_name": ev.user_display_name,
             "has_image": ev.has_image,
             "has_media": ev.has_media,
+            "media_id": media_item["media_id"] if media_item else None,
+            "snapshot_url": media_item["url"] if media_item else None,
+            "call_id": call_info["call_id"] if call_info else None,
             "stream_id": ev.stream_id,
             "is_backfill": False,
             "latency_ms": ev.latency_ms,
@@ -653,6 +992,24 @@ class SmartLockService:
         except Exception as exc:
             logger.debug("smart_lock realtime emit skipped: %s", type(exc).__name__)
 
+    def _enrich_events_with_media(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not events:
+            return events
+        event_ids = [str(ev["id"]) for ev in events if ev.get("id") is not None]
+        media_map = self.store.get_media_map_by_event_ids(event_ids)
+        enriched: list[dict[str, Any]] = []
+        for ev in events:
+            media_row = media_map.get(str(ev.get("id") or ""))
+            mid = str(media_row["media_id"]) if media_row else None
+            enriched.append(
+                {
+                    **ev,
+                    "media_id": mid,
+                    "snapshot_url": f"/api/lock/media/{mid}" if mid else None,
+                }
+            )
+        return enriched
+
     def list_devices(self) -> list[dict[str, Any]]:
         return self.store.list_devices(include_vendor_did=False)
 
@@ -661,13 +1018,41 @@ class SmartLockService:
         if dev is None:
             raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
         users = self.store.list_users(device_id)
-        recent = self.store.list_events(device_id, limit=10, offset=0, include_backfill=True)
+        recent = self._enrich_events_with_media(
+            self.store.list_events(device_id, limit=10, offset=0, include_backfill=True)
+        )
         return {
             **dev,
             "user_count": len(users),
             "users": users,
             "recent_events": recent,
         }
+
+    def list_events(
+        self,
+        device_id: str | None = None,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        event_type: str | None = None,
+        include_backfill: bool = True,
+    ) -> list[dict[str, Any]]:
+        if device_id is not None:
+            return self.list_device_events(
+                device_id,
+                limit=limit,
+                offset=offset,
+                event_type=event_type,
+                include_backfill=include_backfill,
+            )
+        rows = self.store.list_events(
+            None,
+            limit=limit,
+            offset=offset,
+            event_type=event_type,
+            include_backfill=include_backfill,
+        )
+        return self._enrich_events_with_media(rows)
 
     def list_device_events(
         self,
@@ -680,13 +1065,14 @@ class SmartLockService:
     ) -> list[dict[str, Any]]:
         if self.store.get_device(device_id) is None:
             raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
-        return self.store.list_events(
+        rows = self.store.list_events(
             device_id,
             limit=limit,
             offset=offset,
             event_type=event_type,
             include_backfill=include_backfill,
         )
+        return self._enrich_events_with_media(rows)
 
     def list_device_users(self, device_id: str) -> list[dict[str, Any]]:
         if self.store.get_device(device_id) is None:
@@ -706,6 +1092,135 @@ class SmartLockService:
         if updated is None:
             raise SmartLockNotFoundError(f"未找到门锁用户槽位: {auth_method}/{user_slot_id}")
         return updated
+
+    # --- LOCK-P4: Visitor Media & Settings Public API ---
+
+    def list_visitor_media(
+        self,
+        device_id: str | None = None,
+        limit: int = 30,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        rows, total = self.store.list_media(device_id=device_id, limit=limit, offset=offset)
+        media_cfg = self.store.get_media_settings()
+        return {
+            "items": [format_media_item(r) for r in rows],
+            "total": total,
+            "retention_days": media_cfg["retention_days"],
+            "rotation": media_cfg["rotation"],
+        }
+
+    def get_media_file(self, media_id: str) -> tuple[bytes, str] | None:
+        return self.media.read_media_bytes(media_id)
+
+    def delete_media(self, media_id: str) -> bool:
+        return self.media.delete_media(media_id)
+
+    def get_media_settings(self) -> dict[str, Any]:
+        return self.store.get_media_settings()
+
+    def update_media_settings(
+        self,
+        rotation: int | None = None,
+        retention_days: int | None = None,
+    ) -> dict[str, Any]:
+        if rotation is not None:
+            if isinstance(rotation, bool) or int(rotation) not in ALLOWED_ROTATIONS:
+                raise ValueError("rotation 必须为 0、90、180 或 270")
+            rotation = int(rotation)
+        if retention_days is not None:
+            if isinstance(retention_days, bool) or int(retention_days) not in ALLOWED_RETENTION_DAYS:
+                raise ValueError("retention_days 必须为 7、14 或 30")
+            retention_days = int(retention_days)
+
+        updated = self.store.update_media_settings(rotation=rotation, retention_days=retention_days)
+        purged = self.media.enforce_retention(retention_days=updated["retention_days"])
+        return {
+            **updated,
+            "purged_count": purged,
+        }
+
+    # --- LOCK-P4: Doorbell Call Public API ---
+
+    @staticmethod
+    def _format_call(row: dict[str, Any], *, now_dt: datetime | None = None) -> dict[str, Any]:
+        ref_dt = now_dt or utc_now()
+        exp_dt = parse_iso_dt(row.get("expires_at"))
+        remaining = max(0, int((exp_dt - ref_dt).total_seconds())) if exp_dt is not None else 0
+        mid = row.get("media_id")
+        return {
+            "call_id": row["call_id"],
+            "device_id": row["device_id"],
+            "device_name": row["device_name"],
+            "event_id": row.get("event_id"),
+            "state": row["state"],
+            "triggered_at": row["triggered_at"],
+            "expires_at": row["expires_at"],
+            "remaining_seconds": remaining if row["state"] == "ringing" else 0,
+            "resolved_at": row.get("resolved_at"),
+            "resolution": row.get("resolution"),
+            "handled_by": row.get("handled_by"),
+            "media_id": mid,
+            "snapshot_url": f"/api/lock/media/{mid}" if mid else None,
+            "snapshot_captured_at": row.get("snapshot_captured_at"),
+            "remote_unlock_allowed": False,
+            "remote_unlock_reason": _P4_REMOTE_UNLOCK_REASON,
+        }
+
+    def _emit_call_resolved(self, call_row: dict[str, Any], *, resolution: str, handled_by: str = "") -> None:
+        try:
+            from app.realtime import emit
+
+            emit(
+                "lock.call_resolved",
+                resource_id=call_row["device_id"],
+                call_id=call_row["call_id"],
+                resolution=resolution,
+                handled_by=handled_by,
+                status=resolution,
+            )
+        except Exception as exc:
+            logger.debug("realtime call_resolved emit skipped: %s", type(exc).__name__)
+
+    def get_active_call(self) -> dict[str, Any]:
+        now_dt = utc_now()
+        now_iso = iso_utc(now_dt)
+        expired_calls = self.store.expire_stale_calls(now_iso)
+        for expired in expired_calls:
+            self._emit_call_resolved(expired, resolution="expired", handled_by="")
+
+        active = self.store.get_active_call(now_iso)
+        if active is None:
+            return {
+                "active": False,
+                "call": None,
+                "remote_unlock_allowed": False,
+                "remote_unlock_reason": _P4_REMOTE_UNLOCK_REASON,
+            }
+        return {
+            "active": True,
+            "call": self._format_call(active, now_dt=now_dt),
+            "remote_unlock_allowed": False,
+            "remote_unlock_reason": _P4_REMOTE_UNLOCK_REASON,
+        }
+
+    def dismiss_call(self, call_id: str, actor_name: str = "") -> dict[str, Any]:
+        now_dt = utc_now()
+        now_iso = iso_utc(now_dt)
+        expired_calls = self.store.expire_stale_calls(now_iso)
+        for expired in expired_calls:
+            self._emit_call_resolved(expired, resolution="expired", handled_by="")
+
+        call_row, changed = self.store.dismiss_call(call_id, actor_name=actor_name, now_iso=now_iso)
+        if call_row is None:
+            raise SmartLockNotFoundError(f"未找到门铃呼叫记录: {call_id}")
+        if changed:
+            self._emit_call_resolved(call_row, resolution="dismissed", handled_by=str(actor_name or "").strip())
+        return {
+            "ok": True,
+            "changed": changed,
+            "call": self._format_call(call_row, now_dt=now_dt),
+        }
 
     def ws_health_report(self, *, limit: int = 50) -> dict[str, Any]:
         return {
@@ -810,4 +1325,9 @@ class SmartLockService:
             "last_sync_at": self._last_sync_at,
             "last_sync_error": self._last_sync_error,
             "alerts": self.evaluate_alerts(),
+            "active_call": self.get_active_call(),
+            "media_settings": self.get_media_settings(),
         }
+
+    def get_overview(self) -> dict[str, Any]:
+        return self.status_snapshot()
