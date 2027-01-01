@@ -34,19 +34,20 @@ ROLE_NAMES = {"super": "超级管理员", "manager": "家庭管理员", "member"
               "guest": "访客", "viewer": "只读用户"}
 VIDEO = {"video.live", "video.playback", "video.privacy", "video.ptz", "video.audio", "video.capture",
          "video.events", "video.settings"}
+LOCK = {"lock.view", "lock.manage", "lock.remote_unlock"}
 READ = {"device.view", "data.read"}
 BASIC = READ | {"device.control", "scene.run"}
 HOUSE = BASIC | {"device.configure", "resource.manage", "automation.manage", "timer.manage",
                  "data.export", "user.manage"}
-PERMISSIONS = HOUSE | VIDEO | {"system.manage", "role.manage", "audit.read", "health.read"}
+PERMISSIONS = HOUSE | VIDEO | LOCK | {"system.manage", "role.manage", "audit.read", "health.read"}
 ALLOWED = {
     "super": PERMISSIONS,
-    "manager": HOUSE | VIDEO | {"health.read"},
-    "member": BASIC | VIDEO | {"data.export", "health.read"},
+    "manager": HOUSE | VIDEO | LOCK | {"health.read"},
+    "member": BASIC | VIDEO | {"lock.view", "lock.remote_unlock", "data.export", "health.read"},
     "guest": BASIC | {"video.live"},
-    "viewer": READ,
+    "viewer": READ | {"lock.view"},
 }
-DEFAULT = {"super": PERMISSIONS, "manager": HOUSE, "member": BASIC,
+DEFAULT = {"super": PERMISSIONS, "manager": HOUSE | {"lock.view", "lock.manage"}, "member": BASIC | {"lock.view"},
            "guest": {"device.view", "device.control"}, "viewer": READ}
 FAMILY = {"super", "manager"}
 

@@ -393,6 +393,8 @@ scene_manager = SceneManager()
 alert_monitor = AlertMonitor()
 from app.timers import timer_center
 from app.energy import energy_service
+from app.smart_lock import smart_lock_service
+smart_lock = smart_lock_service
 
 gree_adapter = GreeACAdapter(registry)
 container.bind_platform_services(
@@ -421,6 +423,7 @@ container.bind_platform_services(
     automation_engine=automation_engine,
     timer_center=timer_center,
     energy=energy_service,
+    smart_lock=smart_lock_service,
     zero_cold_schedules=zero_cold_schedules,
     purifier_schedules=purifier_schedules,
     oven_schedules=oven_schedules,
@@ -444,12 +447,14 @@ async def lifespan(_: FastAPI):
     auto_engine_task = asyncio.create_task(automation_engine.run_loop(container))
     try:
         await ezviz.start()
+        await smart_lock_service.start()
         yield
     finally:
         await telemetry.stop(collector)
         await schedule_coordinator.stop()
         water_heater.cancel_auto_off()
         await water_heater.stop_mqtt()
+        await smart_lock_service.stop()
         await ezviz.stop()
         discovery_task.cancel()
         xiaomi_scale_task.cancel()
@@ -498,7 +503,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation(request: Request, exc: RequestValidationError):
-    if request.url.path.startswith(("/api/auth/", "/api/admin/users")):
+    if request.url.path.startswith(("/api/auth/", "/api/admin/users", "/api/lock/auth/")):
         from starlette.responses import JSONResponse
         return JSONResponse({"detail": "账号信息或密码格式不符合要求"}, status_code=422)
     return await request_validation_exception_handler(request, exc)
@@ -526,6 +531,7 @@ from app.routers import identity as _identity_router
 from app.routers import audit as _audit_router
 from app.routers import realtime as _realtime_router
 from app.routers import energy as _energy_router
+from app.routers import lock as _lock_router
 
 for _router_module in (
     _web_auth_router,
@@ -543,6 +549,7 @@ for _router_module in (
     _automations_router,
     _timers_router,
     _energy_router,
+    _lock_router,
 ):
     app.include_router(_router_module.router)
 

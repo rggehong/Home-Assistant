@@ -38,7 +38,7 @@ CREATE TABLE admin_brand_aliases (brand_id TEXT PRIMARY KEY, alias TEXT NOT NULL
 TYPES = {
     "ac": "空调", "tv": "电视", "bath_heater": "浴霸", "light": "照明", "purifier": "净水机",
     "water_heater": "热水器", "plug": "插座", "vacuum": "扫地机", "drying_rack": "晾衣机",
-    "hood": "油烟机", "oven": "蒸烤箱", "camera": "摄像机", "scale": "体脂秤", "tmall": "语音服务",
+    "hood": "油烟机", "oven": "蒸烤箱", "camera": "摄像机", "scale": "体脂秤", "tmall": "语音服务", "smart_lock": "智能门锁",
 }
 BRANDS = {
     "ac": ("gree", "格力", "discovery"), "tv": ("sony", "索尼", "manual"),
@@ -48,7 +48,7 @@ BRANDS = {
     "water-heater": ("huawei", "史密斯 · 华为智慧生活", "login"),
     "hotata": ("hotata", "好太太", "login"), "dreame": ("dreame", "追觅", "login"),
     "xiaomi-scale": ("xiaomi", "小米", "configured"), "ezviz": ("ezviz", "萤石", "manual"),
-    "tmall": ("tmall", "天猫精灵", "configured"),
+    "tmall": ("tmall", "天猫精灵", "configured"), "lock": ("kiwiot", "星月神 · 优智云家", "login"),
 }
 BRANDS["hood"] = BRANDS["oven"] = BRANDS["purifier"]
 FLAGS = ("enabled", "hidden", "favorite", "removed")
@@ -74,8 +74,9 @@ def catalog(db, *, seed=False):
     records = _devices(db)
     specs = {s.device_id: s for s in build_capability_registry(container) if s.device_id != "ezviz"}
     specs["tmall"] = None
+    specs.setdefault("lock", None)
     for did, spec in specs.items():
-        kind = spec.device_type if spec else "tmall"
+        kind = spec.device_type if spec else ("smart_lock" if did == "lock" else "tmall")
         if kind not in categories:
             # A room/category may have been created while a dynamic adapter was absent.
             # Keep a distinct type ID instead of hijacking a custom category by label.
@@ -103,7 +104,7 @@ def catalog(db, *, seed=False):
                                "VALUES(:id,:name,:icon,:sort_order,:notes,:enabled)", rooms[rid])
             if rooms[rid]["removed"]:
                 rid = None
-        records.setdefault(did, dict(device_id=did, name=spec.name if spec else "天猫精灵",
+        records.setdefault(did, dict(device_id=did, name=spec.name if spec else ("入户门智能门锁" if did == "lock" else "天猫精灵"),
                                      device_type=kind, room_id=rid, category_id=kind, favorite=False,
                                      hidden=False, removed=False, enabled=True, notes="",
                                      sort_order=len(records), registered=False))

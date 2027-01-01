@@ -153,6 +153,15 @@ def authorize(request, principal):
             require("data.export")
         else:
             require("device.view")
+    elif head == "lock":
+        if path.startswith("lock/auth/"):
+            require("system.manage", True)
+            require("lock.manage", True)
+        elif write:
+            require("lock.manage", True)
+        else:
+            require("lock.view")
+            check(full or "lock" in scope)
     elif head == "scenes":
         require("scene.run")
         if write and (not full or admin_resources.scene_targets(request.path_params["scene_id"])):
@@ -349,6 +358,8 @@ def may_replace_legacy_timer():
 
 
 def permit_action(device_id, action_type, prop, value):
+    if isinstance(device_id, str) and (device_id == "lock" or device_id.startswith("lock:")):
+        return False
     refs = provenance()
     if refs.get("source") in {"delay", "automation_exit", "followup", "workflow_resume"} and (
         action_type == "device_off" or (action_type == "device_set_value"

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.domain.adapter import AdapterRegistry
-from app.domain.events import EventBus
+from app.domain.events import EventBus, event_bus as default_event_bus
 from app.domain.executor import DeviceExecutor
 
 
@@ -21,7 +21,7 @@ class AppContainer:
     """Platform-wide service and adapter registry."""
 
     adapter_registry: AdapterRegistry = field(default_factory=AdapterRegistry)
-    event_bus: EventBus = field(default_factory=EventBus)
+    event_bus: EventBus = field(default_factory=lambda: default_event_bus)
     device_executor: DeviceExecutor | None = None
 
     # Device controllers / singletons (wired at bootstrap)
@@ -54,6 +54,7 @@ class AppContainer:
     automation_engine: Any = None
     timer_center: Any = None
     energy: Any = None
+    smart_lock: Any = None
     zero_cold_schedules: Any = None
     purifier_schedules: Any = None
     oven_schedules: Any = None
@@ -92,6 +93,7 @@ class AppContainer:
         automation_engine: Any,
         timer_center: Any,
         energy: Any = None,
+        smart_lock: Any = None,
         zero_cold_schedules: Any,
         purifier_schedules: Any,
         oven_schedules: Any,
@@ -126,6 +128,7 @@ class AppContainer:
             self.device_executor.automation_engine = automation_engine
         self.timer_center = timer_center
         self.energy = energy
+        self.smart_lock = smart_lock
         self.zero_cold_schedules = zero_cold_schedules
         self.purifier_schedules = purifier_schedules
         self.oven_schedules = oven_schedules

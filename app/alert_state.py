@@ -89,6 +89,9 @@ def classify_alert(alert: dict[str, Any]) -> dict[str, str]:
         defaults = ("hood", "device", "hood", "/admin/devices/hood")
     elif aid.startswith("ezviz_"):
         defaults = ("ezviz", "safety", "ezviz", "/admin/events")
+    elif aid.startswith("lock_"):
+        cat = "safety" if aid.startswith(("lock_alarm:", "lock_wandering:", "lock_door_open:")) else ("event" if aid.startswith("lock_doorbell:") else "device")
+        defaults = ("lock", cat, "lock", "/admin/locks")
     else:
         defaults = ("system", "system", "scenes", "/admin/alerts")
 
@@ -120,6 +123,12 @@ def compute_fingerprint(alert: dict[str, Any], episode_key: str) -> str:
         raw = f"duration|{aid}|{severity}|{episode_key}"
     elif aid.startswith("energy_") or aid.startswith("purifier_filter:"):
         raw = f"value|{aid}|{severity}|{title}|{episode_key}"
+    elif aid.startswith(("lock_battery_low:", "lock_low_battery:")):
+        bucket = "critical" if severity == "error" else "low"
+        raw = f"lock_battery|{aid}|{severity}|{bucket}|{episode_key}"
+    elif aid.startswith(("lock_doorbell:", "lock_alarm:", "lock_wandering:")):
+        ev_id = str(alert.get("event_id") or episode_key)
+        raw = f"lock_event|{aid}|{severity}|{ev_id}"
     else:
         raw = f"state|{aid}|{severity}|{title}|{detail}|{episode_key}"
 

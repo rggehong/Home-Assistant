@@ -968,6 +968,9 @@ def register_platform_adapters(container: Any, *, controllers: Any = None) -> No
         reg.register(EzvizCameraAdapter(ctrl), device_ids=("ezviz",), prefixes=("ezviz:",))
     if (ctrl := getattr(services, "xiaomi_scale", None)) is not None:
         reg.register(XiaomiScaleAdapter(ctrl), device_ids=("xiaomi-scale",))
+    if (ctrl := getattr(services, "smart_lock", None)) is not None:
+        from app.smart_lock.adapter import SmartLockAdapter
+        reg.register(SmartLockAdapter(ctrl), device_ids=("lock",), prefixes=("lock:",))
 
 
 def platform_health(container: Any, ac_total: int, ac_online: int) -> dict[str, int]:

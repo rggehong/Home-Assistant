@@ -1733,6 +1733,65 @@ class AlertMonitor:
         )
 
     @classmethod
+    def _items_from_smart_lock_cached(cls, main_module: Any) -> list[dict[str, Any]]:
+        svc = getattr(main_module, "smart_lock", None)
+        if svc is None or not hasattr(svc, "status_snapshot"):
+            return []
+        try:
+            snap = svc.status_snapshot()
+        except Exception as exc:
+            logger.debug("smart_lock cached overview skipped: %s", type(exc).__name__)
+            return []
+        devices = snap.get("devices") if isinstance(snap, dict) else None
+        if not isinstance(devices, list) or not devices:
+            return []
+        out: list[dict[str, Any]] = []
+        for dev in devices:
+            if not isinstance(dev, dict):
+                continue
+            conn = str(dev.get("connection_state") or "unknown")
+            lock_st = str(dev.get("lock_state") or "unknown")
+            online = conn in ("online", "sleeping")
+            abnormal = conn == "offline" or bool(dev.get("low_battery"))
+            if conn == "offline":
+                status_label, run_state, rank = "离线", "unknown", 10
+            elif dev.get("low_battery"):
+                status_label, run_state, rank = "低电量", "standby", 20
+            elif lock_st == "locked":
+                status_label, run_state, rank = "已上锁", "standby", 40
+            elif lock_st == "unlocked":
+                status_label, run_state, rank = "最近开锁", "standby", 40
+            elif conn == "sleeping":
+                status_label, run_state, rank = "休眠待机", "standby", 45
+            else:
+                status_label, run_state, rank = "状态未知", "unknown", 50
+            parts = []
+            if dev.get("battery_pct") is not None:
+                parts.append(f"电量 {dev['battery_pct']}%")
+            if conn == "sleeping":
+                parts.append("低功耗休眠")
+            elif conn == "online":
+                parts.append("云端在线")
+            detail = cls._join_parts(*parts) or status_label
+            out.append(cls._device_item(
+                item_id=str(dev.get("device_id") or "lock"),
+                kind="lock",
+                icon="lock",
+                name=str(dev.get("name") or "入户门智能门锁"),
+                room="入户",
+                view="lock",
+                target_id=str(dev.get("device_id") or "lock"),
+                online=online,
+                connection_state="online" if online else ("offline" if conn == "offline" else "unknown"),
+                run_state=run_state,
+                abnormal=abnormal,
+                status_label=status_label,
+                detail=detail,
+                sort_rank=rank,
+            ))
+        return out
+
+    @classmethod
     def _item_from_scale_cached(cls, main_module: Any) -> dict[str, Any] | None:
         scale = getattr(main_module, "xiaomi_scale", None)
         cached_fn = getattr(scale, "cached_status", None) if scale is not None else None
@@ -1795,6 +1854,7 @@ class AlertMonitor:
         scale_item = cls._item_from_scale_cached(main_module)
         if scale_item is not None:
             items.append(scale_item)
+        items.extend(cls._items_from_smart_lock_cached(main_module))
         indexed = list(enumerate(items))
         indexed.sort(key=lambda pair: (pair[1]["sort_rank"], pair[0]))
         return [item for _, item in indexed]
@@ -1825,6 +1885,12 @@ class AlertMonitor:
                 alerts.extend(energy_svc.evaluate_alerts())
             except Exception as exc:
                 logger.debug('energy alerts skipped: %s', type(exc).__name__)
+        lock_svc = getattr(main_module, 'smart_lock', None)
+        if lock_svc is not None:
+            try:
+                alerts.extend(lock_svc.evaluate_alerts())
+            except Exception as exc:
+                logger.debug('smart_lock alerts skipped: %s', type(exc).__name__)
 
         previous = self._observed_alerts
         self._observed_alerts = {item["id"]: dict(item) for item in alerts}
