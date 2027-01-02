@@ -2643,7 +2643,7 @@ class SmartLockService:
                 expected_ws_epoch_id=self.ws_client.ws_epoch_id,
                 secure_token=secure_token,
                 verify=bool(secure_token),
-                timeout_s=8.0,
+                timeout_s=15.0,
             )
         except SmartLockError as exc:
             logger.warning("temp password ws dispatch failed: code=%s", exc.code)

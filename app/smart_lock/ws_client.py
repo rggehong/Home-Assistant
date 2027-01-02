@@ -510,6 +510,15 @@ class KiwiotWebSocketClient:
             msg_id = str(header.get("messageId") or "").strip()
             payload = frame.get("payload") if isinstance(frame.get("payload"), dict) else {}
             fut = self._pending_ctrl.pop(msg_id, None) if msg_id else None
+            if fut is None and len(self._pending_ctrl) == 1:
+                only_id = next(iter(self._pending_ctrl))
+                fut = self._pending_ctrl.pop(only_id, None)
+            logger.info(
+                "smart_lock ws CtrlResponse: matched=%s has_data=%s payload_keys=%s",
+                fut is not None,
+                bool(payload.get("data")),
+                sorted(payload.keys()),
+            )
             if fut is not None and not fut.done():
                 fut.set_result(
                     {
