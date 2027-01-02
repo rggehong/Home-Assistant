@@ -2738,6 +2738,10 @@
               </label>
             </div>
           </div>
+          <div class="pc-field">
+            <label>原厂 6 位门锁安全密码</label>
+            <input name="vendor_pin" type="password" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="门锁开启安全校验时必填">
+          </div>
           <div class="lock-drawer-actions">
             <span class="pc-push"></span>
             <button type="button" class="pc-btn" data-lock-passcode-cancel>取消</button>
@@ -2770,7 +2774,9 @@
         const passcode_type = form.querySelector('[name="passcode_type"]')?.value || "one_time";
         const label = (form.querySelector('[name="label"]')?.value || "").trim();
         const pinInput = form.querySelector('[name="pin"]');
+        const vpinInput = form.querySelector('[name="vendor_pin"]');
         const pin = (pinInput?.value || "").trim();
+        const vendor_pin = (vpinInput?.value || "").trim();
         if (!label) {
           toast("请填写备注名称", true);
           return;
@@ -2779,9 +2785,11 @@
           toast("自定义临时密码必须为 6–10 位纯数字", true);
           return;
         }
+        if (vpinInput) vpinInput.value = "";
 
         const payload = { passcode_type, label };
         if (pin) payload.pin = pin;
+        if (vendor_pin) payload.vendor_pin = vendor_pin;
         if (passcode_type !== "one_time") {
           const vf = localDatetimeToIso(form.querySelector('[name="valid_from"]')?.value);
           const vu = localDatetimeToIso(form.querySelector('[name="valid_until"]')?.value);

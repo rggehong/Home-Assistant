@@ -1055,7 +1055,7 @@
     var timerCls = "lk-call-timer" + (resolved ? " is-ended" : (urgent ? " is-urgent" : ""));
     var timerLabel = resolved ? "已结束" : ("剩余 " + rem + "s");
 
-    var rotCls = call.rotation ? (" is-rot-" + call.rotation) : "";
+    var rotCls = "";
     var snapTime = formatHms(call.snapshot_captured_at);
     var srcLabel = snapshotSourceLabel(call);
     var snapBadgeText = snapTime ? (srcLabel + " · 抓拍于 " + snapTime) : srcLabel;

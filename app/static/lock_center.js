@@ -242,8 +242,7 @@
   }
 
   function renderMediaCardHtml(item, idx, globalRotation, scopeAttr) {
-    var rot = item.rotation != null ? item.rotation : normalizeRotation(globalRotation);
-    var rotCls = rot ? (" is-rot-" + rot) : "";
+    var rotCls = "";
     var badgeCls = "lk-media-src-badge" + (item.is_keyframe ? " is-keyframe" : "");
     var attr = scopeAttr || "data-lk-media-idx";
     return (
@@ -1208,7 +1207,7 @@
       img.style.transform =
         "translate3d(" + state.lbTx.toFixed(1) + "px, " + state.lbTy.toFixed(1) + "px, 0) " +
         "scale(" + state.lbScale.toFixed(3) + ")" +
-        (rot ? (" rotate(" + rot + "deg)") : "");
+        "";
     }
 
     async function saveMediaSnapshot(item) {
@@ -1977,6 +1976,10 @@
                 "<span>自定义 6-8 位数字密码（留空自动生成）</span>" +
                 '<input id="lkTpPin" type="password" inputmode="numeric" maxlength="8" autocomplete="one-time-code" placeholder="留空自动生成 6 位安全密码">' +
               "</label>" +
+              '<label class="lk-field">' +
+                "<span>原厂 6 位门锁安全密码（安全校验）</span>" +
+                '<input id="lkTpVendorPin" type="password" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="请输入优智云家 6 位安全密码">' +
+              "</label>" +
               extraFields +
               '<button type="submit" class="lk-btn-primary"' + (busyCreate ? " disabled" : "") + ">" +
                 (busyCreate ? "正在下发临时密码…" : "生成并下发临时密码") +
@@ -2100,20 +2103,28 @@
 
             var labelInp = form.querySelector("#lkTpLabel");
             var pinInp = form.querySelector("#lkTpPin");
+            var vpinInp = form.querySelector("#lkTpVendorPin");
             var labelVal = String((labelInp && labelInp.value) || "").trim();
             var pinVal = String((pinInp && pinInp.value) || "").trim();
+            var vpinVal = String((vpinInp && vpinInp.value) || "").trim();
             if (pinVal && !/^\d{6,8}$/.test(pinVal)) {
               showToast("自定义密码须为 6-8 位纯数字");
               return;
             }
-            // Clear sensitive PIN input immediately
+            if (vpinVal && !/^\d{4,10}$/.test(vpinVal)) {
+              showToast("原厂安全密码须为数字");
+              return;
+            }
+            // Clear sensitive PIN inputs immediately
             if (pinInp) pinInp.value = "";
+            if (vpinInp) vpinInp.value = "";
 
             var payload = {
               passcode_type: passcodeType,
               label: labelVal,
             };
             if (pinVal) payload.pin = pinVal;
+            if (vpinVal) payload.vendor_pin = vpinVal;
 
             if (passcodeType === "timed") {
               var fromInp = form.querySelector("#lkTpFrom");

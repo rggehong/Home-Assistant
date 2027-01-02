@@ -2554,6 +2554,7 @@ class SmartLockService:
         weekdays_mask: int = 127,
         start_hour: int = 0,
         end_hour: int = 23,
+        vendor_pin: str = "",
         surface: str = "",
         client_ip: str = "",
     ) -> dict[str, Any]:
@@ -2629,13 +2630,43 @@ class SmartLockService:
                 status_code=503,
             )
 
+        clean_vpin = str(vendor_pin or "").strip()
+        needs_verify = bool(dev.get("verify_flag"))
+        secure_token = ""
+        if clean_vpin or needs_verify:
+            if not clean_vpin:
+                raise SmartLockError(
+                    "该门锁已开启安全校验，请输入原厂 6 位门锁安全密码后再下发临时密码",
+                    code="VENDOR_PIN_REQUIRED",
+                    status_code=400,
+                )
+            bundle = self._load_creds()
+            if bundle is None or not bundle.access_token:
+                raise SmartLockAuthError("门锁云端登录已失效，请重新授权")
+            master_uid = str(bundle.user_id or "").strip()
+            if not master_uid:
+                try:
+                    profile = await self.client.get_user_profile(access_token=bundle.access_token)
+                    master_uid = str(profile.get("uid") or profile.get("id") or "").strip()
+                except Exception:
+                    master_uid = ""
+            if not master_uid:
+                raise SmartLockError("无法获取优智云家账号 UID，请先手动同步门锁", code="MISSING_UID", status_code=400)
+            secure_token = await self.client.request_mfa_token(
+                uid=master_uid,
+                credential=clean_vpin,
+                access_token=bundle.access_token,
+                client_id=bundle.client_id or "",
+            )
+
         payload_b64 = base64.urlsafe_b64encode(frame_bytes).decode("ascii")
         try:
             ws_resp = await self.ws_client.send_ctrl_once(
                 device_id=str(dev["vendor_did"]),
                 payload_data_b64=payload_b64,
                 expected_ws_epoch_id=self.ws_client.ws_epoch_id,
-                verify=False,
+                secure_token=secure_token,
+                verify=bool(secure_token),
                 timeout_s=8.0,
             )
         except SmartLockError as exc:

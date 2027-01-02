@@ -111,6 +111,7 @@ class LockTempPasswordCreateRequest(BaseModel):
     weekdays_mask: int = Field(default=127, ge=1, le=127)
     start_hour: int = Field(default=0, ge=0, le=23)
     end_hour: int = Field(default=23, ge=0, le=23)
+    vendor_pin: str = Field(default="", max_length=16)
 
 
 class LockAliasSyncRequest(BaseModel):
@@ -795,6 +796,7 @@ async def lock_temp_passwords_create(
             weekdays_mask=body.weekdays_mask,
             start_hour=body.start_hour,
             end_hour=body.end_hour,
+            vendor_pin=body.vendor_pin,
             surface=surface,
             client_ip=client_ip,
         )
