@@ -128,6 +128,9 @@ def compute_upstream_hash(device_id: str, upstream_key: str) -> str:
 def format_media_item(row: dict[str, Any]) -> dict[str, Any]:
     media_id = str(row["media_id"])
     captured_at = row.get("captured_at")
+    rot = int(row.get("rotation") or 0) % 360
+    url = f"/api/lock/media/{media_id}?r={rot}" if rot else f"/api/lock/media/{media_id}"
+    thumb_url = f"/api/lock/media/{media_id}?thumb=1&r={rot}" if rot else f"/api/lock/media/{media_id}?thumb=1"
     return {
         "media_id": media_id,
         "device_id": row["device_id"],
@@ -141,9 +144,9 @@ def format_media_item(row: dict[str, Any]) -> dict[str, Any]:
         "size_bytes": int(row.get("size_bytes") or 0),
         "width": row.get("width"),
         "height": row.get("height"),
-        "rotation": int(row.get("rotation") or 0),
-        "url": f"/api/lock/media/{media_id}",
-        "thumb_url": f"/api/lock/media/{media_id}?thumb=1",
+        "rotation": rot,
+        "url": url,
+        "thumb_url": thumb_url,
         "event_title": row.get("event_title") or "",
         "actor_name": row.get("actor_name") or "",
         "fetch_status": row.get("fetch_status") or "ready",
@@ -434,6 +437,28 @@ class LockMediaManager:
             thumb_relpath=thumb_rel,
         )
         return format_media_item(updated) if updated is not None else None
+
+    async def reorient_all_cached_media(self, target_rotation: int) -> int:
+        """Rotate all cached local media files and thumbnails to match ``target_rotation``."""
+        target = self._resolve_rotation(target_rotation)
+        rows = self.store.list_all_media_for_retention()
+        rotated_count = 0
+        for row in rows:
+            current = int(row.get("rotation") or 0) % 360
+            delta = (target - current) % 360
+            if delta == 0:
+                continue
+            try:
+                res = await self.rotate_cached_media(str(row["media_id"]), delta)
+                if res is not None:
+                    rotated_count += 1
+            except Exception as exc:
+                logger.warning(
+                    "reorient cached lock media failed: media_id=%s err=%s",
+                    row.get("media_id"),
+                    type(exc).__name__,
+                )
+        return rotated_count
 
     def enforce_retention(
         self,

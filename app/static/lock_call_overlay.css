@@ -269,7 +269,7 @@ body.lk-call-open {
 .lk-call-stage img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   transition: transform 0.2s ease;
 }

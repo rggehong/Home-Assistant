@@ -1437,12 +1437,15 @@ class SmartLockService:
         for ev in events:
             media_row = media_map.get(str(ev.get("id") or ""))
             mid = str(media_row["media_id"]) if media_row else None
+            mrot = (int(media_row.get("rotation") or 0) % 360) if media_row else 0
+            snap_u = (f"/api/lock/media/{mid}?r={mrot}" if mrot else f"/api/lock/media/{mid}") if mid else None
+            thumb_u = (f"/api/lock/media/{mid}?thumb=1&r={mrot}" if mrot else f"/api/lock/media/{mid}?thumb=1") if mid else None
             enriched.append(
                 {
                     **ev,
                     "media_id": mid,
-                    "snapshot_url": f"/api/lock/media/{mid}" if mid else None,
-                    "thumb_url": f"/api/lock/media/{mid}?thumb=1" if mid else None,
+                    "snapshot_url": snap_u,
+                    "thumb_url": thumb_u,
                     "fetch_status": str(media_row.get("fetch_status") or "ready") if media_row else "none",
                 }
             )
@@ -1572,7 +1575,7 @@ class SmartLockService:
             "allowed_rotations": sorted(ALLOWED_ROTATIONS),
         }
 
-    def update_media_settings(
+    async def update_media_settings(
         self,
         rotation: int | None = None,
         retention_days: int | None = None,
@@ -1591,11 +1594,15 @@ class SmartLockService:
             retention_days=updated["retention_days"],
             purge_all_on_zero=(updated["retention_days"] == 0),
         )
+        rotated = 0
+        if rotation is not None and updated["retention_days"] != 0:
+            rotated = await self.media.reorient_all_cached_media(updated["rotation"])
         return {
             **updated,
             "allowed_retention_days": list(UI_RETENTION_DAYS),
             "allowed_rotations": sorted(ALLOWED_ROTATIONS),
             "purged_count": purged,
+            "rotated_count": rotated,
         }
 
     # --- LOCK-P4 / P5: Doorbell Call & Remote Unlock Public API ---
@@ -1642,8 +1649,16 @@ class SmartLockService:
             "accepted_at": row.get("accepted_at"),
             "confirmed_at": row.get("confirmed_at"),
             "media_id": mid,
-            "snapshot_url": f"/api/lock/media/{mid}" if mid else None,
-            "thumb_url": f"/api/lock/media/{mid}?thumb=1" if mid else None,
+            "snapshot_url": (
+                (lambda r: f"/api/lock/media/{mid}?r={r}" if r else f"/api/lock/media/{mid}")(
+                    int((self.store.get_media(mid) or {}).get("rotation") or 0) % 360
+                )
+            ) if mid else None,
+            "thumb_url": (
+                (lambda r: f"/api/lock/media/{mid}?thumb=1&r={r}" if r else f"/api/lock/media/{mid}?thumb=1")(
+                    int((self.store.get_media(mid) or {}).get("rotation") or 0) % 360
+                )
+            ) if mid else None,
             "snapshot_captured_at": row.get("snapshot_captured_at"),
             "snapshot_fetch_status": row.get("media_fetch_status") or ("ready" if mid else ""),
             "remote_unlock_allowed": bool(allowed),
@@ -2607,21 +2622,61 @@ class SmartLockService:
                 times=1 if ptype == "one_time" else 0,
             )
 
-        status = "pending_sync"
-        if self.ws_client.connected and self.ws_client.ws_epoch_id:
-            payload_b64 = base64.b64encode(frame_bytes).decode("ascii")
-            try:
-                ws_resp = await self.ws_client.send_ctrl_once(
-                    device_id=str(dev["vendor_did"]),
-                    payload_data_b64=payload_b64,
-                    expected_ws_epoch_id=self.ws_client.ws_epoch_id,
-                    verify=False,
-                    timeout_s=8.0,
-                )
-                if ws_resp.get("ok"):
-                    status = "active"
-            except SmartLockError as exc:
-                logger.warning("temp password ws dispatch deferred: code=%s", exc.code)
+        if not self.ws_client.connected or not self.ws_client.ws_epoch_id:
+            raise SmartLockError(
+                "门锁实时通道未连接，暂时无法下发临时密码，请稍后重试或在优智云家 App 中生成",
+                code="WS_NOT_CONNECTED",
+                status_code=503,
+            )
+
+        payload_b64 = base64.urlsafe_b64encode(frame_bytes).decode("ascii")
+        try:
+            ws_resp = await self.ws_client.send_ctrl_once(
+                device_id=str(dev["vendor_did"]),
+                payload_data_b64=payload_b64,
+                expected_ws_epoch_id=self.ws_client.ws_epoch_id,
+                verify=False,
+                timeout_s=8.0,
+            )
+        except SmartLockError as exc:
+            logger.warning("temp password ws dispatch failed: code=%s", exc.code)
+            self.unlock_security.record_audit(
+                actor_id=pid or "unknown",
+                actor_name=actor_name or pid or "unknown",
+                action="temp_password_created",
+                device_id=device_id,
+                outcome="failed",
+                failure_code=exc.code,
+                surface=surface,
+                client_ip=client_ip,
+                detail={"passcode_type": ptype, "slot_id": slot_str},
+            )
+            raise SmartLockError(
+                f"临时密码下发失败（{exc.code}），请确认门锁已唤醒或改在「优智云家 App」中生成",
+                code=exc.code,
+                status_code=exc.status_code,
+            ) from exc
+
+        if not ws_resp.get("ok"):
+            err_code = str(ws_resp.get("error_code") or "VENDOR_CTRL_REJECTED").strip()
+            logger.warning("temp password ws rejected by vendor: code=%s", err_code)
+            self.unlock_security.record_audit(
+                actor_id=pid or "unknown",
+                actor_name=actor_name or pid or "unknown",
+                action="temp_password_created",
+                device_id=device_id,
+                outcome="failed",
+                failure_code=err_code,
+                surface=surface,
+                client_ip=client_ip,
+                detail={"passcode_type": ptype, "slot_id": slot_str},
+            )
+            raise SmartLockError(
+                f"门锁云端未接受本次临时密码下发（{err_code}）：该型号休眠门锁需在原厂「优智云家 App」中生成或唤醒门锁后下发",
+                code=err_code,
+                status_code=502,
+            )
+        status = "active"
 
         passcode_id = secrets.token_hex(10)
         record = self.store.create_temp_password(

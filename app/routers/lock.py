@@ -313,7 +313,7 @@ async def lock_media_settings_get() -> dict[str, Any]:
 @router.put("/media/settings", dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)])
 async def lock_media_settings_update(body: LockMediaSettingsUpdateRequest) -> dict[str, Any]:
     try:
-        updated = _svc().update_media_settings(
+        updated = await _svc().update_media_settings(
             rotation=body.rotation,
             retention_days=body.retention_days,
         )
