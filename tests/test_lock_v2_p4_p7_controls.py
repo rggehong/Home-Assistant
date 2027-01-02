@@ -113,8 +113,8 @@ class LockV2P4ToP7UnitTests(unittest.TestCase):
         self.assertEqual(mask_passcode("123489"), "****89")
         self.assertEqual(mask_passcode("99"), "****")
 
-        gp = build_genpcd_payload("100200001604", passcode_type="one_time", pin="123489", slot_id=2)
-        self.assertEqual(gp[:2], b"\x16\x06")
+        gp = build_genpcd_payload("100200001604", passcode_type="one_time", slot_id=2)
+        self.assertEqual(gp, b"\x14\x09\x03\x00\x00\x02")
         um = build_usrmng_payload("100200001604", action=1, user_type=9, slot_id=2, pin="123489")
         self.assertEqual(um[:2], b"\x16\x06")
 
@@ -265,7 +265,7 @@ class LockV2P4ToP7HttpTests(RouteCase):
             with patch.object(
                 self.lock_service.ws_client,
                 "send_ctrl_once",
-                new=AsyncMock(return_value={"ok": True, "type": "CtrlResponse", "payload": {}}),
+                new=AsyncMock(return_value={"ok": True, "type": "CtrlResponse", "payload": {"data": "FAkCAAgHBgUEAwIB"}}),
             ):
                 resp_hdrs, raw_created = await self.request(
                     "POST",
@@ -276,19 +276,19 @@ class LockV2P4ToP7HttpTests(RouteCase):
                 )
             created = json.loads(raw_created.decode("utf-8"))
             self.assertIn("no-store", resp_hdrs.get("cache-control", ""))
-            self.assertEqual(created["one_time_pin_preview"], "246819")
-            self.assertEqual(created["item"]["masked_pin"], "****19")
+            self.assertEqual(created["one_time_pin_preview"], "87654321")
+            self.assertEqual(created["item"]["masked_pin"], "******21")
             self.assertEqual(created["item"]["status"], "active")
             pid = created["item"]["passcode_id"]
 
             # Verify ZERO plaintext PIN stored in SQLite or returned by GET
             listed = await self.api("GET", f"/api/lock/devices/{self.dev_id}/temp-passwords", headers=hdr, status=200)
-            self.assertNotIn("246819", json.dumps(listed))
-            self.assertEqual(listed["items"][0]["masked_pin"], "****19")
+            self.assertNotIn("87654321", json.dumps(listed))
+            self.assertEqual(listed["items"][0]["masked_pin"], "******21")
 
             # Verify audit log also contains ZERO plaintext PIN
             audits = self.lock_service.list_audit_log(limit=10)
-            self.assertNotIn("246819", json.dumps(audits))
+            self.assertNotIn("87654321", json.dumps(audits))
 
             # Revoke temp password
             with patch.object(
@@ -325,7 +325,7 @@ class LockV2P4ToP7HttpTests(RouteCase):
                         },
                     )
                 )
-                return {"ok": True, "type": "CtrlResponse", "payload": {}}
+                return {"ok": True, "type": "CtrlResponse", "payload": {"data": "FAkCAAgHBgUEAwIB"}}
 
             with patch.object(self.lock_service.ws_client, "send_ctrl_once", new=AsyncMock(side_effect=_fake_ctrl)):
                 snap_res = await self.api("POST", f"/api/lock/devices/{self.dev_id}/snapshot", headers=hdr, status=200)

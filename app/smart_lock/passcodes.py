@@ -2,9 +2,18 @@
 
 SECURITY INVARIANT: Plaintext PINs are NEVER persisted in SQLite or logged.
 Only masked representations (e.g. ``****89``) are stored.
+
+Protocol notes (KiwiOT ``CMD_GENPCD = 0x1409``):
+- Sent directly via WS ``Iot.Device/Ctrl`` (NOT wrapped in ``CMDCACHE``) with MFA ``secureToken``.
+- One-time (valid 6h): ``>HBBH`` (0x1409, len=3, mode=0, slot 1..30)
+- Timed (start..end):  ``>HBBHII`` (0x1409, len=11, mode=3, slot, start_ts, end_ts)
+- Periodic (hours):    ``>HBBHBBB`` (0x1409, len=6, mode=2, slot, start_hour, end_hour, cycle)
+- Cloud returns ``CtrlResponse.payload.data`` (base64url) whose decoded bytes are
+  ``>H`` (0x1409) + 2-byte header + digit bytes (each byte 0..9 -> decimal passcode string).
 """
 from __future__ import annotations
 
+import base64
 import secrets
 import struct
 from typing import Any
@@ -17,11 +26,10 @@ CMD_CMDCACHE = 0x1606  # 5638
 CMDCACHE_TTL_SEC = 86400
 
 VALID_PASSCODE_TYPES = frozenset({"one_time", "timed", "periodic"})
-_GENPCD_TYPE_CODE = {
-    "one_time": 1,
-    "timed": 2,
-    "periodic": 3,
-    "revoke": 4,
+_GENPCD_MODE = {
+    "one_time": 0,
+    "periodic": 2,
+    "timed": 3,
 }
 
 
@@ -70,7 +78,7 @@ def _wrap_cmdcache_if_needed(product_key: str, inner: bytes) -> bytes:
 
 
 def build_genpcd_payload(
-    product_key: str,
+    product_key: str = "",
     *,
     passcode_type: str,
     pin: str = "",
@@ -82,34 +90,69 @@ def build_genpcd_payload(
     end_hour: int = 23,
     max_uses: int = 1,
 ) -> bytes:
-    """Build clean-room ``CMD_GENPCD (5129)`` payload for one_time/timed/periodic/revoke."""
-    t_code = _GENPCD_TYPE_CODE.get(str(passcode_type or "").strip().lower())
-    if t_code is None:
+    """Build exact KiwiOT ``CMD_GENPCD (0x1409)`` frame (direct, never CMDCACHE-wrapped)."""
+    _ = (product_key, pin, max_uses)
+    ptype = str(passcode_type or "").strip().lower()
+    if ptype not in _GENPCD_MODE:
         raise SmartLockError(f"不支持的临时密码类型: {passcode_type}", code="INVALID_PASSCODE_TYPE", status_code=400)
-    safe_slot = max(0, min(65535, int(slot_id)))
-    safe_week = max(0, min(127, int(weekdays_mask)))
-    safe_sh = max(0, min(23, int(start_hour)))
-    safe_eh = max(0, min(23, int(end_hour)))
-    safe_uses = max(0, min(255, int(max_uses)))
-    pin_bytes = str(pin or "").strip().encode("ascii", "ignore")[:16]
-
-    body = (
-        struct.pack(
-            ">BHIIBBBB",
-            t_code,
+    safe_slot = max(1, min(30, int(slot_id)))
+    if ptype == "one_time":
+        return struct.pack(">HBBH", CMD_GENPCD, 3, 0, safe_slot)
+    if ptype == "timed":
+        return struct.pack(
+            ">HBBHII",
+            CMD_GENPCD,
+            11,
+            3,
             safe_slot,
             max(0, int(valid_from_ts)) & 0xFFFFFFFF,
             max(0, int(valid_until_ts)) & 0xFFFFFFFF,
-            safe_week,
-            safe_sh,
-            safe_eh,
-            safe_uses,
         )
-        + bytes([len(pin_bytes)])
-        + pin_bytes
-    )
-    inner = struct.pack(">HB", CMD_GENPCD, len(body)) + body
-    return _wrap_cmdcache_if_needed(product_key, inner)
+    # periodic: mode=2, [6, 2, slot_hi, slot_lo, start_hour, end_hour, cycle]
+    safe_sh = max(0, min(23, int(start_hour)))
+    safe_eh = max(0, min(23, int(end_hour)))
+    # KiwiOT cycle enum: 0=every day, 1=weekdays, 2=weekends (fallback to 0)
+    cycle = 0
+    if weekdays_mask == 0b0111110:
+        cycle = 1
+    elif weekdays_mask == 0b1000001:
+        cycle = 2
+    return struct.pack(">HBBHBBB", CMD_GENPCD, 6, 2, safe_slot, safe_sh, safe_eh, cycle)
+
+
+def parse_genpcd_response_data(data_b64: str | None) -> str | None:
+    """Decode ``CtrlResponse.payload.data`` for ``CMD_GENPCD (0x1409)`` and return digit passcode."""
+    raw_str = str(data_b64 or "").strip()
+    if not raw_str:
+        return None
+    pad = "=" * ((4 - len(raw_str) % 4) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(raw_str + pad)
+    except Exception:
+        try:
+            raw = base64.b64decode(raw_str + pad)
+        except Exception:
+            return None
+    if len(raw) < 5:
+        return None
+    cmd = struct.unpack(">H", raw[:2])[0]
+    if cmd != CMD_GENPCD:
+        return None
+    body = raw[2:]
+    if len(body) < 3:
+        return None
+    digits = body[2:]
+    # Each byte is either numeric digit 0..9 or ASCII '0'..'9'
+    chars: list[str] = []
+    for b in digits:
+        if 0 <= b <= 9:
+            chars.append(str(b))
+        elif 48 <= b <= 57:
+            chars.append(chr(b))
+        else:
+            return None
+    pin = "".join(chars)
+    return pin if len(pin) >= 6 else None
 
 
 def build_usrmng_payload(

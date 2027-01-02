@@ -64,6 +64,7 @@ from app.smart_lock.passcodes import (
     build_genpcd_payload,
     build_usrmng_payload,
     mask_passcode,
+    parse_genpcd_response_data,
     supports_temp_passwords,
     validate_or_generate_pin,
 )
@@ -2571,8 +2572,6 @@ class SmartLockService:
         if ptype not in VALID_PASSCODE_TYPES:
             raise SmartLockError("临时密码类型仅支持 one_time / timed / periodic", code="INVALID_PASSCODE_TYPE", status_code=400)
 
-        raw_pin = validate_or_generate_pin(pin, length=6)
-        masked = mask_passcode(raw_pin)
         now_dt = utc_now()
         from_dt = parse_iso_dt(valid_from) if valid_from else now_dt
         if from_dt is None:
@@ -2582,7 +2581,7 @@ class SmartLockService:
             if until_dt is None or until_dt <= from_dt:
                 raise SmartLockError("valid_until 必须晚于生效时间", code="INVALID_TIME_RANGE", status_code=400)
         else:
-            default_hours = 1 if ptype == "one_time" else 24
+            default_hours = 6 if ptype == "one_time" else 24
             until_dt = from_dt + timedelta(hours=default_hours)
 
         existing = self.store.list_temp_passwords(device_id)
@@ -2593,35 +2592,16 @@ class SmartLockService:
         slot_str = str(slot_num)
 
         pk = str(dev.get("product_key") or "")
-        abilities = dev.get("abilities") if isinstance(dev.get("abilities"), dict) else {}
-        use_genpcd = "5129" in abilities and "5139" not in abilities
-        if use_genpcd:
-            frame_bytes = build_genpcd_payload(
-                pk,
-                passcode_type=ptype,
-                pin=raw_pin,
-                slot_id=slot_num,
-                valid_from_ts=int(from_dt.timestamp()),
-                valid_until_ts=int(until_dt.timestamp()),
-                weekdays_mask=weekdays_mask,
-                start_hour=start_hour,
-                end_hour=end_hour,
-                max_uses=1 if ptype == "one_time" else 0,
-            )
-        else:
-            frame_bytes = build_usrmng_payload(
-                pk,
-                action=1,
-                user_type=9,
-                slot_id=slot_num,
-                pin=raw_pin,
-                valid_from_ts=int(from_dt.timestamp()),
-                valid_until_ts=int(until_dt.timestamp()),
-                weekdays_mask=weekdays_mask,
-                start_hour=start_hour,
-                end_hour=end_hour,
-                times=1 if ptype == "one_time" else 0,
-            )
+        frame_bytes = build_genpcd_payload(
+            pk,
+            passcode_type=ptype,
+            slot_id=slot_num,
+            valid_from_ts=int(from_dt.timestamp()),
+            valid_until_ts=int(until_dt.timestamp()),
+            weekdays_mask=weekdays_mask,
+            start_hour=start_hour,
+            end_hour=end_hour,
+        )
 
         if not self.ws_client.connected or not self.ws_client.ws_epoch_id:
             raise SmartLockError(
@@ -2703,6 +2683,21 @@ class SmartLockService:
                 code=err_code,
                 status_code=502,
             )
+        resp_payload = ws_resp.get("payload") if isinstance(ws_resp.get("payload"), dict) else {}
+        cloud_pin = parse_genpcd_response_data(resp_payload.get("data"))
+        if cloud_pin:
+            raw_pin = cloud_pin
+        else:
+            logger.warning(
+                "temp password CtrlResponse missing GENPCD passcode payload: keys=%s",
+                sorted(resp_payload.keys()),
+            )
+            raise SmartLockError(
+                "云端已响应但未返回离线临时密码数据，请在「优智云家 App」中生成临时密码",
+                code="MISSING_CLOUD_PASSCODE",
+                status_code=502,
+            )
+        masked = mask_passcode(raw_pin)
         status = "active"
 
         passcode_id = secrets.token_hex(10)
