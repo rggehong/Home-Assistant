@@ -539,68 +539,11 @@ body.lk-call-open {
 }
 
 /* ==========================================================================
-   LOCK-P5 Additions: 2-Second Hold-to-Unlock + Top-Layer Step-Up Confirm Modal
+   Single-Step Unlock Confirmation Modal (#lkUnlockConfirmModal)
    Mounted at --z-portal-confirm (2147483200). Zero !important, --ds-* tokens.
    ========================================================================== */
 
-#smarthomeCallPortal .lk-hold-btn {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 50px;
-  padding: 11px 16px;
-  border-radius: 14px;
-  border: 1px solid var(--ds-brand-border);
-  background: var(--ds-brand-soft);
-  color: var(--ds-brand-text);
-  font-family: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  overflow: hidden;
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: manipulation;
-  box-sizing: border-box;
-}
-
-.lk-hold-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.lk-hold-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 0%;
-  background: var(--ds-brand-fill);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.lk-hold-content {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.lk-hold-btn.is-holding {
-  border-color: var(--ds-brand);
-}
-
-.lk-hold-btn.is-holding-deep {
-  color: #ffffff;
-}
-
-/* Step-Up & Unlock Confirmation Modal (#lkUnlockConfirmModal) */
+/* Unlock Confirmation Modal (#lkUnlockConfirmModal) */
 .lk-unlock-modal-backdrop {
   position: fixed;
   inset: 0;

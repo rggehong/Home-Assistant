@@ -12,6 +12,7 @@ from app.core import auth
 from app.core.container import container
 from app.core.logging import get_logger
 from app.smart_lock import SmartLockError, SmartLockService, smart_lock_service
+from app.smart_lock.unlock_security import is_family_admin_principal
 
 logger = get_logger("smart_lock.router")
 router = APIRouter(prefix="/api/lock", tags=["lock"])
@@ -160,7 +161,7 @@ class LockStepupVerifyRequest(BaseModel):
 
 
 class LockRemoteUnlockRequest(BaseModel):
-    stepup_token: str = Field(..., min_length=16, max_length=256)
+    stepup_token: str = Field(default="", max_length=256)
     unlock_nonce: str = Field(..., min_length=16, max_length=256)
     vendor_pin: str = Field(default="", max_length=16)
 
@@ -170,7 +171,7 @@ async def lock_status(request: Request) -> dict[str, Any]:
     try:
         principal = _principal_from_request(request)
         pid = str(principal.get("id") or "") or None
-        return _svc().status_snapshot(principal_id=pid)
+        return _svc().status_snapshot(principal_id=pid, principal=principal)
     except Exception as exc:
         _handle(exc)
 
@@ -363,7 +364,7 @@ async def lock_calls_active(request: Request) -> dict[str, Any]:
     try:
         principal = _principal_from_request(request)
         pid = str(principal.get("id") or "") or None
-        return {"ok": True, **_svc().get_active_call(principal_id=pid)}
+        return {"ok": True, **_svc().get_active_call(principal_id=pid, principal=principal)}
     except Exception as exc:
         _handle(exc)
 
@@ -388,7 +389,7 @@ async def lock_policy_get(request: Request) -> dict[str, Any]:
     try:
         principal = _principal_from_request(request)
         pid = str(principal.get("id") or "") or None
-        data = _svc().get_policy(principal_id=pid)
+        data = _svc().get_policy(principal_id=pid, principal=principal)
         creds = _svc().list_webauthn_credentials(pid) if pid else []
         data["user_granted"] = bool(data.get("principal_granted"))
         data["user_webauthn_count"] = len(creds)
@@ -440,6 +441,7 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
                 continue
             seen.add(uid)
             g = raw_grants.get(uid) or {}
+            auto = is_family_admin_principal(u, uid)
             merged.append(
                 {
                     "principal_id": uid,
@@ -447,7 +449,8 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
                     "display_name": str(u.get("display_name") or u.get("name") or u.get("username") or uid),
                     "role": str(u.get("role") or ""),
                     "active": bool(u.get("enabled", u.get("active", True))),
-                    "granted": bool(g.get("granted", False)),
+                    "granted": bool(g.get("granted", False)) or auto,
+                    "auto_granted": auto,
                     "granted_by": str(g.get("granted_by") or ""),
                     "granted_at": g.get("granted_at"),
                     "note": str(g.get("note") or ""),
@@ -464,7 +467,8 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
                     "display_name": "家庭管理员（单密码会话）",
                     "role": "super",
                     "active": True,
-                    "granted": bool(g.get("granted", False)),
+                    "granted": True,
+                    "auto_granted": True,
                     "granted_by": str(g.get("granted_by") or ""),
                     "granted_at": g.get("granted_at"),
                     "note": str(g.get("note") or ""),
@@ -473,6 +477,7 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
         for uid, g in raw_grants.items():
             if uid in seen:
                 continue
+            auto = is_family_admin_principal(None, uid)
             merged.append(
                 {
                     "principal_id": uid,
@@ -480,7 +485,8 @@ async def lock_grants_list(request: Request) -> dict[str, Any]:
                     "display_name": uid,
                     "role": "",
                     "active": True,
-                    "granted": bool(g.get("granted", False)),
+                    "granted": bool(g.get("granted", False)) or auto,
+                    "auto_granted": auto,
                     "granted_by": str(g.get("granted_by") or ""),
                     "granted_at": g.get("granted_at"),
                     "note": str(g.get("note") or ""),

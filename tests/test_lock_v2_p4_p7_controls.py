@@ -232,21 +232,7 @@ class LockV2P4ToP7HttpTests(RouteCase):
                 status=400,
             )
 
-            # Security-lowering change with confirm but wrong password -> 401
-            await self.request(
-                "PUT",
-                f"/api/lock/devices/{self.dev_id}/settings",
-                payload={
-                    "key": "tamper_alarm",
-                    "value": False,
-                    "confirm_security_downgrade": True,
-                    "account_password": "wrong",
-                },
-                headers=hdr,
-                status=401,
-            )
-
-            # Security-lowering change with confirm + valid password -> 200
+            # Security-lowering change with explicit confirm (NO extra account password required!) -> 200
             self.lock_service.ws_client.connected = True
             self.lock_service.ws_client._ws_epoch_id = "ep_set_1"
             with patch.object(
@@ -261,7 +247,6 @@ class LockV2P4ToP7HttpTests(RouteCase):
                         "key": "tamper_alarm",
                         "value": False,
                         "confirm_security_downgrade": True,
-                        "account_password": admin_pw,
                     },
                     headers=hdr,
                     status=200,

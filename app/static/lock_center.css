@@ -470,6 +470,10 @@ body[data-view="lock"] #lockView {
   min-width: 0;
 }
 
+.lk-meta-grid.is-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .lk-meta-cell {
   display: flex;
   flex-direction: column;
@@ -799,6 +803,49 @@ body[data-view="lock"] #lockView {
   background: var(--sem-security-soft);
   border-color: var(--sem-security-border);
   color: var(--sem-security-text);
+}
+
+.lk-event-thumb-btn {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 40px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--ds-border);
+  background: #0f172a;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  align-self: center;
+}
+
+.lk-event-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lk-event-thumb-btn img.is-rot-90 {
+  transform: rotate(90deg);
+  object-fit: contain;
+}
+
+.lk-event-thumb-btn img.is-rot-180 {
+  transform: rotate(180deg);
+}
+
+.lk-event-thumb-btn img.is-rot-270 {
+  transform: rotate(270deg);
+  object-fit: contain;
+}
+
+.lk-policy-divider {
+  height: 1px;
+  width: 100%;
+  background: var(--ds-border-subtle);
 }
 
 .lk-empty {

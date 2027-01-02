@@ -95,8 +95,8 @@ class LockV2P2ModelsAndRpcTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SECRET_TOK_1234", json.dumps(info["sanitized_info"]))
 
         self.assertEqual(compute_control_mode({"remote_unlock_enabled": False, "hardware_verified": False}), ("monitor_only", True))
-        self.assertEqual(compute_control_mode({"remote_unlock_enabled": True, "hardware_verified": False}), ("gates_pending", True))
-        self.assertEqual(compute_control_mode({"remote_unlock_enabled": False, "hardware_verified": True}), ("gates_pending", True))
+        self.assertEqual(compute_control_mode({"remote_unlock_enabled": True, "hardware_verified": False}), ("remote_unlock_ready", False))
+        self.assertEqual(compute_control_mode({"remote_unlock_enabled": False, "hardware_verified": True}), ("monitor_only", True))
         self.assertEqual(compute_control_mode({"remote_unlock_enabled": True, "hardware_verified": True}), ("remote_unlock_ready", False))
 
     async def test_ws_rpc_correlation_error_and_disconnect(self) -> None:
@@ -224,11 +224,19 @@ class LockV2P2ModelsAndRpcTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(detail["read_only"])
             self.assertTrue(detail["executor_read_only"])
 
-            # Transition policy: monitor_only -> gates_pending -> remote_unlock_ready
+            # Single home-first switch: monitor_only -> remote_unlock_ready (no hardware_verified gate)
             svc.store.update_unlock_policy(remote_unlock_enabled=True, hardware_verified=False, updated_by="qa")
             snap1 = svc.status_snapshot()
-            self.assertEqual(snap1["control_mode"], "gates_pending")
-            self.assertTrue(snap1["read_only"])
+            self.assertEqual(snap1["control_mode"], "remote_unlock_ready")
+            self.assertFalse(snap1["read_only"])
+            self.assertTrue(snap1["executor_read_only"])
+            self.assertEqual(snap1["devices"][0]["control_mode"], "remote_unlock_ready")
+            self.assertFalse(snap1["devices"][0]["read_only"])
+
+            svc.store.update_unlock_policy(remote_unlock_enabled=False, hardware_verified=True, updated_by="qa")
+            snap_off = svc.status_snapshot()
+            self.assertEqual(snap_off["control_mode"], "monitor_only")
+            self.assertTrue(snap_off["read_only"])
 
             svc.store.update_unlock_policy(remote_unlock_enabled=True, hardware_verified=True, updated_by="qa")
             snap2 = svc.status_snapshot()
@@ -302,47 +310,30 @@ class LockV2P2LegacyCookieSessionTests(RouteCase):
                 await self.request("GET", "/api/lock/grants", headers=bad_hdr, status=403)
                 await self.request("PUT", "/api/lock/policy", payload={"remote_unlock_enabled": True}, headers=bad_hdr, status=403)
 
-            # 2) Legacy interactive cookie CAN access GET /api/lock/grants and sees clean legacy entry
+            # 2) Legacy interactive cookie CAN access GET /api/lock/grants and sees clean auto-granted legacy entry
             grants_res = await self.api("GET", "/api/lock/grants", headers=legacy_hdr, status=200)
             legacy_rows = [r for r in grants_res["items"] if r["principal_id"] == "legacy"]
             self.assertEqual(len(legacy_rows), 1)
             self.assertEqual(legacy_rows[0]["username"], "admin")
             self.assertEqual(legacy_rows[0]["display_name"], "家庭管理员（单密码会话）")
             self.assertEqual(legacy_rows[0]["role"], "super")
-            self.assertFalse(legacy_rows[0]["granted"])
+            self.assertTrue(legacy_rows[0]["granted"])
+            self.assertTrue(legacy_rows[0]["auto_granted"])
 
-            # 3) Legacy cookie can update policy gates
+            # 3) Legacy cookie enables single remote_unlock_enabled switch (no hardware_verified or explicit grant needed!)
             pol = await self.api(
                 "PUT",
                 "/api/lock/policy",
-                payload={"remote_unlock_enabled": True, "hardware_verified": True},
+                payload={"remote_unlock_enabled": True},
                 headers=legacy_hdr,
                 status=200,
             )
             self.assertTrue(pol["policy"]["remote_unlock_enabled"])
-            self.assertTrue(pol["policy"]["hardware_verified"])
+            self.assertFalse(pol["policy"]["hardware_verified"])
 
-            # 4) Gate 3 STILL blocks legacy without explicit grant (NEVER auto-grant!)
+            # 4) Family admin (legacy) is immediately eligible for step-up on an active ringing call
             call = self._seed_ringing_call()
             cid = call["call_id"]
-            await self.request(
-                "POST",
-                f"/api/lock/calls/{cid}/stepup/begin",
-                payload={"method": "password"},
-                headers=legacy_hdr,
-                status=403,
-            )
-
-            # 5) Explicitly grant legacy -> step-up password verify matches single admin password!
-            g_upd = await self.api(
-                "PUT",
-                "/api/lock/grants/legacy",
-                payload={"granted": True, "note": "single-password admin"},
-                headers=legacy_hdr,
-                status=200,
-            )
-            self.assertTrue(g_upd["grant"]["granted"])
-
             begin = await self.api(
                 "POST",
                 f"/api/lock/calls/{cid}/stepup/begin",

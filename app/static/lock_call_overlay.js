@@ -1,6 +1,6 @@
 /* ==========================================================================
-   SmartHome Platform — Shared Global Visitor Doorbell Call Overlay +
-   LOCK-P5 2-Second Hold-to-Unlock + Step-Up WebAuthn / Password Confirm Modal
+   SmartHome Platform — Shared Global Visitor Doorbell Call Overlay
+   Single-tap remote unlock + single-step Vendor 6-Digit PIN (or WebAuthn/Pwd).
    Usable on BOTH H5/PWA (useOwnSse: true) and PC Admin (useOwnSse: false).
    Exports: window.LockCallOverlay & window.LockWebAuthnHelper.
    Zero inline event handlers (strict CSP), XSS-escaped via SmartHomeUI.escHtml.
@@ -12,7 +12,6 @@
   var UNLOCK_MODAL_ID = "lkUnlockConfirmModal";
   var BACKSTACK_CALL_KEY = "lk:call-overlay";
   var BACKSTACK_UNLOCK_KEY = "lk:unlock-confirm";
-  var HOLD_DURATION_MS = 2000;
   var ACCEPTED_POLL_MS = 2000;
   var ACCEPTED_MAX_MS = 16000;
 
@@ -277,25 +276,25 @@
     var st = String(status || "").toLowerCase();
     var who = String(handledBy || "").trim();
     if (st === "unlocked_confirmed" || st === "unlocked") {
-      return who ? ("已由 " + who + " 远程开锁（门锁已确认开启）") : "门锁已确认开启";
+      return who ? ("已由 " + who + " 开锁 · 门锁已开启") : "门锁已开启";
     }
     if (st === "accepted") {
-      return "云端已接收指令，正在等待门锁回执确认...";
+      return "已发指令，等待门锁确认...";
     }
     if (st === "unconfirmed") {
-      return "指令已发送，暂未收到门锁开锁回执，请核实门锁状态";
+      return "未收到回执，请核实门锁状态";
     }
     if (st === "failed") {
-      return "远程开锁失败，建议在优智云家 App 中操作";
+      return "开锁失败，请使用优智云家 App";
     }
     if (st === "dismissed") {
-      return who ? ("已由 " + who + " 忽略此次呼叫") : "已忽略此次呼叫";
+      return who ? ("已由 " + who + " 忽略") : "已忽略此次呼叫";
     }
     if (st === "handled_by_other") {
-      return who ? ("已由 " + who + " 处理") : "已由其他家庭成员处理";
+      return who ? ("已由 " + who + " 处理") : "已被家人处理";
     }
     if (st === "expired" || st === "timeout") {
-      return "访客呼叫已过期";
+      return "呼叫已过期";
     }
     return who ? ("已由 " + who + " 处理") : "呼叫已结束";
   }
@@ -333,7 +332,9 @@
 
     var allowed = obj.remote_unlock_allowed === true || (obj.remote_unlock_allowed === undefined && raw.remote_unlock_allowed === true);
     var reason = String(obj.remote_unlock_reason || raw.remote_unlock_reason || "请在优智云家 App 中接听并远程开锁").trim();
-    var requiresPin = obj.requires_vendor_pin === true || raw.requires_vendor_pin === true;
+    var requiresPin = obj.requires_vendor_pin !== undefined
+      ? Boolean(obj.requires_vendor_pin)
+      : (raw.requires_vendor_pin !== undefined ? Boolean(raw.requires_vendor_pin) : true);
     var unlockNonce = String(obj.unlock_nonce || raw.unlock_nonce || "").trim();
     var snapReady = Boolean(snapUrl) && fetchStatus !== "pending" && fetchStatus !== "failed";
 
@@ -392,17 +393,11 @@
     busyDismiss: false,
     busyRefreshSnap: false,
 
-    // Hold-to-unlock 2s gesture state
-    holdActive: false,
-    holdStartMs: 0,
-    holdRaf: null,
-    holdPointerId: null,
-
-    // Step-Up & Unlock Confirm Modal (#lkUnlockConfirmModal)
+    // Single-Step Unlock Confirm Modal (#lkUnlockConfirmModal)
     // SECURITY: passwords, vendor_pin, and stepup_token are NEVER persisted to storage/DOM.
     unlockModalEl: null,
-    unlockPhase: "ringing", // ringing | confirming | unlocking | accepted | unlocked_confirmed | unconfirmed | failed | expired | handled_by_other
-    unlockAuthMode: "password", // webauthn | password
+    unlockPhase: "ringing", // ringing | confirming | unlocking | accepted | unlocked_confirmed | unconfirmed | failed | expired | handled_by_othe
+    unlockAuthMode: "password", // webauthn | password (used only when requires_vendor_pin === false)
     unlockMessage: "",
     unlockDetail: "",
     unlockBusy: false,
@@ -510,27 +505,6 @@
     }
   }
 
-  function cancelHoldGesture() {
-    state.holdActive = false;
-    state.holdStartMs = 0;
-    state.holdPointerId = null;
-    if (state.holdRaf && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(state.holdRaf);
-    }
-    state.holdRaf = null;
-    if (state.portalEl) {
-      var btn = state.portalEl.querySelector("[data-lk-hold-unlock]");
-      if (btn) {
-        btn.classList.remove("is-holding", "is-holding-deep");
-        btn.setAttribute("aria-valuenow", "0");
-        var fill = btn.querySelector(".lk-hold-fill");
-        var lbl = btn.querySelector("[data-lk-hold-label]");
-        if (fill) fill.style.width = "0%";
-        if (lbl) lbl.textContent = "按住 2 秒授权开锁";
-      }
-    }
-  }
-
   function setBodyLock(locked) {
     if (!hasDom()) return;
     if (locked && state.surface !== "admin") {
@@ -606,41 +580,49 @@
 
     var bodyInner = "";
     if (phase === "confirming") {
-      var pinFieldHtml = call.requires_vendor_pin
-        ? '<label class="lk-unlock-field">' +
-            "<span>原厂 6 位门锁安全密码</span>" +
-            '<input id="lkVendorPinInput" name="vendor_pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="请输入 6 位数字安全密码" required>' +
-          "</label>"
-        : "";
-
-      if (state.unlockAuthMode === "webauthn" && webauthnAvail) {
+      if (call.requires_vendor_pin) {
+        // Default single-step flow: ONLY original 6-digit lock security PIN (no duplicate step-up!)
         bodyInner =
-          '<form class="lk-unlock-form" data-lk-unlock-form="webauthn">' +
-            pinFieldHtml +
+          '<form class="lk-unlock-form" data-lk-unlock-form="vendor-pin">' +
+            '<label class="lk-unlock-field">' +
+              "<span>原厂 6 位门锁安全密码</span>" +
+              '<input id="lkVendorPinInput" name="vendor_pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="请输入 6 位数字安全密码" required>' +
+            "</label>" +
             (state.unlockMessage
               ? '<div class="lk-call-status-banner is-danger" role="alert">' + svg("warn", 16) + "<span>" + esc(state.unlockMessage) + "</span></div>"
               : "") +
             '<button type="submit" class="lk-call-btn-unlock" data-lk-unlock-submit="1"' + (state.unlockBusy ? " disabled" : "") + ">" +
-              svg("faceId", 19) + "<span>" + (state.unlockBusy ? "正在验证身份…" : "使用 Face ID / 通行密钥验证") + "</span>" +
+              svg("lockOpen", 18) + "<span>" + (state.unlockBusy ? "正在开锁…" : "确认开锁") + "</span>" +
+            "</button>" +
+          "</form>";
+      } else if (state.unlockAuthMode === "webauthn" && webauthnAvail) {
+        // Single-step Face ID / Passkey verification when vendor PIN is disabled
+        bodyInner =
+          '<form class="lk-unlock-form" data-lk-unlock-form="webauthn">' +
+            (state.unlockMessage
+              ? '<div class="lk-call-status-banner is-danger" role="alert">' + svg("warn", 16) + "<span>" + esc(state.unlockMessage) + "</span></div>"
+              : "") +
+            '<button type="submit" class="lk-call-btn-unlock" data-lk-unlock-submit="1"' + (state.unlockBusy ? " disabled" : "") + ">" +
+              svg("faceId", 19) + "<span>" + (state.unlockBusy ? "正在验证身份…" : "使用 Face ID / 通行密钥开锁") + "</span>" +
             "</button>" +
             '<button type="button" class="lk-unlock-switch-btn" data-lk-unlock-act="switch-password"' + (state.unlockBusy ? " disabled" : "") + ">改用账号密码验证</button>" +
           "</form>";
       } else {
+        // Single-step SmartHome account password verification when vendor PIN is disabled
         bodyInner =
           '<form class="lk-unlock-form" data-lk-unlock-form="password">' +
             '<label class="lk-unlock-field">' +
               "<span>SmartHome 账号密码</span>" +
-              '<input id="lkStepupPwdInput" name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="输入 SmartHome 账号密码验证" required>' +
+              '<input id="lkStepupPwdInput" name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="输入 SmartHome 账号密码确认" required>' +
             "</label>" +
-            pinFieldHtml +
             (state.unlockMessage
               ? '<div class="lk-call-status-banner is-danger" role="alert">' + svg("warn", 16) + "<span>" + esc(state.unlockMessage) + "</span></div>"
               : "") +
             '<button type="submit" class="lk-call-btn-unlock" data-lk-unlock-submit="1"' + (state.unlockBusy ? " disabled" : "") + ">" +
-              svg("shield", 18) + "<span>" + (state.unlockBusy ? "正在验证并开锁…" : "验证并授权远程开锁") + "</span>" +
+              svg("lockOpen", 18) + "<span>" + (state.unlockBusy ? "正在验证并开锁…" : "确认开锁") + "</span>" +
             "</button>" +
             (webauthnAvail
-              ? '<button type="button" class="lk-unlock-switch-btn" data-lk-unlock-act="switch-webauthn"' + (state.unlockBusy ? " disabled" : "") + ">改用 Face ID / 通行密钥验证</button>"
+              ? '<button type="button" class="lk-unlock-switch-btn" data-lk-unlock-act="switch-webauthn"' + (state.unlockBusy ? " disabled" : "") + ">改用 Face ID / 通行密钥</button>"
               : "") +
           "</form>";
       }
@@ -648,50 +630,52 @@
       bodyInner =
         '<div class="lk-unlock-status-box is-pending" role="status">' +
           '<span class="lk-unlock-status-ico">' + svg("lockOpen", 22) + "</span>" +
-          "<strong>正在发送授权开锁指令...</strong>" +
-          "<p>单次安全执行中，请勿重复提交。</p>" +
+          "<strong>正在开锁...</strong>" +
+          "<p>正在发送授权指令，请勿重复操作。</p>" +
         "</div>";
     } else if (phase === "accepted") {
       bodyInner =
         '<div class="lk-unlock-status-box is-pending" role="status">' +
           '<span class="lk-unlock-status-ico">' + svg("shield", 22) + "</span>" +
-          "<strong>云端已接收指令，正在等待门锁回执确认...</strong>" +
-          "<p>正在监听门锁实时状态回执，请稍候。</p>" +
+          "<strong>已发指令，等待门锁确认...</strong>" +
+          "<p>正在等待门锁回执确认，请稍候。</p>" +
         "</div>";
     } else if (phase === "unlocked_confirmed") {
       bodyInner =
         '<div class="lk-unlock-status-box is-success" role="status">' +
           '<span class="lk-unlock-status-ico">' + svg("check", 22) + "</span>" +
-          "<strong>门锁已确认开启</strong>" +
-          "<p>" + esc(state.unlockDetail || "门锁已回报开锁成功，本窗口将自动关闭。") + "</p>" +
+          "<strong>门锁已开启</strong>" +
+          "<p>" + esc(state.unlockDetail || "门锁已回报开锁成功，窗口将自动关闭。") + "</p>" +
         "</div>";
     } else if (phase === "unconfirmed") {
       bodyInner =
         '<div class="lk-unlock-status-box is-warn" role="status">' +
           '<span class="lk-unlock-status-ico">' + svg("warn", 22) + "</span>" +
-          "<strong>指令已发送，暂未收到门锁开锁回执，请核实门锁状态</strong>" +
-          "<p>" + esc(state.unlockDetail || "为防止误开锁，平台不会自动重试；请先确认门外情况或前往优智云家 App 核查。") + "</p>" +
+          "<strong>未收到回执</strong>" +
+          "<p>" + esc(state.unlockDetail || "指令已发送，暂未收到门锁确认回执，请核实门锁状态。") + "</p>" +
         "</div>";
     } else if (phase === "failed") {
       bodyInner =
         '<div class="lk-unlock-status-box is-danger" role="alert">' +
           '<span class="lk-unlock-status-ico">' + svg("warn", 22) + "</span>" +
-          "<strong>" + esc(state.unlockMessage || "远程开锁失败") + "</strong>" +
-          "<p>建议在优智云家 App 中操作。</p>" +
+          "<strong>开锁失败，请使用优智云家 App</strong>" +
+          (state.unlockMessage && state.unlockMessage !== "开锁失败，请使用优智云家 App"
+            ? "<p>" + esc(state.unlockMessage) + "</p>"
+            : "<p>远程开锁未成功，请前往优智云家 App 接听操作。</p>") +
         "</div>";
     } else if (phase === "expired") {
       bodyInner =
         '<div class="lk-unlock-status-box is-warn" role="status">' +
           '<span class="lk-unlock-status-ico">' + svg("warn", 22) + "</span>" +
-          "<strong>访客呼叫已过期</strong>" +
-          "<p>本次门铃呼叫已超出有效授权窗口，已停止远程开锁。</p>" +
+          "<strong>呼叫已过期</strong>" +
+          "<p>本次访客呼叫已超时，无法再远程开锁。</p>" +
         "</div>";
     } else if (phase === "handled_by_other") {
       bodyInner =
         '<div class="lk-unlock-status-box" role="status">' +
           '<span class="lk-unlock-status-ico">' + svg("check", 22) + "</span>" +
-          "<strong>" + esc(state.unlockMessage || "已由其他家庭成员处理") + "</strong>" +
-          "<p>本次访客呼叫已被其他家庭成员处理完毕。</p>" +
+          "<strong>" + esc(state.unlockMessage || "已被家人处理") + "</strong>" +
+          "<p>本次访客呼叫已由其他家庭成员处理完成。</p>" +
         "</div>";
     }
 
@@ -706,7 +690,7 @@
       footerHtml =
         '<footer class="lk-unlock-footer">' +
           (canManualBack
-            ? '<button type="button" class="lk-call-btn-sec" data-lk-unlock-act="back-confirm">重新验证</button>'
+            ? '<button type="button" class="lk-call-btn-sec" data-lk-unlock-act="back-confirm">重试</button>'
             : "") +
           '<button type="button" class="lk-call-btn-sec is-muted" data-lk-unlock-act="close">关闭</button>' +
         "</footer>";
@@ -721,7 +705,7 @@
       '<div class="lk-unlock-modal" role="dialog" aria-modal="true" aria-label="确认远程开锁">' +
         '<header class="lk-unlock-head">' +
           '<div class="lk-unlock-head-copy">' +
-            "<strong>二次身份确认 · 远程开锁</strong>" +
+            "<strong>确认远程开锁</strong>" +
             "<small>" + esc(call.device_name) + "</small>" +
           "</div>" +
           '<div class="lk-call-head-right">' +
@@ -743,7 +727,7 @@
           "</div>" +
           '<div class="lk-unlock-warn" role="note">' +
             svg("warn", 16) +
-            "<span>仅在确认门外为可信访客后执行远程开锁</span>" +
+            "<span>确认门外为可信访客后开锁</span>" +
           "</div>" +
           bodyInner +
         "</div>" +
@@ -835,13 +819,13 @@
     }
     if (norm === "handled_by_other" || norm === "dismissed") {
       state.unlockPhase = "handled_by_other";
-      state.unlockMessage = handledBy ? ("已由 " + handledBy + " 处理") : "已由其他家庭成员处理";
+      state.unlockMessage = handledBy ? ("已由 " + handledBy + " 处理") : "已被家人处理";
       renderUnlockModal();
       transitionToResolved("handled_by_other", handledBy || "", false, true);
       return;
     }
     state.unlockPhase = "failed";
-    state.unlockMessage = detailMsg || "远程开锁失败";
+    state.unlockMessage = detailMsg || "开锁失败，请使用优智云家 App";
     renderUnlockModal();
   }
 
@@ -859,13 +843,14 @@
     var password = pwdInput ? String(pwdInput.value || "") : "";
     var vendorPin = pinInput ? String(pinInput.value || "").trim() : "";
 
-    if (mode === "password" && !password) {
+    if (mode === "vendor-pin") {
+      if (!/^\d{6}$/.test(vendorPin)) {
+        state.unlockMessage = "请输入 6 位数字原厂门锁安全密码";
+        renderUnlockModal();
+        return;
+      }
+    } else if (mode === "password" && !password) {
       state.unlockMessage = "请输入 SmartHome 账号密码";
-      renderUnlockModal();
-      return;
-    }
-    if (call.requires_vendor_pin && !/^\d{6}$/.test(vendorPin)) {
-      state.unlockMessage = "请输入 6 位数字原厂门锁安全密码";
       renderUnlockModal();
       return;
     }
@@ -881,61 +866,62 @@
     var stepupToken = "";
     try {
       var callPath = "/api/lock/calls/" + encodeURIComponent(call.call_id);
-      if (mode === "webauthn") {
-        var beginWa = await requestJson(callPath + "/stepup/begin", {
-          method: "POST",
-          body: { method: "webauthn" },
-        });
-        var waChallengeId = beginWa.challenge_id || beginWa.challengeId || "";
-        var assertion = await assertPasskey(beginWa.publicKey || beginWa.options || beginWa.public_key || beginWa);
-        var verifyWa = await requestJson(callPath + "/stepup/verify", {
-          method: "POST",
-          body: Object.assign(
-            { method: "webauthn", challenge_id: waChallengeId, credential: assertion },
-            assertion
-          ),
-        });
-        stepupToken = String((verifyWa && (verifyWa.stepup_token || verifyWa.step_up_token || verifyWa.token)) || "");
-      } else {
-        var beginPwd = await requestJson(callPath + "/stepup/begin", {
-          method: "POST",
-          body: { method: "password" },
-        });
-        var pwdChallengeId = beginPwd.challenge_id || beginPwd.challengeId || "";
-        var verifyPwd = await requestJson(callPath + "/stepup/verify", {
-          method: "POST",
-          body: { method: "password", challenge_id: pwdChallengeId, password: password },
-        });
-        stepupToken = String((verifyPwd && (verifyPwd.stepup_token || verifyPwd.step_up_token || verifyPwd.token)) || "");
-      }
-      // Wipe password immediately after step-up verify
-      password = "";
+      var unlockBody = {
+        unlock_nonce: call.unlock_nonce || undefined,
+      };
 
-      if (!stepupToken) {
-        throw new Error("身份校验未返回有效凭证，请重试");
+      if (mode === "vendor-pin") {
+        // Single-step direct unlock with original 6-digit vendor security PIN (zero duplicate auth)
+        unlockBody.vendor_pin = vendorPin;
+        vendorPin = "";
+      } else {
+        // Single-step Face ID / SmartHome password verification when vendor PIN is disabled
+        if (mode === "webauthn") {
+          var beginWa = await requestJson(callPath + "/stepup/begin", {
+            method: "POST",
+            body: { method: "webauthn" },
+          });
+          var waChallengeId = beginWa.challenge_id || beginWa.challengeId || "";
+          var assertion = await assertPasskey(beginWa.publicKey || beginWa.options || beginWa.public_key || beginWa);
+          var verifyWa = await requestJson(callPath + "/stepup/verify", {
+            method: "POST",
+            body: Object.assign(
+              { method: "webauthn", challenge_id: waChallengeId, credential: assertion },
+              assertion
+            ),
+          });
+          stepupToken = String((verifyWa && (verifyWa.stepup_token || verifyWa.step_up_token || verifyWa.token)) || "");
+        } else {
+          var beginPwd = await requestJson(callPath + "/stepup/begin", {
+            method: "POST",
+            body: { method: "password" },
+          });
+          var pwdChallengeId = beginPwd.challenge_id || beginPwd.challengeId || "";
+          var verifyPwd = await requestJson(callPath + "/stepup/verify", {
+            method: "POST",
+            body: { method: "password", challenge_id: pwdChallengeId, password: password },
+          });
+          stepupToken = String((verifyPwd && (verifyPwd.stepup_token || verifyPwd.step_up_token || verifyPwd.token)) || "");
+        }
+        password = "";
+
+        if (!stepupToken) {
+          throw new Error("身份校验未返回有效凭证，请重试");
+        }
+        unlockBody.stepup_token = stepupToken;
+        stepupToken = "";
       }
 
       // Transition to unlocking & send SINGLE-SHOT unlock POST (ZERO auto-retry!)
       state.unlockPhase = "unlocking";
       renderUnlockModal();
 
-      var unlockBody = {
-        stepup_token: stepupToken,
-        unlock_nonce: call.unlock_nonce || undefined,
-      };
-      if (call.requires_vendor_pin) {
-        unlockBody.vendor_pin = vendorPin;
-      }
-      // Wipe local secrets immediately after constructing body
-      stepupToken = "";
-      vendorPin = "";
-
       var unlockRes = await requestJson(callPath + "/unlock", {
         method: "POST",
         body: unlockBody,
       });
-      // Wipe body references
-      unlockBody.stepup_token = "";
+      // Wipe body references immediately after request
+      if ("stepup_token" in unlockBody) unlockBody.stepup_token = "";
       if ("vendor_pin" in unlockBody) unlockBody.vendor_pin = "";
 
       var resState = String(
@@ -1040,7 +1026,8 @@
         : null;
       if (!form) return;
       ev.preventDefault();
-      var mode = form.dataset.lkUnlockForm === "webauthn" ? "webauthn" : "password";
+      var formMode = form.dataset.lkUnlockForm || "password";
+      var mode = formMode === "vendor-pin" ? "vendor-pin" : (formMode === "webauthn" ? "webauthn" : "password");
       executeStepUpAndUnlock(mode, form);
     });
 
@@ -1057,92 +1044,8 @@
   // ==========================================================================
   // Main Global Call Overlay (#smarthomeCallPortal)
   // ==========================================================================
-  function startHoldGesture(btn, pointerId) {
-    if (!state.activeCall || !state.activeCall.remote_unlock_allowed || state.activeCall.state !== "ringing" || state.resolvedNotice) {
-      return;
-    }
-    if (state.holdActive) return;
-    state.holdActive = true;
-    state.holdStartMs = Date.now();
-    state.holdPointerId = pointerId != null ? pointerId : null;
-    btn.classList.add("is-holding");
-
-    var tick = function () {
-      if (!state.holdActive || !state.portalEl) return;
-      var curBtn = state.portalEl.querySelector("[data-lk-hold-unlock]");
-      if (!curBtn) {
-        cancelHoldGesture();
-        return;
-      }
-      var elapsed = Date.now() - state.holdStartMs;
-      var ratio = Math.min(1, elapsed / HOLD_DURATION_MS);
-      var pct = Math.round(ratio * 100);
-      var fill = curBtn.querySelector(".lk-hold-fill");
-      var lbl = curBtn.querySelector("[data-lk-hold-label]");
-      if (fill) fill.style.width = pct + "%";
-      curBtn.setAttribute("aria-valuenow", String(pct));
-      if (ratio >= 0.48) curBtn.classList.add("is-holding-deep");
-      if (lbl) {
-        var leftSec = Math.max(0.1, (HOLD_DURATION_MS - elapsed) / 1000).toFixed(1);
-        lbl.textContent = ratio >= 1 ? "正在打开安全确认…" : ("继续按住… " + leftSec + "s");
-      }
-      if (ratio >= 1) {
-        var completedCall = state.activeCall;
-        cancelHoldGesture();
-        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-          try { navigator.vibrate(15); } catch (_) {}
-        }
-        if (typeof state.onRequestUnlock === "function") {
-          try { state.onRequestUnlock(completedCall); } catch (_) {}
-        } else {
-          openUnlockConfirmModal(completedCall);
-        }
-        return;
-      }
-      if (typeof requestAnimationFrame === "function") {
-        state.holdRaf = requestAnimationFrame(tick);
-      } else {
-        state.holdRaf = setTimeout(tick, 32);
-      }
-    };
-    tick();
-  }
-
-  function bindHoldUnlockEvents(portal) {
-    var btn = portal.querySelector("[data-lk-hold-unlock]");
-    if (!btn) return;
-    btn.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
-    btn.addEventListener("pointerdown", function (ev) {
-      if (ev.button && ev.button !== 0) return;
-      ev.preventDefault();
-      if (typeof btn.setPointerCapture === "function") {
-        try { btn.setPointerCapture(ev.pointerId); } catch (_) {}
-      }
-      startHoldGesture(btn, ev.pointerId);
-    });
-    btn.addEventListener("pointerup", function () { cancelHoldGesture(); });
-    btn.addEventListener("pointercancel", function () { cancelHoldGesture(); });
-    btn.addEventListener("pointerleave", function () {
-      if (state.holdActive) cancelHoldGesture();
-    });
-    btn.addEventListener("blur", function () { cancelHoldGesture(); });
-    btn.addEventListener("keydown", function (ev) {
-      if ((ev.key === " " || ev.key === "Enter") && !ev.repeat) {
-        ev.preventDefault();
-        startHoldGesture(btn, null);
-      }
-    });
-    btn.addEventListener("keyup", function (ev) {
-      if (ev.key === " " || ev.key === "Enter") {
-        ev.preventDefault();
-        cancelHoldGesture();
-      }
-    });
-  }
-
   function renderPortal() {
     if (!hasDom() || !state.portalEl || !state.activeCall) return;
-    cancelHoldGesture();
     var call = state.activeCall;
     var resolved = Boolean(state.resolvedNotice);
     var rem = resolved ? 0 : remainingSeconds(call);
@@ -1211,10 +1114,8 @@
     var primarySlotHtml = "";
     if (call.remote_unlock_allowed && call.state === "ringing" && !resolved) {
       primarySlotHtml =
-        '<button type="button" class="lk-hold-btn" data-action="unlock" data-lk-hold-unlock="1" ' +
-          'role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="按住 2 秒授权开锁">' +
-          '<span class="lk-hold-fill" aria-hidden="true"></span>' +
-          '<span class="lk-hold-content">' + svg("lockOpen", 18) + '<span data-lk-hold-label="1">按住 2 秒授权开锁</span></span>' +
+        '<button type="button" class="lk-call-btn-unlock" data-action="unlock" data-lk-call-act="open-unlock-confirm">' +
+          svg("lockOpen", 18) + "<span>授权开锁</span>" +
         "</button>";
     } else {
       primarySlotHtml =
@@ -1261,8 +1162,6 @@
           "</div>" +
         "</footer>" +
       "</div>";
-
-    bindHoldUnlockEvents(state.portalEl);
   }
 
   function updateCountdownTick() {
@@ -1299,7 +1198,6 @@
   function transitionToResolved(status, handledBy, showExpiredToast, keepUnlockModalBriefly) {
     if (!state.activeCall) return;
     clearTimers();
-    cancelHoldGesture();
     var text = resolutionText(status, handledBy);
     var tone = (status === "unlocked_confirmed" || status === "unlocked") ? "is-success" : "is-ended";
     state.resolvedNotice = { text: text, tone: tone };
@@ -1309,7 +1207,7 @@
     }
     renderPortal();
     if (showExpiredToast) {
-      notifyToast("访客呼叫已过期");
+      notifyToast("呼叫已过期");
     }
     state.autoCloseTimer = setTimeout(function () {
       hideCall(status || "resolved");
@@ -1346,6 +1244,16 @@
     if (!btn || btn.disabled) return;
     var act = btn.dataset.lkCallAct;
     var call = state.activeCall;
+
+    if (act === "open-unlock-confirm") {
+      if (!call || !call.remote_unlock_allowed || call.state !== "ringing" || state.resolvedNotice) return;
+      if (typeof state.onRequestUnlock === "function") {
+        try { state.onRequestUnlock(call); } catch (_) {}
+      } else {
+        openUnlockConfirmModal(call);
+      }
+      return;
+    }
 
     if (act === "minimize") {
       if (call) state.minimizedCallIds.add(call.call_id);
@@ -1463,7 +1371,6 @@
 
   function hideCall() {
     clearTimers();
-    cancelHoldGesture();
     closeUnlockModal();
     setBodyLock(false);
     syncBackStack(BACKSTACK_CALL_KEY, false);
@@ -1519,7 +1426,7 @@
         return norm;
       }
 
-      if (state.activeCall && !state.resolvedNotice && state.unlockPhase !== "accepted" && state.unlockPhase !== "unconfirmed") {
+      if (state.activeCall && !state.resolvedNotice && state.unlockPhase !== "unlocking" && state.unlockPhase !== "accepted" && state.unlockPhase !== "unconfirmed") {
         transitionToResolved("resolved", "", false);
       }
       return null;

@@ -1,7 +1,7 @@
 /* ==========================================================================
-   SmartHome Platform — H5 Smart Lock Center (LOCK-P3 + LOCK-P4)
-   5-Section Detail View + Real Visitor Snapshot Gallery + Top-Layer Lightbox
-   (#lkLightboxPortal) + Media Settings + Active Doorbell Call Banner.
+   SmartHome Platform — H5 Smart Lock Center (Home-First Simplified UX)
+   4-Section Detail View + Visitor Snapshot Gallery + Top-Layer Lightbox
+   (#lkLightboxPortal) + Simplified Phone Settings Sheet.
    Zero inline event handlers (strict CSP), XSS-escaped via SmartHomeUI.escHtml.
    ========================================================================== */
 (function (global) {
@@ -92,9 +92,9 @@
 
   var CONNECTION_META = {
     online: { label: "在线", cls: "is-online" },
-    sleeping: { label: "休眠", cls: "is-sleeping" },
+    sleeping: { label: "休眠中", cls: "is-sleeping" },
     offline: { label: "离线", cls: "is-offline" },
-    unknown: { label: "未知", cls: "" },
+    unknown: { label: "状态未知", cls: "" },
   };
 
   var WS_EVENT_CN = {
@@ -394,12 +394,16 @@
       raw.effective_allowed === true ||
       (masterEnabled && hwVerified && userAllowed)
     );
+    var requireVendorPin = p.require_vendor_pin !== undefined
+      ? Boolean(p.require_vendor_pin)
+      : (raw.require_vendor_pin !== undefined ? Boolean(raw.require_vendor_pin) : true);
     var reason = String(p.reason || raw.reason || "").trim();
     return {
       masterEnabled: masterEnabled,
       hwVerified: hwVerified,
       userAllowed: userAllowed,
       effectiveAllowed: effectiveAllowed,
+      requireVendorPin: requireVendorPin,
       reason: reason,
     };
   }
@@ -505,7 +509,16 @@
     return null;
   }
 
-  function renderEventRowHtml(ev) {
+  function findLatestUnlockEvent(events) {
+    if (!Array.isArray(events)) return null;
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      if (ev && ev.normalized_type === "lock_unlocked") return ev;
+    }
+    return null;
+  }
+
+  function renderEventRowHtml(ev, idx, rotation) {
     var info = describeEvent(ev);
     var dotClass = "lk-event-dot";
     if (info.tone === "secure") dotClass += " is-secure";
@@ -516,16 +529,32 @@
 
     var actor = sanitizeDisplayName(ev.user_display_name, ev.auth_method, ev.user_slot_id);
     var stamp = formatDateTime(ev.event_created_at || ev.platform_received_at);
+    var thumbUrl = String(
+      ev.thumb_url ||
+      ev.snapshot_url ||
+      (ev.media_id ? ("/api/lock/media/" + encodeURIComponent(ev.media_id) + "?thumb=1") : "")
+    ).trim();
+
     var tags = [];
     if (actor && ev.normalized_type === "lock_unlocked") {
       tags.push("<span>" + esc(actor) + "</span>");
     }
-    if (ev.has_image || ev.has_media) {
+    if (!thumbUrl && (ev.has_image || ev.has_media)) {
       tags.push('<span class="lk-mini-tag is-media">含抓拍记录</span>');
     }
     if (ev.is_backfill) {
       tags.push('<span class="lk-mini-tag">历史回补</span>');
     }
+
+    var rot = normalizeRotation(rotation);
+    var rotCls = rot ? (" is-rot-" + rot) : "";
+    var thumbBtnHtml = thumbUrl
+      ? '<button type="button" class="lk-event-thumb-btn" data-lk-ev-media-idx="' + (typeof idx === "number" ? idx : 0) + '"' +
+          (ev.media_id ? (' data-lk-ev-media-id="' + esc(ev.media_id) + '"') : "") +
+          ' aria-label="查看抓拍大图">' +
+          '<img class="' + rotCls.trim() + '" src="' + esc(thumbUrl) + '" loading="lazy" alt="抓拍缩略图">' +
+        "</button>"
+      : "";
 
     return (
       '<div class="lk-event-row">' +
@@ -537,6 +566,7 @@
           "</div>" +
           (tags.length ? '<div class="lk-event-sub">' + tags.join("") + "</div>" : "") +
         "</div>" +
+        thumbBtnHtml +
       "</div>"
     );
   }
@@ -831,16 +861,13 @@
       }
     }
 
-    // --- Bottom Sheet: Controlled Account Authorization ---
+    // --- Bottom Sheet: Account Authorization ---
     function openAuthSheet() {
       var busy = false;
-      var modeInfo = describeControlMode(state.status, state.policy);
       var bodyHtml =
         '<form class="lk-sheet-form" data-lk-auth-form="1">' +
           '<p class="lk-sheet-hint">' +
-            "建议使用原厂「优智云家」App 分享出来的<strong>独立家庭共享子账号</strong>进行授权，" +
-            "避免影响主手机登录态。" + esc(modeInfo.summary) + "，" +
-            "凭据通过本机 0600 权限 Fernet 加密保存。" +
+            "建议使用原厂「优智云家」App 分享的<strong>家庭共享子账号</strong>登录，避免影响主手机使用。账号凭据仅加密保存在本机。" +
           "</p>" +
           '<label class="lk-field">' +
             "<span>优智云家手机号</span>" +
@@ -856,7 +883,7 @@
       openSheet({
         id: "lock-auth",
         title: "绑定优智云家账号",
-        subtitle: "状态监控与安全授权 · 本地 0600 加密",
+        subtitle: "使用家庭共享子账号接入",
         content: bodyHtml,
         onMount: function (sheetEl, sh) {
           var form = sheetEl.querySelector("[data-lk-auth-form]");
@@ -865,12 +892,15 @@
           form.addEventListener("submit", async function (ev) {
             ev.preventDefault();
             if (busy) return;
-            var phone = String((sheetEl.querySelector("#lkPhoneInput") || {}).value || "").trim();
-            var password = String((sheetEl.querySelector("#lkPwdInput") || {}).value || "");
+            var phoneInp = sheetEl.querySelector("#lkPhoneInput");
+            var pwdInp = sheetEl.querySelector("#lkPwdInput");
+            var phone = String((phoneInp && phoneInp.value) || "").trim();
+            var password = String((pwdInp && pwdInp.value) || "");
             if (phone.length < 11 || !password) {
               showToast("请输入完整的 11 位手机号与密码");
               return;
             }
+            if (pwdInp) pwdInp.value = "";
             busy = true;
             if (submitBtn) {
               submitBtn.disabled = true;
@@ -882,12 +912,14 @@
                 headers: headers(true),
                 body: JSON.stringify({ phone: phone, password: password }),
               });
+              password = "";
               sh.close("done");
               showToast("门锁账号绑定成功");
               await load(false);
             } catch (err) {
               showToast(errText(err, "绑定失败，请核对手机号与密码"));
             } finally {
+              password = "";
               busy = false;
               if (submitBtn) {
                 submitBtn.disabled = false;
@@ -945,7 +977,9 @@
         }).join("");
         var shown = filterEvents(records);
         var listHtml = shown.length
-          ? '<div class="lk-timeline">' + shown.map(renderEventRowHtml).join("") + "</div>"
+          ? '<div class="lk-timeline">' + shown.map(function (ev, idx) {
+              return renderEventRowHtml(ev, idx, state.mediaSettings.rotation);
+            }).join("") + "</div>"
           : '<div class="lk-empty">' + (loadingList ? "正在加载开锁记录…" : "当前筛选条件下暂无开锁记录") + "</div>";
         return '<div class="lk-filter-bar" role="tablist" aria-label="筛选开锁记录">' + chips + "</div>" + listHtml;
       }
@@ -957,6 +991,13 @@
         content: renderBody(),
         onMount: function (sheetEl) {
           sheetEl.addEventListener("click", function (ev) {
+            var thumbBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-ev-media-idx]") : null;
+            if (thumbBtn) {
+              var shown = filterEvents(records);
+              var targetEv = shown[Number(thumbBtn.dataset.lkEvMediaIdx)];
+              if (targetEv) openEventMediaLightbox(targetEv);
+              return;
+            }
             var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-filter]") : null;
             if (!btn) return;
             activeFilter = btn.dataset.lkFilter || "all";
@@ -999,7 +1040,9 @@
         if (!matched.length) {
           return '<div class="lk-empty">' + (loadingList ? "正在加载门铃与门前动态…" : "近期暂无门铃、徘徊或猫眼查看记录") + "</div>";
         }
-        return '<div class="lk-timeline">' + matched.map(renderEventRowHtml).join("") + "</div>";
+        return '<div class="lk-timeline">' + matched.map(function (ev, idx) {
+          return renderEventRowHtml(ev, idx, state.mediaSettings.rotation);
+        }).join("") + "</div>";
       }
 
       var sh = openSheet({
@@ -1007,6 +1050,17 @@
         title: "门铃记录",
         subtitle: "包含访客按门铃、门口徘徊与猫眼查看动态",
         content: renderBody(),
+        onMount: function (sheetEl) {
+          sheetEl.addEventListener("click", function (ev) {
+            var thumbBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-ev-media-idx]") : null;
+            if (!thumbBtn) return;
+            var matched = items.filter(function (it) {
+              return it && (it.normalized_type === "doorbell_ring" || it.normalized_type === "human_wandering" || it.normalized_type === "active_monitor");
+            });
+            var targetEv = matched[Number(thumbBtn.dataset.lkEvMediaIdx)];
+            if (targetEv) openEventMediaLightbox(targetEv);
+          });
+        },
       });
       if (!sh) return;
 
@@ -1070,77 +1124,6 @@
           if (typeof cfg.onConfirm === "function") await cfg.onConfirm();
         }
       });
-
-      backdrop.appendChild(card);
-      document.body.appendChild(backdrop);
-      state.confirmEl = backdrop;
-    }
-
-    // --- Top-Layer Password Confirmation Modal (Security Downgrade Guard) ---
-    function openPasswordConfirmModal(cfg) {
-      if (!hasDom()) return;
-      closeConfirmModal();
-      var bs = backStack();
-      if (bs) bs.push("lk:confirm", function () { closeConfirmModal(); });
-
-      var backdrop = document.createElement("div");
-      backdrop.id = "lkConfirmModal";
-      backdrop.className = "lk-confirm-backdrop";
-
-      var card = document.createElement("div");
-      card.className = "lk-confirm-card";
-      card.setAttribute("role", "alertdialog");
-      card.setAttribute("aria-modal", "true");
-      card.innerHTML =
-        "<strong>" + esc(cfg.title || "安全变更二次确认") + "</strong>" +
-        "<p>" + esc(cfg.message || "此项操作会降低门锁安全防护等级，请输入当前 SmartHome 账号密码确认。") + "</p>" +
-        '<form class="lk-sheet-form" data-lk-pwd-cfm-form="1">' +
-          '<label class="lk-field">' +
-            "<span>SmartHome 账号密码</span>" +
-            '<input id="lkDowngradePwdInput" type="password" maxlength="128" autocomplete="current-password" placeholder="请输入账号登录密码" required>' +
-          "</label>" +
-          '<div class="lk-confirm-actions">' +
-            '<button type="button" class="lk-btn-secondary" data-lk-cfm="cancel">取消</button>' +
-            '<button type="submit" class="lk-btn-danger" data-lk-cfm="ok">' + esc(cfg.confirmText || "确认修改") + "</button>" +
-          "</div>" +
-        "</form>";
-
-      var wipeAndClose = function () {
-        var inp = card.querySelector("#lkDowngradePwdInput");
-        if (inp) inp.value = "";
-        closeConfirmModal();
-      };
-
-      backdrop.addEventListener("click", function (ev) {
-        if (ev.target === backdrop) {
-          wipeAndClose();
-          return;
-        }
-        var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-cfm]") : null;
-        if (btn && btn.dataset.lkCfm === "cancel") {
-          wipeAndClose();
-        }
-      });
-
-      var form = card.querySelector("[data-lk-pwd-cfm-form]");
-      if (form) {
-        form.addEventListener("submit", async function (ev) {
-          ev.preventDefault();
-          var inp = card.querySelector("#lkDowngradePwdInput");
-          var pwd = String((inp && inp.value) || "");
-          if (!pwd) {
-            showToast("请输入账号密码");
-            return;
-          }
-          if (inp) inp.value = "";
-          closeConfirmModal();
-          try {
-            if (typeof cfg.onConfirm === "function") await cfg.onConfirm(pwd);
-          } finally {
-            pwd = "";
-          }
-        });
-      }
 
       backdrop.appendChild(card);
       document.body.appendChild(backdrop);
@@ -1524,6 +1507,37 @@
         document.addEventListener("keydown", state.lbKeyHandler);
       }
       renderLightbox();
+    }
+
+    function openEventMediaLightbox(ev) {
+      if (!ev) return;
+      var mid = String(ev.media_id || "").trim();
+      if (mid && state.media.length) {
+        for (var i = 0; i < state.media.length; i++) {
+          if (state.media[i] && state.media[i].media_id === mid) {
+            openLightbox(i);
+            return;
+          }
+        }
+      }
+      var fullUrl = String(
+        ev.snapshot_url ||
+        (mid ? ("/api/lock/media/" + encodeURIComponent(mid)) : "") ||
+        ev.thumb_url ||
+        ""
+      ).trim();
+      if (!fullUrl) return;
+      var item = normalizeMediaItem({
+        media_id: mid,
+        device_id: ev.device_id || "",
+        url: fullUrl,
+        thumb_url: ev.thumb_url || fullUrl,
+        captured_at: ev.event_created_at || ev.platform_received_at || null,
+        event_title: describeEvent(ev).title,
+        actor_name: sanitizeDisplayName(ev.user_display_name, ev.auth_method, ev.user_slot_id),
+        source_label: "事件抓拍",
+      });
+      if (item) openLightbox(0, [item]);
     }
 
     // --- Bottom Sheet: Visitor Snapshots Gallery (LOCK-V2 Filterable Media) ---
@@ -2156,14 +2170,13 @@
         return null;
       }
 
-      async function submitSettingUpdate(key, nextValue, downgradePwd, sh) {
+      async function submitSettingUpdate(key, nextValue, isDowngrade, sh) {
         if (!state.canManage || busyKey) return;
         busyKey = key;
         sh.setContent(renderBody());
         var payload = { key: key, value: nextValue };
-        if (downgradePwd) {
+        if (isDowngrade) {
           payload.confirm_security_downgrade = true;
-          payload.account_password = downgradePwd;
         }
         try {
           var res = await api("/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/settings", {
@@ -2174,11 +2187,10 @@
           if (res && Array.isArray(res.items)) {
             items = res.items;
           }
-          showToast("门锁参数已提交同步");
+          showToast("门锁参数已保存");
         } catch (err) {
           showToast(errText(err, "保存门锁参数失败"));
         } finally {
-          if ("account_password" in payload) payload.account_password = "";
           busyKey = "";
           sh.setContent(renderBody());
         }
@@ -2187,17 +2199,17 @@
       function requestSettingUpdate(item, nextValue, sh) {
         if (!item || !item.supported || !state.canManage) return;
         if (isSecurityDowngradeChange(item, nextValue)) {
-          openPasswordConfirmModal({
-            title: "安全等级降低确认",
-            message: "即将修改「" + item.label + "」，此项调整会降低门锁安全防护等级。请输入 SmartHome 账号密码确认。",
+          openConfirmModal({
+            title: "确认调整安全设置？",
+            message: "即将修改「" + item.label + "」，可能会降低门锁防护等级，确认继续？",
             confirmText: "确认修改",
-            onConfirm: async function (pwd) {
-              await submitSettingUpdate(item.key, nextValue, pwd, sh);
+            onConfirm: async function () {
+              await submitSettingUpdate(item.key, nextValue, true, sh);
             },
           });
           return;
         }
-        submitSettingUpdate(item.key, nextValue, "", sh);
+        submitSettingUpdate(item.key, nextValue, false, sh);
       }
 
       function renderSettingCard(it) {
@@ -2206,7 +2218,7 @@
         var cardCls = "lk-setting-card" + (sup ? "" : " is-unsupported");
         var subText = !sup
           ? (it.unsupported_reason || "当前门锁不支持此设置项")
-          : (it.security_sensitive ? "安全敏感项 · 降低防护需密码确认" : "按门锁能力位支持");
+          : (it.security_sensitive ? "安全相关设置 · 降低防护时会二次确认" : "修改后自动同步至门锁");
 
         var ctrlHtml = "";
         var extraRowHtml = "";
@@ -2442,16 +2454,9 @@
       });
     }
 
-    // --- Bottom Sheet: More Settings, Policy Summary, Face ID Passkeys & Media Preferences ---
-    function openMoreSheet() {
-      var dev = currentDevice();
-      var st = state.status || {};
-      var ws = st.ws || {};
-      var confirmLogout = false;
-      var busyLogout = false;
+    // --- Bottom Sheet: Media Orientation & Retention Preferences ---
+    function openMediaSettingsSheet() {
       var busyMediaSetting = false;
-      var busyPasskeyReg = false;
-      var deletingCredId = "";
       var rotations = [
         { val: 0, label: "0° 正常" },
         { val: 90, label: "90°" },
@@ -2460,7 +2465,7 @@
       ];
       function buildRetentionOptions() {
         var optsList = [
-          { val: 0, label: "关闭本地保存（仅按需）" },
+          { val: 0, label: "关闭本地保存" },
           { val: 7, label: "7 天（默认）" },
           { val: 15, label: "15 天" },
           { val: 30, label: "30 天" },
@@ -2471,86 +2476,11 @@
         return optsList;
       }
 
-      function canRegisterPasskey() {
-        if (global.LockWebAuthnHelper && typeof global.LockWebAuthnHelper.isSupported === "function") {
-          return global.LockWebAuthnHelper.isSupported();
-        }
-        return Boolean(typeof global !== "undefined" && global.PublicKeyCredential && global.isSecureContext);
-      }
-
       function renderBody() {
         var canEditMedia = Boolean(state.canManage);
         var disabledAttr = (!canEditMedia || busyMediaSetting) ? " disabled" : "";
-        var disabledTitle = !canEditMedia ? ' title="当前账号为只读权限，需门锁管理权限方可调整"' : "";
-
-        // 1. Remote Unlock Policy Summary (Read-Only on H5)
-        var pol = state.policy;
-        var userGranted = pol ? (pol.userAllowed || state.canRemoteUnlock) : state.canRemoteUnlock;
-        var policySummaryHtml =
-          '<div class="lk-settings-block" aria-label="远程开锁安全策略">' +
-            '<div class="lk-settings-block-head">' +
-              "<strong>远程开锁安全策略</strong>" +
-              '<small>' + (pol && pol.effectiveAllowed ? "已就绪" : "仅查看") + "</small>" +
-            "</div>" +
-            '<div class="lk-kv-list">' +
-              '<div class="lk-kv-row"><span>全局总开关</span><strong>' + (pol ? (pol.masterEnabled ? "已开启" : "已关闭（默认）") : "未读取") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>实机核验状态</span><strong>' + (pol ? (pol.hwVerified ? "已通过核验" : "未核验") : "未读取") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>本账号授权</span><strong>' + (userGranted ? "已授权" : "未授权") + "</strong></div>" +
-            "</div>" +
-            '<p class="lk-readonly-tip">高危安全策略请在 PC 管理后台配置；远程开锁仅在访客按门铃期间并完成二次身份验证后方可执行。</p>' +
-          "</div>";
-
-        // 2. WebAuthn / Face ID Passkey Credentials Management
-        var creds = Array.isArray(state.webauthnCreds) ? state.webauthnCreds : [];
-        var credRowsHtml = creds.length
-          ? '<div class="lk-cred-list">' +
-              creds.map(function (c) {
-                var cid = String(c.credential_id || c.id || "");
-                var label = String(c.label || c.name || "本机通行密钥");
-                var created = formatDateTime(c.created_at);
-                var lastUsed = c.last_used_at ? (" · 最近使用 " + formatDateTime(c.last_used_at)) : " · 尚未使用";
-                var isDel = deletingCredId === cid;
-                return (
-                  '<div class="lk-cred-row">' +
-                    '<div class="lk-cred-info">' +
-                      "<strong>" + esc(label) + "</strong>" +
-                      "<small>注册于 " + esc(created) + esc(lastUsed) + "</small>" +
-                    "</div>" +
-                    '<button type="button" class="lk-cred-del" data-lk-del-cred="' + esc(cid) + '" data-lk-del-label="' + esc(label) + '"' + (isDel ? " disabled" : "") + ">" +
-                      (isDel ? "删除中" : "删除") +
-                    "</button>" +
-                  "</div>"
-                );
-              }).join("") +
-            "</div>"
-          : '<p class="lk-readonly-tip">当前账号尚未注册通行密钥 / Face ID 凭证。</p>';
-
-        var passkeyActionHtml = canRegisterPasskey()
-          ? '<div class="lk-passkey-row">' +
-              '<input id="lkPasskeyLabelInput" type="text" maxlength="32" placeholder="设备备注名（可选，如：我的 iPhone）" aria-label="通行密钥备注名">' +
-              '<button type="button" class="lk-btn-primary" data-lk-more-act="register-passkey"' + (busyPasskeyReg ? " disabled" : "") + ">" +
-                svg("faceId", 18) + "<span>" + (busyPasskeyReg ? "正在呼起 Face ID / 通行密钥…" : "注册本机 Face ID / 通行密钥") + "</span>" +
-              "</button>" +
-            "</div>"
-          : '<p class="lk-readonly-tip">Face ID 通行密钥需在 HTTPS 域名访问时注册，局域网 HTTP 环境下可使用账号密码验证。</p>';
-
-        var passkeyBlockHtml =
-          '<div class="lk-settings-block" aria-label="通行密钥 / Face ID 快捷验证">' +
-            '<div class="lk-settings-block-head">' +
-              "<strong>通行密钥 / Face ID 快捷验证</strong>" +
-              "<small>" + creds.length + " 个已注册</small>" +
-            "</div>" +
-            credRowsHtml +
-            passkeyActionHtml +
-          "</div>";
-
-        // 3. Media Settings
-        var mediaSettingsHtml =
-          '<div class="lk-settings-block" aria-label="猫眼与抓拍设置">' +
-            '<div class="lk-settings-block-head">' +
-              "<strong>猫眼与抓拍设置</strong>" +
-              "<small>" + (canEditMedia ? "自动保存" : "只读权限") + "</small>" +
-            "</div>" +
+        return (
+          '<div class="lk-settings-block" aria-label="猫眼画面与保留设置">' +
             '<div class="lk-seg-group">' +
               '<span class="lk-seg-label">猫眼画面方向</span>' +
               '<div class="lk-seg-row" role="group" aria-label="猫眼画面方向">' +
@@ -2558,103 +2488,30 @@
                   var active = state.mediaSettings.rotation === r.val;
                   return (
                     '<button type="button" class="lk-seg-btn' + (active ? " is-active" : "") +
-                    '" data-lk-set-rot="' + r.val + '"' + disabledAttr + disabledTitle + ">" +
+                    '" data-lk-set-rot="' + r.val + '"' + disabledAttr + ">" +
                     esc(r.label) + "</button>"
                   );
                 }).join("") +
               "</div>" +
             "</div>" +
             '<div class="lk-seg-group">' +
-              '<span class="lk-seg-label">抓拍保留时长</span>' +
-              '<div class="lk-seg-row is-2" role="group" aria-label="抓拍保留时长">' +
+              '<span class="lk-seg-label">本地抓拍保留天数</span>' +
+              '<div class="lk-seg-row is-2" role="group" aria-label="抓拍保留天数">' +
                 buildRetentionOptions().map(function (rt) {
                   var active = state.mediaSettings.retention_days === rt.val;
                   return (
                     '<button type="button" class="lk-seg-btn' + (active ? " is-active" : "") +
-                    '" data-lk-set-ret="' + rt.val + '"' + disabledAttr + disabledTitle + ">" +
+                    '" data-lk-set-ret="' + rt.val + '"' + disabledAttr + ">" +
                     esc(rt.label) + "</button>"
                   );
                 }).join("") +
               "</div>" +
             "</div>" +
             (!canEditMedia
-              ? '<p class="lk-readonly-tip">当前账号为只读权限，需要「门锁管理」权限才可修改猫眼画面方向与抓拍保留时长。</p>'
-              : "") +
-          "</div>";
-
-        var modeInfo = describeControlMode(st, pol);
-        var hasWifi = dev && typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi);
-        var hasPeepBatt = dev && typeof dev.battery_peephole_pct === "number" && Number.isFinite(dev.battery_peephole_pct);
-        var metaRows = dev
-          ? '<div class="lk-kv-list">' +
-              '<div class="lk-kv-row"><span>绑定账号</span><strong>' + esc(st.masked_phone || "已绑定") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>运行模式</span><strong>' + esc(modeInfo.shortLabel) + "</strong></div>" +
-              '<div class="lk-kv-row"><span>设备型号</span><strong>' + esc(dev.model || "星月神智能门锁") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>产品标识 (PK)</span><strong>' + esc(dev.product_key || dev.pk || "—") + "</strong></div>" +
-              '<div class="lk-kv-row"><span>固件版本</span><strong>' + esc(dev.firmware_version || "未上报") + "</strong></div>" +
-              (hasWifi ? '<div class="lk-kv-row"><span>Wi-Fi 信号</span><strong>' + esc("Wi-Fi " + Math.round(dev.wifi_rssi) + " dBm") + "</strong></div>" : "") +
-              (hasPeepBatt ? '<div class="lk-kv-row"><span>猫眼电量</span><strong>' + esc(Math.round(dev.battery_peephole_pct) + "%") + "</strong></div>" : "") +
-            "</div>"
-          : "";
-
-        var actions =
-          '<div class="sh-sheet-list">' +
-            '<button type="button" class="sh-sheet-row" data-lk-more-act="device-settings">' +
-              '<span class="sh-sheet-row-main">' +
-                '<span class="sh-sheet-row-icon">' + svg("sliders", 18) + "</span>" +
-                '<span class="sh-sheet-row-copy">' +
-                  "<strong>门锁参数配置</strong>" +
-                  "<small>音量、静音时段、防撬/双重验证及猫眼侦测参数</small>" +
-                "</span>" +
-              "</span>" +
-            "</button>" +
-            '<button type="button" class="sh-sheet-row" data-lk-more-act="sync">' +
-              '<span class="sh-sheet-row-main">' +
-                '<span class="sh-sheet-row-icon">' + svg("sync", 18) + "</span>" +
-                '<span class="sh-sheet-row-copy">' +
-                  "<strong>立即同步门锁状态</strong>" +
-                  "<small>拉取最新门锁信息与历史事件（60 秒冷却保护）</small>" +
-                "</span>" +
-              "</span>" +
-            "</button>" +
-            '<button type="button" class="sh-sheet-row" data-lk-more-act="ws">' +
-              '<span class="sh-sheet-row-main">' +
-                '<span class="sh-sheet-row-icon">' + svg("signal", 18) + "</span>" +
-                '<span class="sh-sheet-row-copy">' +
-                  "<strong>实时通道诊断</strong>" +
-                  "<small>当前：" + (ws.connected ? "已连接" : "等待重连") + " · 查看心跳与重连记录</small>" +
-                "</span>" +
-              "</span>" +
-            "</button>" +
-            '<button type="button" class="sh-sheet-row" data-lk-more-act="reauth">' +
-              '<span class="sh-sheet-row-main">' +
-                '<span class="sh-sheet-row-icon">' + svg("key", 18) + "</span>" +
-                '<span class="sh-sheet-row-copy">' +
-                  "<strong>更换 / 重新绑定账号</strong>" +
-                  "<small>更新共享子账号凭据并重新建立加密会话</small>" +
-                "</span>" +
-              "</span>" +
-            "</button>" +
-            (!confirmLogout
-              ? '<button type="button" class="sh-sheet-row" data-lk-more-act="ask-logout">' +
-                  '<span class="sh-sheet-row-main">' +
-                    '<span class="sh-sheet-row-icon">' + svg("logout", 18) + "</span>" +
-                    '<span class="sh-sheet-row-copy">' +
-                      "<strong>退出门锁授权</strong>" +
-                      "<small>清除本机加密凭据并停止实时监听（保留历史记录）</small>" +
-                    "</span>" +
-                  "</span>" +
-                "</button>"
-              : '<div class="lk-confirm-box">' +
-                  "<p>确认清除本机保存的门锁加密凭据并断开实时监听？本地历史事件与成员备注将保留。</p>" +
-                  '<div class="lk-confirm-actions">' +
-                    '<button type="button" class="lk-btn-secondary" data-lk-more-act="cancel-logout">取消</button>' +
-                    '<button type="button" class="lk-btn-danger" data-lk-more-act="confirm-logout"' + (busyLogout ? " disabled" : "") + ">" + (busyLogout ? "退出中…" : "确认退出") + "</button>" +
-                  "</div>" +
-                "</div>") +
-          "</div>";
-
-        return policySummaryHtml + passkeyBlockHtml + mediaSettingsHtml + actions + metaRows;
+              ? '<p class="lk-readonly-tip">当前账号需门锁管理权限方可调整猫眼设置。</p>'
+              : '<p class="lk-readonly-tip">修改后自动保存；选择「关闭本地保存」后仅在查看抓拍时按需拉取。</p>') +
+          "</div>"
+        );
       }
 
       async function updateMediaSettings(patch, sh) {
@@ -2674,7 +2531,7 @@
           state.mediaSettings.rotation = nextRot;
           state.mediaSettings.retention_days = nextRet;
           applyMediaSettingsFromObj(res);
-          showToast("猫眼与抓拍设置已更新");
+          showToast("猫眼与抓拍设置已保存");
           render();
           refreshSnapshotsSheetBody();
         } catch (err) {
@@ -2686,9 +2543,9 @@
       }
 
       var sh = openSheet({
-        id: "lock-more-settings",
-        title: "门锁设置与设备信息",
-        subtitle: dev ? (dev.name || "入户门智能门锁") : "智能门锁",
+        id: "lock-media-settings",
+        title: "猫眼画面与保留天数",
+        subtitle: "旋转方向及本地抓拍缓存周期",
         content: renderBody(),
         onMount: function (sheetEl) {
           sheetEl.addEventListener("click", async function (ev) {
@@ -2700,64 +2557,85 @@
             var retBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-set-ret]") : null;
             if (retBtn && !retBtn.disabled) {
               await updateMediaSettings({ retention_days: Number(retBtn.dataset.lkSetRet) }, sh);
-              return;
             }
-            var delCredBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-del-cred]") : null;
-            if (delCredBtn && !delCredBtn.disabled) {
-              var credId = delCredBtn.dataset.lkDelCred || "";
-              var credLabel = delCredBtn.dataset.lkDelLabel || "该通行密钥";
-              if (!credId) return;
-              openConfirmModal({
-                title: "删除通行密钥？",
-                message: "确认删除「" + credLabel + "」？删除后将无法使用该设备的 Face ID / 通行密钥快捷验证远程开锁。",
-                confirmText: "确认删除",
-                onConfirm: async function () {
-                  deletingCredId = credId;
-                  sh.setContent(renderBody());
-                  try {
-                    await api("/api/lock/webauthn/credentials/" + encodeURIComponent(credId), {
-                      method: "DELETE",
-                      headers: headers(true),
-                    });
-                    showToast("已删除通行密钥");
-                    await loadPolicyAndPasskeys();
-                  } catch (err) {
-                    showToast(errText(err, "删除通行密钥失败"));
-                  } finally {
-                    deletingCredId = "";
-                    sh.setContent(renderBody());
-                  }
-                },
-              });
-              return;
-            }
-            var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-more-act]") : null;
-            if (!btn) return;
-            var act = btn.dataset.lkMoreAct;
-            if (act === "register-passkey" && !busyPasskeyReg) {
-              var helper = global.LockWebAuthnHelper;
-              if (!helper || !helper.isSupported()) {
-                showToast("Face ID 通行密钥需在 HTTPS 域名环境下注册");
-                return;
-              }
-              var labelInp = sheetEl.querySelector("#lkPasskeyLabelInput");
-              var labelVal = String((labelInp && labelInp.value) || "").trim() || "本机通行密钥";
-              busyPasskeyReg = true;
-              sh.setContent(renderBody());
-              try {
-                await helper.createPasskey(labelVal, { api: api, headers: headers, surface: "h5" });
-                showToast("Face ID / 通行密钥注册成功");
-                await loadPolicyAndPasskeys();
-              } catch (err) {
-                showToast(errText(err, "通行密钥注册未完成"));
-              } finally {
-                busyPasskeyReg = false;
-                sh.setContent(renderBody());
-              }
-            } else if (act === "device-settings") {
-              sh.close("action");
-              openDeviceSettingsSheet();
-            } else if (act === "sync") {
+          });
+        },
+      });
+    }
+
+    // --- Bottom Sheet: Account & Connection Management ---
+    function openAccountSheet() {
+      var st = state.status || {};
+      var ws = st.ws || {};
+      var confirmLogout = false;
+      var busyLogout = false;
+
+      function renderBody() {
+        return (
+          '<div class="lk-kv-list">' +
+            '<div class="lk-kv-row"><span>绑定账号</span><strong>' + esc(st.masked_phone || "已绑定") + "</strong></div>" +
+            '<div class="lk-kv-row"><span>消息推送连接</span><strong>' + (ws.connected ? "已连接" : "重连中") + "</strong></div>" +
+          "</div>" +
+          '<div class="sh-sheet-list">' +
+            '<button type="button" class="sh-sheet-row" data-lk-acct-act="sync">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("sync", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>立即同步门锁状态</strong>" +
+                  "<small>拉取最新门锁信息与历史动态</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            '<button type="button" class="sh-sheet-row" data-lk-acct-act="ws">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("signal", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>连接诊断</strong>" +
+                  "<small>查看实时事件通道心跳与重连记录</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            '<button type="button" class="sh-sheet-row" data-lk-acct-act="reauth">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("key", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>更换 / 重新绑定账号</strong>" +
+                  "<small>更新优智云家共享子账号凭据</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            (!confirmLogout
+              ? '<button type="button" class="sh-sheet-row" data-lk-acct-act="ask-logout">' +
+                  '<span class="sh-sheet-row-main">' +
+                    '<span class="sh-sheet-row-icon">' + svg("logout", 18) + "</span>" +
+                    '<span class="sh-sheet-row-copy">' +
+                      "<strong>退出门锁授权</strong>" +
+                      "<small>清除本机加密凭据（保留历史记录）</small>" +
+                    "</span>" +
+                  "</span>" +
+                "</button>"
+              : '<div class="lk-confirm-box">' +
+                  "<p>确认清除本机保存的门锁加密凭据并停止监听？历史记录与成员备注将保留。</p>" +
+                  '<div class="lk-confirm-actions">' +
+                    '<button type="button" class="lk-btn-secondary" data-lk-acct-act="cancel-logout">取消</button>' +
+                    '<button type="button" class="lk-btn-danger" data-lk-acct-act="confirm-logout"' + (busyLogout ? " disabled" : "") + ">" + (busyLogout ? "退出中…" : "确认退出") + "</button>" +
+                  "</div>" +
+                "</div>") +
+          "</div>"
+        );
+      }
+
+      var sh = openSheet({
+        id: "lock-account",
+        title: "账号连接管理",
+        subtitle: st.masked_phone || "优智云家账号",
+        content: renderBody(),
+        onMount: function (sheetEl) {
+          sheetEl.addEventListener("click", async function (ev) {
+            var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-acct-act]") : null;
+            if (!btn || btn.disabled) return;
+            var act = btn.dataset.lkAcctAct;
+            if (act === "sync") {
               sh.close("action");
               await syncNow();
             } else if (act === "ws") {
@@ -2793,6 +2671,359 @@
           });
         },
       });
+    }
+
+    // --- Bottom Sheet: Device Technical Info (Firmware, Wi-Fi Signal, Battery, PK) ---
+    function openDeviceInfoSheet() {
+      var dev = currentDevice();
+      var st = state.status || {};
+      if (!dev) return;
+      var hasBatt = typeof dev.battery_pct === "number" && Number.isFinite(dev.battery_pct);
+      var hasPeepBatt = typeof dev.battery_peephole_pct === "number" && Number.isFinite(dev.battery_peephole_pct);
+      var hasWifi = typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi);
+      var doorKey = String(dev.door_state || "unknown").toLowerCase();
+      var doorLabel = doorKey === "closed" ? "已关闭" : (doorKey === "open" ? "未关闭" : "不支持 / 未上报");
+
+      var content =
+        '<div class="lk-kv-list">' +
+          '<div class="lk-kv-row"><span>设备名称</span><strong>' + esc(dev.name || "入户门智能门锁") + "</strong></div>" +
+          '<div class="lk-kv-row"><span>设备型号</span><strong>' + esc(dev.model || "星月神智能门锁") + "</strong></div>" +
+          '<div class="lk-kv-row"><span>固件版本</span><strong>' + esc(dev.firmware_version || "未上报") + "</strong></div>" +
+          '<div class="lk-kv-row"><span>Wi-Fi 信号</span><strong>' + (hasWifi ? esc(Math.round(dev.wifi_rssi) + " dBm") : "未上报") + "</strong></div>" +
+          '<div class="lk-kv-row"><span>锁体电量</span><strong>' + (hasBatt ? esc(Math.round(dev.battery_pct) + "%") : "未上报") + "</strong></div>" +
+          (hasPeepBatt ? '<div class="lk-kv-row"><span>猫眼电量</span><strong>' + esc(Math.round(dev.battery_peephole_pct) + "%") + "</strong></div>" : "") +
+          '<div class="lk-kv-row"><span>门磁状态</span><strong>' + esc(doorLabel) + "</strong></div>" +
+          '<div class="lk-kv-row"><span>上次同步</span><strong>' + esc(formatDateTime(st.last_sync_at || dev.updated_at)) + "</strong></div>" +
+          '<div class="lk-kv-row"><span>产品标识 (PK)</span><strong>' + esc(dev.product_key || dev.pk || "—") + "</strong></div>" +
+        "</div>";
+
+      openSheet({
+        id: "lock-device-info",
+        title: "设备信息",
+        subtitle: dev.name || "入户门智能门锁",
+        content: content,
+      });
+    }
+
+    // --- Bottom Sheet: Secondary Face ID / Passkey Management (only when needed) ---
+    function openPasskeysSheet() {
+      var busyPasskeyReg = false;
+      var deletingCredId = "";
+
+      function canRegisterPasskey() {
+        if (global.LockWebAuthnHelper && typeof global.LockWebAuthnHelper.isSupported === "function") {
+          return global.LockWebAuthnHelper.isSupported();
+        }
+        return Boolean(typeof global !== "undefined" && global.PublicKeyCredential && global.isSecureContext);
+      }
+
+      function renderBody() {
+        var creds = Array.isArray(state.webauthnCreds) ? state.webauthnCreds : [];
+        var credRowsHtml = creds.length
+          ? '<div class="lk-cred-list">' +
+              creds.map(function (c) {
+                var cid = String(c.credential_id || c.id || "");
+                var label = String(c.label || c.name || "本机通行密钥");
+                var created = formatDateTime(c.created_at);
+                var lastUsed = c.last_used_at ? (" · 最近使用 " + formatDateTime(c.last_used_at)) : " · 尚未使用";
+                var isDel = deletingCredId === cid;
+                return (
+                  '<div class="lk-cred-row">' +
+                    '<div class="lk-cred-info">' +
+                      "<strong>" + esc(label) + "</strong>" +
+                      "<small>注册于 " + esc(created) + esc(lastUsed) + "</small>" +
+                    "</div>" +
+                    '<button type="button" class="lk-cred-del" data-lk-del-cred="' + esc(cid) + '" data-lk-del-label="' + esc(label) + '"' + (isDel ? " disabled" : "") + ">" +
+                      (isDel ? "删除中" : "删除") +
+                    "</button>" +
+                  "</div>"
+                );
+              }).join("") +
+            "</div>"
+          : '<div class="lk-empty">当前账号尚未注册通行密钥 / Face ID</div>';
+
+        var actionHtml = canRegisterPasskey()
+          ? '<div class="lk-passkey-row">' +
+              '<input id="lkPasskeyLabelInput" type="text" maxlength="32" placeholder="设备备注名（可选，如：我的 iPhone）" aria-label="通行密钥备注名">' +
+              '<button type="button" class="lk-btn-primary" data-lk-pk-act="register"' + (busyPasskeyReg ? " disabled" : "") + ">" +
+                svg("faceId", 18) + "<span>" + (busyPasskeyReg ? "正在呼起 Face ID / 通行密钥…" : "注册本机 Face ID / 通行密钥") + "</span>" +
+              "</button>" +
+            "</div>"
+          : '<p class="lk-sheet-hint">Face ID 通行密钥需在 HTTPS 域名访问时注册，局域网 HTTP 环境下可使用账号密码验证。</p>';
+
+        return (
+          '<div class="lk-sheet-form">' +
+            '<p class="lk-sheet-hint">当关闭「原厂 6 位安全密码」时，可使用已注册的 Face ID / 通行密钥一步确认远程开锁。</p>' +
+            credRowsHtml +
+            actionHtml +
+          "</div>"
+        );
+      }
+
+      var sh = openSheet({
+        id: "lock-passkeys",
+        title: "通行密钥 / Face ID",
+        subtitle: "无原厂密码时的快捷身份确认",
+        content: renderBody(),
+        onMount: function (sheetEl) {
+          sheetEl.addEventListener("click", async function (ev) {
+            var delBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-del-cred]") : null;
+            if (delBtn && !delBtn.disabled) {
+              var credId = delBtn.dataset.lkDelCred || "";
+              var credLabel = delBtn.dataset.lkDelLabel || "该通行密钥";
+              if (!credId) return;
+              openConfirmModal({
+                title: "删除通行密钥？",
+                message: "确认删除「" + credLabel + "」？",
+                confirmText: "确认删除",
+                onConfirm: async function () {
+                  deletingCredId = credId;
+                  sh.setContent(renderBody());
+                  try {
+                    await api("/api/lock/webauthn/credentials/" + encodeURIComponent(credId), {
+                      method: "DELETE",
+                      headers: headers(true),
+                    });
+                    showToast("已删除通行密钥");
+                    await loadPolicyAndPasskeys();
+                  } catch (err) {
+                    showToast(errText(err, "删除通行密钥失败"));
+                  } finally {
+                    deletingCredId = "";
+                    sh.setContent(renderBody());
+                  }
+                },
+              });
+              return;
+            }
+            var regBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest('[data-lk-pk-act="register"]') : null;
+            if (regBtn && !regBtn.disabled && !busyPasskeyReg) {
+              var helper = global.LockWebAuthnHelper;
+              if (!helper || !helper.isSupported()) {
+                showToast("Face ID 通行密钥需在 HTTPS 域名环境下注册");
+                return;
+              }
+              var labelInp = sheetEl.querySelector("#lkPasskeyLabelInput");
+              var labelVal = String((labelInp && labelInp.value) || "").trim() || "本机通行密钥";
+              busyPasskeyReg = true;
+              sh.setContent(renderBody());
+              try {
+                await helper.createPasskey(labelVal, { api: api, headers: headers, surface: "h5" });
+                showToast("Face ID / 通行密钥注册成功");
+                await loadPolicyAndPasskeys();
+              } catch (err) {
+                showToast(errText(err, "通行密钥注册未完成"));
+              } finally {
+                busyPasskeyReg = false;
+                sh.setContent(renderBody());
+              }
+            }
+          });
+        },
+      });
+    }
+
+    // --- Bottom Sheet: Simplified Home-First Lock Settings ---
+    function openMoreSheet() {
+      var dev = currentDevice();
+      var st = state.status || {};
+      var ws = st.ws || {};
+      var busyPolicyKey = "";
+
+      function retentionSummaryText() {
+        var d = state.mediaSettings.retention_days;
+        return d === 0 ? "关闭本地保存" : ("保留 " + d + " 天");
+      }
+
+      function rotationSummaryText() {
+        var r = state.mediaSettings.rotation;
+        return r === 0 ? "0° 正常" : (r + "°");
+      }
+
+      function deviceInfoSummary() {
+        var bits = [];
+        if (dev && dev.firmware_version) bits.push("固件 " + dev.firmware_version);
+        if (dev && typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi)) {
+          bits.push("Wi-Fi " + Math.round(dev.wifi_rssi) + " dBm");
+        }
+        return bits.length ? bits.join(" · ") : "查看型号、固件与信号信息";
+      }
+
+      function renderBody() {
+        var pol = state.policy || {
+          masterEnabled: false,
+          requireVendorPin: true,
+        };
+        var canEdit = Boolean(state.canManage);
+        var remoteOn = Boolean(pol.masterEnabled);
+        var pinOn = pol.requireVendorPin !== false;
+        var showPasskeyRow = !pinOn || (Array.isArray(state.webauthnCreds) && state.webauthnCreds.length > 0);
+
+        var remoteBlockHtml =
+          '<div class="lk-settings-block" aria-label="远程开锁开关">' +
+            '<div class="lk-setting-row">' +
+              '<div class="lk-setting-copy">' +
+                "<strong>门铃呼叫时允许远程开锁</strong>" +
+                "<small>访客按门铃时，可在手机呼叫弹窗中一键授权开锁</small>" +
+              "</div>" +
+              '<div class="lk-setting-ctrl">' +
+                '<button type="button" class="lk-toggle-btn' + (remoteOn ? " is-on" : "") + '" ' +
+                  'data-lk-pol-toggle="remote_unlock_enabled" data-lk-pol-next="' + (remoteOn ? "0" : "1") + '"' +
+                  (!canEdit || busyPolicyKey === "remote_unlock_enabled" ? " disabled" : "") + ">" +
+                  (busyPolicyKey === "remote_unlock_enabled" ? "保存中" : (remoteOn ? "已开启" : "已关闭")) +
+                "</button>" +
+              "</div>" +
+            "</div>" +
+            '<div class="lk-policy-divider"></div>' +
+            '<div class="lk-setting-row">' +
+              '<div class="lk-setting-copy">' +
+                "<strong>使用原厂 6 位安全密码确认</strong>" +
+                "<small>开锁前仅输入原厂 6 位门锁安全密码，无需重复验证</small>" +
+              "</div>" +
+              '<div class="lk-setting-ctrl">' +
+                '<button type="button" class="lk-toggle-btn' + (pinOn ? " is-on" : "") + '" ' +
+                  'data-lk-pol-toggle="require_vendor_pin" data-lk-pol-next="' + (pinOn ? "0" : "1") + '"' +
+                  (!canEdit || busyPolicyKey === "require_vendor_pin" ? " disabled" : "") + ">" +
+                  (busyPolicyKey === "require_vendor_pin" ? "保存中" : (pinOn ? "已开启" : "已关闭")) +
+                "</button>" +
+              "</div>" +
+            "</div>" +
+            (!canEdit ? '<p class="lk-readonly-tip">当前账号仅支持查看，需门锁管理权限方可开启或调整远程开锁。</p>' : "") +
+          "</div>";
+
+        var navRowsHtml =
+          '<div class="sh-sheet-list">' +
+            '<button type="button" class="sh-sheet-row" data-lk-more-act="device-settings">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("sliders", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>门锁硬件参数</strong>" +
+                  "<small>音量、静音时段、防撬告警及猫眼侦测</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            '<button type="button" class="sh-sheet-row" data-lk-more-act="temp-passwords">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("keypad", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>临时密码管理</strong>" +
+                  "<small>一次性、限时与周期访客密码</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            '<button type="button" class="sh-sheet-row" data-lk-more-act="media-settings">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("camera", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>猫眼画面方向 & 保留天数</strong>" +
+                  "<small>" + esc(rotationSummaryText() + " · " + retentionSummaryText()) + "</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            '<button type="button" class="sh-sheet-row" data-lk-more-act="account">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("key", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>账号连接管理</strong>" +
+                  "<small>" + esc((st.masked_phone || "已绑定") + " · " + (ws.connected ? "连接正常" : "重连中")) + "</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            '<button type="button" class="sh-sheet-row" data-lk-more-act="device-info">' +
+              '<span class="sh-sheet-row-main">' +
+                '<span class="sh-sheet-row-icon">' + svg("info", 18) + "</span>" +
+                '<span class="sh-sheet-row-copy">' +
+                  "<strong>设备信息</strong>" +
+                  "<small>" + esc(deviceInfoSummary()) + "</small>" +
+                "</span>" +
+              "</span>" +
+            "</button>" +
+            (showPasskeyRow
+              ? '<button type="button" class="sh-sheet-row" data-lk-more-act="passkeys">' +
+                  '<span class="sh-sheet-row-main">' +
+                    '<span class="sh-sheet-row-icon">' + svg("faceId", 18) + "</span>" +
+                    '<span class="sh-sheet-row-copy">' +
+                      "<strong>通行密钥 / Face ID 验证</strong>" +
+                      "<small>已注册 " + (Array.isArray(state.webauthnCreds) ? state.webauthnCreds.length : 0) + " 个设备</small>" +
+                    "</span>" +
+                  "</span>" +
+                "</button>"
+              : "") +
+          "</div>";
+
+        return remoteBlockHtml + navRowsHtml;
+      }
+
+      async function updatePolicyField(field, nextBool, sh) {
+        if (!state.canManage || busyPolicyKey) return;
+        busyPolicyKey = field;
+        sh.setContent(renderBody());
+        var bodyObj = {};
+        bodyObj[field] = nextBool;
+        try {
+          var res = await api("/api/lock/policy", {
+            method: "PUT",
+            headers: headers(true),
+            body: JSON.stringify(bodyObj),
+          });
+          if (res && typeof res === "object") {
+            state.policy = normalizePolicySummary(res);
+          } else {
+            await loadPolicyAndPasskeys();
+          }
+          showToast(
+            field === "remote_unlock_enabled"
+              ? (nextBool ? "已开启门铃远程开锁" : "已关闭门铃远程开锁")
+              : (nextBool ? "已开启原厂 6 位安全密码确认" : "已关闭原厂 6 位安全密码确认")
+          );
+          render();
+        } catch (err) {
+          showToast(errText(err, "更新远程开锁设置失败"));
+        } finally {
+          busyPolicyKey = "";
+          sh.setContent(renderBody());
+        }
+      }
+
+      var sh = openSheet({
+        id: "lock-more-settings",
+        title: "门锁设置",
+        subtitle: dev ? (dev.name || "入户门智能门锁") : "智能门锁",
+        content: renderBody(),
+        onMount: function (sheetEl) {
+          sheetEl.addEventListener("click", async function (ev) {
+            var polBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-pol-toggle]") : null;
+            if (polBtn && !polBtn.disabled) {
+              var field = polBtn.dataset.lkPolToggle;
+              var nextVal = polBtn.dataset.lkPolNext === "1";
+              await updatePolicyField(field, nextVal, sh);
+              return;
+            }
+            var btn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-more-act]") : null;
+            if (!btn) return;
+            var act = btn.dataset.lkMoreAct;
+            if (act === "device-settings") {
+              sh.close("action");
+              openDeviceSettingsSheet();
+            } else if (act === "temp-passwords") {
+              sh.close("action");
+              openTempPasswordsSheet();
+            } else if (act === "media-settings") {
+              sh.close("action");
+              openMediaSettingsSheet();
+            } else if (act === "account") {
+              sh.close("action");
+              openAccountSheet();
+            } else if (act === "device-info") {
+              sh.close("action");
+              openDeviceInfoSheet();
+            } else if (act === "passkeys") {
+              sh.close("action");
+              openPasskeysSheet();
+            }
+          });
+        },
+      });
 
       if (sh) {
         loadPolicyAndPasskeys().then(function () {
@@ -2803,7 +3034,6 @@
 
     // --- Main View Render ---
     function renderOnboarding() {
-      var modeInfo = describeControlMode(state.status, state.policy);
       return (
         '<div class="lk-root">' +
           '<section class="lk-card lk-onboard-card" aria-label="绑定智能门锁">' +
@@ -2811,9 +3041,8 @@
             '<h3 class="lk-onboard-title">接入入户门智能门锁</h3>' +
             '<p class="lk-onboard-desc">实时查看开关锁动态、家庭成员归家记录、访客抓拍与门铃呼叫提醒。</p>' +
             '<div class="lk-onboard-points">' +
-              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>推荐使用独立共享子账号：</strong>在原厂「优智云家」App 共享家庭成员账号登录，互不挤占主手机会话。</span></div>' +
-              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>安全可控接入：</strong>' + esc(modeInfo.summary) + "。</span></div>" +
-              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>本机 0600 加密保管：</strong>账号凭据仅以 Fernet 加密存储于本机受限文件，随时可一键撤销。</span></div>' +
+              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>推荐使用共享子账号：</strong>在「优智云家」App 分享家庭成员账号登录，不影响主手机使用。</span></div>' +
+              '<div class="lk-onboard-point"><span class="lk-onboard-bullet"></span><span><strong>本地加密保管：</strong>账号凭据加密保存在本机受限目录，随时可一键解绑。</span></div>' +
             "</div>" +
             '<button type="button" class="lk-btn-primary" data-lk-act="open-auth">绑定优智云家账号</button>' +
           "</section>" +
@@ -2832,9 +3061,9 @@
             '<section class="lk-card lk-onboard-card">' +
               '<div class="lk-onboard-emblem">' + svg("lock", 28) + "</div>" +
               '<h3 class="lk-onboard-title">暂未同步到门锁设备</h3>' +
-              '<p class="lk-onboard-desc">当前账号（' + esc(st.masked_phone || "已绑定") + "）尚未发现门锁，请确认共享子账号已具备门锁查看权限后尝试同步。</p>" +
+              '<p class="lk-onboard-desc">当前账号（' + esc(st.masked_phone || "已绑定") + "）尚未发现门锁，请确认共享子账号权限后同步。</p>" +
               '<button type="button" class="lk-btn-primary" data-lk-act="sync"' + (state.syncing ? " disabled" : "") + ">" + (state.syncing ? "同步中…" : "立即同步门锁") + "</button>" +
-              '<button type="button" class="lk-btn-secondary" data-lk-act="open-more">更多设置</button>' +
+              '<button type="button" class="lk-btn-secondary" data-lk-act="open-more">门锁设置</button>' +
             "</section>" +
           "</div>"
         );
@@ -2842,42 +3071,43 @@
 
       var connKey = String(dev.connection_state || "unknown").toLowerCase();
       var connMeta = CONNECTION_META[connKey] || CONNECTION_META.unknown;
-      var wsConnected = Boolean(dev.ws_connected || (st.ws && st.ws.connected));
+
+      var latestUnlock = findLatestUnlockEvent(state.events);
+      var lastUnlockSummary = "暂无记录";
+      if (latestUnlock) {
+        var uTime = formatDateTime(latestUnlock.event_created_at || latestUnlock.platform_received_at);
+        var uActor = sanitizeDisplayName(latestUnlock.user_display_name, latestUnlock.auth_method, latestUnlock.user_slot_id);
+        var uMethod = formatMethod(latestUnlock.auth_method);
+        var uWho = uActor || (uMethod && uMethod !== "未知方式" && uMethod !== "默认" ? uMethod : "");
+        lastUnlockSummary = uWho ? (uTime + " · " + uWho) : uTime;
+      }
 
       var lockStateKey = String(dev.lock_state || "unknown").toLowerCase();
       var lockTitle = "状态未知";
-      var lockSub = "等待门锁上报最新状态";
+      var lockSub = "等待门锁更新状态";
       var heroEmblemCls = "lk-hero-emblem";
       var heroIcon = "lock";
 
       if (lockStateKey === "locked") {
         lockTitle = "已上锁";
-        lockSub = "门锁当前处于安全上锁状态";
+        lockSub = "入户门当前已安全上锁";
         heroEmblemCls += " is-secure";
         heroIcon = "lock";
       } else if (lockStateKey === "deadbolted") {
         lockTitle = "已反锁";
-        lockSub = "门锁已开启反锁保护";
+        lockSub = "已开启反锁保护";
         heroEmblemCls += " is-secure";
         heroIcon = "lock";
       } else if (lockStateKey === "unlocked") {
-        var inferred = String(dev.lock_state_source || "") === "event_inferred";
-        lockTitle = inferred ? "最近开锁（事件推断）" : "最近开锁";
-        lockSub = dev.last_event_at ? ("最近开锁时间：" + formatDateTime(dev.last_event_at)) : "已收到近期开锁事件";
+        lockTitle = "最近开锁";
+        lockSub = lastUnlockSummary !== "暂无记录" ? ("最近开锁：" + lastUnlockSummary) : "近期有开锁记录";
         heroEmblemCls += " is-active";
         heroIcon = "lockOpen";
       }
       if (connKey === "offline") {
         heroEmblemCls = "lk-hero-emblem is-offline";
+        lockSub = "门锁当前已离线，请检查电池或网络";
       }
-
-      // Honest door sensor state
-      var doorKey = String(dev.door_state || "unknown").toLowerCase();
-      var caps = dev.capabilities || {};
-      var doorLabel = "不支持";
-      if (doorKey === "closed") doorLabel = "已关闭";
-      else if (doorKey === "open") doorLabel = "未关闭";
-      else if (caps.support_door_sensor === true || caps.door_sensor === true) doorLabel = "未知";
 
       // Honest battery telemetry (lock body + optional peephole battery, never fabricated)
       var hasBatt = typeof dev.battery_pct === "number" && Number.isFinite(dev.battery_pct);
@@ -2890,26 +3120,13 @@
       if (battVal !== null && peepBattVal !== null) {
         battLabel = "锁体 " + battVal + "% · 猫眼 " + peepBattVal + "%";
       } else if (battVal !== null) {
-        battLabel = battVal + "%";
+        battLabel = "电量 " + battVal + "%";
       } else if (peepBattVal !== null) {
         battLabel = "猫眼 " + peepBattVal + "%";
       } else if (dev.low_battery === true) {
         battLabel = "电量偏低";
       }
       var battCellCls = "lk-meta-cell" + (critBatt ? " is-danger" : (lowBatt ? " is-warn" : ""));
-
-      // Real Wi-Fi RSSI & Firmware Version pills (only shown when non-null/non-empty)
-      var hasWifiRssi = typeof dev.wifi_rssi === "number" && Number.isFinite(dev.wifi_rssi);
-      var wifiRssiPill = hasWifiRssi
-        ? '<span class="lk-pill">Wi-Fi ' + esc(Math.round(dev.wifi_rssi)) + " dBm</span>"
-        : "";
-      var fwStr = String(dev.firmware_version || "").trim();
-      var fwPill = fwStr
-        ? '<span class="lk-pill">固件 ' + esc(fwStr) + "</span>"
-        : "";
-
-      var syncStamp = formatShortClock(st.last_sync_at || dev.updated_at);
-      var modeInfo = describeControlMode(st, state.policy);
 
       // Multi-lock switcher (only when >1 device)
       var switcherHtml = devices.length > 1
@@ -2925,7 +3142,7 @@
           "</div>"
         : "";
 
-      // Active Doorbell Banner (top of #lockView when active_call is ringing)
+      // Active Doorbell Banner (ONLY shown when a visitor is actively ringing!)
       var activeCallBannerHtml = "";
       if (isActiveCallUsable(state.activeCall)) {
         var ac = state.activeCall;
@@ -2936,15 +3153,15 @@
               '<span class="lk-active-call-ico">' + svg("bell", 18) + "</span>" +
               '<span class="lk-active-call-copy">' +
                 "<strong>门口有访客正在按门铃</strong>" +
-                "<small>" + esc(acName) + " · 点击查看访客呼叫与抓拍</small>" +
+                "<small>" + esc(acName) + " · 点击查看访客与授权开锁</small>" +
               "</span>" +
             "</span>" +
-            '<span class="lk-active-call-cta">点击查看</span>' +
+            '<span class="lk-active-call-cta">立即查看</span>' +
           "</button>";
       }
 
-      // Section 2: Peephole & Visitor Snapshots Gallery (LOCK-P4 real media, strictly honest)
-      var previewMedia = state.media.slice(0, 6);
+      // Section 2: Latest Visitor Snapshots & Peephole (2-col grid, no idle disabled unlock boxes!)
+      var previewMedia = state.media.slice(0, 4);
       var latestMediaEv = findLatestPeepholeEvent(state.events);
       var mediaGalleryHtml = "";
       if (previewMedia.length > 0) {
@@ -2955,12 +3172,12 @@
             }).join("") +
           "</div>";
       } else {
-        var peepholeHeadline = "暂无访客抓拍图片";
-        var peepholeStamp = "门锁产生门铃、徘徊或猫眼查看抓拍后将自动缓存至此";
+        var peepholeHeadline = "暂无访客抓拍";
+        var peepholeStamp = "访客按门铃、门口徘徊或主动抓拍后会显示在这里";
         if (latestMediaEv) {
           var evDesc = describeEvent(latestMediaEv);
           peepholeHeadline = evDesc.title;
-          peepholeStamp = "最近事件：" + formatDateTime(latestMediaEv.event_created_at || latestMediaEv.platform_received_at);
+          peepholeStamp = "最近动态：" + formatDateTime(latestMediaEv.event_created_at || latestMediaEv.platform_received_at);
         }
         mediaGalleryHtml =
           '<div class="lk-peephole-frame">' +
@@ -2970,23 +3187,6 @@
           "</div>";
       }
 
-      // Section 3: Doorbell & authorization status card
-      var bellInfo = isRecentDoorbell(dev, state.events, st.alerts);
-      var hasActiveCall = isActiveCallUsable(state.activeCall);
-
-      // Section 4: 8-Entry Quick Grid
-      var quickItems = [
-        { id: "unlock-records", icon: "records", label: "开锁记录" },
-        { id: "doorbell-records", icon: "bell", label: "门铃记录" },
-        { id: "snapshots", icon: "camera", label: "访客抓拍" },
-        { id: "members", icon: "users", label: "家庭成员" },
-        { id: "temp-passwords", icon: "keypad", label: "临时密码" },
-        { id: "device-settings", icon: "sliders", label: "门锁参数" },
-        { id: "automations", icon: "scenes", label: "智能联动" },
-        { id: "alerts", icon: "alert", label: "告警设置" },
-      ];
-
-      // Active Peephole Snapshot availability & feedback banner
       var canTriggerSnap = state.canManage && supportsPeepholeSnapshot(dev);
       var snapFeedbackHtml = "";
       if (state.snapshotFeedback) {
@@ -3001,7 +3201,15 @@
           "</div>";
       }
 
-      // Section 5: Recent 12 events
+      // Section 3: 4 Clean High-Frequency Entries
+      var quickItems = [
+        { id: "unlock-records", icon: "records", label: "开锁记录" },
+        { id: "snapshots", icon: "camera", label: "访客相册" },
+        { id: "members", icon: "users", label: "家庭成员" },
+        { id: "settings", icon: "sliders", label: "门锁设置" },
+      ];
+
+      // Section 4: Recent 12 events with inline clickable snapshot thumbnails
       var recent12 = state.events.slice(0, 12);
 
       return (
@@ -3009,16 +3217,11 @@
           activeCallBannerHtml +
           switcherHtml +
 
-          /* Section 1: Lock Status Hero (No duplicate big device title; AppBar already displays it) */
-          '<section class="lk-card lk-hero-card" aria-label="门锁状态">' +
+          /* Section 1: Lock Status & Battery (Home-First, zero technical pills) */
+          '<section class="lk-card lk-hero-card" aria-label="门锁状态与电量">' +
             '<div class="lk-card-head">' +
-              '<div class="lk-head-pills">' +
-                '<span class="lk-pill ' + connMeta.cls + '"><i class="lk-pill-dot" aria-hidden="true"></i>' + esc(connMeta.label) + "</span>" +
-                '<span class="lk-pill ' + (wsConnected ? "is-brand" : "") + '">' + (wsConnected ? "实时监听中" : "通道重连中") + "</span>" +
-                wifiRssiPill +
-                fwPill +
-              "</div>" +
-              '<button type="button" class="lk-more-btn" data-lk-act="open-more" aria-label="更多设置">' +
+              '<span class="lk-pill ' + connMeta.cls + '"><i class="lk-pill-dot" aria-hidden="true"></i>' + esc(connMeta.label) + "</span>" +
+              '<button type="button" class="lk-more-btn" data-lk-act="open-more" aria-label="门锁设置">' +
                 svg("more", 16) + "<span>设置</span>" +
               "</button>" +
             "</div>" +
@@ -3031,80 +3234,41 @@
               "</div>" +
             "</div>" +
 
-            '<div class="lk-meta-grid">' +
-              '<div class="lk-meta-cell">' +
-                '<span class="lk-meta-label">门磁状态</span>' +
-                '<strong class="lk-meta-val">' + esc(doorLabel) + "</strong>" +
-              "</div>" +
+            '<div class="lk-meta-grid is-2">' +
               '<div class="' + battCellCls + '">' +
                 '<span class="lk-meta-label">门锁电量</span>' +
                 '<strong class="lk-meta-val">' + esc(battLabel) + "</strong>" +
               "</div>" +
               '<div class="lk-meta-cell">' +
-                '<span class="lk-meta-label">上次同步</span>' +
-                '<strong class="lk-meta-val">' + esc(syncStamp) + "</strong>" +
+                '<span class="lk-meta-label">最近开锁</span>' +
+                '<strong class="lk-meta-val">' + esc(lastUnlockSummary) + "</strong>" +
               "</div>" +
             "</div>" +
           "</section>" +
 
-          /* Section 2: Visual Peephole & Visitor Snapshots Gallery (LOCK-P4 + LOCK-V2-P6) */
-          '<section class="lk-card lk-peephole-card" aria-label="访客抓拍与猫眼">' +
+          /* Section 2: Latest Visitor Snapshots & Peephole */
+          '<section class="lk-card lk-peephole-card" aria-label="最新访客抓拍与猫眼">' +
             '<div class="lk-card-head">' +
-              '<h3 class="lk-card-title">访客抓拍与猫眼</h3>' +
+              '<h3 class="lk-card-title">最新访客抓拍与猫眼</h3>' +
               '<div class="lk-card-head-actions">' +
                 (canTriggerSnap
                   ? '<button type="button" class="lk-snap-trigger-btn" data-lk-act="trigger-snapshot"' + (state.snapshotBusy ? " disabled" : "") + ">" +
                       svg("shutter", 14) + "<span>" + (state.snapshotBusy ? "抓拍中…" : "主动抓拍") + "</span>" +
                     "</button>"
                   : "") +
-                (state.media.length > 0
-                  ? '<button type="button" class="lk-text-btn" data-lk-quick="snapshots">全部 (' + state.media.length + ")</button>"
-                  : (!canTriggerSnap ? '<span class="lk-pill">事件抓拍</span>' : "")) +
+                '<button type="button" class="lk-text-btn" data-lk-quick="snapshots">全部相册</button>' +
               "</div>" +
             "</div>" +
             snapFeedbackHtml +
             mediaGalleryHtml +
             '<div class="lk-native-tip">' +
               svg("phone", 15) +
-              "<span>仅展示事件抓拍与猫眼关键帧（标注真实拍摄时间）；在优智云家 App 中查看实时视频/语音对讲。</span>" +
+              "<span>如需实时视频或双向语音对讲，请前往「优智云家」App。</span>" +
             "</div>" +
           "</section>" +
 
-          /* Section 3: Doorbell & Remote Unlock Authorization Status Card */
-          '<section class="lk-card lk-call-card" aria-label="门铃与授权状态">' +
-            '<div class="lk-card-head">' +
-              '<h3 class="lk-card-title">门铃与远程授权</h3>' +
-              '<span class="lk-pill ' + ((hasActiveCall || bellInfo.active) ? "is-security" : "") + '">' + (hasActiveCall ? "访客呼叫中" : (bellInfo.active ? "近期有呼叫" : "待机中")) + "</span>" +
-            "</div>" +
-            '<div class="lk-call-body' + ((hasActiveCall || bellInfo.active) ? " is-ringing" : "") + '">' +
-              '<span class="lk-call-icon">' + svg("bell", 18) + "</span>" +
-              '<div class="lk-call-copy">' +
-                "<strong>" + (hasActiveCall
-                  ? "门口有访客正在按门铃，可打开呼叫卡片查看抓拍"
-                  : (bellInfo.active
-                    ? ("近期收到访客门铃呼叫" + (bellInfo.at ? "（" + esc(formatShortClock(bellInfo.at)) + "）" : ""))
-                    : "当前暂无访客呼叫 · 访客按门铃后可授权开锁")) + "</strong>" +
-                "<small>为保障入户安全，首页不提供一键开锁，远程授权仅在访客按门铃且通过二次校验后开放。</small>" +
-              "</div>" +
-            "</div>" +
-            (hasActiveCall
-              ? '<button type="button" class="lk-btn-primary" data-lk-act="open-active-call">查看访客呼叫</button>'
-              : '<span class="lk-readonly-banner">' + esc(
-                  state.policy
-                    ? (state.policy.effectiveAllowed
-                        ? "门铃授权开锁已就绪（需二次验证）"
-                        : (state.policy.masterEnabled && state.policy.hwVerified
-                            ? "门铃授权开锁已就绪 · 当前账号未获授权"
-                            : "当前为状态监控模式（可在 PC 后台开启门铃远程开锁）"))
-                    : modeInfo.summary
-                ) + "</span>") +
-          "</section>" +
-
-          /* Section 4: 6-Entry Quick Grid */
-          '<section class="lk-card" aria-label="常用功能">' +
-            '<div class="lk-card-head">' +
-              '<h3 class="lk-card-title">常用功能</h3>' +
-            "</div>" +
+          /* Section 3: 4 Clean Quick Entries */
+          '<section class="lk-card" aria-label="常用入口">' +
             '<div class="lk-quick-grid">' +
               quickItems.map(function (it) {
                 return (
@@ -3117,14 +3281,16 @@
             "</div>" +
           "</section>" +
 
-          /* Section 5: Recent Events Timeline (Latest 12) */
-          '<section class="lk-card" aria-label="最近动态">' +
+          /* Section 4: Recent Events Timeline with Snapshot Thumbnails */
+          '<section class="lk-card" aria-label="最近事件">' +
             '<div class="lk-card-head">' +
               '<h3 class="lk-card-title">最近动态</h3>' +
               '<button type="button" class="lk-text-btn" data-lk-quick="unlock-records">全部记录</button>' +
             "</div>" +
             (recent12.length
-              ? '<div class="lk-timeline">' + recent12.map(renderEventRowHtml).join("") + "</div>"
+              ? '<div class="lk-timeline">' + recent12.map(function (ev, idx) {
+                  return renderEventRowHtml(ev, idx, state.mediaSettings.rotation);
+                }).join("") + "</div>"
               : '<div class="lk-empty">暂无门锁动态记录</div>') +
           "</section>" +
         "</div>"
@@ -3148,9 +3314,16 @@
     if (container && typeof container.addEventListener === "function") {
       container.addEventListener("click", function (ev) {
         var target = ev.target && typeof ev.target.closest === "function"
-          ? ev.target.closest("[data-lk-act],[data-lk-quick],[data-lk-select-dev],[data-lk-media-idx]")
+          ? ev.target.closest("[data-lk-act],[data-lk-quick],[data-lk-select-dev],[data-lk-media-idx],[data-lk-ev-media-idx]")
           : null;
         if (!target || !target.dataset) return;
+
+        if (target.dataset.lkEvMediaIdx !== undefined) {
+          var evIdx = Number(target.dataset.lkEvMediaIdx);
+          var targetEv = state.events[evIdx];
+          if (targetEv) openEventMediaLightbox(targetEv);
+          return;
+        }
 
         if (target.dataset.lkMediaIdx !== undefined) {
           openLightbox(Number(target.dataset.lkMediaIdx));
@@ -3205,6 +3378,7 @@
           else if (q === "doorbell-records") openDoorbellRecordsSheet();
           else if (q === "snapshots") openSnapshotsSheet();
           else if (q === "members") openMembersSheet();
+          else if (q === "settings") openMoreSheet();
           else if (q === "temp-passwords") openTempPasswordsSheet();
           else if (q === "device-settings") openDeviceSettingsSheet();
           else if (q === "automations") onNavigate("scenes");

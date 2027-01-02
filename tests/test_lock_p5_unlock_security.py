@@ -258,64 +258,126 @@ class LockP5TwentyScenarioSecurityTests(RouteCase):
             self.lock_service.store.set_unlock_grant(principal_id=pid, granted=True, granted_by="qa")
 
     # ------------------------------------------------------------------
-    # S01, S02, S03: Triple-Gate Default-OFF, Hardware Unverified, Explicit Grant (even for super!)
+    # S01, S02, S03: Home-First Single Switch, Admin Auto-Allow vs Non-Admin Explicit Grant, Single-Step Vendor PIN
     # ------------------------------------------------------------------
-    async def test_s01_s02_s03_triple_gate_policy_hardware_and_explicit_grant_for_super(self) -> None:
+    async def test_s01_s02_s03_home_first_switch_role_aware_grant_and_single_step_pin(self) -> None:
         super_id, super_p, super_hdr, _ = await self._create_named_user("super", username="super1")
+        mem_id, mem_p, mem_hdr, _ = await self._create_named_user("member", username="mem_s03", devices=["lock"])
         call = self._seed_ringing_call()
 
-        # S01: Default-OFF global kill-switch -> policy_disabled
-        allowed, code, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(super_id, call)
+        # S01: Default-OFF global kill-switch -> policy_disabled (even for super!)
+        allowed, code, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(super_id, call, principal=super_p)
         self.assertFalse(allowed)
         self.assertEqual(code, "policy_disabled")
 
-        # Enable remote_unlock_enabled ONLY -> S02: hardware_unverified
+        # S02: Single remote_unlock_enabled=True switch (hardware_verified stays False!) immediately enables family admins!
         pol_res = await self.api(
             "PUT",
             "/api/lock/policy",
-            payload={"remote_unlock_enabled": True},
+            payload={"remote_unlock_enabled": True, "cooldown_seconds": 0, "require_vendor_pin": True},
             headers=super_hdr,
             status=200,
         )
         self.assertTrue(pol_res["policy"]["remote_unlock_enabled"])
         self.assertFalse(pol_res["policy"]["hardware_verified"])
-        allowed, code, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(super_id, call)
-        self.assertFalse(allowed)
-        self.assertEqual(code, "hardware_unverified")
-
-        # Enable hardware_verified ONLY (no grant row for super!) -> S03: grant_required EVEN FOR super!
-        await self.api(
-            "PUT",
-            "/api/lock/policy",
-            payload={"hardware_verified": True},
-            headers=super_hdr,
-            status=200,
+        allowed_super, code_super, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(
+            super_id, call, principal=super_p
         )
-        allowed, code, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(super_id, call)
-        self.assertFalse(allowed)
-        self.assertEqual(code, "grant_required")
+        self.assertTrue(allowed_super)
+        self.assertEqual(code_super, "ok")
 
-        # API stepup/begin also returns 403 when super lacks explicit grant
+        # Active call API exposes unlock_nonce immediately for super without needing hardware_verified or grant row
+        active_super = await self.api("GET", "/api/lock/calls/active", headers=super_hdr, status=200)
+        self.assertTrue(active_super["remote_unlock_allowed"])
+        self.assertEqual(active_super["call"]["unlock_nonce"], call["unlock_nonce"])
+
+        # S03: Non-admin member WITHOUT explicit grant STILL blocked with grant_required (403)
+        allowed_mem, code_mem, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(
+            mem_id, call, principal=mem_p
+        )
+        self.assertFalse(allowed_mem)
+        self.assertEqual(code_mem, "grant_required")
         await self.request(
             "POST",
             f"/api/lock/calls/{call['call_id']}/stepup/begin",
             payload={"method": "password"},
-            headers=super_hdr,
+            headers=mem_hdr,
             status=403,
         )
 
-        # Grant super explicitly -> allowed
+        # Grant member explicitly -> allowed
         g_res = await self.api(
             "PUT",
-            f"/api/lock/grants/{super_id}",
-            payload={"granted": True, "note": "explicit super grant"},
+            f"/api/lock/grants/{mem_id}",
+            payload={"granted": True, "note": "family member grant"},
             headers=super_hdr,
             status=200,
         )
         self.assertTrue(g_res["grant"]["granted"])
-        allowed, code, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(super_id, call)
-        self.assertTrue(allowed)
-        self.assertEqual(code, "ok")
+        allowed_mem2, code_mem2, _ = self.lock_service.unlock_security.evaluate_unlock_eligibility(
+            mem_id, call, principal=mem_p
+        )
+        self.assertTrue(allowed_mem2)
+        self.assertEqual(code_mem2, "ok")
+
+        # Single-step Vendor PIN unlock: omit stepup_token when require_vendor_pin=True & 6-digit vendor_pin given
+        with (
+            patch.object(self.lock_service.client, "request_mfa_token", AsyncMock(return_value="SINGLE_STEP_MFA_TOK")),
+            patch.object(self.lock_service.ws_client, "send_ctrl_once", AsyncMock(return_value={"ok": True, "message_id": "m-pin1"})),
+        ):
+            pin_res = await self.api(
+                "POST",
+                f"/api/lock/calls/{call['call_id']}/unlock",
+                payload={"unlock_nonce": call["unlock_nonce"], "vendor_pin": "654321"},
+                headers=super_hdr,
+                status=200,
+            )
+            self.assertTrue(pin_res["ok"])
+            self.assertEqual(pin_res["state"], "accepted")
+            self.assertIs(pin_res["confirmed"], False)
+
+        # Single-step Vendor PIN lockout: 3 wrong vendor PIN MFA rejections -> 4th attempt returns 429 stepup_locked
+        with patch.object(
+            self.lock_service.client,
+            "request_mfa_token",
+            AsyncMock(side_effect=SmartLockAuthError("PIN错误", code="VENDOR_MFA_REJECTED")),
+        ):
+            for _ in range(3):
+                c_bad = self._seed_ringing_call()
+                await self.request(
+                    "POST",
+                    f"/api/lock/calls/{c_bad['call_id']}/unlock",
+                    payload={"unlock_nonce": c_bad["unlock_nonce"], "vendor_pin": "000000"},
+                    headers=mem_hdr,
+                    status=401,
+                )
+        c_locked = self._seed_ringing_call()
+        await self.request(
+            "POST",
+            f"/api/lock/calls/{c_locked['call_id']}/unlock",
+            payload={"unlock_nonce": c_locked["unlock_nonce"], "vendor_pin": "654321"},
+            headers=mem_hdr,
+            status=429,
+        )
+        self.lock_service.store.clear_stepup_lockout(mem_id)
+
+        # When require_vendor_pin=False, omitting stepup_token MUST still return 401 (NEVER unverified!)
+        await self.api(
+            "PUT",
+            "/api/lock/policy",
+            payload={"require_vendor_pin": False},
+            headers=super_hdr,
+            status=200,
+        )
+        c_nopin = self._seed_ringing_call()
+        await self.request(
+            "POST",
+            f"/api/lock/calls/{c_nopin['call_id']}/unlock",
+            payload={"unlock_nonce": c_nopin["unlock_nonce"]},
+            headers=super_hdr,
+            status=401,
+        )
+        await self.lock_service.stop()
 
     # ------------------------------------------------------------------
     # S04 & S05: Static X-Api-Token / Bearer -> 403; Cross-Origin / cross-site -> 403

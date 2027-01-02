@@ -388,14 +388,8 @@ def decode_lkset_features(lkset_mask: int | None) -> list[str]:
 
 def compute_control_mode(policy: dict[str, Any] | None) -> tuple[str, bool]:
     """Return ``(control_mode, read_only)`` truthfully from live remote-unlock policy."""
-    if not isinstance(policy, dict):
-        return "monitor_only", True
-    enabled = bool(policy.get("remote_unlock_enabled"))
-    verified = bool(policy.get("hardware_verified"))
-    if enabled and verified:
+    if isinstance(policy, dict) and bool(policy.get("remote_unlock_enabled")):
         return "remote_unlock_ready", False
-    if enabled or verified:
-        return "gates_pending", True
     return "monitor_only", True
 
 

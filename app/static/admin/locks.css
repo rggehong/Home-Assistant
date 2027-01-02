@@ -1,4 +1,4 @@
-/* Scoped native PC Admin styles for Smart Lock Center (/admin/locks) */
+/* Scoped native PC Admin styles for Smart Lock Center (/admin/locks) — Home-First 5-Tab Layout */
 .pc .lock-view {
   min-width: 0;
 }
@@ -174,8 +174,35 @@
 .pc .lock-view .pc-table td.lock-wrap-cell {
   white-space: normal;
   min-width: 160px;
-  max-width: 320px;
+  max-width: 340px;
   overflow-wrap: anywhere;
+}
+
+/* Clickable snapshot thumbnail inside Overview events table */
+.pc .lock-event-thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border: 1px solid var(--pc-line);
+  border-radius: 7px;
+  background: var(--pc-card);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.pc .lock-event-thumb-btn:hover {
+  border-color: var(--pc-brand);
+  background: var(--pc-card);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.14);
+}
+
+.pc .lock-event-thumb {
+  display: block;
+  width: 56px;
+  height: 36px;
+  border-radius: 5px;
+  object-fit: cover;
+  background: #141e30;
 }
 
 .pc .lock-notice {
@@ -232,7 +259,26 @@
   min-width: 120px;
 }
 
-/* Visitor media settings toolbar & snapshot gallery */
+/* Visitor media filters, settings toolbar & snapshot gallery */
+.pc .lock-media-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  background: var(--pc-bg);
+  border: 1px solid var(--pc-line);
+  border-radius: 9px;
+}
+
+.pc .lock-media-filters .pc-field {
+  min-width: 130px;
+}
+
+.pc .lock-media-view-toggle {
+  flex: none;
+}
+
 .pc .lock-media-toolbar {
   display: flex;
   align-items: flex-end;
@@ -280,7 +326,7 @@
   background: var(--pc-card);
   color: var(--pc-ink);
   overflow: hidden;
-  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .pc .lock-media-card:hover {
@@ -344,6 +390,16 @@
   color: var(--pc-ink);
 }
 
+.pc .lock-media-actor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pc-muted);
+}
+
 .pc .lock-media-meta {
   display: flex;
   align-items: center;
@@ -351,6 +407,27 @@
   gap: 8px;
   font-size: 12px;
   color: var(--pc-muted);
+}
+
+.pc .lock-media-list-thumb {
+  display: block;
+  width: 72px;
+  height: 46px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #141e30;
+  border: 1px solid var(--pc-line);
+}
+
+.pc .lock-media-list-thumb-empty {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 46px;
+  border-radius: 6px;
+  background: #141e30;
+  color: #94a3b8;
+  font-size: 11px;
 }
 
 /* Snapshot detail drawer inside ctx.panel({ drawer: true }) */
@@ -394,14 +471,17 @@
   margin-right: auto;
 }
 
-.pc .lock-auth-form {
+/* Forms, toggles & home settings cards */
+.pc .lock-auth-form,
+.pc .lock-feishu-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px;
   align-items: end;
 }
 
-.pc .lock-auth-form .pc-field input {
+.pc .lock-auth-form .pc-field input,
+.pc .lock-feishu-form .pc-field input {
   width: 100%;
 }
 
@@ -410,38 +490,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-}
-
-.pc .lock-policy-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 14px;
-}
-
-.pc .lock-policy-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 15px;
-  border: 1px solid var(--pc-line);
-  border-radius: 9px;
-  background: var(--pc-bg);
-}
-
-.pc .lock-policy-card h3 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--pc-ink);
-}
-
-.pc .lock-policy-card p {
-  font-size: 13px;
-  color: var(--pc-muted);
-  line-height: 1.6;
 }
 
 .pc .lock-alert-list {
@@ -467,19 +515,20 @@
   font-size: 12px;
 }
 
-/* LOCK-P5: Three-gate security policy, explicit grants, passkeys & audit chain */
-.pc .lock-gate-list {
+.pc .lock-gate-list,
+.pc .lock-setting-list {
   display: grid;
   gap: 10px;
 }
 
-.pc .lock-gate-row {
+.pc .lock-gate-row,
+.pc .lock-setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 13px 15px;
+  gap: 10px 14px;
+  padding: 12px 14px;
   border: 1px solid var(--pc-line);
   border-radius: 9px;
   background: var(--pc-bg);
@@ -490,28 +539,36 @@
   background: #fffaf0;
 }
 
-.pc .lock-gate-copy {
+.pc .lock-setting-row.is-unsupported {
+  opacity: 0.68;
+  background: var(--pc-card);
+}
+
+.pc .lock-gate-copy,
+.pc .lock-setting-copy {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  flex: 1 1 320px;
+  flex: 1 1 280px;
 }
 
-.pc .lock-gate-title {
+.pc .lock-gate-title,
+.pc .lock-setting-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--pc-ink);
 }
 
-.pc .lock-gate-desc {
+.pc .lock-gate-desc,
+.pc .lock-setting-sub {
   font-size: 12.5px;
   color: var(--pc-muted);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .pc .lock-gate-toggle {
@@ -537,9 +594,9 @@
 
 .pc .lock-policy-nums {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px 16px;
-  padding: 14px;
+  padding: 12px 14px;
   border: 1px solid var(--pc-line);
   border-radius: 9px;
   background: var(--pc-bg);
@@ -547,177 +604,6 @@
 
 .pc .lock-policy-nums .pc-field input[type="number"] {
   width: 100%;
-}
-
-.pc .lock-chain-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 12px 15px;
-  border-radius: 9px;
-  border: 1px solid var(--pc-line);
-  background: var(--pc-bg);
-  font-size: 13px;
-}
-
-.pc .lock-chain-banner.is-valid {
-  border-color: #9be0be;
-  background: #edfbf4;
-  color: #0b5d44;
-}
-
-.pc .lock-chain-banner.is-broken {
-  border-color: #f3b5bc;
-  background: #fff1f2;
-  color: #ae2929;
-}
-
-.pc .lock-passkey-form {
-  display: grid;
-  gap: 14px;
-}
-
-.pc .lock-passkey-form .pc-field input {
-  width: 100%;
-}
-
-/* LOCK-V2-P3: Capability chips, unlock readiness checklist & visitor media filters/list view */
-.pc .lock-feature-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.pc .lock-checklist {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 12px;
-}
-
-.pc .lock-checklist-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 13px 15px;
-  border: 1px solid var(--pc-line);
-  border-radius: 9px;
-  background: var(--pc-bg);
-}
-
-.pc .lock-checklist-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pc-ink);
-}
-
-.pc .lock-checklist-sub {
-  font-size: 12px;
-  color: var(--pc-muted);
-  line-height: 1.5;
-}
-
-.pc .lock-media-filters {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 12px 14px;
-  background: var(--pc-bg);
-  border: 1px solid var(--pc-line);
-  border-radius: 9px;
-}
-
-.pc .lock-media-filters .pc-field {
-  min-width: 130px;
-}
-
-.pc .lock-media-view-toggle {
-  flex: none;
-}
-
-.pc .lock-media-actor {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--pc-muted);
-}
-
-.pc .lock-media-list-thumb {
-  display: block;
-  width: 72px;
-  height: 46px;
-  border-radius: 6px;
-  object-fit: cover;
-  background: #141e30;
-  border: 1px solid var(--pc-line);
-}
-
-.pc .lock-media-list-thumb-empty {
-  display: grid;
-  place-items: center;
-  width: 72px;
-  height: 46px;
-  border-radius: 6px;
-  background: #141e30;
-  color: #94a3b8;
-  font-size: 11px;
-}
-
-/* LOCK-V2-P4..P8: Device settings, temp passwords, Feishu notifications & federal members */
-.pc .lock-setting-list {
-  display: grid;
-  gap: 10px;
-}
-
-.pc .lock-setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--pc-line);
-  border-radius: 9px;
-  background: var(--pc-bg);
-}
-
-.pc .lock-setting-row.is-unsupported {
-  opacity: 0.68;
-  background: var(--pc-card);
-}
-
-.pc .lock-setting-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.pc .lock-setting-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--pc-ink);
-}
-
-.pc .lock-setting-sub {
-  font-size: 12px;
-  color: var(--pc-muted);
-  line-height: 1.5;
 }
 
 .pc .lock-setting-ctrl {
@@ -732,6 +618,35 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.pc .lock-collapsible {
+  border: 1px solid var(--pc-line);
+  border-radius: 9px;
+  background: var(--pc-bg);
+  padding: 10px 14px;
+}
+
+.pc .lock-collapsible summary {
+  justify-content: flex-start;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pc-ink);
+  padding: 2px 0;
+}
+
+.pc .lock-collapsible[open] summary {
+  margin-bottom: 10px;
+}
+
+.pc .lock-passcode-form {
+  display: grid;
+  gap: 14px;
+}
+
+.pc .lock-passcode-form .pc-field input,
+.pc .lock-passcode-form .pc-field select {
+  width: 100%;
 }
 
 .pc .lock-pin-preview {
@@ -805,17 +720,6 @@
   flex: none;
 }
 
-.pc .lock-feishu-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 12px;
-  align-items: end;
-}
-
-.pc .lock-feishu-form .pc-field input {
-  width: 100%;
-}
-
 .pc .lock-member-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -850,5 +754,4 @@
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   }
 }
-
 

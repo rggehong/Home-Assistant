@@ -35,13 +35,49 @@ STEPUP_CHALLENGE_TTL_SECONDS = 45
 WEBAUTHN_REGISTER_TTL_SECONDS = 120
 STEPUP_TOKEN_TTL_SECONDS = 30
 
-POLICY_DISABLED_REASON = "管理员尚未开启远程开锁总开关，请在优智云家 App 中操作"
-HARDWARE_UNVERIFIED_REASON = "门锁远程开锁协议尚未完成实机核验，当前仅支持在优智云家 App 中开锁"
-GRANT_REQUIRED_REASON = "当前账号未获得门锁远程开锁显式授权"
+POLICY_DISABLED_REASON = "尚未开启门铃远程开锁，可在门锁设置中一键开启"
+GRANT_REQUIRED_REASON = "当前账号未获得门锁远程开锁授权"
 NO_ACTIVE_CALL_REASON = "当前无有效门铃呼叫会话，仅允许访客按门铃时远程开锁"
 CALL_EXPIRED_REASON = "门铃呼叫窗口已超时，请等待访客重新按门铃"
 HANDLED_BY_OTHER_REASON = "该门铃呼叫已由其他家庭成员处理"
 COOLDOWN_ACTIVE_REASON = "远程开锁冷却中，请稍后再试"
+
+
+def is_family_admin_principal(
+    principal: dict[str, Any] | None,
+    principal_id: str | None = None,
+) -> bool:
+    """Return True for household admins (legacy / super / lock.manage), auto-allowed for remote unlock."""
+    clean_pid = str(
+        principal_id
+        or (principal.get("id") if isinstance(principal, dict) else "")
+        or ""
+    ).strip()
+    if clean_pid == "legacy":
+        return True
+    if isinstance(principal, dict):
+        if str(principal.get("id") or "").strip() == "legacy":
+            return True
+        if str(principal.get("role") or "").strip() == "super":
+            return True
+        perms = principal.get("permissions") or ()
+        if "lock.manage" in perms:
+            return True
+        return False
+    if clean_pid:
+        try:
+            from app import admin_db, admin_identity
+
+            if admin_db.database().is_file():
+                loaded = admin_identity.load_principal(clean_pid)
+                if isinstance(loaded, dict):
+                    return (
+                        str(loaded.get("role") or "").strip() == "super"
+                        or "lock.manage" in (loaded.get("permissions") or ())
+                    )
+        except Exception as exc:
+            logger.debug("family admin lookup skipped: %s", type(exc).__name__)
+    return False
 
 
 def extract_principal_identity(principal: dict[str, Any] | None) -> tuple[str, str, str]:
@@ -155,7 +191,7 @@ def _extract_assertion_fields(credential: dict[str, Any]) -> tuple[str, str, str
 
 
 class UnlockSecurityManager:
-    """Enforces LOCK-P5 triple-gate policy, step-up authentication, WebAuthn Passkeys, and audit trail."""
+    """Enforces home-first remote unlock policy, role-aware permissions, step-up auth, WebAuthn & audit trail."""
 
     def __init__(self, store: SmartLockStore) -> None:
         self.store = store
@@ -165,12 +201,16 @@ class UnlockSecurityManager:
         principal_id: str | None,
         call: dict[str, Any] | None,
         *,
+        principal: dict[str, Any] | None = None,
         now_dt: datetime | None = None,
     ) -> tuple[bool, str, str]:
-        """Evaluate triple-gate remote unlock eligibility.
+        """Evaluate home-first remote unlock eligibility.
 
         Returns ``(allowed, failure_code, human_reason)``.
-        NEVER auto-grants any role (including ``super`` / ``legacy``) without an explicit grant row.
+        - Gate 1: Single ``remote_unlock_enabled`` switch (default OFF).
+        - Gate 2: Family admins (``legacy`` / ``super`` / ``lock.manage``) are auto-allowed;
+          non-admin household members require an explicit ``granted == 1`` row in ``lock_unlock_grants``.
+        - Gate 3: Active unexpired doorbell call session + cooldown window.
         """
         ref_dt = now_dt or utc_now()
         policy = self.store.get_unlock_policy()
@@ -179,19 +219,20 @@ class UnlockSecurityManager:
         if not policy["remote_unlock_enabled"]:
             return False, "policy_disabled", POLICY_DISABLED_REASON
 
-        # Gate 2: Hardware protocol verification (default OFF)
-        if not policy["hardware_verified"]:
-            return False, "hardware_unverified", HARDWARE_UNVERIFIED_REASON
-
-        # Gate 3: Explicit per-principal grant (EVEN FOR super!)
-        clean_pid = str(principal_id or "").strip()
+        # Gate 2: Role-aware permission (auto-allow family admins; non-admin members require explicit grant)
+        clean_pid = str(
+            principal_id
+            or (principal.get("id") if isinstance(principal, dict) else "")
+            or ""
+        ).strip()
         if not clean_pid:
             return False, "grant_required", GRANT_REQUIRED_REASON
-        grant = self.store.get_unlock_grant(clean_pid)
-        if grant is None or not grant["granted"]:
-            return False, "grant_required", GRANT_REQUIRED_REASON
+        if not is_family_admin_principal(principal, clean_pid):
+            grant = self.store.get_unlock_grant(clean_pid)
+            if grant is None or not grant["granted"]:
+                return False, "grant_required", GRANT_REQUIRED_REASON
 
-        # Gate 4: Active, unexpired doorbell call session
+        # Gate 3: Active, unexpired doorbell call session
         if call is None:
             return False, "no_active_call", NO_ACTIVE_CALL_REASON
 
@@ -207,7 +248,7 @@ class UnlockSecurityManager:
         if exp_dt is None or exp_dt <= ref_dt:
             return False, "call_expired", CALL_EXPIRED_REASON
 
-        # Gate 5: Post-attempt cooldown window
+        # Gate 4: Post-attempt cooldown window
         cooldown_sec = max(0, int(policy.get("cooldown_seconds") or 0))
         if cooldown_sec > 0:
             last_attempt_iso = self.store.get_last_unlock_attempt_at(call.get("device_id"))
@@ -446,7 +487,7 @@ class UnlockSecurityManager:
         if call is None:
             raise SmartLockNotFoundError("门铃呼叫会话不存在", code="CALL_NOT_FOUND")
 
-        allowed, code, reason = self.evaluate_unlock_eligibility(pid, call, now_dt=now_dt)
+        allowed, code, reason = self.evaluate_unlock_eligibility(pid, call, principal=principal, now_dt=now_dt)
         if not allowed:
             self.record_audit(
                 actor_id=pid,
@@ -459,7 +500,7 @@ class UnlockSecurityManager:
                 surface=surface,
                 client_ip=client_ip,
             )
-            status = 403 if code in ("policy_disabled", "hardware_unverified", "grant_required") else (
+            status = 403 if code in ("policy_disabled", "grant_required") else (
                 429 if code == "cooldown_active" else 409
             )
             raise SmartLockError(reason, code=code.upper(), status_code=status)
@@ -556,7 +597,7 @@ class UnlockSecurityManager:
         if call is None:
             raise SmartLockNotFoundError("门铃呼叫会话不存在", code="CALL_NOT_FOUND")
 
-        allowed, code, reason = self.evaluate_unlock_eligibility(pid, call, now_dt=now_dt)
+        allowed, code, reason = self.evaluate_unlock_eligibility(pid, call, principal=principal, now_dt=now_dt)
         if not allowed:
             self.record_audit(
                 actor_id=pid,
@@ -569,7 +610,7 @@ class UnlockSecurityManager:
                 surface=surface,
                 client_ip=client_ip,
             )
-            status = 403 if code in ("policy_disabled", "hardware_unverified", "grant_required") else (
+            status = 403 if code in ("policy_disabled", "grant_required") else (
                 429 if code == "cooldown_active" else 409
             )
             raise SmartLockError(reason, code=code.upper(), status_code=status)

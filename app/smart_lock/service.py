@@ -6,6 +6,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import secrets
 import time
 from collections import OrderedDict
@@ -75,8 +76,8 @@ from app.smart_lock.settings_codec import (
 from app.smart_lock.store import SmartLockStore
 from app.smart_lock.unlock_security import (
     UnlockSecurityManager,
-    _verify_smarthome_password,
     extract_principal_identity,
+    is_family_admin_principal,
 )
 from app.smart_lock.ws_client import KiwiotWebSocketClient
 
@@ -1605,6 +1606,7 @@ class SmartLockService:
         *,
         now_dt: datetime | None = None,
         principal_id: str | None = None,
+        principal: dict[str, Any] | None = None,
         eligibility: tuple[bool, str, str] | None = None,
     ) -> dict[str, Any]:
         ref_dt = now_dt or utc_now()
@@ -1615,7 +1617,12 @@ class SmartLockService:
         allowed, code, reason = (
             eligibility
             if eligibility is not None
-            else self.unlock_security.evaluate_unlock_eligibility(principal_id, row, now_dt=ref_dt)
+            else self.unlock_security.evaluate_unlock_eligibility(
+                principal_id,
+                row,
+                principal=principal,
+                now_dt=ref_dt,
+            )
         )
         stepup_methods = self.unlock_security.available_stepup_methods(principal_id)
         return {
@@ -1722,17 +1729,28 @@ class SmartLockService:
             old.cancel()
         self._confirm_tasks[call_id] = asyncio.create_task(_watch(), name=f"smart-lock-confirm-{call_id[:8]}")
 
-    def get_active_call(self, principal_id: str | None = None) -> dict[str, Any]:
+    def get_active_call(
+        self,
+        principal_id: str | None = None,
+        *,
+        principal: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         now_dt = utc_now()
         now_iso = iso_utc(now_dt)
         expired_calls = self.store.expire_stale_calls(now_iso)
         for expired in expired_calls:
             self._emit_call_resolved(expired, resolution="expired", handled_by="")
 
+        pid = principal_id or (str(principal.get("id") or "") if isinstance(principal, dict) else None) or None
         policy = self.store.get_unlock_policy()
-        stepup_methods = self.unlock_security.available_stepup_methods(principal_id)
+        stepup_methods = self.unlock_security.available_stepup_methods(pid)
         active = self.store.get_active_call(now_iso)
-        allowed, code, reason = self.unlock_security.evaluate_unlock_eligibility(principal_id, active, now_dt=now_dt)
+        allowed, code, reason = self.unlock_security.evaluate_unlock_eligibility(
+            pid,
+            active,
+            principal=principal,
+            now_dt=now_dt,
+        )
         if active is None:
             return {
                 "active": False,
@@ -1746,7 +1764,8 @@ class SmartLockService:
         formatted = self._format_call(
             active,
             now_dt=now_dt,
-            principal_id=principal_id,
+            principal_id=pid,
+            principal=principal,
             eligibility=(allowed, code, reason),
         )
         return {
@@ -1779,14 +1798,22 @@ class SmartLockService:
 
     # --- LOCK-P5: Policy, Grants, WebAuthn, Step-Up, Remote Unlock Execution & Audit ---
 
-    def get_policy(self, principal_id: str | None = None) -> dict[str, Any]:
+    def get_policy(
+        self,
+        principal_id: str | None = None,
+        *,
+        principal: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        pid = principal_id or (str(principal.get("id") or "") if isinstance(principal, dict) else None) or None
         policy = self.store.get_unlock_policy()
-        grant = self.store.get_unlock_grant(principal_id) if principal_id else None
+        grant = self.store.get_unlock_grant(pid) if pid else None
+        is_admin = is_family_admin_principal(principal, pid)
         return {
             "ok": True,
             "policy": policy,
-            "principal_granted": bool(grant and grant["granted"]),
-            "stepup_methods": self.unlock_security.available_stepup_methods(principal_id),
+            "principal_granted": bool(is_admin or (grant and grant["granted"])),
+            "is_family_admin": is_admin,
+            "stepup_methods": self.unlock_security.available_stepup_methods(pid),
         }
 
     def update_policy(
@@ -2027,7 +2054,7 @@ class SmartLockService:
         *,
         call_id: str,
         principal: dict[str, Any],
-        stepup_token: str,
+        stepup_token: str = "",
         unlock_nonce: str,
         vendor_pin: str = "",
         surface: str = "",
@@ -2040,6 +2067,8 @@ class SmartLockService:
 
         now_dt = utc_now()
         now_iso = iso_utc(now_dt)
+        self.unlock_security._assert_not_locked_out(pid, now_dt)
+
         expired_calls = self.store.expire_stale_calls(now_iso)
         for expired in expired_calls:
             self._emit_call_resolved(expired, resolution="expired", handled_by="")
@@ -2059,8 +2088,13 @@ class SmartLockService:
             raise SmartLockNotFoundError("门铃呼叫会话不存在", code="CALL_NOT_FOUND")
 
         device_id = call["device_id"]
-        # 1) Triple-gate policy + call state + cooldown
-        allowed, code, reason = self.unlock_security.evaluate_unlock_eligibility(pid, call, now_dt=now_dt)
+        # 1) Home-first policy + role-aware permission + call state + cooldown
+        allowed, code, reason = self.unlock_security.evaluate_unlock_eligibility(
+            pid,
+            call,
+            principal=principal,
+            now_dt=now_dt,
+        )
         if not allowed:
             self.unlock_security.record_audit(
                 actor_id=pid,
@@ -2073,26 +2107,41 @@ class SmartLockService:
                 surface=surface,
                 client_ip=client_ip,
             )
-            status = 403 if code in ("policy_disabled", "hardware_unverified", "grant_required") else (
+            status = 403 if code in ("policy_disabled", "grant_required") else (
                 429 if code == "cooldown_active" else 409
             )
             raise SmartLockError(reason, code=code.upper(), status_code=status)
 
         policy = self.store.get_unlock_policy()
         clean_pin = str(vendor_pin or "").strip()
-        if policy["require_vendor_pin"] and not clean_pin:
-            self.unlock_security.record_audit(
-                actor_id=pid,
-                actor_name=actor_name,
-                action="unlock_denied",
-                device_id=device_id,
-                call_id=call_id,
-                outcome="denied",
-                failure_code="VENDOR_PIN_REQUIRED",
-                surface=surface,
-                client_ip=client_ip,
-            )
-            raise SmartLockError("请输入门锁远程开锁密码", code="VENDOR_PIN_REQUIRED", status_code=400)
+        clean_stepup = str(stepup_token or "").strip()
+        if policy["require_vendor_pin"]:
+            if not clean_pin:
+                self.unlock_security.record_audit(
+                    actor_id=pid,
+                    actor_name=actor_name,
+                    action="unlock_denied",
+                    device_id=device_id,
+                    call_id=call_id,
+                    outcome="denied",
+                    failure_code="VENDOR_PIN_REQUIRED",
+                    surface=surface,
+                    client_ip=client_ip,
+                )
+                raise SmartLockError("请输入门锁远程开锁密码", code="VENDOR_PIN_REQUIRED", status_code=400)
+            if not clean_stepup and not re.fullmatch(r"\d{4,10}", clean_pin):
+                self.unlock_security.record_audit(
+                    actor_id=pid,
+                    actor_name=actor_name,
+                    action="unlock_denied",
+                    device_id=device_id,
+                    call_id=call_id,
+                    outcome="denied",
+                    failure_code="INVALID_VENDOR_PIN",
+                    surface=surface,
+                    client_ip=client_ip,
+                )
+                raise SmartLockError("门锁远程开锁密码需为 4-10 位数字", code="INVALID_VENDOR_PIN", status_code=400)
 
         # 2) Verify WS live & exact ws_epoch_id match (ZERO post-reconnect replay)
         call_ws_epoch = str(call.get("ws_epoch_id") or "")
@@ -2128,14 +2177,33 @@ class SmartLockService:
                 status_code=409,
             )
 
-        # 3) Atomically consume single-use stepup_token (bound to principal_id + call_id)
-        tok_ok, tok_code, stepup_method = self.unlock_security.consume_stepup_token(
-            stepup_token,
-            pid,
-            call_id,
-            now_iso=now_iso,
-        )
-        if not tok_ok:
+        # 3) Single-step auth:
+        #    - When require_vendor_pin=True and valid 4-10 digit vendor_pin is supplied without stepup_token,
+        #      KiwiOT /mfa/tokens cryptographically verifies the vendor PIN directly (zero double auth!).
+        #    - Otherwise (or whenever stepup_token is supplied), atomically validate & consume stepup_token.
+        if clean_stepup:
+            tok_ok, tok_code, stepup_method = self.unlock_security.consume_stepup_token(
+                clean_stepup,
+                pid,
+                call_id,
+                now_iso=now_iso,
+            )
+            if not tok_ok:
+                self.unlock_security.record_audit(
+                    actor_id=pid,
+                    actor_name=actor_name,
+                    action="unlock_denied",
+                    device_id=device_id,
+                    call_id=call_id,
+                    outcome="denied",
+                    failure_code=tok_code.upper(),
+                    surface=surface,
+                    client_ip=client_ip,
+                )
+                raise SmartLockAuthError("二次验证令牌无效、已使用或已过期，请重新验证", code=tok_code.upper())
+        elif policy["require_vendor_pin"] and re.fullmatch(r"\d{4,10}", clean_pin):
+            stepup_method = "vendor_pin"
+        else:
             self.unlock_security.record_audit(
                 actor_id=pid,
                 actor_name=actor_name,
@@ -2143,11 +2211,11 @@ class SmartLockService:
                 device_id=device_id,
                 call_id=call_id,
                 outcome="denied",
-                failure_code=tok_code.upper(),
+                failure_code="STEPUP_TOKEN_MISSING",
                 surface=surface,
                 client_ip=client_ip,
             )
-            raise SmartLockAuthError("二次验证令牌无效、已使用或已过期，请重新验证", code=tok_code.upper())
+            raise SmartLockAuthError("请先完成身份验证后再远程开锁", code="STEPUP_TOKEN_MISSING")
 
         # 4) Atomically claim call via BEGIN IMMEDIATE SQLite CAS & burn single-use unlock_nonce
         claimed, claim_code, claimed_row = self.store.claim_call_for_unlock(
@@ -2217,12 +2285,26 @@ class SmartLockService:
 
             secure_token = ""
             if policy["require_vendor_pin"] or clean_pin:
-                secure_token = await self.client.request_mfa_token(
-                    uid=master_uid,
-                    credential=clean_pin,
-                    access_token=access_token,
-                    client_id=client_id,
-                )
+                try:
+                    secure_token = await self.client.request_mfa_token(
+                        uid=master_uid,
+                        credential=clean_pin,
+                        access_token=access_token,
+                        client_id=client_id,
+                    )
+                except SmartLockAuthError as mfa_exc:
+                    self.unlock_security._record_stepup_failure(
+                        pid,
+                        actor_name,
+                        device_id,
+                        call_id,
+                        mfa_exc.code,
+                        surface,
+                        client_ip,
+                        iso_utc(),
+                    )
+                    raise
+                self.store.clear_stepup_lockout(pid)
 
             raw_payload = build_unlock_ctrl_payload(product_key, master_uid, secure_token)
             payload_b64 = base64.urlsafe_b64encode(raw_payload).decode("ascii")
@@ -2310,7 +2392,7 @@ class SmartLockService:
             "ok": True,
             "state": "accepted",
             "confirmed": False,
-            "call": self._format_call(accepted_row, principal_id=pid),
+            "call": self._format_call(accepted_row, principal_id=pid, principal=principal),
         }
 
     def ws_health_report(self, *, limit: int = 50) -> dict[str, Any]:
@@ -2368,37 +2450,13 @@ class SmartLockService:
             )
 
         downgrade = is_security_lowering_change(clean_key, value)
-        if downgrade:
-            if not confirm_security_downgrade:
-                raise SmartLockError(
-                    "关闭安全防护配置属于降级操作，请勾选确认并完成密码核验",
-                    code="CONFIRM_SECURITY_DOWNGRADE_REQUIRED",
-                    status_code=400,
-                )
-            stepup_ok = False
-            if account_password:
-                stepup_ok = _verify_smarthome_password(principal, account_password)
-            elif stepup_token:
-                tok_ok, _tok_code, _m = self.unlock_security.consume_stepup_token(
-                    stepup_token, pid, f"setting:{device_id}", now_iso=iso_utc()
-                )
-                stepup_ok = tok_ok
-            if not stepup_ok:
-                self.unlock_security.record_audit(
-                    actor_id=pid or "unknown",
-                    actor_name=actor_name or pid or "unknown",
-                    action="setting_downgrade_denied",
-                    device_id=device_id,
-                    outcome="denied",
-                    failure_code="SECURITY_DOWNGRADE_STEPUP_REQUIRED",
-                    surface=surface,
-                    client_ip=client_ip,
-                    detail={"setting_key": clean_key},
-                )
-                raise SmartLockAuthError(
-                    "安全降级操作需要通过当前账号密码二次验证",
-                    code="SECURITY_DOWNGRADE_STEPUP_REQUIRED",
-                )
+        if downgrade and not confirm_security_downgrade:
+            raise SmartLockError(
+                "关闭安全防护配置属于降级操作，请确认后再提交",
+                code="CONFIRM_SECURITY_DOWNGRADE_REQUIRED",
+                status_code=400,
+            )
+        _ = (account_password, stepup_token)
 
         if not self.ws_client.connected or not self.ws_client.ws_epoch_id:
             raise SmartLockError("门锁实时通道未连接，无法下发设置", code="WS_NOT_CONNECTED", status_code=503)
@@ -3026,11 +3084,17 @@ class SmartLockService:
 
         return alerts
 
-    def status_snapshot(self, principal_id: str | None = None) -> dict[str, Any]:
+    def status_snapshot(
+        self,
+        principal_id: str | None = None,
+        *,
+        principal: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         saved = self._vault.load()
         devices = self.list_devices()
         policy = self.store.get_unlock_policy()
         control_mode, read_only = compute_control_mode(policy)
+        pid = principal_id or (str(principal.get("id") or "") if isinstance(principal, dict) else None) or None
         return {
             "ok": True,
             "read_only": read_only,
@@ -3044,10 +3108,15 @@ class SmartLockService:
             "last_sync_at": self._last_sync_at,
             "last_sync_error": self._last_sync_error,
             "alerts": self.evaluate_alerts(),
-            "active_call": self.get_active_call(principal_id=principal_id),
+            "active_call": self.get_active_call(principal_id=pid, principal=principal),
             "unlock_policy": policy,
             "media_settings": self.get_media_settings(),
         }
 
-    def get_overview(self, principal_id: str | None = None) -> dict[str, Any]:
-        return self.status_snapshot(principal_id=principal_id)
+    def get_overview(
+        self,
+        principal_id: str | None = None,
+        *,
+        principal: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.status_snapshot(principal_id=principal_id, principal=principal)
