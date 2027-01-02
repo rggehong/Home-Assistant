@@ -959,7 +959,7 @@
       if (todayRes && Array.isArray(todayRes.items)) {
         const todayStr = shanghaiDateStr(new Date());
         state.todayEventsCount = todayRes.items.filter(
-          (ev) => shanghaiDateStr(ev.event_created_at || ev.platform_received_at) === todaySt
+          (ev) => shanghaiDateStr(ev.event_created_at || ev.platform_received_at) === todayStr
         ).length;
       }
       if (mediaRes) {
@@ -1375,7 +1375,7 @@
           </section>`
         : "";
 
-      const syncErrBox = status?.last_sync_erro
+      const syncErrBox = status?.last_sync_error
         ? `<div class="lock-notice lock-notice-warn"><span>最近一次同步异常：${esc(status.last_sync_error)}</span></div>`
         : "";
 
@@ -1389,7 +1389,7 @@
       const pageNum = Math.floor(state.eventsOffset / PAGE_SIZE) + 1;
       const eventsBody = state.eventsLoading
         ? `<div class="pc-empty">正在读取门锁事件记录…</div>`
-        : state.eventsErro
+        : state.eventsError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.eventsError)}</span></div>`
           : state.events.length
             ? `<div class="pc-scroll lock-table-wrap">
@@ -1629,7 +1629,7 @@
 
       const mediaBody = state.visitorsLoading
         ? `<div class="pc-empty">正在读取访客相册…</div>`
-        : state.visitorsErro
+        : state.visitorsError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.visitorsError)}</span></div>`
           : state.mediaItems.length
             ? (state.mediaViewMode === "list" ? renderMediaList() : renderMediaGrid())
@@ -1768,7 +1768,7 @@
 
       const slotsBody = state.usersLoading
         ? `<div class="pc-empty">正在读取门锁凭证槽位…</div>`
-        : state.usersErro
+        : state.usersError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.usersError)}</span></div>`
           : state.users.length
             ? `<div class="pc-scroll lock-table-wrap">
@@ -1846,7 +1846,7 @@
 
       const passcodeBody = state.tempPasswordsLoading
         ? `<div class="pc-empty">正在读取临时密码…</div>`
-        : state.tempPasswordsErro
+        : state.tempPasswordsError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.tempPasswordsError)}</span></div>`
           : !state.tempPasswordsSupported
             ? `<div class="lock-notice lock-notice-info">
@@ -1956,7 +1956,7 @@
 
       const unlockCardBody = state.policyLoading
         ? `<div class="pc-empty">正在读取门铃开锁设置…</div>`
-        : state.policyErro
+        : state.policyError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.policyError)}</span></div>`
           : `<div class="lock-gate-list">
               <div class="lock-gate-row${pol.remote_unlock_enabled ? " is-armed" : ""}">
@@ -2249,7 +2249,7 @@
 
       const tableBody = state.auditLoading
         ? `<div class="pc-empty">正在读取操作记录…</div>`
-        : state.auditErro
+        : state.auditError
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.auditError)}</span></div>`
           : state.auditItems.length
             ? `<div class="pc-scroll lock-table-wrap">
