@@ -2640,23 +2640,19 @@ class SmartLockService:
                     code="VENDOR_PIN_REQUIRED",
                     status_code=400,
                 )
-            bundle = self._load_creds()
-            if bundle is None or not bundle.access_token:
+            saved_vault = self._vault.load()
+            access_token = str((saved_vault or {}).get("access_token") or "").strip()
+            client_id = str((saved_vault or {}).get("client_id") or "").strip()
+            if not access_token:
                 raise SmartLockAuthError("门锁云端登录已失效，请重新授权")
-            master_uid = str(bundle.user_id or "").strip()
-            if not master_uid:
-                try:
-                    profile = await self.client.get_user_profile(access_token=bundle.access_token)
-                    master_uid = str(profile.get("uid") or profile.get("id") or "").strip()
-                except Exception:
-                    master_uid = ""
+            master_uid = await self._resolve_master_uid(saved_vault, access_token)
             if not master_uid:
                 raise SmartLockError("无法获取优智云家账号 UID，请先手动同步门锁", code="MISSING_UID", status_code=400)
             secure_token = await self.client.request_mfa_token(
                 uid=master_uid,
                 credential=clean_vpin,
-                access_token=bundle.access_token,
-                client_id=bundle.client_id or "",
+                access_token=access_token,
+                client_id=client_id,
             )
 
         payload_b64 = base64.urlsafe_b64encode(frame_bytes).decode("ascii")
