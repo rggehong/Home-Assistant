@@ -546,7 +546,7 @@
     }
 
     var rot = normalizeRotation(rotation);
-    var rotCls = rot ? (" is-rot-" + rot) : "";
+    var rotCls = "";
     var thumbBtnHtml = thumbUrl
       ? '<button type="button" class="lk-event-thumb-btn" data-lk-ev-media-idx="' + (typeof idx === "number" ? idx : 0) + '"' +
           (ev.media_id ? (' data-lk-ev-media-id="' + esc(ev.media_id) + '"') : "") +
