@@ -60,7 +60,7 @@ class LockV2P4ToP7UnitTests(unittest.TestCase):
                 "4102": {},
                 "4103": 58,
                 "4105": {},
-                "4361": {},
+                "4361": 4,
                 "4362": {},
                 "4364": 1,
                 "4366": {},
@@ -131,7 +131,9 @@ class LockV2P4ToP7UnitTests(unittest.TestCase):
             with self.assertRaises(SmartLockError):
                 _assert_authorized_write_request(bad_m, bad_p)
 
-        ok, _ = supports_temp_passwords({"abilities": {"4361": {}}, "ulkway_mask": None})
+        ok_empty, _ = supports_temp_passwords({"abilities": {"4361": {}}, "ulkway_mask": None})
+        self.assertFalse(ok_empty)
+        ok, _ = supports_temp_passwords({"abilities": {"4361": 4}, "ulkway_mask": 4})
         self.assertTrue(ok)
         ok_no, reason = supports_temp_passwords({"abilities": {}, "ulkway_mask": 0})
         self.assertFalse(ok_no)
@@ -162,7 +164,8 @@ class LockV2P4ToP7HttpTests(RouteCase):
             self.dev_id,
             wifi_rssi=58,
             lkset_mask=(1 << 1) | (1 << 10) | (1 << 14),
-            abilities={"4103": 58, "4361": {}, "4364": 1, "4105": {}, "3085": {}, "2071": 1},
+            ulkway_mask=4,
+            abilities={"4103": 58, "4361": 4, "4364": 1, "4105": {}, "3085": {}, "2071": 1},
         )
         self.lock_service.store.upsert_users(
             self.dev_id,

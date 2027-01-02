@@ -60,14 +60,16 @@ def validate_or_generate_pin(pin: str | None = None, *, length: int = 6) -> str:
 
 
 def supports_temp_passwords(device: dict[str, Any]) -> tuple[bool, str]:
-    """Check whether device abilities/ULKWAY indicate temporary password capability."""
+    """Check whether device abilities/ULKWAY genuinely indicate cloud temporary password capability."""
     abilities = device.get("abilities") if isinstance(device.get("abilities"), dict) else {}
     ulkway = device.get("ulkway_mask")
     if isinstance(ulkway, int) and not isinstance(ulkway, bool) and (ulkway & 4):
         return True, ""
-    if any(code in abilities for code in ("4361", "5129", "5139")):
-        return True, ""
-    return False, "当前门锁固件未上报临时密码能力位，请先同步门锁能力或在优智云家 App 中管理"
+    for code in ("5129", "5139"):
+        val = abilities.get(code)
+        if val is not None and val != {} and val != "":
+            return True, ""
+    return False, "当前门锁固件不支持通过云端接口下发临时密码，请直接在原厂「优智云家 App」中生成临时密码"
 
 
 def _wrap_cmdcache_if_needed(product_key: str, inner: bytes) -> bytes:
