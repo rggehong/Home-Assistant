@@ -1,0 +1,439 @@
+/* ==========================================================================
+   SmartHome Platform — Shared Live Peephole Video & Two-Way Voice Intercom
+   Mounted on document.body > #lkLivePlayerPortal (z-index: 2147483180, above
+   #smarthomeCallPortal at 2147483150 and below #lkUnlockConfirmModal at 2147483200).
+   Uses design_tokens.css (--ds-*) only. Zero !important. Safe-area aware.
+   ========================================================================== */
+
+body.lk-live-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.lk-live-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483180;
+  display: flex;
+  flex-direction: column;
+  background: #0b0f19;
+  color: #f8fafc;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* Header */
+.lk-live-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    10px max(16px, env(safe-area-inset-left));
+  background: linear-gradient(to bottom, rgba(11, 15, 25, 0.92), rgba(11, 15, 25, 0.25));
+  z-index: 3;
+}
+
+.lk-live-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lk-live-title {
+  font-family: var(--font-rounded, inherit);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lk-live-status-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  background: rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.lk-live-status-pill.is-live {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+}
+
+.lk-live-status-pill.is-warn {
+  background: rgba(245, 158, 11, 0.26);
+  color: #fcd34d;
+}
+
+.lk-live-status-pill.is-ended {
+  background: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+.lk-live-close {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lk-live-close:hover,
+.lk-live-close:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Video Canvas Stage */
+.lk-live-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.lk-live-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 14px;
+  background: #020617;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  display: block;
+}
+
+.lk-live-portal.is-landscape .lk-live-stage {
+  padding: 0;
+}
+
+.lk-live-portal.is-landscape .lk-live-canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.lk-live-state-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(11, 15, 25, 0.78);
+  z-index: 2;
+}
+
+.lk-live-state-overlay.is-hidden {
+  display: none;
+}
+
+.lk-live-state-card {
+  width: min(100%, 340px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.9);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.lk-live-state-card strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.4;
+}
+
+.lk-live-state-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #94a3b8;
+}
+
+.lk-live-state-ico {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  display: inline-grid;
+  place-items: center;
+}
+
+.lk-live-spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--ds-brand, #3b82f6);
+  animation: lk-live-spin 0.85s linear infinite;
+}
+
+@keyframes lk-live-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lk-live-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 18px;
+  margin-top: 4px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--ds-brand-fill, #2563eb);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Footer Controls */
+.lk-live-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px max(14px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  background: linear-gradient(to top, rgba(11, 15, 25, 0.96), rgba(11, 15, 25, 0.35));
+  z-index: 3;
+  box-sizing: border-box;
+}
+
+.lk-live-unlock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: min(100%, 420px);
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: var(--ds-brand-fill, #2563eb);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--ds-shadow-button);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.lk-live-controls {
+  width: min(100%, 540px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.lk-live-ctrl-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 68px;
+  padding: 8px 4px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-family: inherit;
+  cursor: pointer;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.lk-live-ctrl-btn:hover:not(:disabled),
+.lk-live-ctrl-btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.lk-live-ctrl-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.lk-live-ctrl-btn.is-active {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.22);
+  color: #ffffff;
+}
+
+.lk-live-ctrl-btn.is-primary-talk {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.18);
+  color: #ecfdf5;
+}
+
+.lk-live-ctrl-btn.is-talking {
+  border-color: rgba(239, 68, 68, 0.8);
+  background: rgba(220, 38, 38, 0.34);
+  color: #ffffff;
+}
+
+.lk-live-ctrl-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.lk-live-ctrl-btn.is-talking .lk-live-ctrl-ico {
+  background: #ef4444;
+  color: #ffffff;
+  animation: lk-live-mic-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes lk-live-mic-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 9px rgba(239, 68, 68, 0);
+  }
+}
+
+.lk-live-ctrl-lbl {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+/* H5 Section 2 Action Row (实时猫眼 / 对讲 + 主动抓拍, overflow-safe 320px+) */
+.lk-live-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.lk-live-action-row.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lk-live-entry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--ds-brand-fill);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: var(--ds-shadow-button);
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.lk-live-action-row .lk-snap-trigger-btn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+
+.lk-live-entry-btn:active {
+  opacity: 0.9;
+}
+
+.lk-call-btn-live {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--ds-state-running-border);
+  background: var(--ds-state-running-soft);
+  color: var(--ds-state-running-text);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.lk-call-btn-live:hover,
+.lk-call-btn-live:active {
+  opacity: 0.92;
+}
+
+.lk-call-btn-live:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 360px) {
+  .lk-live-controls {
+    gap: 6px;
+  }
+  .lk-live-ctrl-lbl {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lk-live-spinner,
+  .lk-live-ctrl-btn.is-talking .lk-live-ctrl-ico {
+    animation: none;
+  }
+}

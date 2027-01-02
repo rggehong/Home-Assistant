@@ -51,6 +51,7 @@
     keypad: '<rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><circle cx="9" cy="8.5" r="0.9" fill="currentColor"/><circle cx="12" cy="8.5" r="0.9" fill="currentColor"/><circle cx="15" cy="8.5" r="0.9" fill="currentColor"/><circle cx="9" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="12" r="0.9" fill="currentColor"/><circle cx="15" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="15.5" r="0.9" fill="currentColor"/>',
     sliders: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/>',
     shutter: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v4"/><path d="M12 16.5v4"/>',
+    video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3v-4Z"/>',
     copy: '<rect x="9" y="9" width="10" height="10" rx="2"/><path d="M6 15H5.5A1.5 1.5 0 0 1 4 13.5v-8A1.5 1.5 0 0 1 5.5 4h8A1.5 1.5 0 0 1 15 5.5V6"/>',
   };
 
@@ -3198,7 +3199,20 @@
           "</div>";
       }
 
-      var canTriggerSnap = state.canManage && supportsPeepholeSnapshot(dev);
+      var canLive = supportsPeepholeSnapshot(dev);
+      var canTriggerSnap = state.canManage && canLive;
+      var liveActionsHtml = canLive
+        ? '<div class="lk-live-action-row' + (canTriggerSnap ? "" : " is-single") + '">' +
+            '<button type="button" class="lk-live-entry-btn" data-lk-act="open-live">' +
+              svg("video", 16) + "<span>实时猫眼 / 对讲</span>" +
+            "</button>" +
+            (canTriggerSnap
+              ? '<button type="button" class="lk-snap-trigger-btn" data-lk-act="trigger-snapshot"' + (state.snapshotBusy ? " disabled" : "") + ">" +
+                  svg("shutter", 15) + "<span>" + (state.snapshotBusy ? "抓拍中…" : "主动抓拍") + "</span>" +
+                "</button>"
+              : "") +
+          "</div>"
+        : "";
       var snapFeedbackHtml = "";
       if (state.snapshotFeedback) {
         var fb = state.snapshotFeedback;
@@ -3262,19 +3276,15 @@
             '<div class="lk-card-head">' +
               '<h3 class="lk-card-title">最新访客抓拍与猫眼</h3>' +
               '<div class="lk-card-head-actions">' +
-                (canTriggerSnap
-                  ? '<button type="button" class="lk-snap-trigger-btn" data-lk-act="trigger-snapshot"' + (state.snapshotBusy ? " disabled" : "") + ">" +
-                      svg("shutter", 14) + "<span>" + (state.snapshotBusy ? "抓拍中…" : "主动抓拍") + "</span>" +
-                    "</button>"
-                  : "") +
                 '<button type="button" class="lk-text-btn" data-lk-quick="snapshots">全部相册</button>' +
               "</div>" +
             "</div>" +
+            liveActionsHtml +
             snapFeedbackHtml +
             mediaGalleryHtml +
             '<div class="lk-native-tip">' +
-              svg("phone", 15) +
-              "<span>如需实时视频或双向语音对讲，请前往「优智云家」App。</span>" +
+              svg("video", 15) +
+              "<span>" + (canLive ? "点击「实时猫眼 / 对讲」可直接查看门口实时画面并语音通话。" : "如需实时视频或双向语音对讲，请前往「优智云家」App。") + "</span>" +
             "</div>" +
           "</section>" +
 
@@ -3360,7 +3370,20 @@
           if (act === "open-auth") openAuthSheet();
           else if (act === "open-more") openMoreSheet();
           else if (act === "sync") syncNow();
-          else if (act === "trigger-snapshot") triggerActiveSnapshot();
+          else if (act === "open-live") {
+            var liveDev = currentDevice();
+            if (liveDev && global.LockLivePlayer && typeof global.LockLivePlayer.open === "function") {
+              global.LockLivePlayer.open({
+                deviceId: liveDev.device_id,
+                deviceName: liveDev.name || "入户门智能门锁",
+                api: api,
+                headers: headers,
+                showToast: showToast,
+              });
+            } else {
+              showToast("实时猫眼组件尚未就绪，请刷新重试");
+            }
+          } else if (act === "trigger-snapshot") triggerActiveSnapshot();
           else if (act === "open-latest-snap") {
             var targetIdx = 0;
             var fbMid = state.snapshotFeedback && state.snapshotFeedback.mediaId;
@@ -3402,7 +3425,12 @@
       load: load,
       syncNow: syncNow,
       render: render,
-      onLeave: closeLightbox,
+      onLeave: function () {
+        closeLightbox();
+        if (global.LockLivePlayer && typeof global.LockLivePlayer.close === "function") {
+          global.LockLivePlayer.close("leave");
+        }
+      },
       openLightbox: openLightbox,
       getStatus: function () { return state.status; },
     };

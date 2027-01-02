@@ -740,6 +740,11 @@
     }
 
     cleanup(stopCallTimer);
+    cleanup(() => {
+      if (window.LockLivePlayer && typeof window.LockLivePlayer.close === "function") {
+        window.LockLivePlayer.close("leave");
+      }
+    });
 
     function currentDevice() {
       const list = state.status?.devices || [];
@@ -954,7 +959,7 @@
       if (todayRes && Array.isArray(todayRes.items)) {
         const todayStr = shanghaiDateStr(new Date());
         state.todayEventsCount = todayRes.items.filter(
-          (ev) => shanghaiDateStr(ev.event_created_at || ev.platform_received_at) === todayStr
+          (ev) => shanghaiDateStr(ev.event_created_at || ev.platform_received_at) === todaySt
         ).length;
       }
       if (mediaRes) {
@@ -1264,7 +1269,8 @@
           : dev
             ? `<span class="lock-device-pill"><strong>${esc(dev.name || "智能门锁")}</strong>${statusBadge}</span>`
             : `<span class="lock-device-pill">${statusBadge}</span>`;
-      const canSnap = Boolean(canManage && status?.authorized && dev && supportsPeepholeSnapshot(dev));
+      const canLive = Boolean(status?.authorized && dev && supportsPeepholeSnapshot(dev));
+      const canSnap = Boolean(canManage && canLive);
 
       return `<section class="pc-box">
         <div class="lock-head-bar">
@@ -1275,8 +1281,9 @@
           </div>
           <span class="pc-push"></span>
           ${deviceControl}
+          ${canLive ? `<button type="button" class="pc-btn primary" data-lock-act="open-live">实时猫眼 / 对讲</button>` : ""}
           ${canSnap ? `<button type="button" class="pc-btn" data-lock-act="active-snapshot"${state.snapshotting ? " disabled" : ""}>${state.snapshotting ? "抓拍中…" : "主动猫眼抓拍"}</button>` : ""}
-          ${canManage && status?.authorized ? `<button type="button" class="pc-btn primary" data-lock-act="sync"${state.syncing ? " disabled" : ""}>${state.syncing ? "同步中…" : "手动同步"}</button>` : ""}
+          ${canManage && status?.authorized ? `<button type="button" class="pc-btn" data-lock-act="sync"${state.syncing ? " disabled" : ""}>${state.syncing ? "同步中…" : "手动同步"}</button>` : ""}
           <button type="button" class="pc-btn" data-lock-act="reload">刷新</button>
         </div>
       </section>`;
@@ -1368,7 +1375,7 @@
           </section>`
         : "";
 
-      const syncErrBox = status?.last_sync_error
+      const syncErrBox = status?.last_sync_erro
         ? `<div class="lock-notice lock-notice-warn"><span>最近一次同步异常：${esc(status.last_sync_error)}</span></div>`
         : "";
 
@@ -1382,7 +1389,7 @@
       const pageNum = Math.floor(state.eventsOffset / PAGE_SIZE) + 1;
       const eventsBody = state.eventsLoading
         ? `<div class="pc-empty">正在读取门锁事件记录…</div>`
-        : state.eventsError
+        : state.eventsErro
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.eventsError)}</span></div>`
           : state.events.length
             ? `<div class="pc-scroll lock-table-wrap">
@@ -1622,7 +1629,7 @@
 
       const mediaBody = state.visitorsLoading
         ? `<div class="pc-empty">正在读取访客相册…</div>`
-        : state.visitorsError
+        : state.visitorsErro
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.visitorsError)}</span></div>`
           : state.mediaItems.length
             ? (state.mediaViewMode === "list" ? renderMediaList() : renderMediaGrid())
@@ -1631,15 +1638,17 @@
       const countBadgeText = state.mediaTotal > state.mediaItems.length
         ? `${state.mediaItems.length} / ${state.mediaTotal} 张`
         : `${state.mediaItems.length} 张`;
-      const canSnap = Boolean(canManage && state.status?.authorized && dev && supportsPeepholeSnapshot(dev));
+      const canLive = Boolean(state.status?.authorized && dev && supportsPeepholeSnapshot(dev));
+      const canSnap = Boolean(canManage && canLive);
 
       return `<section class="pc-box pc-stack">
         <div class="pc-toolbar">
           <h2>访客相册</h2>
           ${badge(countBadgeText, state.mediaItems.length ? "blue" : "gray")}
-          <span class="pc-muted">静态抓拍（实时猫眼视频与语音对讲请前往优智云家 App）</span>
+          <span class="pc-muted">静态抓拍记录 · 点击「实时猫眼 / 对讲」可实时查看门口画面并通话</span>
           <span class="pc-push"></span>
-          ${canSnap ? `<button type="button" class="pc-btn primary" data-lock-act="active-snapshot"${state.snapshotting ? " disabled" : ""}>${state.snapshotting ? "抓拍中…" : "主动猫眼抓拍"}</button>` : ""}
+          ${canLive ? `<button type="button" class="pc-btn primary" data-lock-act="open-live">实时猫眼 / 对讲</button>` : ""}
+          ${canSnap ? `<button type="button" class="pc-btn" data-lock-act="active-snapshot"${state.snapshotting ? " disabled" : ""}>${state.snapshotting ? "抓拍中…" : "主动猫眼抓拍"}</button>` : ""}
           <button type="button" class="pc-btn" data-lock-act="reload-visitors">刷新</button>
         </div>
         ${filterBar}
@@ -1759,7 +1768,7 @@
 
       const slotsBody = state.usersLoading
         ? `<div class="pc-empty">正在读取门锁凭证槽位…</div>`
-        : state.usersError
+        : state.usersErro
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.usersError)}</span></div>`
           : state.users.length
             ? `<div class="pc-scroll lock-table-wrap">
@@ -1837,7 +1846,7 @@
 
       const passcodeBody = state.tempPasswordsLoading
         ? `<div class="pc-empty">正在读取临时密码…</div>`
-        : state.tempPasswordsError
+        : state.tempPasswordsErro
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.tempPasswordsError)}</span></div>`
           : !state.tempPasswordsSupported
             ? `<div class="lock-notice lock-notice-info">
@@ -1947,7 +1956,7 @@
 
       const unlockCardBody = state.policyLoading
         ? `<div class="pc-empty">正在读取门铃开锁设置…</div>`
-        : state.policyError
+        : state.policyErro
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.policyError)}</span></div>`
           : `<div class="lock-gate-list">
               <div class="lock-gate-row${pol.remote_unlock_enabled ? " is-armed" : ""}">
@@ -2240,7 +2249,7 @@
 
       const tableBody = state.auditLoading
         ? `<div class="pc-empty">正在读取操作记录…</div>`
-        : state.auditError
+        : state.auditErro
           ? `<div class="lock-notice lock-notice-warn"><span>${esc(state.auditError)}</span></div>`
           : state.auditItems.length
             ? `<div class="pc-scroll lock-table-wrap">
@@ -3056,6 +3065,29 @@
           await reloadAll(false);
         } else if (act === "sync") {
           await handleSync();
+        } else if (act === "open-live") {
+          const liveDev = currentDevice();
+          if (liveDev && window.LockLivePlayer && typeof window.LockLivePlayer.open === "function") {
+            const activeCall = getActiveCall();
+            window.LockLivePlayer.open({
+              deviceId: liveDev.device_id,
+              deviceName: liveDev.name || "智能门锁",
+              streamId: activeCall?.stream_id || undefined,
+              canUnlock: Boolean(activeCall?.remote_unlock_allowed),
+              activeCall: activeCall || null,
+              showToast: (m) => toast(m),
+              onUnlockClick: activeCall?.remote_unlock_allowed
+                ? () => {
+                    if (window.LockCallOverlay && typeof window.LockCallOverlay.openUnlockConfirm === "function") {
+                      window.LockCallOverlay.showCall(activeCall, { forceShow: true });
+                      window.LockCallOverlay.openUnlockConfirm(activeCall);
+                    }
+                  }
+                : undefined,
+            });
+          } else {
+            toast("实时猫眼组件尚未就绪，请刷新重试", true);
+          }
         } else if (act === "active-snapshot") {
           await handleActiveSnapshot();
         } else if (act === "show-call") {

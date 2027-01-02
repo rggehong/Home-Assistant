@@ -169,6 +169,9 @@ def authorize(request, principal):
         elif path.startswith("lock/webauthn/") or path.startswith("lock/calls/"):
             require("lock.view")
             check(full or "lock" in scope)
+        elif path.startswith("lock/devices/") and path.endswith(("/live/start", "/live/stop")):
+            require("lock.view")
+            check(full or "lock" in scope)
         elif path.startswith("lock/devices/") and (
             path.endswith(("/settings", "/ringtones", "/members", "/snapshot", "/sync-alias", "/temp-passwords"))
             or "/temp-passwords/" in path

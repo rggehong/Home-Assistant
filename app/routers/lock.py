@@ -4,10 +4,10 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket
 from pydantic import BaseModel, Field
 
-from app import admin_identity
+from app import admin_identity, admin_policy
 from app.core import auth
 from app.core.container import container
 from app.core.logging import get_logger
@@ -116,6 +116,47 @@ class LockTempPasswordCreateRequest(BaseModel):
 
 class LockAliasSyncRequest(BaseModel):
     alias: str | None = Field(default=None, max_length=16)
+
+
+class LockLiveStartRequest(BaseModel):
+    stream_id: str = Field(default="", max_length=128)
+
+
+class LockLiveStopRequest(BaseModel):
+    session_id: str = Field(default="", max_length=64)
+
+
+def _is_same_origin_ws(websocket: WebSocket) -> bool:
+    """Validate Origin header on WebSocket upgrades against host & trusted origins (CSWSH defense)."""
+    site = websocket.headers.get("sec-fetch-site")
+    if site is not None and site.strip().lower() not in {"same-origin", "none"}:
+        return False
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return False
+    parsed = auth._origin_tuple(origin)
+    if parsed is None:
+        return False
+    forwarded_proto = websocket.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+    scheme = "https" if (websocket.url.scheme == "wss" or forwarded_proto == "https") else "http"
+    trusted: set[tuple[str, str, int]] = set()
+    host_netloc = websocket.headers.get("host") or websocket.url.netloc
+    if host_netloc:
+        req_origin = auth._origin_tuple(f"{scheme}://{host_netloc}")
+        if req_origin:
+            trusted.add(req_origin)
+    public_url = auth._env_with_fallback("SMARTHOME_PUBLIC_URL", "GREE_PUBLIC_URL").strip()
+    if public_url:
+        pub = auth._origin_tuple(public_url)
+        if pub and pub[0] == "https":
+            trusted.add(pub)
+    extra_raw = auth._env_with_fallback("SMARTHOME_TRUSTED_ORIGINS", "GREE_TRUSTED_ORIGINS")
+    for extra in extra_raw.split(","):
+        if extra.strip():
+            ex = auth._origin_tuple(extra)
+            if ex:
+                trusted.add(ex)
+    return parsed in trusted
 
 
 class LockMediaSettingsUpdateRequest(BaseModel):
@@ -829,7 +870,78 @@ async def lock_temp_passwords_revoke(
         _handle(exc)
 
 
-# --- LOCK-V2-P6: Active Peephole Snapshot ---
+# --- LOCK-V2-P6: Active Peephole Snapshot & Live Peephole Video/Intercom ---
+
+
+@router.post(
+    "/devices/{device_id}/live/start",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_live_start(
+    device_id: str,
+    request: Request,
+    body: LockLiveStartRequest | None = None,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().start_live_session(
+            device_id,
+            principal=principal,
+            stream_id=body.stream_id if body is not None else "",
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/devices/{device_id}/live/stop",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_live_stop(
+    device_id: str,
+    body: LockLiveStopRequest | None = None,
+) -> dict[str, Any]:
+    try:
+        return await _svc().stop_live_session(
+            device_id,
+            session_id=body.session_id if body is not None else "",
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.websocket("/devices/{device_id}/live/ws")
+async def lock_device_live_ws(
+    websocket: WebSocket,
+    device_id: str,
+    session_id: str = Query(..., min_length=16, max_length=64),
+) -> None:
+    if not _is_same_origin_ws(websocket):
+        await websocket.close(code=1008)
+        return
+    cookie_val = websocket.cookies.get(auth.SESSION_COOKIE)
+    actor = admin_identity.session(cookie_val)
+    if not actor or not admin_policy.has(actor, "lock.view"):
+        await websocket.close(code=1008)
+        return
+    scope = admin_identity.visible_devices(actor)
+    if scope is not None and "lock" not in scope:
+        await websocket.close(code=1008)
+        return
+    actor_id = str(actor.get("id") or "").strip()
+    sess = _svc().live_media.get_session(session_id)
+    if sess is None or sess.device_id != device_id or sess.principal_id != actor_id:
+        await websocket.close(code=1008)
+        return
+    await _svc().live_media.attach_browser_ws(
+        session_id,
+        websocket,
+        expected_device_id=device_id,
+        expected_principal_id=actor_id,
+    )
 
 
 @router.post(

@@ -233,6 +233,7 @@
     warn: '<path d="M12 4L3.5 19h17L12 4Z"/><path d="M12 10v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/>',
     faceId: '<path d="M7 4H5a1 1 0 0 0-1 1v2"/><path d="M17 4h2a1 1 0 0 1 1 1v2"/><path d="M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M17 20h2a1 1 0 0 0 1-1v-2"/><path d="M9 9.5v1.5"/><path d="M15 9.5v1.5"/><path d="M12 9.5v3.5h-1"/><path d="M9.5 15.5a3.5 3.5 0 0 0 5 0"/>',
     shield: '<path d="M12 3l7 3v5c0 4.8-3 8.2-7 10-4-1.8-7-5.2-7-10V6l7-3Z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/>',
+    video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3v-4Z"/>',
   };
 
   function svg(name, size) {
@@ -342,6 +343,7 @@
       call_id: callId,
       device_id: String(obj.device_id || "").trim(),
       device_name: String(obj.device_name || obj.lock_name || "入户门智能门锁").trim() || "入户门智能门锁",
+      stream_id: String(obj.stream_id || raw.stream_id || "").trim(),
       state: rawState,
       status: rawState,
       triggered_at: obj.triggered_at || obj.started_at || obj.created_at || null,
@@ -1146,12 +1148,17 @@
           bannerHtml +
           stageHtml +
           '<div class="lk-call-handoff">' +
-            svg("phone", 16) +
-            "<span>本页仅展示抓拍静态画面；如需实时视频或双向语音对讲，请前往「优智云家」App 接听。</span>" +
+            svg("video", 16) +
+            "<span>点击「实时视频 / 对讲」可直接查看门口实时画面并语音通话</span>" +
           "</div>" +
         "</div>" +
 
         '<footer class="lk-call-footer">' +
+          (call.device_id && !resolved
+            ? '<button type="button" class="lk-call-btn-live" data-lk-call-act="open-live">' +
+                svg("video", 18) + "<span>实时视频 / 对讲</span>" +
+              "</button>"
+            : "") +
           primarySlotHtml +
           '<div class="lk-call-secondary-row">' +
             '<button type="button" class="lk-call-btn-sec" data-lk-call-act="open-detail"' + (resolved ? " disabled" : "") + ">查看详情</button>" +
@@ -1244,6 +1251,34 @@
     if (!btn || btn.disabled) return;
     var act = btn.dataset.lkCallAct;
     var call = state.activeCall;
+
+    if (act === "open-live") {
+      if (!call || !call.device_id || state.resolvedNotice) return;
+      if (global.LockLivePlayer && typeof global.LockLivePlayer.open === "function") {
+        global.LockLivePlayer.open({
+          deviceId: call.device_id,
+          deviceName: call.device_name,
+          streamId: call.stream_id || undefined,
+          canUnlock: Boolean(call.remote_unlock_allowed && call.state === "ringing" && !state.resolvedNotice),
+          activeCall: call,
+          api: state.customApi,
+          headers: state.customHeaders,
+          showToast: notifyToast,
+          onUnlockClick: function () {
+            var cur = state.activeCall || call;
+            if (!cur || !cur.remote_unlock_allowed || cur.state !== "ringing" || state.resolvedNotice) return;
+            if (typeof state.onRequestUnlock === "function") {
+              try { state.onRequestUnlock(cur); } catch (_) {}
+            } else {
+              openUnlockConfirmModal(cur);
+            }
+          },
+        });
+      } else {
+        notifyToast("实时视频组件尚未就绪，请刷新重试");
+      }
+      return;
+    }
 
     if (act === "open-unlock-confirm") {
       if (!call || !call.remote_unlock_allowed || call.state !== "ringing" || state.resolvedNotice) return;

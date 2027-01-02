@@ -26,6 +26,13 @@ from app.smart_lock.client import (
     build_selfview_ctrl_payload,
     build_unlock_ctrl_payload,
 )
+from app.smart_lock.live_media import (
+    AUDIO_SAMPLE_RATE,
+    LivePeepholeManager,
+    MAX_SESSION_SECONDS,
+    parse_secret_bytes,
+    validate_live_wss_url,
+)
 from app.smart_lock.media import (
     ALLOWED_RETENTION_DAYS,
     DEFAULT_RETENTION_DAYS,
@@ -142,6 +149,18 @@ def _extract_raw_media_descriptor(raw_event: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _extract_raw_live_media(raw_event: dict[str, Any]) -> tuple[str, str, str]:
+    """Extract ephemeral live WSS uri + secret from WS/REST event (memory-only, NEVER persisted/logged)."""
+    data = raw_event.get("data") if isinstance(raw_event.get("data"), dict) else {}
+    media_obj = data.get("media") if isinstance(data.get("media"), dict) else {}
+    uri = str(media_obj.get("uri") or "").strip()
+    secret = str(media_obj.get("secret") or "").strip()
+    stream_id = str(data.get("stream_id") or raw_event.get("stream_id") or "").strip()
+    if uri.lower().startswith("wss://") and secret:
+        return uri, secret, stream_id
+    return "", "", stream_id
+
+
 def _format_event_title(ev: NormalizedLockEvent) -> str:
     ntype = ev.normalized_type
     if ntype == "doorbell_ring":
@@ -224,6 +243,9 @@ class SmartLockService:
     UNLOCK_CONFIRM_TIMEOUT_SEC = 12.0
     ACTIVE_SNAPSHOT_COOLDOWN_SEC = 30.0
     ACTIVE_SNAPSHOT_WAIT_SEC = 8.0
+    LIVE_STREAM_CACHE_TTL_SEC = 90.0
+    LIVE_STREAM_FRESH_SEC = 75.0
+    LIVE_STREAM_WAIT_SEC = 10.0
 
     def __init__(
         self,
@@ -258,6 +280,10 @@ class SmartLockService:
         self._media_retry_tasks: dict[str, asyncio.Task[None]] = {}
         self._snapshot_cooldowns: dict[str, float] = {}
         self._snapshot_waiters: dict[str, list[asyncio.Future[dict[str, Any]]]] = {}
+        # Memory-only live WSS stream credentials cache (NEVER persisted to SQLite or logged!)
+        self._live_streams: dict[str, dict[str, Any]] = {}
+        self._live_waiters: dict[str, list[asyncio.Future[dict[str, Any]]]] = {}
+        self.live_media = LivePeepholeManager()
 
         self.ws_client = KiwiotWebSocketClient(
             token_provider=self.ensure_access_token,
@@ -334,6 +360,11 @@ class SmartLockService:
                 if not fut.done():
                     fut.cancel()
         self._snapshot_waiters.clear()
+        for _did, waiters in list(self._live_waiters.items()):
+            for fut in waiters:
+                if not fut.done():
+                    fut.cancel()
+        self._live_waiters.clear()
         if self._ability_refresh_task is not None and not self._ability_refresh_task.done():
             return
         try:
@@ -488,6 +519,13 @@ class SmartLockService:
                 if not fut.done():
                     fut.cancel()
         self._snapshot_waiters.clear()
+        for _did, waiters in list(self._live_waiters.items()):
+            for fut in waiters:
+                if not fut.done():
+                    fut.cancel()
+        self._live_waiters.clear()
+        self._live_streams.clear()
+        await self.live_media.close_all(reason="service_shutdown")
         if self._ability_refresh_task is not None and not self._ability_refresh_task.done():
             self._ability_refresh_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -743,6 +781,14 @@ class SmartLockService:
                 s_img_uri = str(stream_info.get("image_uri") or s_img.get("uri") or "").strip()
                 s_med_uri = str(s_media.get("uri") or "").strip()
                 s_med_secret = str(s_media.get("secret") or "").strip()
+
+                if s_med_uri.lower().startswith("wss://") and s_med_secret:
+                    self._cache_live_stream(
+                        device_id,
+                        uri=s_med_uri,
+                        secret=s_med_secret,
+                        stream_id=stream_id,
+                    )
 
                 stream_candidates: list[tuple[str, str, str]] = []
                 if s_img_uri and s_img_uri.lower().startswith(("http://", "https://")) and _url_ext_lower(s_img_uri) != ".mjif":
@@ -1183,6 +1229,28 @@ class SmartLockService:
             event_id_str = str(row_id) if row_id is not None else None
             vendor_did = str((dev_row or {}).get("vendor_did") or "").strip() or None
             is_doorbell = ev.normalized_type == "doorbell_ring"
+
+            # Capture memory-only live WSS stream metadata if present on live WS event
+            live_uri, live_secret, live_sid = _extract_raw_live_media(raw_event)
+            if live_uri and live_secret:
+                self._cache_live_stream(
+                    device_id,
+                    uri=live_uri,
+                    secret=live_secret,
+                    stream_id=live_sid,
+                )
+            elif (
+                live_sid
+                and vendor_did
+                and self._live_waiters.get(device_id)
+                and ev.normalized_type in ("active_monitor", "doorbell_ring")
+            ):
+                await self._fetch_and_cache_live_stream_from_id(
+                    device_id=device_id,
+                    vendor_did=vendor_did,
+                    stream_id=live_sid,
+                    extra_secrets=extra_secrets,
+                )
 
             if is_doorbell:
                 call_info, media_item = await self._handle_live_doorbell(
@@ -2931,6 +2999,236 @@ class SmartLockService:
                 lst.remove(waiter)
             if lst is not None and not lst:
                 self._snapshot_waiters.pop(device_id, None)
+
+    # --- Live Peephole Video + Audio + Two-Way Intercom (Memory-Only Stream Credentials) ---
+
+    def _cache_live_stream(
+        self,
+        device_id: str,
+        *,
+        uri: str,
+        secret: str,
+        stream_id: str = "",
+        ttl_s: float = LIVE_STREAM_CACHE_TTL_SEC,
+    ) -> dict[str, Any] | None:
+        """Store ephemeral live WSS stream credentials in RAM only (NEVER persisted or logged)."""
+        try:
+            clean_uri = validate_live_wss_url(uri)
+            parse_secret_bytes(secret)
+        except SmartLockError:
+            return None
+        now_mono = time.monotonic()
+        entry = {
+            "uri": clean_uri,
+            "secret": secret.strip(),
+            "stream_id": str(stream_id or "").strip(),
+            "cached_at_mono": now_mono,
+            "expires_at_mono": now_mono + max(10.0, float(ttl_s)),
+        }
+        self._live_streams[device_id] = entry
+        waiters = self._live_waiters.pop(device_id, [])
+        for fut in waiters:
+            if not fut.done():
+                fut.set_result(entry)
+        return entry
+
+    def _get_fresh_live_stream(self, device_id: str) -> dict[str, Any] | None:
+        entry = self._live_streams.get(device_id)
+        if not entry:
+            return None
+        now_mono = time.monotonic()
+        if now_mono >= float(entry.get("expires_at_mono") or 0.0):
+            self._live_streams.pop(device_id, None)
+            return None
+        if (now_mono - float(entry.get("cached_at_mono") or 0.0)) >= self.LIVE_STREAM_FRESH_SEC:
+            return None
+        return entry
+
+    async def _fetch_and_cache_live_stream_from_id(
+        self,
+        *,
+        device_id: str,
+        vendor_did: str,
+        stream_id: str,
+        extra_secrets: tuple[str, ...] = (),
+    ) -> dict[str, Any] | None:
+        if not stream_id or not vendor_did or not self.is_authorized():
+            return None
+        token = ""
+        with contextlib.suppress(SmartLockError, OSError):
+            token = (await self.ensure_access_token(force_refresh=False)) or ""
+        if not token:
+            return None
+        stream_info = await self.client.get_event_stream(
+            vendor_did,
+            stream_id,
+            access_token=token,
+            secrets=extra_secrets,
+        )
+        s_media = stream_info.get("media") if isinstance(stream_info.get("media"), dict) else {}
+        s_uri = str(s_media.get("uri") or "").strip()
+        s_secret = str(s_media.get("secret") or "").strip()
+        if s_uri.lower().startswith("wss://") and s_secret:
+            return self._cache_live_stream(device_id, uri=s_uri, secret=s_secret, stream_id=stream_id)
+        return None
+
+    async def start_live_session(
+        self,
+        device_id: str,
+        *,
+        principal: dict[str, Any],
+        stream_id: str = "",
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        """Start an on-demand live peephole video+audio+intercom relay session (max 1 globally, 90s cap)."""
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        abilities = dev.get("abilities") if isinstance(dev.get("abilities"), dict) else {}
+        caps = dev.get("capabilities") if isinstance(dev.get("capabilities"), dict) else {}
+        cmr_raw = abilities.get("4364")
+        has_camera = bool(
+            (isinstance(cmr_raw, int) and not isinstance(cmr_raw, bool) and (cmr_raw & 1))
+            or caps.get("support_video")
+            or caps.get("support_cat_eye")
+        )
+        if not has_camera:
+            raise SmartLockError("当前门锁未上报猫眼摄像头能力，不支持实时视频", code="LIVE_VIDEO_UNSUPPORTED", status_code=400)
+
+        vendor_did = str(dev.get("vendor_did") or "").strip()
+        live_entry = self._get_fresh_live_stream(device_id)
+
+        clean_stream_id = str(stream_id or "").strip()
+        if live_entry is None and clean_stream_id and vendor_did:
+            live_entry = await self._fetch_and_cache_live_stream_from_id(
+                device_id=device_id,
+                vendor_did=vendor_did,
+                stream_id=clean_stream_id,
+                extra_secrets=(*self._vault_secrets(), vendor_did),
+            )
+
+        if live_entry is None:
+            if not self.ws_client.connected or not self.ws_client.ws_epoch_id:
+                raise SmartLockError("门锁实时通道未连接，无法建立猫眼实时画面", code="WS_NOT_CONNECTED", status_code=503)
+
+            saved = self._vault.load() or {}
+            uid = str(saved.get("master_uid") or "").strip()
+            if not uid:
+                token = await self.ensure_access_token(force_refresh=False)
+                if token:
+                    sess = self.client._new_session()
+                    try:
+                        profile = await self.client.get_user_profile(sess, token, secrets=self._vault_secrets(saved))
+                        uid = str((profile or {}).get("uid") or "").strip()
+                        if uid and saved:
+                            saved["master_uid"] = uid
+                            self._vault.save(saved)
+                    finally:
+                        await sess.close()
+            if not uid:
+                raise SmartLockError("无法获取门锁主账号 UID，请先同步账号", code="MISSING_MASTER_UID", status_code=502)
+
+            payload_b64 = base64.b64encode(build_selfview_ctrl_payload(uid)).decode("ascii")
+            loop = asyncio.get_running_loop()
+            waiter: asyncio.Future[dict[str, Any]] = loop.create_future()
+            self._live_waiters.setdefault(device_id, []).append(waiter)
+            try:
+                ws_resp = await self.ws_client.send_ctrl_once(
+                    device_id=vendor_did,
+                    payload_data_b64=payload_b64,
+                    expected_ws_epoch_id=self.ws_client.ws_epoch_id,
+                    verify=False,
+                    timeout_s=6.0,
+                )
+                if not ws_resp.get("ok"):
+                    err_code = str(ws_resp.get("error_code") or "VENDOR_LIVE_REJECTED")
+                    self.unlock_security.record_audit(
+                        actor_id=pid or "unknown",
+                        actor_name=actor_name or pid or "unknown",
+                        action="live_session_failed",
+                        device_id=device_id,
+                        outcome="failed",
+                        failure_code=err_code,
+                        surface=surface,
+                        client_ip=client_ip,
+                    )
+                    raise SmartLockError(
+                        f"门锁当前可能处于休眠状态（{err_code}），无法唤醒猫眼实时画面",
+                        code=err_code,
+                        status_code=502,
+                    )
+
+                try:
+                    live_entry = await asyncio.wait_for(waiter, timeout=self.LIVE_STREAM_WAIT_SEC)
+                except asyncio.TimeoutError as exc:
+                    self.unlock_security.record_audit(
+                        actor_id=pid or "unknown",
+                        actor_name=actor_name or pid or "unknown",
+                        action="live_session_timeout",
+                        device_id=device_id,
+                        outcome="timeout",
+                        surface=surface,
+                        client_ip=client_ip,
+                    )
+                    raise SmartLockError(
+                        "已唤醒门锁猫眼，但 10 秒内未收到实时视频流，请稍后重试",
+                        code="LIVE_STREAM_TIMEOUT",
+                        status_code=504,
+                    ) from exc
+            finally:
+                lst = self._live_waiters.get(device_id)
+                if lst and waiter in lst:
+                    lst.remove(waiter)
+                if lst is not None and not lst:
+                    self._live_waiters.pop(device_id, None)
+
+        media_cfg = self.store.get_media_settings()
+        session = await self.live_media.create_session(
+            device_id=device_id,
+            principal_id=pid or "unknown",
+            wss_url=str(live_entry["uri"]),
+            secret_hex=str(live_entry["secret"]),
+            rotation=int(media_cfg.get("rotation") or 0),
+            max_duration_s=MAX_SESSION_SECONDS,
+        )
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="live_session_started",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"session_id": session.session_id[:8], "max_duration_s": session.max_duration_s},
+        )
+        return {
+            "ok": True,
+            "session_id": session.session_id,
+            "device_id": device_id,
+            "ws_url": f"/api/lock/devices/{device_id}/live/ws?session_id={session.session_id}",
+            "max_duration_s": session.max_duration_s,
+            "rotation": session.rotation,
+            "sample_rate": AUDIO_SAMPLE_RATE,
+            "supports_intercom": True,
+        }
+
+    async def stop_live_session(self, device_id: str, session_id: str = "") -> dict[str, Any]:
+        if self.store.get_device(device_id) is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+        stopped = await self.live_media.stop_session(
+            session_id=session_id,
+            device_id=device_id,
+            reason="client_stop",
+        )
+        return {
+            "ok": True,
+            "stopped": stopped,
+            "device_id": device_id,
+            "session_id": str(session_id or "").strip(),
+        }
 
     # --- LOCK-V2-P7: Ringtones, Federal Users Grouping & Opt-In Cloud Alias Sync ---
 

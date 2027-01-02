@@ -216,6 +216,8 @@ EXPECTED_ROUTES = [
     ('POST', '/api/lock/calls/{call_id}/stepup/begin'),
     ('POST', '/api/lock/calls/{call_id}/stepup/verify'),
     ('POST', '/api/lock/calls/{call_id}/unlock'),
+    ('POST', '/api/lock/devices/{device_id}/live/start'),
+    ('POST', '/api/lock/devices/{device_id}/live/stop'),
     ('POST', '/api/lock/devices/{device_id}/snapshot'),
     ('POST', '/api/lock/devices/{device_id}/temp-passwords'),
     ('POST', '/api/lock/devices/{device_id}/users/{auth_method}/{user_slot_id}/sync-alias'),
