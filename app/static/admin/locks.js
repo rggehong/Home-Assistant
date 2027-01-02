@@ -689,6 +689,10 @@
       membersData: null,
       savingUserKey: "",
       syncingAliasKey: "",
+      linkingUserKey: "",
+      creatingMember: false,
+      editingMemberId: "",
+      busyMemberId: "",
       tempPasswords: [],
       tempPasswordsSupported: false,
       tempPasswordsReason: "",
@@ -1741,30 +1745,50 @@
       const federalUsers = Array.isArray(mData.federal_users) ? mData.federal_users : [];
       const groupMemberships = Array.isArray(mData.group_memberships) ? mData.group_memberships : [];
 
-      const federalHtml = federalUsers.length
-        ? `<div class="lock-member-cards">
-            ${federalUsers.map((fu) => {
-              const creds = Array.isArray(fu.credentials) ? fu.credentials : [];
-              const primaryName =
-                creds.find((c) => c.local_nickname)?.local_nickname ||
-                fu.alias ||
-                fu.federal_user_id ||
-                "家庭成员";
-              return `<article class="lock-member-card">
-                <div class="lock-member-card-head">
-                  <strong>${esc(primaryName)}</strong>
-                  ${badge(`${creds.length} 项凭证`, "blue")}
-                </div>
-                ${fu.alias && fu.alias !== primaryName ? `<span class="pc-muted">云端别名：${esc(fu.alias)}</span>` : ""}
-                <div class="lock-cred-chips">
-                  ${creds.length
-                    ? creds.map((c) => badge(`${authMethodLabel(c.auth_method)} #${c.user_slot_id}`, "gray")).join("")
-                    : `<span class="pc-muted">暂无关联凭证</span>`}
-                </div>
-              </article>`;
-            }).join("")}
+      const addMemberBar = canManage
+        ? `<div class="lock-inline-edit" style="max-width:420px;">
+            <input type="text" maxlength="16" placeholder="输入新家庭成员名称（如：爷爷、阿姨）" data-lock-new-member-input aria-label="新增家庭成员名称">
+            <button type="button" class="pc-btn primary" data-lock-create-member${state.creatingMember ? " disabled" : ""}>${state.creatingMember ? "新增中…" : "新增家庭成员"}</button>
           </div>`
         : "";
+
+      const federalHtml = `<div class="pc-stack">
+        ${addMemberBar}
+        ${federalUsers.length
+          ? `<div class="lock-member-cards">
+              ${federalUsers.map((fu) => {
+                const fid = String(fu.federal_user_id || "");
+                const creds = Array.isArray(fu.credentials) ? fu.credentials : [];
+                const displayAlias = String(fu.alias || "").trim() || fid || "家庭成员";
+                const isEditing = state.editingMemberId === fid;
+                const isBusy = state.busyMemberId === fid;
+                return `<article class="lock-member-card">
+                  <div class="lock-member-card-head">
+                    <strong>${esc(displayAlias)}</strong>
+                    ${badge(`${creds.length} 项凭证`, "blue")}
+                  </div>
+                  ${isEditing && canManage
+                    ? `<div class="lock-inline-edit">
+                        <input type="text" maxlength="16" value="${esc(displayAlias)}" data-lock-rename-member-input="${esc(fid)}" aria-label="修改成员名称">
+                        <button type="button" class="pc-btn primary" data-lock-save-member-name="${esc(fid)}"${isBusy ? " disabled" : ""}>${isBusy ? "保存中…" : "确定"}</button>
+                        <button type="button" class="pc-btn" data-lock-cancel-member-name>取消</button>
+                      </div>`
+                    : canManage
+                      ? `<div class="pc-toolbar" style="gap:6px;padding:0;">
+                          <button type="button" class="pc-btn" data-lock-edit-member="${esc(fid)}"${isBusy ? " disabled" : ""}>改名</button>
+                          <button type="button" class="pc-btn danger" data-lock-delete-member="${esc(fid)}" data-member-alias="${esc(displayAlias)}"${isBusy ? " disabled" : ""}>删除</button>
+                        </div>`
+                      : ""}
+                  <div class="lock-cred-chips">
+                    ${creds.length
+                      ? creds.map((c) => badge(`${authMethodLabel(c.auth_method)} #${c.user_slot_id}`, "gray")).join("")
+                      : `<span class="pc-muted">暂无关联凭证</span>`}
+                  </div>
+                </article>`;
+              }).join("")}
+            </div>`
+          : `<div class="pc-empty">暂无云端家庭成员分组</div>`}
+      </div>`;
 
       const slotsBody = state.usersLoading
         ? `<div class="pc-empty">正在读取门锁凭证槽位…</div>`
@@ -1778,6 +1802,7 @@
                       <th>开锁方式</th>
                       <th>槽位</th>
                       <th>云端别名</th>
+                      <th>归属家庭成员</th>
                       <th>本地家庭成员备注</th>
                       <th>更新时间</th>
                       ${canManage ? "<th>同步</th>" : ""}
@@ -1788,6 +1813,18 @@
                       const key = `${u.auth_method}:${u.user_slot_id}`;
                       const saving = state.savingUserKey === key;
                       const syncingAlias = state.syncingAliasKey === key;
+                      const linking = state.linkingUserKey === key;
+                      const curFid = String(u.federal_user_id || "").trim();
+                      const memberCell = canManage
+                        ? `<select class="pc-input" data-lock-link-member="1" data-auth-method="${esc(u.auth_method)}" data-slot-id="${esc(u.user_slot_id)}"${linking ? " disabled" : ""} aria-label="归属家庭成员">
+                            <option value=""${!curFid ? " selected" : ""}>未归属</option>
+                            ${federalUsers.map((fu) => {
+                              const fid = String(fu.federal_user_id || "");
+                              const fname = String(fu.alias || "").trim() || fid;
+                              return `<option value="${esc(fid)}"${curFid === fid ? " selected" : ""}>${esc(fname)}</option>`;
+                            }).join("")}
+                          </select>`
+                        : esc((federalUsers.find((fu) => String(fu.federal_user_id) === curFid)?.alias) || "未归属");
                       const editCell = canManage
                         ? `<div class="lock-inline-edit">
                             <input type="text" maxlength="40" value="${esc(u.local_nickname || "")}" placeholder="如：爸爸、妈妈、阿姨" data-lock-nick-input="${esc(key)}" aria-label="本地家庭成员备注">
@@ -1801,6 +1838,7 @@
                         <td>${esc(authMethodLabel(u.auth_method))}</td>
                         <td class="lock-mono">#${esc(u.user_slot_id)}</td>
                         <td class="lock-wrap-cell">${esc(u.vendor_alias || "—")}</td>
+                        <td>${memberCell}</td>
                         <td>${editCell}</td>
                         <td>${esc(fmtTime(u.updated_at))}</td>
                         ${syncCell}
@@ -2650,6 +2688,119 @@
       }
     }
 
+    async function handleCreateMember() {
+      const dev = currentDevice();
+      if (!dev) return;
+      const inp = root.querySelector("[data-lock-new-member-input]");
+      const alias = String(inp?.value || "").trim();
+      if (!alias) {
+        toast("请输入家庭成员名称", true);
+        return;
+      }
+      state.creatingMember = true;
+      render();
+      try {
+        const path = `/api/lock/devices/${encodeURIComponent(dev.device_id)}/members`;
+        const res = await send(path, { alias }, "POST");
+        if (!ctx.current()) return;
+        if (res?.members) state.membersData = res.members;
+        toast(`已新增家庭成员「${alias}」`);
+        await loadMembersTabData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "新增家庭成员失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.creatingMember = false;
+          render();
+        }
+      }
+    }
+
+    async function handleSaveMemberName(fid) {
+      const dev = currentDevice();
+      if (!dev || !fid) return;
+      const inp = root.querySelector(`[data-lock-rename-member-input="${CSS.escape(fid)}"]`);
+      const alias = String(inp?.value || "").trim();
+      if (!alias) {
+        toast("请输入家庭成员名称", true);
+        return;
+      }
+      state.busyMemberId = fid;
+      render();
+      try {
+        const path = `/api/lock/devices/${encodeURIComponent(dev.device_id)}/members/${encodeURIComponent(fid)}`;
+        const res = await send(path, { alias }, "PUT");
+        if (!ctx.current()) return;
+        if (res?.members) state.membersData = res.members;
+        state.editingMemberId = "";
+        toast(`已将成员名称更新为「${alias}」`);
+        await loadMembersTabData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "修改成员名称失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.busyMemberId = "";
+          render();
+        }
+      }
+    }
+
+    async function handleDeleteMember(fid, alias) {
+      const dev = currentDevice();
+      if (!dev || !fid) return;
+      const ok = await confirm(`确认删除家庭成员「${alias || fid}」？（仅删除云端成员分组，不会删除门锁硬件里已录入的人脸/密码/门卡）`);
+      if (!ok || !ctx.current()) return;
+      state.busyMemberId = fid;
+      render();
+      try {
+        const path = `/api/lock/devices/${encodeURIComponent(dev.device_id)}/members/${encodeURIComponent(fid)}`;
+        const res = await send(path, {}, "DELETE");
+        if (!ctx.current()) return;
+        if (res?.members) state.membersData = res.members;
+        if (state.editingMemberId === fid) state.editingMemberId = "";
+        toast(`已删除家庭成员「${alias || fid}」`);
+        await loadMembersTabData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "删除家庭成员失败", true);
+      } finally {
+        if (ctx.current()) {
+          state.busyMemberId = "";
+          render();
+        }
+      }
+    }
+
+    async function handleLinkUserMember(sel) {
+      const dev = currentDevice();
+      if (!dev) return;
+      const authMethod = sel.dataset.authMethod || "";
+      const slotId = sel.dataset.slotId || "";
+      const fid = String(sel.value || "").trim();
+      const key = `${authMethod}:${slotId}`;
+      state.linkingUserKey = key;
+      render();
+      try {
+        const path = `/api/lock/devices/${encodeURIComponent(dev.device_id)}/users/${encodeURIComponent(authMethod)}/${encodeURIComponent(slotId)}/member`;
+        const res = await send(path, { federal_user_id: fid }, "PUT");
+        if (!ctx.current()) return;
+        if (res?.members) state.membersData = res.members;
+        toast(fid ? "已更新凭证归属成员" : "已取消该凭证的成员归属");
+        await loadMembersTabData(false);
+        render();
+      } catch (err) {
+        if (ctx.current()) toast(err?.message || "修改凭证归属失败", true);
+        await loadMembersTabData(false);
+      } finally {
+        if (ctx.current()) {
+          state.linkingUserKey = "";
+          render();
+        }
+      }
+    }
+
     function openOneTimePinPanel(pinPreview, item) {
       const box = panel(
         "临时密码已生成（仅展示一次）",
@@ -3189,6 +3340,38 @@
         return;
       }
 
+      const createMemBtn = ev.target.closest("[data-lock-create-member]");
+      if (createMemBtn && !createMemBtn.disabled) {
+        await handleCreateMember();
+        return;
+      }
+
+      const editMemBtn = ev.target.closest("[data-lock-edit-member]");
+      if (editMemBtn && !editMemBtn.disabled) {
+        state.editingMemberId = editMemBtn.dataset.lockEditMember || "";
+        render();
+        return;
+      }
+
+      const cancelMemBtn = ev.target.closest("[data-lock-cancel-member-name]");
+      if (cancelMemBtn) {
+        state.editingMemberId = "";
+        render();
+        return;
+      }
+
+      const saveMemBtn = ev.target.closest("[data-lock-save-member-name]");
+      if (saveMemBtn && !saveMemBtn.disabled) {
+        await handleSaveMemberName(saveMemBtn.dataset.lockSaveMemberName || "");
+        return;
+      }
+
+      const delMemBtn = ev.target.closest("[data-lock-delete-member]");
+      if (delMemBtn && !delMemBtn.disabled) {
+        await handleDeleteMember(delMemBtn.dataset.lockDeleteMember || "", delMemBtn.dataset.memberAlias || "");
+        return;
+      }
+
       const syncAliasBtn = ev.target.closest("[data-lock-sync-alias]");
       if (syncAliasBtn && !syncAliasBtn.disabled) {
         await handleSyncAlias(syncAliasBtn);
@@ -3209,6 +3392,10 @@
 
     on(root, "change", async (ev) => {
       const target = ev.target;
+      if (target.matches("[data-lock-link-member]")) {
+        await handleLinkUserMember(target);
+        return;
+      }
       if (target.matches("[data-lock-device]")) {
         state.selectedDeviceId = target.value;
         state.eventsOffset = 0;

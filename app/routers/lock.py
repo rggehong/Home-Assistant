@@ -114,6 +114,14 @@ class LockTempPasswordCreateRequest(BaseModel):
     vendor_pin: str = Field(default="", max_length=16)
 
 
+class LockMemberWriteRequest(BaseModel):
+    alias: str = Field(..., min_length=1, max_length=16)
+
+
+class LockUserMemberLinkRequest(BaseModel):
+    federal_user_id: str = Field(default="", max_length=64)
+
+
 class LockAliasSyncRequest(BaseModel):
     alias: str | None = Field(default=None, max_length=16)
 
@@ -972,6 +980,104 @@ async def lock_device_snapshot_trigger(
 async def lock_device_members(device_id: str) -> dict[str, Any]:
     try:
         return await _svc().get_device_members(device_id)
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.post(
+    "/devices/{device_id}/members",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_member_create(
+    device_id: str,
+    body: LockMemberWriteRequest,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().create_family_member(
+            device_id=device_id,
+            alias=body.alias,
+            principal=principal,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.put(
+    "/devices/{device_id}/members/{federal_user_id}",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_member_rename(
+    device_id: str,
+    federal_user_id: str,
+    body: LockMemberWriteRequest,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().rename_family_member(
+            device_id=device_id,
+            federal_user_id=federal_user_id,
+            alias=body.alias,
+            principal=principal,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.delete(
+    "/devices/{device_id}/members/{federal_user_id}",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_device_member_delete(
+    device_id: str,
+    federal_user_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().delete_family_member(
+            device_id=device_id,
+            federal_user_id=federal_user_id,
+            principal=principal,
+            surface=surface,
+            client_ip=client_ip,
+        )
+    except Exception as exc:
+        _handle(exc)
+
+
+@router.put(
+    "/devices/{device_id}/users/{auth_method}/{user_slot_id}/member",
+    dependencies=[Depends(auth.require_token), Depends(auth.require_same_origin)],
+)
+async def lock_user_member_link(
+    device_id: str,
+    auth_method: str,
+    user_slot_id: str,
+    body: LockUserMemberLinkRequest,
+    request: Request,
+) -> dict[str, Any]:
+    principal = require_interactive_lock_session(request)
+    try:
+        surface, client_ip = _request_meta(request)
+        return await _svc().link_user_to_family_member(
+            device_id=device_id,
+            auth_method=auth_method,
+            user_slot_id=user_slot_id,
+            federal_user_id=body.federal_user_id,
+            principal=principal,
+            surface=surface,
+            client_ip=client_ip,
+        )
     except Exception as exc:
         _handle(exc)
 

@@ -37,6 +37,18 @@ CMD_DOORPW = 0x080F
 AUTHORIZED_ALIAS_WRITE_RE = re.compile(
     r"^/api/locks/[A-Za-z0-9_.\-]+/users/[A-Za-z0-9_]+/[A-Za-z0-9_.\-]+/alias$"
 )
+AUTHORIZED_USER_FEDERAL_LINK_RE = re.compile(
+    r"^/api/locks/[A-Za-z0-9_.\-]+/users/[A-Za-z0-9_]+/[A-Za-z0-9_.\-]+/federal_user_id$"
+)
+AUTHORIZED_FEDERAL_USERS_CREATE_RE = re.compile(
+    r"^/api/locks/[A-Za-z0-9_.\-]+/federal_users$"
+)
+AUTHORIZED_FEDERAL_USER_ALIAS_RE = re.compile(
+    r"^/api/locks/[A-Za-z0-9_.\-]+/federal_users/[A-Za-z0-9_.\-]+/alias$"
+)
+AUTHORIZED_FEDERAL_USER_DELETE_RE = re.compile(
+    r"^/api/locks/[A-Za-z0-9_.\-]+/federal_users/[A-Za-z0-9_.\-]+$"
+)
 
 
 def build_selfview_ctrl_payload(uid: str) -> bytes:
@@ -51,8 +63,16 @@ def build_selfview_ctrl_payload(uid: str) -> bytes:
 
 
 def _assert_authorized_write_request(method: str, path: str) -> None:
-    """Explicit narrow allowlist for opt-in cloud metadata writes (currently alias PUT only)."""
-    if method.upper() != "PUT" or not AUTHORIZED_ALIAS_WRITE_RE.fullmatch(path):
+    """Explicit narrow allowlist for opt-in cloud member/alias metadata writes."""
+    m = method.upper()
+    allowed = (
+        (m == "PUT" and AUTHORIZED_ALIAS_WRITE_RE.fullmatch(path))
+        or (m == "PUT" and AUTHORIZED_USER_FEDERAL_LINK_RE.fullmatch(path))
+        or (m == "POST" and AUTHORIZED_FEDERAL_USERS_CREATE_RE.fullmatch(path))
+        or (m == "PUT" and AUTHORIZED_FEDERAL_USER_ALIAS_RE.fullmatch(path))
+        or (m == "DELETE" and AUTHORIZED_FEDERAL_USER_DELETE_RE.fullmatch(path))
+    )
+    if not allowed:
         raise SmartLockError(
             "未授权的云端写接口路径",
             code="UNAUTHORIZED_WRITE_PATH",
@@ -671,6 +691,221 @@ class KiwiotReadOnlyClient:
             if status in (401, 403):
                 raise SmartLockAuthError("门锁云端鉴权失败，无法同步别名", code="VENDOR_ALIAS_UNAUTHORIZED")
             raise SmartLockError(f"同步云端用户别名失败: HTTP {status}", code="VENDOR_ALIAS_HTTP_ERROR", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def create_federal_user(
+        self,
+        *,
+        did: str,
+        alias: str,
+        access_token: str,
+        session: aiohttp.ClientSession | None = None,
+        secrets: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """Create a cloud family member group (`POST /api/locks/{did}/federal_users`)."""
+        clean_did = _validate_segment("did", did)
+        clean_alias = str(alias or "").strip()
+        if not clean_alias or len(clean_alias) > 16:
+            raise SmartLockError("家庭成员名称长度必须为 1 至 16 个字符", code="INVALID_ALIAS", status_code=400)
+
+        path = f"/api/locks/{clean_did}/federal_users"
+        _assert_authorized_write_request("POST", path)
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {access_token}",
+        }
+        all_secrets = (*secrets, access_token)
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            try:
+                async with sess.post(
+                    url,
+                    headers=headers,
+                    json={"alias": clean_alias},
+                    timeout=aiohttp.ClientTimeout(total=10.0, connect=5.0, sock_connect=5.0),
+                ) as resp:
+                    status = resp.status
+                    body = await resp.text()
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                logger.warning("kiwiot federal_user POST failed err=%s", scrub_text(type(exc).__name__, all_secrets))
+                raise SmartLockError(f"新增云端家庭成员网络异常: {type(exc).__name__}", code="NETWORK_ERROR") from exc
+
+            if status in (200, 201, 204):
+                parsed: Any = None
+                if body.strip():
+                    try:
+                        parsed = json.loads(body)
+                    except json.JSONDecodeError:
+                        parsed = None
+                if isinstance(parsed, dict) and (parsed.get("id") is not None or parsed.get("federal_user_id") is not None):
+                    fid = str(parsed.get("id") if parsed.get("id") is not None else parsed.get("federal_user_id")).strip()
+                    return {"id": fid, "alias": str(parsed.get("alias") or clean_alias).strip()}
+                fetched = await self.get_federal_users(sess, access_token, clean_did, secrets=all_secrets)
+                for item in reversed(fetched):
+                    if str(item.get("alias") or "").strip() == clean_alias:
+                        fid = str(item.get("id") or item.get("federal_user_id") or "").strip()
+                        if fid:
+                            return {"id": fid, "alias": clean_alias}
+                return {"id": "", "alias": clean_alias, "list": fetched}
+            if status in (401, 403):
+                raise SmartLockAuthError("门锁云端登录已过期或无管理权限，无法新增家庭成员")
+            raise SmartLockError(f"新增云端家庭成员失败: HTTP {status}", code="VENDOR_HTTP_ERROR", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def update_federal_user_alias(
+        self,
+        *,
+        did: str,
+        federal_user_id: str,
+        alias: str,
+        access_token: str,
+        session: aiohttp.ClientSession | None = None,
+        secrets: Iterable[str] = (),
+    ) -> bool:
+        """Rename a cloud family member (`PUT /api/locks/{did}/federal_users/{fid}/alias`)."""
+        clean_did = _validate_segment("did", did)
+        clean_fid = _validate_segment("federal_user_id", federal_user_id)
+        clean_alias = str(alias or "").strip()
+        if not clean_alias or len(clean_alias) > 16:
+            raise SmartLockError("家庭成员名称长度必须为 1 至 16 个字符", code="INVALID_ALIAS", status_code=400)
+
+        path = f"/api/locks/{clean_did}/federal_users/{clean_fid}/alias"
+        _assert_authorized_write_request("PUT", path)
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {access_token}",
+        }
+        all_secrets = (*secrets, access_token)
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            try:
+                async with sess.put(
+                    url,
+                    headers=headers,
+                    json=clean_alias,
+                    timeout=aiohttp.ClientTimeout(total=10.0, connect=5.0, sock_connect=5.0),
+                ) as resp:
+                    status = resp.status
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                logger.warning("kiwiot federal_user alias PUT failed err=%s", scrub_text(type(exc).__name__, all_secrets))
+                raise SmartLockError(f"修改云端家庭成员名称网络异常: {type(exc).__name__}", code="NETWORK_ERROR") from exc
+
+            if status in (200, 204):
+                return True
+            if status in (401, 403):
+                raise SmartLockAuthError("门锁云端登录已过期或无管理权限，无法修改成员名称")
+            if status == 404:
+                raise SmartLockNotFoundError("门锁云端未找到该家庭成员")
+            raise SmartLockError(f"修改云端家庭成员名称失败: HTTP {status}", code="VENDOR_HTTP_ERROR", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def delete_federal_user(
+        self,
+        *,
+        did: str,
+        federal_user_id: str,
+        access_token: str,
+        session: aiohttp.ClientSession | None = None,
+        secrets: Iterable[str] = (),
+    ) -> bool:
+        """Delete a cloud family member grouping (`DELETE /api/locks/{did}/federal_users/{fid}`)."""
+        clean_did = _validate_segment("did", did)
+        clean_fid = _validate_segment("federal_user_id", federal_user_id)
+
+        path = f"/api/locks/{clean_did}/federal_users/{clean_fid}"
+        _assert_authorized_write_request("DELETE", path)
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+        }
+        all_secrets = (*secrets, access_token)
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            try:
+                async with sess.delete(
+                    url,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=10.0, connect=5.0, sock_connect=5.0),
+                ) as resp:
+                    status = resp.status
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                logger.warning("kiwiot federal_user DELETE failed err=%s", scrub_text(type(exc).__name__, all_secrets))
+                raise SmartLockError(f"删除云端家庭成员网络异常: {type(exc).__name__}", code="NETWORK_ERROR") from exc
+
+            if status in (200, 204):
+                return True
+            if status in (401, 403):
+                raise SmartLockAuthError("门锁云端登录已过期或无管理权限，无法删除家庭成员")
+            if status == 404:
+                return True
+            raise SmartLockError(f"删除云端家庭成员失败: HTTP {status}", code="VENDOR_HTTP_ERROR", status_code=502)
+        finally:
+            if owns_session:
+                await sess.close()
+
+    async def link_lock_user_federal(
+        self,
+        *,
+        did: str,
+        auth_method: str,
+        user_slot_id: str,
+        federal_user_id: str,
+        access_token: str,
+        session: aiohttp.ClientSession | None = None,
+        secrets: Iterable[str] = (),
+    ) -> bool:
+        """Link or unlink a lock credential slot to a family member (`PUT /api/locks/{did}/users/{type}/{number}/federal_user_id`)."""
+        clean_did = _validate_segment("did", did)
+        clean_method = _validate_segment("auth_method", str(auth_method or "").strip().upper())
+        clean_slot = _validate_segment("user_slot_id", user_slot_id)
+        clean_fid = str(federal_user_id or "").strip()
+        if clean_fid:
+            clean_fid = _validate_segment("federal_user_id", clean_fid)
+            payload: Any = int(clean_fid) if clean_fid.isdigit() else clean_fid
+        else:
+            payload = 0
+
+        path = f"/api/locks/{clean_did}/users/{clean_method}/{clean_slot}/federal_user_id"
+        _assert_authorized_write_request("PUT", path)
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {access_token}",
+        }
+        all_secrets = (*secrets, access_token)
+        owns_session = session is None
+        sess = session or self._new_session()
+        try:
+            try:
+                async with sess.put(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=10.0, connect=5.0, sock_connect=5.0),
+                ) as resp:
+                    status = resp.status
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                logger.warning("kiwiot federal_user_id link PUT failed err=%s", scrub_text(type(exc).__name__, all_secrets))
+                raise SmartLockError(f"绑定凭证归属成员网络异常: {type(exc).__name__}", code="NETWORK_ERROR") from exc
+
+            if status in (200, 204):
+                return True
+            if status in (401, 403):
+                raise SmartLockAuthError("门锁云端登录已过期或无管理权限，无法修改凭证归属")
+            if status == 404:
+                raise SmartLockNotFoundError("门锁云端未找到该凭证槽位或家庭成员")
+            raise SmartLockError(f"绑定凭证归属成员失败: HTTP {status}", code="VENDOR_HTTP_ERROR", status_code=502)
         finally:
             if owns_session:
                 await sess.close()

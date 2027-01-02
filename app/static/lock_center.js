@@ -1689,6 +1689,10 @@
       var loadingMembers = true;
       var savingKey = "";
       var syncingKey = "";
+      var linkingKey = "";
+      var creatingMember = false;
+      var editingFedId = "";
+      var busyFedId = "";
 
       function renderCredCard(u) {
         var method = String(u.auth_method || "UNKNOWN").toUpperCase();
@@ -1700,6 +1704,22 @@
         var aliasNote = u.vendor_alias ? (" · 云端名：" + u.vendor_alias) : "";
         var isSaving = savingKey === key;
         var isSyncing = syncingKey === key;
+        var isLinking = linkingKey === key;
+        var curFid = String(u.federal_user_id || "").trim();
+        var memberSelectHtml = state.canManage
+          ? '<div class="lk-member-edit">' +
+              '<select class="lk-member-select" data-lk-cred-member="1" ' +
+                'data-lk-method="' + esc(method) + '" data-lk-slot="' + esc(slot) + '"' +
+                (isLinking ? " disabled" : "") + ' aria-label="归属家庭成员">' +
+                '<option value=""' + (!curFid ? " selected" : "") + ">未归属成员</option>" +
+                federalUsers.map(function (fu) {
+                  var fid = String(fu.federal_user_id || "");
+                  var fname = String(fu.alias || "").trim() || ("成员 " + fid);
+                  return '<option value="' + esc(fid) + '"' + (curFid === fid ? " selected" : "") + ">" + esc("归属：" + fname) + "</option>";
+                }).join("") +
+              "</select>" +
+            "</div>"
+          : "";
 
         return (
           '<div class="lk-member-card" data-lk-user-card="' + esc(key) + '">' +
@@ -1710,6 +1730,7 @@
               "</div>" +
               '<span class="lk-pill">' + esc(methodCn) + "</span>" +
             "</div>" +
+            memberSelectHtml +
             '<div class="lk-member-edit">' +
               '<input type="text" maxlength="40" placeholder="输入本地备注名（留空清除）" value="' +
                 esc(u.local_nickname || "") +
@@ -1741,19 +1762,49 @@
         }
 
         var parts = [hint];
+        if (state.canManage) {
+          parts.push(
+            '<div class="lk-member-card">' +
+              '<div class="lk-member-edit">' +
+                '<input type="text" maxlength="16" placeholder="新增家庭成员名称（如：爷爷、阿姨）" ' +
+                  'data-lk-new-member-input="1" aria-label="新增家庭成员名称">' +
+                '<button type="button" class="lk-member-save" data-lk-new-member-add="1"' +
+                  (creatingMember ? " disabled" : "") + ">" + (creatingMember ? "新增中" : "新增成员") + "</button>" +
+              "</div>" +
+            "</div>"
+          );
+        }
         if (federalUsers.length) {
           parts.push('<div class="sh-sheet-list">' + federalUsers.map(function (fed) {
+            var fid = String(fed.federal_user_id || "");
             var creds = Array.isArray(fed.credentials) ? fed.credentials : [];
-            var fedTitle = String(fed.alias || "").trim() || ("家庭成员 " + String(fed.federal_user_id || "").slice(0, 6));
+            var fedTitle = String(fed.alias || "").trim() || ("家庭成员 " + fid.slice(0, 6));
+            var isEditing = editingFedId === fid;
+            var isBusy = busyFedId === fid;
+            var headRight = state.canManage
+              ? '<div class="lk-fed-actions">' +
+                  '<span class="lk-pill is-brand">' + creds.length + " 个凭证</span>" +
+                  '<button type="button" class="lk-text-btn" data-lk-fed-edit="1" data-lk-fed-id="' + esc(fid) + '"' + (isBusy ? " disabled" : "") + ">改名</button>" +
+                  '<button type="button" class="lk-text-btn is-danger" data-lk-fed-del="1" data-lk-fed-id="' + esc(fid) + '" data-lk-fed-alias="' + esc(fedTitle) + '"' + (isBusy ? " disabled" : "") + ">删除</button>" +
+                "</div>"
+              : '<span class="lk-pill is-brand">' + creds.length + " 个凭证</span>";
+            var renameRow = isEditing
+              ? '<div class="lk-member-edit" style="margin-bottom:8px;">' +
+                  '<input type="text" maxlength="16" value="' + esc(fedTitle) + '" data-lk-fed-rename-input="' + esc(fid) + '" aria-label="修改成员名称">' +
+                  '<button type="button" class="lk-member-save" data-lk-fed-rename-save="1" data-lk-fed-id="' + esc(fid) + '"' + (isBusy ? " disabled" : "") + ">" + (isBusy ? "保存中" : "确定") + "</button>" +
+                  '<button type="button" class="lk-member-sync" data-lk-fed-rename-cancel="1">取消</button>' +
+                "</div>"
+              : "";
             return (
               '<div class="lk-fed-group">' +
                 '<div class="lk-fed-head">' +
                   "<strong>" + esc(fedTitle) + "</strong>" +
-                  '<span class="lk-pill is-brand">' + creds.length + " 个凭证</span>" +
+                  headRight +
                 "</div>" +
+                renameRow +
                 (creds.length
                   ? '<div class="sh-sheet-list">' + creds.map(renderCredCard).join("") + "</div>"
-                  : '<p class="lk-readonly-tip">暂无关联开锁凭证</p>') +
+                  : '<p class="lk-readonly-tip">暂无关联开锁凭证（可在下方凭证中选择归属）</p>') +
               "</div>"
             );
           }).join("") + "</div>");
@@ -1812,7 +1863,155 @@
         subtitle: "成员聚合凭证与云端备注同步",
         content: renderBody(),
         onMount: function (sheetEl) {
+          function applyMembersPayload(m) {
+            if (m && typeof m === "object") {
+              federalUsers = Array.isArray(m.federal_users) ? m.federal_users : federalUsers;
+              ungroupedUsers = Array.isArray(m.ungrouped_users) ? m.ungrouped_users : ungroupedUsers;
+              groupMemberships = Array.isArray(m.group_memberships) ? m.group_memberships : groupMemberships;
+            }
+          }
+
+          sheetEl.addEventListener("change", async function (ev) {
+            var sel = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-cred-member]") : null;
+            if (!sel || sel.disabled || !state.canManage) return;
+            var method = sel.dataset.lkMethod || "";
+            var slot = sel.dataset.lkSlot || "";
+            var fid = String(sel.value || "").trim();
+            var key = method + ":" + slot;
+            linkingKey = key;
+            sh.setContent(renderBody());
+            try {
+              var res = await api(
+                "/api/lock/devices/" + encodeURIComponent(dev.device_id) +
+                  "/users/" + encodeURIComponent(method) +
+                  "/" + encodeURIComponent(slot) + "/member",
+                {
+                  method: "PUT",
+                  headers: headers(true),
+                  body: JSON.stringify({ federal_user_id: fid }),
+                }
+              );
+              applyMembersPayload(res && res.members);
+              showToast(fid ? "已绑定凭证到所选家庭成员" : "已取消该凭证的成员归属");
+              load(false);
+            } catch (err) {
+              showToast(errText(err, "修改凭证归属失败"));
+              fetchMembers(sh);
+            } finally {
+              linkingKey = "";
+              sh.setContent(renderBody());
+            }
+          });
+
           sheetEl.addEventListener("click", async function (ev) {
+            var addBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-new-member-add]") : null;
+            if (addBtn && !addBtn.disabled && state.canManage) {
+              var addInp = sheetEl.querySelector("[data-lk-new-member-input]");
+              var newAlias = String((addInp && addInp.value) || "").trim();
+              if (!newAlias) {
+                showToast("请输入家庭成员名称");
+                return;
+              }
+              creatingMember = true;
+              sh.setContent(renderBody());
+              try {
+                var cRes = await api(
+                  "/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/members",
+                  {
+                    method: "POST",
+                    headers: headers(true),
+                    body: JSON.stringify({ alias: newAlias }),
+                  }
+                );
+                applyMembersPayload(cRes && cRes.members);
+                showToast("已新增家庭成员「" + newAlias + "」");
+                load(false);
+              } catch (err) {
+                showToast(errText(err, "新增家庭成员失败"));
+              } finally {
+                creatingMember = false;
+                sh.setContent(renderBody());
+              }
+              return;
+            }
+
+            var editFedBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-fed-edit]") : null;
+            if (editFedBtn && !editFedBtn.disabled && state.canManage) {
+              editingFedId = editFedBtn.dataset.lkFedId || "";
+              sh.setContent(renderBody());
+              return;
+            }
+
+            var cancelFedBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-fed-rename-cancel]") : null;
+            if (cancelFedBtn) {
+              editingFedId = "";
+              sh.setContent(renderBody());
+              return;
+            }
+
+            var saveFedBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-fed-rename-save]") : null;
+            if (saveFedBtn && !saveFedBtn.disabled && state.canManage) {
+              var rfid = saveFedBtn.dataset.lkFedId || "";
+              var rinp = sheetEl.querySelector('[data-lk-fed-rename-input="' + rfid.replace(/"/g, '\"') + '"]');
+              var rAlias = String((rinp && rinp.value) || "").trim();
+              if (!rAlias) {
+                showToast("请输入成员名称");
+                return;
+              }
+              busyFedId = rfid;
+              sh.setContent(renderBody());
+              try {
+                var rRes = await api(
+                  "/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/members/" + encodeURIComponent(rfid),
+                  {
+                    method: "PUT",
+                    headers: headers(true),
+                    body: JSON.stringify({ alias: rAlias }),
+                  }
+                );
+                applyMembersPayload(rRes && rRes.members);
+                editingFedId = "";
+                showToast("已将成员名称更新为「" + rAlias + "」");
+                load(false);
+              } catch (err) {
+                showToast(errText(err, "修改成员名称失败"));
+              } finally {
+                busyFedId = "";
+                sh.setContent(renderBody());
+              }
+              return;
+            }
+
+            var delFedBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-fed-del]") : null;
+            if (delFedBtn && !delFedBtn.disabled && state.canManage) {
+              var dfid = delFedBtn.dataset.lkFedId || "";
+              var dAlias = delFedBtn.dataset.lkFedAlias || dfid;
+              if (!window.confirm("确认删除家庭成员「" + dAlias + "」？（仅删除云端成员分组，不会删除门锁硬件中已录入的人脸/密码/门卡）")) {
+                return;
+              }
+              busyFedId = dfid;
+              sh.setContent(renderBody());
+              try {
+                var dRes = await api(
+                  "/api/lock/devices/" + encodeURIComponent(dev.device_id) + "/members/" + encodeURIComponent(dfid),
+                  {
+                    method: "DELETE",
+                    headers: headers(true),
+                  }
+                );
+                applyMembersPayload(dRes && dRes.members);
+                if (editingFedId === dfid) editingFedId = "";
+                showToast("已删除家庭成员「" + dAlias + "」");
+                load(false);
+              } catch (err) {
+                showToast(errText(err, "删除家庭成员失败"));
+              } finally {
+                busyFedId = "";
+                sh.setContent(renderBody());
+              }
+              return;
+            }
+
             var saveBtn = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("[data-lk-nick-save]") : null;
             if (saveBtn && !saveBtn.disabled) {
               var method = saveBtn.dataset.lkMethod || "";

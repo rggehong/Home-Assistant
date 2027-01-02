@@ -3377,6 +3377,203 @@ class SmartLockService:
         )
         return {"ok": True, "synced_alias": target_alias, "user": updated or match}
 
+    async def create_family_member(
+        self,
+        *,
+        device_id: str,
+        alias: str,
+        principal: dict[str, Any],
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        clean_alias = str(alias or "").strip()
+        if not clean_alias or len(clean_alias) > 16:
+            raise SmartLockError("家庭成员名称长度必须为 1 至 16 个字符", code="INVALID_ALIAS", status_code=400)
+
+        token = await self.ensure_access_token(force_refresh=False)
+        if not token:
+            raise SmartLockAuthError("尚未绑定门锁账号")
+
+        created = await self.client.create_federal_user(
+            did=str(dev["vendor_did"]),
+            alias=clean_alias,
+            access_token=token,
+            secrets=self._vault_secrets(),
+        )
+        fid = str(created.get("id") or "").strip()
+        if fid:
+            self.store.upsert_federal_users(device_id, [{"id": fid, "alias": created.get("alias") or clean_alias}])
+        elif isinstance(created.get("list"), list):
+            self.store.upsert_federal_users(device_id, created["list"])
+
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="family_member_created",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"federal_user_id": fid, "alias": clean_alias},
+        )
+        members = await self.get_device_members(device_id)
+        return {"ok": True, "federal_user_id": fid, "alias": clean_alias, "members": members}
+
+    async def rename_family_member(
+        self,
+        *,
+        device_id: str,
+        federal_user_id: str,
+        alias: str,
+        principal: dict[str, Any],
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        clean_fid = str(federal_user_id or "").strip()
+        clean_alias = str(alias or "").strip()
+        if not clean_fid:
+            raise SmartLockError("缺少家庭成员编号", code="INVALID_MEMBER_ID", status_code=400)
+        if not clean_alias or len(clean_alias) > 16:
+            raise SmartLockError("家庭成员名称长度必须为 1 至 16 个字符", code="INVALID_ALIAS", status_code=400)
+
+        token = await self.ensure_access_token(force_refresh=False)
+        if not token:
+            raise SmartLockAuthError("尚未绑定门锁账号")
+
+        await self.client.update_federal_user_alias(
+            did=str(dev["vendor_did"]),
+            federal_user_id=clean_fid,
+            alias=clean_alias,
+            access_token=token,
+            secrets=self._vault_secrets(),
+        )
+        updated = self.store.update_federal_user_alias(device_id, clean_fid, clean_alias)
+        if updated is None:
+            self.store.upsert_federal_users(device_id, [{"id": clean_fid, "alias": clean_alias}])
+
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="family_member_renamed",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"federal_user_id": clean_fid, "alias": clean_alias},
+        )
+        members = await self.get_device_members(device_id)
+        return {"ok": True, "federal_user_id": clean_fid, "alias": clean_alias, "members": members}
+
+    async def delete_family_member(
+        self,
+        *,
+        device_id: str,
+        federal_user_id: str,
+        principal: dict[str, Any],
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        clean_fid = str(federal_user_id or "").strip()
+        if not clean_fid:
+            raise SmartLockError("缺少家庭成员编号", code="INVALID_MEMBER_ID", status_code=400)
+
+        token = await self.ensure_access_token(force_refresh=False)
+        if not token:
+            raise SmartLockAuthError("尚未绑定门锁账号")
+
+        await self.client.delete_federal_user(
+            did=str(dev["vendor_did"]),
+            federal_user_id=clean_fid,
+            access_token=token,
+            secrets=self._vault_secrets(),
+        )
+        self.store.delete_federal_user(device_id, clean_fid)
+
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="family_member_deleted",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={"federal_user_id": clean_fid},
+        )
+        members = await self.get_device_members(device_id)
+        return {"ok": True, "deleted": True, "federal_user_id": clean_fid, "members": members}
+
+    async def link_user_to_family_member(
+        self,
+        *,
+        device_id: str,
+        auth_method: str,
+        user_slot_id: str,
+        federal_user_id: str,
+        principal: dict[str, Any],
+        surface: str = "",
+        client_ip: str = "",
+    ) -> dict[str, Any]:
+        pid, actor_name, _ = extract_principal_identity(principal)
+        dev = self.store.get_device(device_id, include_vendor_did=True)
+        if dev is None:
+            raise SmartLockNotFoundError(f"未找到门锁设备: {device_id}")
+
+        norm_method = str(auth_method or "").strip().upper()
+        norm_slot = str(user_slot_id or "").strip()
+        clean_fid = str(federal_user_id or "").strip()
+        users = self.store.list_users(device_id)
+        match = next(
+            (u for u in users if u["auth_method"] == norm_method and u["user_slot_id"] == norm_slot),
+            None,
+        )
+        if match is None:
+            raise SmartLockNotFoundError(f"未找到门锁用户槽位: {norm_method}/{norm_slot}")
+
+        token = await self.ensure_access_token(force_refresh=False)
+        if not token:
+            raise SmartLockAuthError("尚未绑定门锁账号")
+
+        await self.client.link_lock_user_federal(
+            did=str(dev["vendor_did"]),
+            auth_method=norm_method,
+            user_slot_id=norm_slot,
+            federal_user_id=clean_fid,
+            access_token=token,
+            secrets=self._vault_secrets(),
+        )
+        updated = self.store.update_user_federal_id(device_id, norm_method, norm_slot, clean_fid)
+        self.unlock_security.record_audit(
+            actor_id=pid or "unknown",
+            actor_name=actor_name or pid or "unknown",
+            action="user_member_linked" if clean_fid else "user_member_unlinked",
+            device_id=device_id,
+            outcome="ok",
+            surface=surface,
+            client_ip=client_ip,
+            detail={
+                "auth_method": norm_method,
+                "user_slot_id": norm_slot,
+                "federal_user_id": clean_fid,
+            },
+        )
+        members = await self.get_device_members(device_id)
+        return {"ok": True, "user": updated or match, "members": members}
+
     def evaluate_alerts(self) -> list[dict[str, Any]]:
         """Read-only alert evaluation (low battery, explicit offline, live security alarms, recent doorbell)."""
         alerts: list[dict[str, Any]] = []

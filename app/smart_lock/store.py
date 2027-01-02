@@ -984,6 +984,88 @@ class SmartLockStore:
             conn.commit()
         return count
 
+    def update_federal_user_alias(
+        self,
+        device_id: str,
+        federal_user_id: str,
+        alias: str,
+    ) -> dict[str, Any] | None:
+        fid = str(federal_user_id or "").strip()[:64]
+        clean_alias = str(alias or "").strip()[:64]
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_federal_users
+                SET alias = ?, updated_at = ?
+                WHERE device_id = ? AND federal_user_id = ?
+                """,
+                (clean_alias, now, device_id, fid),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            return {
+                "device_id": device_id,
+                "federal_user_id": fid,
+                "alias": clean_alias,
+                "updated_at": now,
+            }
+
+    def delete_federal_user(self, device_id: str, federal_user_id: str) -> bool:
+        fid = str(federal_user_id or "").strip()[:64]
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM lock_federal_users
+                WHERE device_id = ? AND federal_user_id = ?
+                """,
+                (device_id, fid),
+            )
+            conn.execute(
+                """
+                UPDATE lock_users
+                SET federal_user_id = '', updated_at = ?
+                WHERE device_id = ? AND federal_user_id = ?
+                """,
+                (now, device_id, fid),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def update_user_federal_id(
+        self,
+        device_id: str,
+        auth_method: str,
+        user_slot_id: str,
+        federal_user_id: str,
+    ) -> dict[str, Any] | None:
+        norm_method = auth_method.strip().upper()
+        norm_slot = user_slot_id.strip()
+        fid = str(federal_user_id or "").strip()[:64]
+        now = iso_utc()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE lock_users
+                SET federal_user_id = ?, updated_at = ?
+                WHERE device_id = ? AND auth_method = ? AND user_slot_id = ?
+                """,
+                (fid, now, device_id, norm_method, norm_slot),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                """
+                SELECT * FROM lock_users
+                WHERE device_id = ? AND auth_method = ? AND user_slot_id = ?
+                """,
+                (device_id, norm_method, norm_slot),
+            ).fetchone()
+            return self._user_row_to_dict(row) if row is not None else None
+
     def list_federal_users(self, device_id: str) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(

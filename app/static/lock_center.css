@@ -2094,3 +2094,24 @@ body.lk-lb-open {
     animation: none;
   }
 }
+
+.lk-fed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lk-text-btn.is-danger {
+  color: #dc2626;
+}
+
+.lk-member-select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(15, 23, 42, 0.12));
+  background: var(--surface, #fff);
+  color: var(--text, #0f172a);
+  font-size: 13px;
+}
